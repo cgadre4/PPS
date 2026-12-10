@@ -10,7 +10,7 @@ import taichi as ti
 import torch
 
 from particle_mesh.runtime.device import torch_build_hint
-from particle_mesh.settings import SETTINGS
+from particle_mesh.settings import PROFILE, SETTINGS
 
 
 def configure_torch_env():
@@ -90,6 +90,8 @@ def print_status(engine):
     xpu_ok = hasattr(torch, "xpu") and torch.xpu.is_available()
     print(f"  Intel XPU Active: {xpu_ok}")
     print(f"  Particle Kernels: {engine.kernels.name}")
+    print(f"  Config Profile:   {PROFILE} (grid {SETTINGS.grid_w}x{SETTINGS.grid_h}, window "
+          f"{SETTINGS.width}x{SETTINGS.height}, max {SETTINGS.max_particles:,} particles)")
     if not xpu_ok and engine.device.type == "cpu":
         print("  [NOTE] PyTorch is performing FFTs on CPU cores.")
         print(f"         Grid size: {SETTINGS.grid_w}x{SETTINGS.grid_h} cells.")

@@ -141,5 +141,20 @@
       360.0,
       270.0
     ]
+  },
+  "profiles": {
+    "cuda": {
+      "display": {
+        "WIDTH": 3840,
+        "HEIGHT": 2160
+      },
+      "simulation": {
+        "MAX_PARTICLES": 100000000,
+        "PHYSICS_GRID_W": 8192,
+        "PHYSICS_GRID_H": 8192,
+        "PHYSICS_CELL_SIZE": 1.0
+      }
+    },
+    "xpu": {}
   }
 }

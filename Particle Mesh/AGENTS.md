@@ -14,6 +14,10 @@ Until then you may only read: open files, search, and run read-only git commands
 
 "Execute" approves only the most recently proposed plan, exactly as written. If the plan changes (new scope, a different approach, extra files, or a premise turns out wrong), propose it again and wait for another "execute". An "execute" never carries over to a later plan or session. If something unplanned comes up while executing, stop and ask.
 
+## Rule: concise answers
+
+Keep answers concise and to the point. Lead with the answer, use short bullets or a small table, and skip background the user didn't ask for. A project overview covers what it can do now and what's planned next, in a few bullets each.
+
 ## What this is
 
 An interactive, GPU-accelerated 2D particle physics sandbox (gravity, Lennard-Jones, mutual springs, Coulomb). PyTorch holds particle state, does the FFT/field math, and builds every rendered frame on the simulation device. Taichi provides the GGUI window, the ImGui panel and the vertex/image buffers. On machines where Taichi can share memory with PyTorch, it also runs the particle kernels.
@@ -97,6 +101,12 @@ The next speed-up is fused Triton kernels / `torch.compile` (`AUDIT.md` §5.4 op
 ## Configuration (`config.json`)
 
 - `particle_mesh/settings.py` is the only module that reads `config.json`. `SETTINGS` is the typed, frozen view (`Settings`) that the package uses, with one fallback per key equal to the shipped value and derived values (`universe_w/h`, `view_w/h` in render cells, `nbody_capacity`, `circle_buffer_size`). `CONFIG` is the raw dict, still passed to the panel. `tests/test_settings.py` keeps the two in step.
+- **Per-machine profiles:** the top-level `profiles` object maps a profile name to section overrides (`display`, `simulation`, `sliders`), merged key by key over the base sections. Only the keys listed change.
+  - The profile is `$PPS_PROFILE` if set, otherwise the installed torch build's local version tag (`+cu130` → `cuda`, `+xpu` → `xpu`, `+cpu` → `cpu`), read with `importlib.metadata` so `settings.py` never imports torch. `setup_env.py` already chose that build for the machine's GPU, so the tag identifies the machine.
+  - A detected profile with no entry means the base values. `PPS_PROFILE=base` forces the base values; an unknown `PPS_PROFILE` raises at import.
+  - `BASE_CONFIG` is the file as written, `CONFIG` the merged result, `PROFILE` the name applied (or `"base"`). The startup banner prints the profile, grid, window and particle cap.
+  - The base sections are the B390 laptop's values (`xpu` is empty). `cuda` (the RTX 5090 desktop) sets a 3840×2160 window, an 8192² grid at `PHYSICS_CELL_SIZE: 1` (the same 8192-wide universe at 4× the resolution) and `MAX_PARTICLES` 100M.
+  - Tests and `tools/bench_frame.py` run with the machine's profile. Use `PPS_PROFILE=xpu` (or `base`) on the desktop to reproduce laptop-sized runs.
 - `display`: window size, FPS cap, arrow-overlay styling, `ui_width` (panel width as a fraction of the window), `minimap_interval` (refresh the FFT minimap every N frames; default 4).
 - `simulation`:
   - `SOLVER` (`"pm"` or `"nbody"`; chosen at startup only, there is no runtime switch).
@@ -104,7 +114,7 @@ The next speed-up is fused Triton kernels / `torch.compile` (`AUDIT.md` §5.4 op
   - `SORT_INTERVAL`: re-sort particles by grid tile every N PM steps; 0 disables.
   - `FIELD_INTERVAL`: opt-in multi-rate PM. Rebuild the field (deposit + FFT) every N steps and reuse it in between; spawns and erases force a rebuild. Default 1.
   - `NBODY_MAX_PARTICLES`, `NBODY_KERNEL` (`"auto"`/`"taichi"` = fused Taichi kernel, `"torch"` = tiled reference), grid size, `PHYSICS_CELL_SIZE`, `RENDER_CELL_SIZE`, particle limits, log-density colour range.
-  - The checked-in values are sized for the B390: 2048² grid with `PHYSICS_CELL_SIZE: 4` (an 8192-wide universe), `RENDER_CELL_SIZE: 1` (the render grid is the full 2880×1800 window), 4M max particles, 1M at startup. The 2048² float32 grid is 16 MB, which fits the 16 MB last-level cache; 4096² makes CIC ~9× slower per particle, and in `open` mode its 8192² padded FFT puts the step at ~54 ms at 1M.
+  - The base values are sized for the B390: 2048² grid with `PHYSICS_CELL_SIZE: 4` (an 8192-wide universe), `RENDER_CELL_SIZE: 1` (the render grid is the full 2880×1800 window), 4M max particles, 1M at startup. The 2048² float32 grid is 16 MB, which fits the 16 MB last-level cache; 4096² makes CIC ~9× slower per particle, and in `open` mode its 8192² padded FFT puts the step at ~54 ms at 1M.
   - At cell size 4 the default LJ σ = 40 spans only 10 cells, so PM resolves the LJ core poorly (N-body is exact). Use σ ≳ 80 for PM Lennard-Jones.
 - `sliders`: every entry is `[min, max, default]`. Defaults (index `[2]`) are read through `SETTINGS.slider(name)` by `engine.py`, `view_state.py` and `ui/state.py`; `ui/panel.py` reads `[0]`/`[1]` for slider bounds. A new tunable parameter should follow this convention and get a shipped fallback in `settings._SLIDER_DEFAULTS`.
 

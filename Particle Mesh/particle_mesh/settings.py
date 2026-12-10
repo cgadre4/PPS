@@ -3,7 +3,13 @@ Single place that loads config.json (resolved next to main.py, so the working di
 
 SETTINGS is the typed, read-only view the package uses. CONFIG (the raw dict) stays available for the GUI panel and
 older callers. Every key has exactly one fallback here, equal to the shipped config.json value.
+
+Per-machine profiles: config.json's top-level "profiles" maps a profile name to section overrides, merged key by key
+over the base sections. The profile is $PPS_PROFILE when set ("base" = no overrides), else the installed torch
+build's ("cuda", "xpu" or "cpu"), which setup_env.py chose for this machine's GPU. BASE_CONFIG is the file as written;
+CONFIG is the merged result; PROFILE names the profile applied, or "base".
 """
+import importlib.metadata
 import json
 import os
 from dataclasses import dataclass
@@ -11,9 +17,49 @@ from types import MappingProxyType
 
 # config.json lives next to main.py, one level above this package
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.json')
+PROFILE_ENV = "PPS_PROFILE"
+
+
+def profile_for_torch_version(version):
+    """Profile name from a torch wheel's local version tag (2.14.1+cu130 -> "cuda"); None for an untagged build."""
+    tag = version.partition("+")[2].lower()
+    if tag.startswith("cu"):
+        return "cuda"
+    if tag.startswith("xpu"):
+        return "xpu"
+    if tag == "cpu":
+        return "cpu"
+    return None
+
+
+def torch_build_profile():
+    """The installed torch build's profile, read from package metadata so torch itself isn't imported."""
+    try:
+        return profile_for_torch_version(importlib.metadata.version("torch"))
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def apply_profile(config, environ=os.environ):
+    """(profile name, merged config). An explicit $PPS_PROFILE must exist in config["profiles"] (or be "base"); a
+    detected profile without an entry falls back to the base config."""
+    profiles = config.get("profiles", {})
+    explicit = environ.get(PROFILE_ENV, "").strip()
+    if explicit and explicit != "base" and explicit not in profiles:
+        raise ValueError(f"{PROFILE_ENV}={explicit!r} is not in config.json profiles: {', '.join(profiles) or 'none'}")
+    name = explicit or torch_build_profile()
+    if name not in profiles:
+        name = "base"
+    merged = {section: values for section, values in config.items() if section != "profiles"}
+    for section, overrides in profiles.get(name, {}).items():
+        merged[section] = {**merged.get(section, {}), **overrides}
+    return name, merged
+
 
 with open(CONFIG_PATH, 'r') as f:
-    CONFIG = json.load(f)
+    BASE_CONFIG = json.load(f)
+
+PROFILE, CONFIG = apply_profile(BASE_CONFIG)
 
 # Largest N-body vertex buffer GGUI is given, whatever NBODY_MAX_PARTICLES says
 MAX_CIRCLE_BUFFER = 290000
