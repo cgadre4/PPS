@@ -51,6 +51,7 @@ class KeyEdges:
 class FrameIntent:
     """What the user asked for this frame, after camera and panel handling."""
     mouse_norm: tuple
+    ring_norm: tuple        # where the brush ring is drawn: the cursor, or the resize drag's start while resizing
     world_x: float
     world_y: float
     world_radius: float
@@ -78,6 +79,7 @@ class InputController:
         self.prev_zoom_drag = False
         self.prev_brush_drag = False
         self.zoom_anchor = (0.5, 0.5)     # normalised cursor position where the zoom drag started
+        self.brush_anchor = (0.5, 0.5)    # normalised cursor position where the brush resize drag started
         self.prev_mouse_norm = (0.0, 0.0)
         self.wheel = wheel
         self.clock = clock
@@ -150,9 +152,12 @@ class InputController:
                                      math.exp(dy * DRAG_RATE))
         self.prev_zoom_drag = zoom_drag
 
-        # Brush resize (Ctrl+RMB drag): drag up grows the brush
+        # Brush resize (Ctrl+RMB drag): drag up grows the brush. The ring stays where the drag started, so its size
+        # can be judged against the scene instead of chasing the cursor
         brush_drag = rmb_pressed and ctrl_pressed
-        if brush_drag and self.prev_brush_drag:
+        if brush_drag and not self.prev_brush_drag:
+            self.brush_anchor = mouse_norm
+        elif brush_drag:
             dy = mouse_norm[1] - self.prev_mouse_norm[1]
             radius = controls.radius * math.exp(dy * DRAG_RATE)
             controls.radius = max(self.brush_limits[0], min(self.brush_limits[1], radius))
@@ -178,7 +183,7 @@ class InputController:
         modifying_view = ctrl_pressed or space_pressed or pan_active
         brush_free = not modifying_view and not hovering_ui
         return FrameIntent(
-            mouse_norm=mouse_norm, world_x=world_x, world_y=world_y, world_radius=world_radius,
+            mouse_norm=mouse_norm, ring_norm=self.brush_anchor if brush_drag else mouse_norm, world_x=world_x, world_y=world_y, world_radius=world_radius,
             lmb=lmb_pressed, rmb=rmb_pressed, hovering_ui=hovering_ui, modifying_view=modifying_view,
             spawn=lmb_pressed and brush_free, erase=rmb_pressed and brush_free,
             spawn_count=max(1, int(math.pi * (controls.radius ** 2) * controls.spawn_density)),

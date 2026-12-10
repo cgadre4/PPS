@@ -7,20 +7,15 @@ from particle_mesh import kernels as K
 from particle_mesh.physics.grid_ops import neg_gradient
 
 
-@pytest.mark.parametrize("periodic", [True, False], ids=["periodic", "clamped"])
-def test_neg_gradient_matches_reference(periodic):
-    """F03: slice-based differences equal the old torch.roll / torch.gradient formulas."""
+def test_neg_gradient_matches_reference():
+    """F03: slice-based differences equal torch.gradient (one-sided at the open edges)."""
     g = torch.Generator().manual_seed(5)
     phi = torch.randn(48, 64, generator=g)
     cs = 2.0
     fx, fy = torch.empty_like(phi), torch.empty_like(phi)
-    neg_gradient(phi, fx, fy, cs, periodic)
-    if periodic:
-        rx = (torch.roll(phi, 1, 1) - torch.roll(phi, -1, 1)) * (0.5 / cs)
-        ry = (torch.roll(phi, 1, 0) - torch.roll(phi, -1, 0)) * (0.5 / cs)
-    else:
-        gy, gx = torch.gradient(phi)
-        rx, ry = -gx / cs, -gy / cs
+    neg_gradient(phi, fx, fy, cs)
+    gy, gx = torch.gradient(phi)
+    rx, ry = -gx / cs, -gy / cs
     assert torch.allclose(fx, rx, atol=1e-6) and torch.allclose(fy, ry, atol=1e-6)
 
 
@@ -29,8 +24,8 @@ def test_neg_gradient_writes_into_padded_interiors():
     phi = torch.randn(32, 40)
     buf = torch.zeros(2, 34, 42)
     fx, fy = buf[0, 1:-1, 1:-1], buf[1, 1:-1, 1:-1]
-    neg_gradient(phi, fx, fy, 1.0, True)
-    ref_x = (torch.roll(phi, 1, 1) - torch.roll(phi, -1, 1)) * 0.5
+    neg_gradient(phi, fx, fy, 1.0)
+    ref_x = -torch.gradient(phi, dim=1)[0]
     assert torch.allclose(buf[0, 1:-1, 1:-1], ref_x, atol=1e-6)
     assert float(buf[:, 0, :].abs().max()) == 0.0               # halo untouched
 
@@ -42,10 +37,10 @@ def test_deposit_overwrites(backend):
     pos = torch.rand(5000, 2) * torch.tensor([128.0, 96.0])
     mass = torch.ones(5000, dtype=torch.int8)
     dens = torch.full((48, 64), 7.0)
-    st = b.prepare(pos, 5000, 2.0, 64, 48, True)
-    b.deposit(st, pos, mass, 5000, dens, 2.0, True)
+    st = b.prepare(pos, 5000, 2.0, 64, 48)
+    b.deposit(st, pos, mass, 5000, dens, 2.0)
     first = dens.clone()
-    b.deposit(st, pos, mass, 5000, dens, 2.0, True)
+    b.deposit(st, pos, mass, 5000, dens, 2.0)
     assert torch.allclose(dens, first) and abs(float(dens.sum()) - 5000) < 1e-2
 
 
@@ -102,22 +97,21 @@ def test_neg_gradient_prescaled_skips_the_scale():
     phi = torch.randn(40, 56, generator=g)
     cs = 4.0
     fx, fy = torch.empty_like(phi), torch.empty_like(phi)
-    neg_gradient(phi, fx, fy, cs, True)
+    neg_gradient(phi, fx, fy, cs)
     px, py = torch.empty_like(phi), torch.empty_like(phi)
-    neg_gradient(phi * (0.5 / cs), px, py, cs, True, prescaled=True)
+    neg_gradient(phi * (0.5 / cs), px, py, cs, prescaled=True)
     assert torch.allclose(fx, px, atol=1e-6) and torch.allclose(fy, py, atol=1e-6)
 
 
-@pytest.mark.parametrize("boundary", ["periodic", "open"])
-def test_phi_is_the_true_potential(make_engine, boundary):
+def test_phi_is_the_true_potential(make_engine):
     """The solver keeps phi / (2 dx); phi (property) undoes that, and the forces are -grad(phi)."""
-    eng = make_engine(5000, boundary=boundary)
+    eng = make_engine(5000)
     eng.precompute_kernel()
     eng.step(1e-6)
     s = eng.pm_solver
     assert torch.allclose(s.phi, s.phi_scaled * (2.0 * E.PHYSICS_CELL_SIZE))
     fx, fy = torch.empty_like(s.phi), torch.empty_like(s.phi)
-    neg_gradient(s.phi, fx, fy, E.PHYSICS_CELL_SIZE, boundary == "periodic")
+    neg_gradient(s.phi, fx, fy, E.PHYSICS_CELL_SIZE)
     scale = float(s.fx.abs().max())
     assert (fx[2:-2, 2:-2] - s.fx[2:-2, 2:-2]).abs().max().item() <= 1e-5 * scale + 1e-12
 
@@ -131,5 +125,5 @@ def test_harmonic_mean_field_scale_follows_n(make_engine):
     eng.add_galaxy(E.UNIVERSE_W / 2, E.UNIVERSE_H / 2, 50.0, count=1000, vel_mult=0.0)
     eng.step(1e-6)
     k2 = eng.pm_solver._K_eff
-    assert eng.pm_solver._K_eff_key[2] == 2000
+    assert eng.pm_solver._K_eff_key[1] == 2000
     assert torch.allclose(k2 * 2.0, k1, rtol=1e-5, atol=0.0)       # twice the particles, half the spring per pair

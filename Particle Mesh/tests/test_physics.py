@@ -1,4 +1,4 @@
-"""Physics behaviour checks (each was a verified audit bug or a property of the periodic port)."""
+"""Physics behaviour checks (each was a verified audit bug or a property of the open boundary)."""
 import math
 
 import numpy as np
@@ -23,25 +23,6 @@ def test_friction_never_flips_velocity(make_engine, centre, solver):
     dt = 100.0 / 120.0
     eng.step(dt)
     assert eng.vel[0, 0].item() == pytest.approx(math.exp(-5.0 * dt), abs=1e-3)
-
-
-@pytest.mark.parametrize("potential", ["gravity", "harmonic", "lennard_jones", "coulomb"])
-def test_kernel_mean_mode_is_zero(make_engine, potential):
-    """AUDIT 2.7: K[0,0] = 0 so phi has zero mean."""
-    eng = make_engine()
-    params = dict(G=1.0, force_range=8192.0, spring_k=0.1, epsilon=1000.0, sigma=40.0)
-    K = eng.pot_manager.get_fourier_kernel(potential, params)
-    assert abs(complex(K[0, 0].item())) == 0.0
-
-
-def test_phi_has_zero_mean_at_long_range(make_engine):
-    eng = make_engine(200000)
-    eng.gravity_range = 8192.0
-    eng.G = 1.0
-    eng.precompute_kernel()
-    eng.step(1e-6)
-    phi = eng.pm_solver.phi
-    assert abs(phi.mean().item()) < 1e-3 * phi.std().item() + 1e-6
 
 
 def _pair(make_engine, potential, q_left, q_right, x_left, x_right, y, solver='pm', G=100.0):
@@ -98,8 +79,8 @@ def test_nbody_particle_cap(make_engine, centre):
     assert pm.num_active == 50100
 
 
-def test_periodic_particle_reappears_on_opposite_edge(make_engine, centre):
-    """AUDIT 2.8: particles wrap instead of being deleted."""
+def test_particle_leaving_does_not_reappear(make_engine, centre):
+    """Open boundary: a particle crossing the right edge is deleted, not wrapped onto the left edge."""
     eng = make_engine(1)
     eng.G = 1e-6
     eng.precompute_kernel()
@@ -107,14 +88,13 @@ def test_periodic_particle_reappears_on_opposite_edge(make_engine, centre):
     eng.pos[0] = torch.tensor([UW - 1.0, centre[1]])
     eng.vel[0] = torch.tensor([300.0, 0.0])
     eng.step(0.01)
-    assert eng.num_active == 1
-    assert 0.0 <= eng.pos[0, 0].item() < 5.0
+    assert eng.num_active == 0
 
 
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
-def test_periodic_attraction_across_edge(make_engine, centre, solver):
+def test_edge_pair_attracts_across_the_mesh(make_engine, centre, solver):
     vl, vr = _pair(make_engine, 'gravity', 1, 1, 10.0, UW - 10.0, centre[1], solver)
-    assert vl < 0 < vr          # pulled toward each other through the x boundary
+    assert vr < 0 < vl          # pulled toward each other across the mesh, never through the x boundary
 
 
 def test_sorting_preserves_physics(make_engine):

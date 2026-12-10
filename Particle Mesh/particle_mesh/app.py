@@ -85,7 +85,7 @@ class App:
                 self.mesh_renderer.render_pm(canvas, engine, self.camera, active_map, self.panel.ui_w, view=engine.view)
 
         # Overlays, then the panel (or the "show panel" arrow while it is hidden)
-        self.brush.draw_ring(canvas, intent.mouse_norm, controls.radius, self.width, self.height, erasing=intent.erase)
+        self.brush.draw_ring(canvas, intent.ring_norm, controls.radius, self.width, self.height, erasing=intent.erase)
         if not controls.ui_open:
             self.brush.draw_arrow(canvas)
         else:

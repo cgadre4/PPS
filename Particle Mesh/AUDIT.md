@@ -91,6 +91,8 @@ For gravity and Coulomb, `K_k[0,0] = ∓G/λ²` with λ = 1/force_range. After `
 
 *Status, 2026-10-16:* the isolated option is now the default `open` boundary. Particles that leave the mesh are deleted (one sync per step), and the field is a zero-padded square FFT of side 2·max(W, H) with the free-space kernel. `reflective_walls` uses the same isolated solve, so the opposite-wall pull is gone. `periodic` is still available. Measured cost: the step goes 5.7–6.0 → 12.9–14.0 ms at 1M on 2048², and 19.5–21.7 → 52.6–55.7 ms on 4096².
 
+*Status, 2026-12-10:* `periodic` was removed at the user's request (nothing may wrap across an edge), so the isolated `open` boundary is the only one. The pressure smoothing, which still used an unpadded (wrapping) FFT, now smooths the padded spectrum too (§10).
+
 The FFT treats the universe as a torus, but in `wrap_delete` mode particles that leave are deleted. Near an edge, a particle feels the periodic image of mass on the opposite side. The CIC scatter also clamps rather than wraps (`pm_solver.py:14-15,38-39`), which piles the outermost half-cell of mass onto the edge cells.
 
 Pick one model:

@@ -22,29 +22,33 @@ ARROW_COLOR = (0.8, 0.8, 0.8)
 class BrushOverlay:
     """Host vertex buffers; Taichi fields only for the public-API fallback, created on first use (after ti.init)."""
 
-    RING_POINTS = 64
-    RING_DOT_RADIUS = 0.001
+    RING_SEGMENTS = 128
+    RING_WIDTH = 0.002      # line width, relative to the window height
 
     def __init__(self):
-        self.ring_vbo = ggui_present.host_vertex_buffer(self.RING_POINTS)
+        # Solid outline: segment i joins points i and i + 1 (vertices 2i and 2i + 1), closing back on point 0
+        self.ring_vbo = ggui_present.host_vertex_buffer(2 * self.RING_SEGMENTS)
         self.arrow_vbo = ggui_present.host_vertex_buffer(len(ARROW_VERTS))
         self.arrow_vbo[:, :2] = ARROW_VERTS
-        angle = np.arange(self.RING_POINTS, dtype=np.float32) / self.RING_POINTS * np.float32(2.0 * math.pi)
+        k = np.arange(self.RING_SEGMENTS, dtype=np.float32)
+        k = np.stack((k, k + 1), axis=1).reshape(-1)              # 0, 1, 1, 2, ..., n-1, n (= 0)
+        angle = k / self.RING_SEGMENTS * np.float32(2.0 * math.pi)
         self._cos, self._sin = np.cos(angle), np.sin(angle)
         self._ring_key = None
         self._fallback_fields = {}
 
-    def draw_ring(self, canvas, mouse_norm, radius_px, width, height, erasing):
-        """Brush outline around the cursor: red while erasing, green otherwise. radius_px is in screen pixels."""
-        key = (mouse_norm[0], mouse_norm[1], radius_px / float(width), radius_px / float(height))
-        if key != self._ring_key:  # vertices change only when the cursor or brush size does
+    def draw_ring(self, canvas, centre_norm, radius_px, width, height, erasing):
+        """Brush outline (a closed line loop) around centre_norm: red while erasing, green otherwise. radius_px is in
+        screen pixels."""
+        key = (centre_norm[0], centre_norm[1], radius_px / float(width), radius_px / float(height))
+        if key != self._ring_key:  # vertices change only when the centre or brush size does
             cx, cy, rx, ry = key
             self.ring_vbo[:, 0] = cx + self._cos * rx
             self.ring_vbo[:, 1] = cy + self._sin * ry
             self._ring_key = key
         color = ERASE_COLOR if erasing else RING_COLOR
-        if not ggui_present.draw_host_circles(canvas, self.ring_vbo, self.RING_DOT_RADIUS, color):
-            canvas.circles(self._fallback_field("ring", self.ring_vbo), radius=self.RING_DOT_RADIUS, color=color)
+        if not ggui_present.draw_host_lines(canvas, self.ring_vbo, self.RING_WIDTH, color):
+            canvas.lines(self._fallback_field("ring", self.ring_vbo), self.RING_WIDTH, color=color)
 
     def draw_arrow(self, canvas):
         """Top-left marker shown while the panel is hidden (clicking it reopens the panel)."""

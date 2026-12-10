@@ -159,6 +159,15 @@ def test_ctrl_rmb_resizes_brush_with_clamp(rig):
     assert rig.controls.radius == LIMITS[0]
 
 
+def test_brush_ring_stays_put_while_resizing(rig):
+    """During a Ctrl+RMB resize the ring is drawn where the drag started, not at the moving cursor."""
+    assert rig.frame(cursor=(0.4, 0.5)).ring_norm == (0.4, 0.5)                       # follows the cursor
+    assert rig.frame(held={ti.ui.CTRL, ti.ui.RMB}, cursor=(0.6, 0.5)).ring_norm == (0.6, 0.5)
+    assert rig.frame(held={ti.ui.CTRL, ti.ui.RMB}, cursor=(0.62, 0.6)).ring_norm == (0.6, 0.5)
+    assert rig.frame(held={ti.ui.CTRL, ti.ui.RMB}, cursor=(0.7, 0.8)).ring_norm == (0.6, 0.5)
+    assert rig.frame(cursor=(0.7, 0.8)).ring_norm == (0.7, 0.8)                       # released: follows again
+
+
 def test_z_no_longer_steers_the_view(rig):
     z0, r0 = rig.camera.zoom, rig.controls.radius
     rig.frame(held={'z', ti.ui.LMB}, cursor=(0.5, 0.5))

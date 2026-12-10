@@ -35,6 +35,16 @@ def draw_host_circles(canvas, vbo, radius, color):
     return True
 
 
+def draw_host_lines(canvas, vbo, width, color):
+    """One-colour line segments (consecutive vertex pairs of a host_vertex_buffer); width is relative to the window
+    height. See draw_host_circles."""
+    py_canvas = _py_canvas(canvas, "lines")
+    if py_canvas is None:
+        return False
+    py_canvas.lines(get_field_info(vbo), get_field_info(None), False, color, width)
+    return True
+
+
 def draw_host_triangles(canvas, vbo, color):
     """One-colour triangles (consecutive vertex triples of a host_vertex_buffer); see draw_host_circles."""
     py_canvas = _py_canvas(canvas, "triangles")

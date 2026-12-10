@@ -18,7 +18,7 @@ FIELDS = [
     ("zoom_intensity_scale", S, "ZOOM_INTENSITY_SCALE"), ("min_log_density", S, "MIN_LOG_DENSITY"),
     ("max_log_density", S, "MAX_LOG_DENSITY"), ("kernel_backend", S, "KERNEL_BACKEND"),
     ("torch_compile", S, "TORCH_COMPILE"), ("sort_interval", S, "SORT_INTERVAL"),
-    ("field_interval", S, "FIELD_INTERVAL"),
+    ("field_interval", S, "FIELD_INTERVAL"), ("cic_deconvolve", S, "CIC_DECONVOLVE"),
 ]
 
 
