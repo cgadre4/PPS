@@ -86,15 +86,15 @@ Taichi 1.7.4 has no XPU backend. On Vulkan it copies every non-CPU tensor argume
 The ranges are thermal and power state. The same commit measured ~15 ms at 1M on a cool machine and ~19 ms after sustained load, and the test suite takes ~95 s instead of ~35 s straight after long benchmarks. Always A/B performance changes back to back (for example against a `git worktree` of `master`), never against numbers in this file.
 
 Where the time goes at 1M:
-- **Step:** FFT solve ~3.3 ms (rfft2 1.0, ×K 0.36, irfft2 1.1, slice differences 1.2); fused CIC ~1.9 ms (sampler coordinates 0.2, deposit 0.7, halo 0.6, gather 0.4); integrate and wrap ~0.5 ms.
+- **Step:** FFT solve ~3.3 ms (rfft2 1.0, ×K 0.36, irfft2 1.1, slice differences 1.2); fused CIC ~1.9 ms (sampler coordinates 0.2, deposit 0.7, halo 0.6, gather 0.4); integrate ~0.5 ms (measured when the mesh was periodic; the open solve's FFT is ~4× larger).
 - **Render:** ~2.1–3.2 ms at 1M: splat, count-LUT colour, one 5.2 MB readback, GGUI upload.
-- **Open boundary** (isolated solve, padded square FFT, 4× the cells): synced `engine.step` at 1M measured 12.9–14.0 ms vs 5.7–6.0 ms periodic on 2048² (cell 2), and 52.6–55.7 ms vs 19.5–21.7 ms on 4096² (an 8192² FFT). Periodic mode stays available when speed matters more than free-space boundaries.
+- **Open boundary** (isolated solve, padded square FFT, 4× the cells): synced `engine.step` at 1M measured 12.9–14.0 ms vs 5.7–6.0 ms periodic on 2048² (cell 2), and 52.6–55.7 ms vs 19.5–21.7 ms on 4096² (an 8192² FFT). (Periodic mode has since been removed; open is the only boundary.)
 - **Whole windowed `App.frame`** (visible window, panel open, no throttle): ~9.7 ms at 1M. Wall-clock per section: step 4–5.7, render_pm ~3.9, brush ring 0.4, panel 0.4, `window.show()` 0.8–1.2, input under 0.1.
 
-### Measured performance (RTX 5090, Taichi kernels, back to back against `master`, `AUDIT.md` §9)
+### Measured performance (RTX 5090, Taichi kernels, `AUDIT.md` §9 and §10)
 
-- 2048² shipped config, 1M: step ~1.3 ms open, ~0.93 ms periodic; render ~3.2–3.5 ms. N-body 25k: 1.92 ms per step (was 5.05).
-- 8192² (cell 1, 3840×2160), engine step: periodic 4M 4.9 ms, 16M 5.8 ms; open 4M 13.6 ms (a 16384² isolated FFT); render ~4.2–5.0 ms.
+- 2048² shipped config, 1M: step ~1.3 ms; render ~3.2–3.5 ms. N-body 25k: 1.92 ms per step (was 5.05).
+- 8192² (cell 1, 3840×2160, the `cuda` profile), `bench_frame.py` step: 1M 13.8–14.2 ms, 16M 15.4–15.7 ms, 100M 24.8–25.1 ms (the 16384² isolated FFT dominates below ~100M); render ~4–5 ms.
 
 The next speed-up is fused Triton kernels / `torch.compile` (`AUDIT.md` §5.4 option B). That needs MSVC Build Tools; then set `TORCH_COMPILE: true`. Without a compiler it prints one notice and stays eager.
 
