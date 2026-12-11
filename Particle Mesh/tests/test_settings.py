@@ -1,7 +1,9 @@
-"""Settings: the typed view must agree with config.json and with the module constants derived from it."""
+"""Settings: the typed view must agree with config.json (after this machine's profile is merged) and with the module
+constants derived from it."""
 import pytest
 
-from particle_mesh.settings import CONFIG, SETTINGS, Settings, _SLIDER_DEFAULTS
+from particle_mesh import settings as SM
+from particle_mesh.settings import BASE_CONFIG, CONFIG, SETTINGS, Settings, _SLIDER_DEFAULTS
 
 D, S = CONFIG["display"], CONFIG["simulation"]
 
@@ -32,13 +34,13 @@ def test_sliders_match_config():
 
 
 def test_fallbacks_are_the_shipped_values():
-    """An empty config gives the shipped config.json values (one fallback per key)."""
+    """An empty config gives the shipped config.json base values (one fallback per key; profiles excluded)."""
     empty = Settings.from_config({})
-    shipped = Settings.from_config(CONFIG)
+    shipped = Settings.from_config(BASE_CONFIG)
     for field, _, _ in FIELDS:
         assert getattr(empty, field) == getattr(shipped, field), field
     assert dict(empty.sliders) == _SLIDER_DEFAULTS
-    assert {k: tuple(v) for k, v in CONFIG["sliders"].items()} == _SLIDER_DEFAULTS
+    assert {k: tuple(v) for k, v in BASE_CONFIG["sliders"].items()} == _SLIDER_DEFAULTS
 
 
 def test_settings_is_frozen():
@@ -55,3 +57,55 @@ def test_module_constants_follow_settings():
     assert (MR.VIEW_W, MR.VIEW_H) == (int(D["WIDTH"] / S["RENDER_CELL_SIZE"]), int(D["HEIGHT"] / S["RENDER_CELL_SIZE"]))
     assert CR.MAX_RENDER_PARTICLES == min(290000, S["NBODY_MAX_PARTICLES"])
     assert E.NBODY_MAX_PARTICLES == S["NBODY_MAX_PARTICLES"] and E.MAX_PARTICLES == S["MAX_PARTICLES"]
+
+
+# ---- per-machine profiles
+
+PROFILED = {
+    "display": {"WIDTH": 100, "HEIGHT": 50},
+    "simulation": {"PHYSICS_GRID_W": 64, "SORT_INTERVAL": 5},
+    "sliders": {"gravity": [0.0, 1.0, 0.5]},
+    "profiles": {"cuda": {"display": {"WIDTH": 400}, "simulation": {"PHYSICS_GRID_W": 256}}, "xpu": {}},
+}
+
+
+@pytest.mark.parametrize("version,profile", [
+    ("2.14.1+cu130", "cuda"), ("2.14.1+cu126", "cuda"), ("2.14.1+xpu", "xpu"), ("2.14.1+cpu", "cpu"),
+    ("2.14.1", None),
+])
+def test_profile_from_torch_version(version, profile):
+    assert SM.profile_for_torch_version(version) == profile
+
+
+def test_profile_merges_only_listed_keys(monkeypatch):
+    monkeypatch.setattr(SM, "torch_build_profile", lambda: "cuda")
+    name, merged = SM.apply_profile(PROFILED, environ={})
+    assert name == "cuda"
+    assert merged["display"] == {"WIDTH": 400, "HEIGHT": 50}
+    assert merged["simulation"] == {"PHYSICS_GRID_W": 256, "SORT_INTERVAL": 5}
+    assert merged["sliders"] == PROFILED["sliders"] and "profiles" not in merged
+    assert PROFILED["display"]["WIDTH"] == 100          # the base dict isn't modified
+
+
+@pytest.mark.parametrize("detected", ["xpu", "cpu", None])
+def test_profile_without_overrides_is_the_base_config(monkeypatch, detected):
+    monkeypatch.setattr(SM, "torch_build_profile", lambda: detected)
+    name, merged = SM.apply_profile(PROFILED, environ={})
+    assert name == ("xpu" if detected == "xpu" else "base")
+    assert merged == {k: v for k, v in PROFILED.items() if k != "profiles"}
+
+
+def test_env_overrides_the_detected_profile(monkeypatch):
+    monkeypatch.setattr(SM, "torch_build_profile", lambda: "cuda")
+    assert SM.apply_profile(PROFILED, environ={SM.PROFILE_ENV: "xpu"})[0] == "xpu"
+    name, merged = SM.apply_profile(PROFILED, environ={SM.PROFILE_ENV: "base"})
+    assert name == "base" and merged["display"]["WIDTH"] == 100
+
+
+def test_unknown_env_profile_is_an_error():
+    with pytest.raises(ValueError, match="laptop"):
+        SM.apply_profile(PROFILED, environ={SM.PROFILE_ENV: "laptop"})
+
+
+def test_loaded_config_is_the_profile_merge():
+    assert SM.apply_profile(BASE_CONFIG)[1] == CONFIG
