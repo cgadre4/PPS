@@ -46,19 +46,11 @@ def test_pressure_model(make_engine):
         eng.set_pressure_model("steam")
 
 
-def test_toggle_boundary(make_engine):
-    eng = make_engine(10)
-    assert eng.boundary_mode == "periodic" and eng.periodic
-    eng.toggle_boundary()
-    assert eng.boundary_mode == "open" and not eng.periodic
-    eng.toggle_boundary()
-    assert eng.boundary_mode == "periodic"
-
-
-def test_open_is_the_default_boundary():
+def test_there_is_no_boundary_switch():
+    """Open is the only boundary: no mode attribute and no toggle command for the panel to call."""
     from particle_mesh.physics import engine as E
     eng = E.SimulationEngine(initial_particles=10)
-    assert eng.boundary_mode == "open" and not eng.periodic
+    assert not hasattr(eng, "boundary_mode") and not hasattr(eng, "toggle_boundary")
 
 
 def test_nbody_startup_cap(capsys):
@@ -74,3 +66,15 @@ def test_pm_has_no_cap():
     n = E.NBODY_MAX_PARTICLES + 1
     eng = E.SimulationEngine(initial_particles=n, solver="pm")
     assert eng.num_active == n and eng.solver_type == "pm"
+
+
+def test_erasing_does_not_grow_the_constant_cache(make_engine):
+    """The erase brush runs every frame at a new position; it must not leave a cached device constant per call."""
+    from particle_mesh.runtime import device as D
+    from particle_mesh.physics import engine as E
+    eng = make_engine(1000)
+    eng.remove_particles(E.UNIVERSE_W / 2, E.UNIVERSE_H / 2, 1.0)
+    before = len(D._CONSTS)
+    for i in range(50):
+        eng.remove_particles(E.UNIVERSE_W / 2 + 0.37 * i, E.UNIVERSE_H / 2, 1.0)
+    assert len(D._CONSTS) == before

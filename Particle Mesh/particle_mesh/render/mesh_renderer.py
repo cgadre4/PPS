@@ -31,6 +31,18 @@ from particle_mesh.render.colormap import (  # noqa: E402,F401  (re-exported)
 from particle_mesh.render.viewport import _sample, build_view_grid  # noqa: E402,F401  (re-exported)
 
 
+def _radial_bandpass(k_sq, inner, outer, transition):
+    """Smooth radial band-pass in |k|: sigmoid edges at inner and outer, `transition` wide."""
+    k_mag = torch.sqrt(k_sq)
+    trans = max(transition, 0.001)
+    mask = torch.ones_like(k_mag)
+    if inner > 0.01:
+        mask *= torch.sigmoid((k_mag - inner) / trans * 4.0)
+    if outer < 4.99:
+        mask *= torch.sigmoid((outer - k_mag) / trans * 4.0)
+    return mask
+
+
 class MeshRenderer:
     def __init__(self, kernels, settings=SETTINGS):
         self.kernels = kernels  # particle backend; provides splat_view on the sim device
@@ -42,6 +54,8 @@ class MeshRenderer:
                             settings.arrow_width)
         self._bandpass = None
         self._bandpass_key = None
+        self._padded_bandpass = None      # the same band-pass on the solver's padded spectrum (main render view)
+        self._padded_bandpass_key = None
         self._count_lut = None
         self._count_lut_key = None
         self._view_grid = None
@@ -71,15 +85,21 @@ class MeshRenderer:
             return None
         key = (k_sq.data_ptr(), inner, outer, transition)
         if self._bandpass_key != key:
-            k_mag = torch.sqrt(k_sq)
-            trans = max(transition, 0.001)
-            mask = torch.ones_like(k_mag)
-            if inner > 0.01:
-                mask *= torch.sigmoid((k_mag - inner) / trans * 4.0)
-            if outer < 4.99:
-                mask *= torch.sigmoid((outer - k_mag) / trans * 4.0)
-            self._bandpass, self._bandpass_key = mask, key
+            self._bandpass, self._bandpass_key = _radial_bandpass(k_sq, inner, outer, transition), key
         return self._bandpass
+
+    def padded_bandpass_mask(self, solver, inner, outer, transition):
+        """bandpass_mask on the solver's zero-padded (S, S//2 + 1) spectrum layout, for the band-passed main view:
+        filtering the padded spectrum is a linear (not circular) convolution, so nothing wraps across an edge.
+        None when the band-pass is the identity. Cached; |k|^2 of the padded grid is only built on a change."""
+        if inner <= 0.01 and outer >= 4.99:
+            return None
+        key = (solver.isolated_size, inner, outer, transition)
+        if self._padded_bandpass_key != key:
+            self._padded_bandpass = None          # free the old mask before building the new one
+            k_sq = solver.pot_manager.padded_k_sq()
+            self._padded_bandpass, self._padded_bandpass_key = _radial_bandpass(k_sq, inner, outer, transition), key
+        return self._padded_bandpass
 
     def _counts_lut(self, color_map, min_log, max_log, scale):
         """
@@ -163,10 +183,11 @@ class MeshRenderer:
             self.render_grid(canvas, image, color_map, view.pot_min_log, view.pot_max_log, 1.0, overlay=overlay)
         elif view.use_bandpass_render and rho_k is not None:
             # Identity band-pass: the filtered density is just the density grid (no inverse FFT)
-            if mask is None:
+            padded_mask = self.padded_bandpass_mask(solver, view.bp_inner, view.bp_outer, view.bp_transition)
+            if padded_mask is None:
                 filtered = solver.density_grid
             else:
-                filtered = torch.fft.irfft2(rho_k * mask, s=solver.density_grid.shape)
+                filtered = solver.filtered_density(padded_mask)
             image = _sample(filtered, self._view_grid_for(camera, engine)).clamp_(min=0.0)
             self.render_grid(canvas, image, color_map, self.min_log_density, self.max_log_density, 1.0,
                              overlay=overlay)

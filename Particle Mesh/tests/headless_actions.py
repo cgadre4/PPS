@@ -100,8 +100,6 @@ class ScriptedGui:
     def button(self, label):
         self._gui.button(label)
         self.seen_buttons.add(label)
-        if label.startswith("Boundary:"):
-            self.boundary_label = label        # its text changes with the mode
         hit = label in self.press
         if hit:
             self.press.discard(label)          # one click
@@ -195,10 +193,9 @@ def check(label):
             problems.append("non-finite positions")
         if not bool(torch.isfinite(eng.vel[:n]).all()):
             problems.append("non-finite velocities")
-        if eng.boundary_mode == 'open':
-            p = eng.pos[:n]
-            if bool(((p < 0) | (p[:, 0:1] >= eng.universe_w) | (p[:, 1:2] >= eng.universe_h)).any()):
-                problems.append("particle outside the mesh in open mode")
+        p = eng.pos[:n]
+        if bool(((p < 0) | (p[:, 0:1] >= eng.universe_w) | (p[:, 1:2] >= eng.universe_h)).any()):
+            problems.append("particle outside the mesh (open boundary)")
     if not all(math.isfinite(v) for v in (CAM.cam_x, CAM.cam_y, CAM.zoom)):
         problems.append("non-finite camera")
     min_zoom = getattr(CAM, "min_zoom", 0.0)
@@ -413,7 +410,7 @@ if PM:
     step("bandpass render off", 1, press={"Apply Filter to Main Render: ON"})
     step("fft minimap off", 1, press={"Compute FFT Minimap: ON"})
 
-# --- every potential x every boundary, with each potential's own sliders at both extremes
+# --- every potential, with each potential's own sliders at both extremes
 POTENTIAL_BUTTONS = {"gravity": "Force: Gravity", "lennard_jones": "Force: Lennard-Jones",
                      "harmonic": "Force: Mutual Springs", "coulomb": "Force: Coulomb"}
 OWN_SLIDERS = {"gravity": ["Gravity (Log)"], "coulomb": ["Coulomb Const (Log)"], "harmonic": ["Spring K"],
@@ -430,10 +427,8 @@ def wait_rebuild(label):
 
 for kind, button in POTENTIAL_BUTTONS.items():
     step(f"potential {kind}", FRAMES, press={button})
-    for b in range(len(E.BOUNDARY_MODES)):
-        step(f"{kind}: boundary {ENG.boundary_mode}", FRAMES, held={LMB}, cursor=SCENE)
-        step(f"{kind}: erase in {ENG.boundary_mode}", 1, held={RMB}, cursor=SCENE)
-        step(f"{kind}: next boundary", 1, press={GUI.boundary_label})
+    step(f"{kind}: spawn", FRAMES, held={LMB}, cursor=SCENE)
+    step(f"{kind}: erase", 1, held={RMB}, cursor=SCENE)
     for lab in OWN_SLIDERS[kind] + SHARED:
         for end in ("min", "max"):
             step(f"{kind}: {lab} {end}", 1, sliders={lab: end})
@@ -463,9 +458,7 @@ step("worst case", 1, press={"Force: Gravity"}, sliders={
     "Force Softening Length": "min", "Force Range": "min"})
 wait_rebuild("worst case (rebuilt)")
 step("worst case + spawn", 3 * FRAMES, held={LMB}, cursor=SCENE)
-for b in range(len(E.BOUNDARY_MODES)):
-    step(f"worst case boundary {ENG.boundary_mode}", 2 * FRAMES)
-    step("worst case next boundary", 1, press={GUI.boundary_label})
+step("worst case run", 2 * FRAMES)
 step("worst case at min zoom", 1, call=lambda: CAM.zoom_around_mouse(0, 0, 1e-9))
 step("worst case at min zoom", 2 * FRAMES, held={LMB}, cursor=SCENE)
 frame_ok("worst case frame")

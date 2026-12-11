@@ -11,41 +11,29 @@ import taichi as ti
 
 
 @ti.func
-def _cic_corners(px, py, cell_size, grid_w, grid_h, periodic):
-    x = px / cell_size - 0.5
-    y = py / cell_size - 0.5
-    if periodic == 0:
-        # Clamped CIC (open boundary, isolated solve on the unpadded mesh): identical to the torch backend's
-        # edge-replicated halo
-        x = ti.max(0.0, ti.min(x, grid_w - 1.0))
-        y = ti.max(0.0, ti.min(y, grid_h - 1.0))
+def _cic_corners(px, py, cell_size, grid_w, grid_h):
+    # Clamped CIC (open boundary, isolated solve on the unpadded mesh): identical to the torch backend's
+    # edge-replicated halo
+    x = ti.max(0.0, ti.min(px / cell_size - 0.5, grid_w - 1.0))
+    y = ti.max(0.0, ti.min(py / cell_size - 0.5, grid_h - 1.0))
     fx = ti.floor(x)
     fy = ti.floor(y)
     wx = x - fx
     wy = y - fy
     i0 = ti.cast(fx, ti.i32)
     j0 = ti.cast(fy, ti.i32)
-    i1 = i0 + 1
-    j1 = j0 + 1
-    if periodic == 0:
-        i1 = ti.min(i1, grid_w - 1)
-        j1 = ti.min(j1, grid_h - 1)
-    else:
-        # Taichi's % follows Python semantics, so the result is non-negative
-        i0 = i0 % grid_w
-        j0 = j0 % grid_h
-        i1 = i1 % grid_w
-        j1 = j1 % grid_h
+    i1 = ti.min(i0 + 1, grid_w - 1)
+    j1 = ti.min(j0 + 1, grid_h - 1)
     return i0, j0, i1, j1, wx, wy
 
 
 @ti.kernel
 def deposit_kernel(
     pos: ti.types.ndarray(), mass: ti.types.ndarray(), density: ti.types.ndarray(),
-    num_active: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, periodic: ti.i32
+    num_active: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32
 ):
     for p in range(num_active):
-        i0, j0, i1, j1, wx, wy = _cic_corners(pos[p, 0], pos[p, 1], cell_size, grid_w, grid_h, periodic)
+        i0, j0, i1, j1, wx, wy = _cic_corners(pos[p, 0], pos[p, 1], cell_size, grid_w, grid_h)
         m = ti.cast(mass[p], ti.f32)
         ti.atomic_add(density[j0, i0], m * (1.0 - wx) * (1.0 - wy))
         ti.atomic_add(density[j0, i1], m * wx * (1.0 - wy))
@@ -59,11 +47,11 @@ def gather_integrate_kernel(
     force_x: ti.types.ndarray(), force_y: ti.types.ndarray(),
     accel_x: ti.types.ndarray(), accel_y: ti.types.ndarray(),
     num_active: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, dt: ti.f32, damping: ti.f32,
-    use_charge: ti.i32, periodic: ti.i32, universe_w: ti.f32, universe_h: ti.f32, has_accel: ti.i32,
+    use_charge: ti.i32, has_accel: ti.i32,
     uniform_x: ti.f32, uniform_y: ti.f32
 ):
     for p in range(num_active):
-        i0, j0, i1, j1, wx, wy = _cic_corners(pos[p, 0], pos[p, 1], cell_size, grid_w, grid_h, periodic)
+        i0, j0, i1, j1, wx, wy = _cic_corners(pos[p, 0], pos[p, 1], cell_size, grid_w, grid_h)
         w00 = (1.0 - wx) * (1.0 - wy)
         w10 = wx * (1.0 - wy)
         w01 = (1.0 - wx) * wy
@@ -87,27 +75,21 @@ def gather_integrate_kernel(
 
         vel[p, 0] = (vel[p, 0] + fx * dt) * damping
         vel[p, 1] = (vel[p, 1] + fy * dt) * damping
-        x = pos[p, 0] + vel[p, 0] * dt
-        y = pos[p, 1] + vel[p, 1] * dt
-        if periodic != 0:
-            x -= universe_w * ti.floor(x / universe_w)
-            y -= universe_h * ti.floor(y / universe_h)
-        pos[p, 0] = x
-        pos[p, 1] = y
+        pos[p, 0] += vel[p, 0] * dt
+        pos[p, 1] += vel[p, 1] * dt
 
 
 @ti.kernel
 def nbody_accel_kernel(
     pos: ti.types.ndarray(), mass: ti.types.ndarray(), acc: ti.types.ndarray(), num_active: ti.i32,
     kind: ti.template(), strength: ti.f32, spring_k_over_n: ti.f32, epsilon: ti.f32, sigma: ti.f32,
-    soft2: ti.f32, inv_range: ti.f32, periodic: ti.template(), screened: ti.template(),
-    universe_w: ti.f32, universe_h: ti.f32, inv_universe_w: ti.f32, inv_universe_h: ti.f32
+    soft2: ti.f32, inv_range: ti.f32, screened: ti.template()
 ):
     """
     Exact pairwise accelerations, one thread per target particle, same force laws as nbody_solver's torch path
     (kind: 0 gravity, 1 Coulomb, 2 harmonic, 3 Lennard-Jones). Fused: no N x N temporaries at all.
     The self term needs no special case: its displacement is exactly 0 and every force is softened/clamped.
-    kind, periodic and screened (inv_range > 0) are compile-time constants: one specialised kernel per
+    kind and screened (inv_range > 0) are compile-time constants: one specialised kernel per
     combination, with no per-pair branches, no exp when unscreened (the default), one rsqrt and no divisions.
     """
     for i in range(num_active):
@@ -118,10 +100,6 @@ def nbody_accel_kernel(
         for j in range(num_active):
             dx = pos[j, 0] - xi
             dy = pos[j, 1] - yi
-            if ti.static(periodic):
-                # minimum image
-                dx -= universe_w * ti.floor(dx * inv_universe_w + 0.5)
-                dy -= universe_h * ti.floor(dy * inv_universe_h + 0.5)
             r2 = dx * dx + dy * dy + soft2
             inv_r = ti.rsqrt(r2)
             screen = 1.0

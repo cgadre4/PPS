@@ -36,32 +36,51 @@ def attraction(potential_type, params, d):
     raise ValueError(f"Unknown potential type: {potential_type}")
 
 
-def uses_analytic_kernel(potential_type, isolated, force_range=math.inf):
-    """Periodic, unscreened gravity/Coulomb use the exact Fourier-space kernel; every other case a sampled real-space
-    one of the N-body force law. A screened periodic kernel used to be the Yukawa 1/(k^2 + 1/range^2), whose force
-    (r/range) K1(r/range) / r is not N-body's exp(-r/range) / r: ~23% apart at 0.4 x range, ~39% at the range."""
-    return not isolated and potential_type in ('gravity', 'coulomb') and math.isinf(force_range)
-
-
 class PotentialsManager:
     def __init__(self, grid_w, grid_h, cell_size, device):
         self.grid_w = grid_w
         self.grid_h = grid_h
         self.cell_size = cell_size
         self.device = device
-        # Isolated (open / walled) solves zero-pad the grid to one square S x S FFT, S = 2 * max(W, H): every
-        # pair offset inside the mesh then maps to a unique kernel cell (no periodic images), and the kernel
-        # reaches equally far along both axes.
+        # The boundary is open (no periodic images): every field solve zero-pads the grid to one square S x S FFT,
+        # S = 2 * max(W, H), so every pair offset inside the mesh maps to a unique kernel cell and the kernel
+        # reaches equally far along both axes (Hockney & Eastwood's free-space convolution).
         self.isolated_size = 2 * max(grid_w, grid_h)
 
-        # |k|^2 in rfft2 layout (H, W//2 + 1) of the unpadded grid: periodic gravity/Coulomb kernels, Gaussian
-        # softening, pressure smoothing and the band-pass view. Kernels are built directly in half-spectrum layout.
+        # |k|^2 in rfft2 layout (H, W//2 + 1) of the unpadded grid: the band-pass view of the density spectrum
         kx = torch.fft.rfftfreq(grid_w, d=cell_size, device=device) * 2 * math.pi
         ky = torch.fft.fftfreq(grid_h, d=cell_size, device=device) * 2 * math.pi
         self.k_sq = ky[:, None] ** 2 + kx[None, :] ** 2
 
+    def padded_axes(self, fn):
+        """A separable factor on the padded (S, S//2 + 1) rfft2 layout: fn(frequency in cycles per cell) evaluated
+        per axis (float64), then the outer product row (S, 1) x column (1, S//2 + 1) as a float32 grid."""
+        s = self.isolated_size
+        fy = fn(torch.fft.fftfreq(s, device=self.device, dtype=torch.float64)).to(torch.float32)
+        fx = fn(torch.fft.rfftfreq(s, device=self.device, dtype=torch.float64)).to(torch.float32)
+        return fy[:, None] * fx[None, :]
+
+    def padded_k_sq(self):
+        """|k|^2 on the padded (S, S//2 + 1) rfft2 layout, in the same units as k_sq (bin m of S is k = 2 pi m /
+        (S cell_size)). Not cached: only the band-pass view needs it, once per slider change."""
+        s = self.isolated_size
+        ky = torch.fft.fftfreq(s, d=self.cell_size, device=self.device) * 2 * math.pi
+        kx = torch.fft.rfftfreq(s, d=self.cell_size, device=self.device) * 2 * math.pi
+        return ky[:, None] ** 2 + kx[None, :] ** 2
+
+    def cic_deconvolution(self, max_gain=math.inf):
+        """
+        1 / W(k)^2 in the padded kernel's rfft2 layout, W = sinc^2(f_x) sinc^2(f_y) the Fourier transform of the CIC
+        assignment (f in cycles per cell; torch.sinc is sin(pi f) / (pi f); bin m of the padded grid is f = m / S).
+        The deposit and the gather each smooth the field by W, so dividing the kernel by W^2 undoes both (Hockney &
+        Eastwood; Gadget's PM does the same). Gain 1 at k = 0, (pi/2)^4 ~ 6.1 at the Nyquist frequency of one
+        axis, ~37 at the corner; clamped to max_gain. Not cached: it is only needed while K_eff is rebuilt.
+        """
+        return self.padded_axes(lambda f: torch.sinc(f).pow(-4)).clamp_(max=max_gain)
+
     def _offsets(self, n):
-        """Minimum-image offsets of the cells of a periodic axis of n cells from cell 0, in world units."""
+        """Signed offsets of the cells of a padded FFT axis of n cells from cell 0 (i > n/2 wraps to i - n, the
+        negative offsets of the circular convolution), in world units."""
         i = torch.arange(n, device=self.device, dtype=torch.float32)
         return torch.where(i > n / 2.0, i - n, i) * self.cell_size
 
@@ -78,13 +97,13 @@ class PotentialsManager:
         return (cum - cum[-1]).to(device=self.device, dtype=torch.float32), h
 
     def _sampled_kernel(self, potential_type, params, size_h, size_w):
-        """rfft2 of the sampled radial potential, as real float32. The sample grid is even (minimum-image offsets:
+        """rfft2 of the sampled radial potential, as real float32. The sample grid is even (signed offsets:
         V[i] = V[n - i]), so its transform is real up to rounding; keeping only the real part halves the kernel's
         memory and makes the per-step multiply real x complex (AUDIT §9)."""
         return torch.fft.rfft2(self._sample_radial(potential_type, params, size_h, size_w)).real.contiguous()
 
     def _sample_radial(self, potential_type, params, size_h, size_w):
-        """The radial potential at the minimum-image distance of every cell of a (size_h, size_w) grid from cell
+        """The radial potential at the signed-offset distance of every cell of a (size_h, size_w) grid from cell
         (0, 0), linearly interpolated from the table. Built in row chunks to bound memory."""
         dx, dy = self._offsets(size_w), self._offsets(size_h)
         r_max = math.hypot(float(dx.abs().max()), float(dy.abs().max()))
@@ -100,50 +119,23 @@ class PotentialsManager:
             out[r0:r0 + rows] = v0.add_(table[i0 + 1].sub_(v0).mul_(frac))
         return out
 
-    def get_fourier_kernel(self, potential_type, params, isolated=False):
+    def get_fourier_kernel(self, potential_type, params):
         """
-        The 2D Fourier-space interaction kernel K_k for the selected potential, per unit source mass per cell.
-        Periodic: rfft2 layout of the (H, W) grid. Isolated: rfft2 layout of the zero-padded square
-        (S, S) grid (S = isolated_size).
+        The 2D Fourier-space interaction kernel K_k for the selected potential, per unit source mass per cell: the
+        real-space potential of the N-body force law (attraction()) sampled on the zero-padded square (S, S) grid
+        (S = isolated_size) and FFT'd, in rfft2 layout (S, S//2 + 1), real float32. Free-space convolution (Hockney &
+        Eastwood): no k = 0 removal, the full sum is the physics.
 
         potential_type: 'gravity', 'lennard_jones', 'harmonic', 'coulomb'
         params: dict containing sliders (G, epsilon, sigma, spring_k, force_range, softening_length);
                 force_range = inf means no screening.
-
-        Periodic unscreened gravity/Coulomb use the exact Fourier kernel (the solver adds Gaussian softening). Every
-        other case samples the real-space potential of the N-body force law (attraction()) and FFTs it. Every
-        kernel is real float32.
         """
         if potential_type not in ('gravity', 'coulomb', 'harmonic', 'lennard_jones'):
             raise ValueError(f"Unknown potential type: {potential_type}")
+        s = self.isolated_size
+        return self._sampled_kernel(potential_type, params, s, s)
 
-        if isolated:
-            # Free-space convolution (Hockney & Eastwood): no k = 0 removal, the full sum is the physics
-            s = self.isolated_size
-            return self._sampled_kernel(potential_type, params, s, s)
-
-        if uses_analytic_kernel(potential_type, isolated, params.get('force_range', math.inf)):
-            # Units (AUDIT 2.11): the 2D law |a| = G * m / r, i.e. lap(phi) = 2*pi*G*rho_area and
-            # phi_k = -2*pi*G * rho_area_k / k^2 (unscreened). Mass is deposited per CELL, so divide by the cell area
-            # (rho_area = rho_cell / cell_size^2).
-            area_scale = 2.0 * math.pi / (self.cell_size ** 2)
-            denom = self.k_sq.clone()
-            denom[0, 0] = 1.0   # k = 0 is zeroed below; avoid dividing by 0 there
-            # Gravity attracts (negative); Coulomb repels like charges (positive)
-            sign = -1.0 if potential_type == 'gravity' else 1.0
-            K_k = (sign * params.get('G', 1.0) * area_scale) / denom
-        else:
-            # Harmonic, Lennard-Jones and screened gravity/Coulomb: minimum-image pair potential of the N-body force
-            # law, the same convention as periodic N-body
-            K_k = self._sampled_kernel(potential_type, params, self.grid_h, self.grid_w)
-
-        # Zero the k = 0 (mean) mode. It only adds a constant to phi, which exerts no force, but for gravity/Coulomb
-        # it equals -/+G * M_total / lambda^2: large enough to destroy float32 precision in phi (and therefore in
-        # the finite-difference forces) and to wash out the potential view.
-        K_k[0, 0] = 0.0
-        return K_k
-
-    def compute_pressure_forces(self, density, pressure_strength, gamma, periodic, density_floor, out_x, out_y):
+    def compute_pressure_forces(self, density, pressure_strength, gamma, density_floor, out_x, out_y):
         """
         Polytropic gas pressure acceleration a = -grad(P) / rho with P = K * rho^gamma (AUDIT 2.9), written into
         out_x / out_y. For gamma = 1 (isothermal) this is -K * grad(ln rho): it depends on the density *profile*,
@@ -161,7 +153,7 @@ class PotentialsManager:
 
         p = density if gamma == 1.0 else density ** gamma          # no pow pass when isothermal (AUDIT §8 F22)
         # Central differences of P / K, slices (no roll copies); the 1 / (2 dx) rides on the 1 / rho scale below
-        neg_gradient(p, out_x, out_y, self.cell_size, periodic, prescaled=True)
+        neg_gradient(p, out_x, out_y, self.cell_size, prescaled=True)
         scale = density.clamp(min=density_floor).reciprocal_().mul_(pressure_strength * 0.5 / self.cell_size)
         return out_x.mul_(scale), out_y.mul_(scale)
 

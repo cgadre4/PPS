@@ -122,6 +122,7 @@ class Settings:
     nbody_kernel: str = "auto"
     sort_interval: int = 50
     field_interval: int = 1
+    cic_deconvolve: bool = True
     show_fft: bool = True
     sliders: MappingProxyType = MappingProxyType(_SLIDER_DEFAULTS)
 
@@ -164,6 +165,7 @@ class Settings:
             nbody_kernel=str(pick(s, "NBODY_KERNEL", "nbody_kernel")).lower(),
             sort_interval=pick(s, "SORT_INTERVAL", "sort_interval"),
             field_interval=max(1, int(pick(s, "FIELD_INTERVAL", "field_interval"))),
+            cic_deconvolve=bool(pick(s, "CIC_DECONVOLVE", "cic_deconvolve")),
             show_fft=pick(s, "show_fft", "show_fft"),
             sliders=MappingProxyType(sliders),
         )

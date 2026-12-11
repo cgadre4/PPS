@@ -27,10 +27,9 @@ KERNEL_REBUILD_DELAY = 0.15
 
 POTENTIALS = ('gravity', 'lennard_jones', 'harmonic', 'coulomb')
 PRESSURE_MODELS = ('none', 'isothermal', 'polytropic')
-# 'open': particles that leave the physics mesh are deleted, and forces come from an isolated (zero-padded)
-# field solve with no periodic images. 'periodic': a wrapped torus. toggle_boundary() switches between them.
-# (Reflective walls were removed: particles past the mesh edge leave the simulation instead of bouncing.)
-BOUNDARY_MODES = ('open', 'periodic')
+# The boundary is open, and that is the only mode: particles that leave the physics mesh are deleted (nothing wraps
+# around to the opposite edge), and forces come from an isolated (zero-padded) field solve with no periodic images.
+# (Reflective walls and the periodic torus were removed.)
 # The force-range slider's maximum means "no screening": the pure 2D law |a| = G * m / r
 FORCE_RANGE_OFF = SETTINGS.slider("gravity_range")[1]
 
@@ -61,7 +60,6 @@ class SimulationEngine:
         self.solver_type = (solver or SETTINGS.solver).lower()
         self.potential_type = 'gravity' # 'gravity', 'lennard_jones', 'harmonic'
         self.pressure_model = 'none' # 'none', 'isothermal', 'polytropic'
-        self.boundary_mode = 'open'  # see BOUNDARY_MODES
         
         # Physics Parameters
         self.G = SETTINGS.slider("gravity")[2]
@@ -138,11 +136,8 @@ class SimulationEngine:
         # Direct N-body: fused Taichi kernel by default, tiled torch path if NBODY_KERNEL is "torch"
         self.nbody_solver = DirectNBodySolver(
             self.device, use_taichi=SETTINGS.nbody_kernel != "torch")
-        self.pm_solver = ParticleMeshSolver(GRID_W, GRID_H, PHYSICS_CELL_SIZE, self.device, self.pot_manager, self.kernels)
-
-    @property
-    def periodic(self):
-        return self.boundary_mode == 'periodic'
+        self.pm_solver = ParticleMeshSolver(GRID_W, GRID_H, PHYSICS_CELL_SIZE, self.device, self.pot_manager,
+                                            self.kernels, cic_deconvolve=SETTINGS.cic_deconvolve)
 
     def sort_keys(self, n=None):
         """Row-major tile index of each active particle (int16 when the tile count fits, else int32)."""
@@ -163,9 +158,7 @@ class SimulationEngine:
         if n < 2:
             return
         order = torch.argsort(self.sort_keys(n))
-        if self._sort_alt is None:
-            self._sort_alt = (torch.empty_like(self.pos), torch.empty_like(self.vel), torch.empty_like(self.masses))
-        pos_alt, vel_alt, masses_alt = self._sort_alt
+        pos_alt, vel_alt, masses_alt = self._swap_buffers()
         torch.index_select(self.pos[:n], 0, order, out=pos_alt[:n])
         torch.index_select(self.vel[:n], 0, order, out=vel_alt[:n])
         torch.index_select(self.masses[:n], 0, order, out=masses_alt[:n])
@@ -186,7 +179,7 @@ class SimulationEngine:
         """
         self._kernel_dirty_since = None
         self._field_dirty = True
-        self.pm_solver.update_kernel(self.potential_type, self._physics_params(), isolated=not self.periodic)
+        self.pm_solver.update_kernel(self.potential_type, self._physics_params())
 
     # ------------------------------------------------------------------ commands (called by the GUI panel)
 
@@ -204,21 +197,31 @@ class SimulationEngine:
             raise ValueError(f"Unknown pressure model: {model}")
         self.pressure_model = model
 
-    def toggle_boundary(self):
-        """Switch open <-> periodic (wrapped). The PM kernel follows on the next solve."""
-        i = BOUNDARY_MODES.index(self.boundary_mode)
-        self.boundary_mode = BOUNDARY_MODES[(i + 1) % len(BOUNDARY_MODES)]
-        self._field_dirty = True
-        # Apply the new boundary right away, so no particle is ever left outside the mesh for a frame
-        if self.boundary_mode == 'open':
-            self._drop_outside()
-        else:
-            self.kernels.wrap(self.pos, self.num_active, self.universe_w, self.universe_h)
-
     def _inside(self, p):
         """Bool mask of the (M, 2) positions inside the physics mesh [0, universe)."""
         size = const_tensor((float(self.universe_w), float(self.universe_h)), p.device, p.dtype)
         return ((p >= 0) & (p < size)).all(dim=1)
+
+    def _swap_buffers(self):
+        """Spare (pos, vel, masses) buffers of full capacity, shared by the sort and the compaction."""
+        if self._sort_alt is None:
+            self._sort_alt = (torch.empty_like(self.pos), torch.empty_like(self.vel), torch.empty_like(self.masses))
+        return self._sort_alt
+
+    def _compact(self, keep, kept):
+        """Keep the active particles where `keep` (bool, (num_active,)) is set, `kept` of them, in order. The
+        survivors' indices are found once and gathered straight into the swap buffers, which then become the live
+        arrays: one index pass instead of three boolean-mask copies plus copies back."""
+        n = self.num_active
+        idx = keep.nonzero().squeeze(1)
+        pos_alt, vel_alt, masses_alt = self._swap_buffers()
+        torch.index_select(self.pos[:n], 0, idx, out=pos_alt[:kept])
+        torch.index_select(self.vel[:n], 0, idx, out=vel_alt[:kept])
+        torch.index_select(self.masses[:n], 0, idx, out=masses_alt[:kept])
+        self._sort_alt = (self.pos, self.vel, self.masses)
+        self.pos, self.vel, self.masses = pos_alt, vel_alt, masses_alt
+        self.num_active = kept
+        self._field_dirty = True
 
     def _drop_outside(self):
         """Open boundary: delete the particles that left the physics mesh (survivors stay compacted, in order)."""
@@ -228,11 +231,7 @@ class SimulationEngine:
         if kept == n:
             return
         self._flush_pending_orbits()   # compaction below would invalidate their index ranges
-        self.pos[:kept] = self.pos[:n][inside]
-        self.vel[:kept] = self.vel[:n][inside]
-        self.masses[:kept] = self.masses[:n][inside]
-        self.num_active = kept
-        self._field_dirty = True
+        self._compact(inside, kept)
 
     def capacity(self):
         """
@@ -277,28 +276,21 @@ class SimulationEngine:
         n = self.num_active
         params = self._physics_params()
         if self.solver_type == 'nbody':
-            ax, ay = self.nbody_solver.solve(self.pos[:n], self.masses[:n], 'gravity', params,
-                                             self.periodic, self.universe_w, self.universe_h)
+            ax, ay = self.nbody_solver.solve(self.pos[:n], self.masses[:n], 'gravity', params)
             self._apply_pending_orbits(lambda s, e: (ax[s:e], ay[s:e]))
         else:
             s0, e0 = self._pending_orbits[0][:2]
-            self.pm_solver.accelerations_at(self.pos, self.masses, n, s0, e0, 'gravity', params,
-                                            self.periodic, self.universe_w, self.universe_h)
-            self._apply_pending_orbits(
-                lambda s, e: self.pm_solver.sample_forces(self.pos[s:e], self.universe_w, self.universe_h,
-                                                          self.periodic))
+            self.pm_solver.accelerations_at(self.pos, self.masses, n, s0, e0, 'gravity', params)
+            self._apply_pending_orbits(lambda s, e: self.pm_solver.sample_forces(self.pos[s:e]))
 
     def _set_orbital_velocities(self, start, end, world_x, world_y, vel_mult, ax, ay):
         """
         Gives particles start:end (a freshly spawned disk centred on world_x, world_y) the circular speed of the
         field they actually feel (AUDIT 2.12): v = sqrt(r * a_inward), clockwise, times vel_mult. (ax, ay) is the
         field acceleration at those particles from a real field evaluation (the step's PM solve or direct N-body),
-        including the new disk itself, existing particles, softening, force-range screening and periodic images.
+        including the new disk itself, existing particles, softening and force-range screening.
         """
         d = self.pos[start:end] - torch.tensor([world_x, world_y], device=self.device)
-        if self.periodic:
-            size = torch.tensor([self.universe_w, self.universe_h], device=self.device, dtype=d.dtype)
-            d -= size * torch.round(d / size)        # minimum image: the disk may straddle an edge
         r = d.norm(dim=1).clamp_(min=1e-6)
         a_inward = -(ax * d[:, 0] + ay * d[:, 1]) / r
         speed = torch.sqrt((a_inward * r).clamp_(min=0.0)) * vel_mult
@@ -330,21 +322,18 @@ class SimulationEngine:
         else:
             # Thermal velocities; vel_mult = 1 (the slider default) gives the same spread as before
             new_vel = (torch.rand((count, 2), device=self.device) - 0.5) * THERMAL_SPEED * vel_mult
-        if self.boundary_mode == 'open':
-            # Spawns outside the physics mesh would be deleted on the next step anyway
-            inside = self._inside(new_pos)
-            new_pos, new_vel = new_pos[inside], new_vel[inside]
-            count = len(new_pos)
-            if count == 0:
-                return
+        # Spawns outside the physics mesh would be deleted on the next step anyway
+        inside = self._inside(new_pos)
+        new_pos, new_vel = new_pos[inside], new_vel[inside]
+        count = len(new_pos)
+        if count == 0:
+            return
 
         start, end = self.num_active, self.num_active + count
         self.pos[start:end] = new_pos
         self.vel[start:end] = new_vel
         self.masses[start:end] = self._new_masses(count)
         self.num_active += count
-        if self.periodic:
-            self.kernels.wrap(self.pos[start:end], count, self.universe_w, self.universe_h)
         self._field_dirty = True
         if self.potential_type == 'gravity' and vel_mult != 0.0:
             self._pending_orbits.append((start, end, world_x, world_y, vel_mult))
@@ -353,20 +342,13 @@ class SimulationEngine:
         if self.num_active == 0:
             return
         self._flush_pending_orbits()   # compaction below would invalidate their index ranges
-        self._field_dirty = True
-        uni_pos = torch.tensor([world_x, world_y], dtype=torch.float32, device=self.device)
-        d = self.pos[:self.num_active] - uni_pos
-        if self.periodic:
-            size = const_tensor((float(self.universe_w), float(self.universe_h)), d.device, d.dtype)
-            d -= size * torch.round(d / size)        # minimum image: the brush may straddle an edge
-        distances = torch.norm(d, dim=1)
-        keep_mask = distances > world_radius
-        new_count = keep_mask.sum().item()
-        
-        self.pos[:new_count] = self.pos[:self.num_active][keep_mask]
-        self.vel[:new_count] = self.vel[:self.num_active][keep_mask]
-        self.masses[:new_count] = self.masses[:self.num_active][keep_mask]
-        self.num_active = new_count
+        p = self.pos[:self.num_active]
+        dx = p[:, 0] - float(world_x)      # Python scalars: no host->device tensor (and no cache entry) per frame
+        dy = p[:, 1] - float(world_y)
+        keep = dx.mul_(dx).add_(dy.mul_(dy)) > float(world_radius) ** 2
+        kept = int(keep.sum())
+        if kept < self.num_active:
+            self._compact(keep, kept)
 
     def load_particles_from_array(self, np_coords):
         """
@@ -386,11 +368,10 @@ class SimulationEngine:
             total_spawn = len(np_coords)
             
         coords = torch.from_numpy(np_coords).to(self.device)
-        if self.boundary_mode == 'open':
-            coords = coords[self._inside(coords)]
-            total_spawn = len(coords)
-            if total_spawn == 0:
-                return
+        coords = coords[self._inside(coords)]
+        total_spawn = len(coords)
+        if total_spawn == 0:
+            return
         start, end = self.num_active, self.num_active + total_spawn
         self.pos[start:end] = coords
         self.vel[start:end] = 0.0
@@ -405,8 +386,7 @@ class SimulationEngine:
             return
 
         n = self.num_active
-        # 1. Boundaries: periodic positions are wrapped right after each drift; open deletes escaped particles
-        # after the drift (step 3). Nothing to do before the solve.
+        # 1. Boundaries: escaped particles are deleted after the drift (step 3). Nothing to do before the solve.
 
         # Uniform background gravity, folded into the kick of either solver
         uniform = (0.0, 0.0)
@@ -420,8 +400,7 @@ class SimulationEngine:
                 self.pos[:n],
                 self.masses[:n],
                 self.potential_type,
-                params,
-                self.periodic, self.universe_w, self.universe_h
+                params
             )
             if self._pending_orbits:
                 self._apply_pending_orbits(lambda s, e: (ax[s:e], ay[s:e]))
@@ -431,8 +410,6 @@ class SimulationEngine:
             self.vel[:n, 0] = (self.vel[:n, 0] + (ax + uniform[0]) * dt) * damping
             self.vel[:n, 1] = (self.vel[:n, 1] + (ay + uniform[1]) * dt) * damping
             self.pos[:n].add_(self.vel[:n], alpha=dt)
-            if self.periodic:
-                self.kernels.wrap(self.pos, n, self.universe_w, self.universe_h)
 
         elif self.solver_type == 'pm':
             # Sort on schedule, but never while spawned disks still wait for their orbit speeds (index ranges)
@@ -442,9 +419,7 @@ class SimulationEngine:
                          or self.step_count % self.field_interval == 0)
             hook = None
             if self._pending_orbits:
-                hook = lambda solver: self._apply_pending_orbits(
-                    lambda s, e: solver.sample_forces(self.pos[s:e], self.universe_w, self.universe_h,
-                                                      self.periodic))
+                hook = lambda solver: self._apply_pending_orbits(lambda s, e: solver.sample_forces(self.pos[s:e]))
             self.pm_solver.solve(
                 self.pos,
                 self.vel,
@@ -457,9 +432,6 @@ class SimulationEngine:
                 self.pressure_model,
                 self.pressure_strength,
                 self.gamma,
-                self.periodic,
-                self.universe_w,
-                self.universe_h,
                 uniform_accel=uniform,
                 recompute_field=recompute,
                 before_gather=hook
@@ -468,8 +440,7 @@ class SimulationEngine:
         self.step_count += 1
 
         # 3. Open boundary: particles that drifted out of the physics mesh are gone
-        if self.boundary_mode == 'open':
-            self._drop_outside()
+        self._drop_outside()
 
 
 # View toggles, colour ranges, band-pass and theme live in engine.view (a ViewState); engine.<name> forwards to it

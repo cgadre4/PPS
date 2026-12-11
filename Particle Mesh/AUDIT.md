@@ -91,6 +91,8 @@ For gravity and Coulomb, `K_k[0,0] = ∓G/λ²` with λ = 1/force_range. After `
 
 *Status, 2026-10-16:* the isolated option is now the default `open` boundary. Particles that leave the mesh are deleted (one sync per step), and the field is a zero-padded square FFT of side 2·max(W, H) with the free-space kernel. `reflective_walls` uses the same isolated solve, so the opposite-wall pull is gone. `periodic` is still available. Measured cost: the step goes 5.7–6.0 → 12.9–14.0 ms at 1M on 2048², and 19.5–21.7 → 52.6–55.7 ms on 4096².
 
+*Status, 2026-12-10:* `periodic` was removed at the user's request (nothing may wrap across an edge), so the isolated `open` boundary is the only one. The pressure smoothing, which still used an unpadded (wrapping) FFT, now smooths the padded spectrum too (§10).
+
 The FFT treats the universe as a torus, but in `wrap_delete` mode particles that leave are deleted. Near an edge, a particle feels the periodic image of mass on the opposite side. The CIC scatter also clamps rather than wraps (`pm_solver.py:14-15,38-39`), which piles the outermost half-cell of mass onto the edge cells.
 
 Pick one model:
@@ -397,4 +399,31 @@ PM frames on the shipped 2048² config (`bench_frame.py`, step + render, ms): op
 | open gravity (16384² isolated FFT), 4M | 14.22–14.24 | 13.59–13.66 | −4% |
 | periodic springs, 4M | 5.96–6.01 | 4.87–4.91 | −18% |
 
-Not changed: A6 (CIC window deconvolution in `K_eff`; optional, not requested) and range-aware isolated padding (only saves time with screening on, and screening is now off by default).
+Not changed: A6 (CIC window deconvolution in `K_eff`; optional, not requested; done later in §10) and range-aware isolated padding (only saves time with screening on, and screening is now off by default).
+
+---
+
+## 10. Open boundary only, CIC deconvolution, 8k-grid cleanup (2026-12-10)
+
+Branch `perf/8k-grid` (PR #17), for the 8192² / cell-1 desktop profile. The user asked for efficiency fixes without major changes, working zoom, pan and brush resize, CIC deconvolution, and no wraparound at the mesh edges.
+
+| ID | Change | Where | Measured | Status |
+|---|---|---|---|---|
+| C1 | Periodic boundaries removed. Open (delete on exit, isolated zero-padded FFT) is the only boundary: no `boundary_mode`, `toggle_boundary`, `kernels.wrap`, wrapped CIC or minimum-image distances. | engine, kernels, pm_solver, potentials, nbody_solver, panel | `test_nothing_wraps_around_at_any_edge`, `test_no_attraction_through_the_edge` | Done |
+| C2 | Gas-pressure smoothing used an unpadded FFT, so mass at one edge pushed particles at the other. It now smooths the padded spectrum. | `pm_solver._apply_pressure` | right-edge pressure ≤1e-4 of the left clump's (`test_pressure_smoothing_does_not_wrap`) | Done |
+| C3 | The band-passed main view filtered the unpadded spectrum, so a clump at one edge showed a 20–40% ghost at the other. It now filters the padded spectrum (`filtered_density`). | `mesh_renderer.render_pm` | `test_bandpass_view_does_not_wrap` | Done |
+| A6 | CIC deconvolution: `K_eff` ÷ `W(k)²`, gain capped at 4×, for gravity, Coulomb and springs. Not Lennard-Jones: its steep core rang out past σ and flipped the tail's sign on 2048² / cell 4. `CIC_DECONVOLVE`, default on. | `pm_solver`, `potentials.cic_deconvolution` | mean radial pair-force bias at 2 cells: 8192² −14% → −5%, 2048² −5% → −4%; far-field direction error ≤1.3% (uncapped: 8–12% on 2048²) | Done |
+| P1 | `rho_k` (minimap) is a strided view of the solve's padded spectrum instead of its own `rfft2`. | `pm_solver.rho_k` | one 8192² FFT less per minimap refresh | Done |
+| P2 | Particle deletion: one `nonzero` + `index_select` into the sort's swap buffers instead of three boolean-mask copies and copies back. | `engine._compact` | — | Done |
+| U1 | Brush ring is a solid 128-segment line loop (host VBO, `PyCanvas.lines`), held at the drag start during a Ctrl+RMB resize. | `overlays`, `ggui_present`, `input` | `test_brush_ring_stays_put_while_resizing` | Done |
+| P3 | GPU-to-GPU frame present (CUDA ndarray handed to GGUI). | `ggui_present` | Taichi 1.7.4: `get_field_info` is broken for ndarrays, and a hand-built `TaichiNDarray` source crashes (access violation) on the CUDA arch | Rejected |
+
+Engine step at 8192² (cell 1, 3840×2160, `bench_frame.py`), ms. Only one `master` run finished before Blender took the GPU again; branch from 4 clean runs:
+
+| Particles | `master` | Branch |
+|---|---|---|
+| 1M | 14.6 | 13.8–14.2 |
+| 16M | 16.0 | 15.4–15.7 |
+| 100M | 25.7 | 24.8–25.1 |
+
+The 16384² isolated FFT dominates the step until ~100M particles. These changes are about accuracy and correctness; speed moves by a few percent at most.

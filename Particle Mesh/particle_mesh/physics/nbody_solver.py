@@ -14,10 +14,10 @@ class DirectNBodySolver:
         # Fused Taichi kernel (AUDIT §8 F36) unless disabled; the tiled torch path is the fallback/reference
         self.use_taichi = use_taichi
 
-    def solve(self, pos, masses, potential_type, params, periodic=False, universe_w=None, universe_h=None):
+    def solve(self, pos, masses, potential_type, params):
         """
-        Computes exact O(N^2) pairwise accelerations. Returns (ax, ay), each (N,), on pos.device.
-        periodic: use minimum-image displacements, matching the wrapped (toroidal) universe.
+        Computes exact O(N^2) pairwise accelerations (open boundary: plain displacements, no images).
+        Returns (ax, ay), each (N,), on pos.device.
         """
         N = len(pos)
         if N <= 1:
@@ -25,21 +25,20 @@ class DirectNBodySolver:
         if potential_type not in _KINDS:
             raise ValueError(f"Unknown potential type: {potential_type}")
         if self.use_taichi:
-            return self._solve_taichi(pos, masses, potential_type, params, periodic, universe_w, universe_h)
-        return self._solve_torch(pos, masses, potential_type, params, periodic, universe_w, universe_h)
+            return self._solve_taichi(pos, masses, potential_type, params)
+        return self._solve_torch(pos, masses, potential_type, params)
 
-    def _solve_taichi(self, pos, masses, potential_type, params, periodic, universe_w, universe_h):
+    def _solve_taichi(self, pos, masses, potential_type, params):
         """One fused Taichi kernel (one thread per target, no N x N temporaries), launched via kernels.nbody_accel."""
         N = len(pos)
         return nbody_accel(
             pos, masses, _KINDS[potential_type],
             float(params.get('G', 1.0)), float(params.get('spring_k', 0.1)) / N,
             float(params.get('epsilon', 1000.0)), float(params.get('sigma', 40.0)),
-            float(params.get('softening_length', 1.5)) ** 2, 1.0 / float(params.get('force_range', 8192.0)),
-            int(bool(periodic)), float(universe_w or 1.0), float(universe_h or 1.0)
+            float(params.get('softening_length', 1.5)) ** 2, 1.0 / float(params.get('force_range', 8192.0))
         )
 
-    def _solve_torch(self, pos, masses, potential_type, params, periodic, universe_w, universe_h):
+    def _solve_torch(self, pos, masses, potential_type, params):
         """
         Pure PyTorch reference (any torch device): target particles in row tiles against all sources.
         Self-interaction needs no masking: its displacement is exactly 0 and every force is softened/clamped,
@@ -65,9 +64,6 @@ class DirectNBodySolver:
             # Displacements diff[i, j] = pos[j] - pos[i] for this tile of targets i
             dx = px[None, :] - px[i0:i1, None]
             dy = py[None, :] - py[i0:i1, None]
-            if periodic:
-                dx -= universe_w * torch.round(dx / universe_w)
-                dy -= universe_h * torch.round(dy / universe_h)
 
             r_soft_sq = dx * dx + dy * dy + eps2
             r = torch.sqrt(r_soft_sq)

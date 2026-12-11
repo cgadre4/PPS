@@ -155,18 +155,14 @@ class SimulationGUI:
             if self.engine.pressure_model == 'polytropic':
                 self.engine.gamma = gui.slider_float("Poly Index (Gamma)", self.engine.gamma, self.config["sliders"]["polytropic_gamma"][0], self.config["sliders"]["polytropic_gamma"][1])
             
-        # Boundary selector
-        bound_text = {'open': "OPEN (PARTICLES LEAVE)", 'periodic': "UNIVERSE WRAPPED"}[self.engine.boundary_mode]
-        if gui.button(f"Boundary: {bound_text}"):
-            self.engine.toggle_boundary()
                 
         # Friction (damping)
         self.friction_val = gui.slider_float("Friction (Gas Cooling)", self.friction_val, self.config["sliders"]["friction"][0], self.config["sliders"]["friction"][1])
         self.engine.friction = self.friction_val
         
         # Force Softening
-        # Softening length in world units: Plummer epsilon (N-body, and the sampled PM kernels), Gaussian filter for
-        # the exact periodic gravity/Coulomb kernel. The sampled kernels depend on it, so changes rebuild them.
+        # Softening length in world units: Plummer epsilon of N-body and of the sampled PM kernels (and the pressure
+        # smoothing length). The sampled kernels depend on it, so changes rebuild them.
         self.softening_val = gui.slider_float("Force Softening Length", self.softening_val, self.config["sliders"]["softening_length"][0], self.config["sliders"]["softening_length"][1])
         if self.softening_val != self.engine.softening_length:
             self.engine.softening_length = self.softening_val

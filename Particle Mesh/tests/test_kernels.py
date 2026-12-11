@@ -22,41 +22,37 @@ def _inputs():
     return pos, mass, fx, fy
 
 
-def _run(backend, device, periodic):
+def _run(backend, device):
     pos0, mass, fx, fy = _inputs()
     pos = pos0.to(device)
     vel = torch.zeros(N, 2, device=device)
     m = mass.to(device)
     dens = torch.zeros(H, W, device=device)
-    stencil = backend.prepare(pos, N, CS, W, H, periodic)
-    backend.deposit(stencil, pos, m, N, dens, CS, periodic)
-    backend.gather_integrate(stencil, pos, vel, m, N, fx.to(device), fy.to(device), CS, 0.37, 0.9, True,
-                             periodic, UW, UH)
+    stencil = backend.prepare(pos, N, CS, W, H)
+    backend.deposit(stencil, pos, m, N, dens, CS)
+    backend.gather_integrate(stencil, pos, vel, m, N, fx.to(device), fy.to(device), CS, 0.37, 0.9, True)
     view = backend.splat_view(pos, N, 3.0, -2.0, 1.7, 80, 60, 2.0)
     assert view.shape == (80, 60)                               # (view_w, view_h), x-major
     return dens.cpu(), pos.cpu(), vel.cpu(), view.cpu().long(), mass
 
 
-@pytest.mark.parametrize("periodic", [True, False], ids=["periodic", "clamped"])
-def test_torch_matches_taichi(periodic):
-    d_t, p_t, v_t, s_t, mass = _run(K.TorchBackend(), "cpu", periodic)
-    d_a, p_a, v_a, s_a, _ = _run(K.TaichiBackend(), "cpu", periodic)
+def test_torch_matches_taichi():
+    """Clamped CIC (open boundary): particles past the edge deposit onto and gather from the edge cells."""
+    d_t, p_t, v_t, s_t, mass = _run(K.TorchBackend(), "cpu")
+    d_a, p_a, v_a, s_a, _ = _run(K.TaichiBackend(), "cpu")
     assert (d_t - d_a).abs().max() < 1e-4
     assert abs(float(d_t.sum()) - float(mass.float().sum())) < 1e-2      # charge conserved by CIC
     assert (v_t - v_a).abs().max() < 1e-4
     assert (p_t - p_a).abs().max() < 1e-3
     assert torch.equal(s_t, s_a)
-    if periodic:
-        assert bool(((p_t >= 0) & (p_t < torch.tensor([UW, UH]) + 1e-3)).all())
 
 
 @pytest.mark.skipif(not (torch.cuda.is_available() or (hasattr(torch, "xpu") and torch.xpu.is_available())),
                     reason="no GPU torch device")
-@pytest.mark.parametrize("periodic", [True, False], ids=["periodic", "clamped"])
-def test_torch_gpu_matches_cpu(periodic):
+def test_torch_gpu_matches_cpu():
     device = "cuda" if torch.cuda.is_available() else "xpu"
-    d_c, p_c, v_c, s_c, _ = _run(K.TorchBackend(), "cpu", periodic)
-    d_g, p_g, v_g, s_g, _ = _run(K.TorchBackend(), device, periodic)
+    d_c, p_c, v_c, s_c, _ = _run(K.TorchBackend(), "cpu")
+    d_g, p_g, v_g, s_g, _ = _run(K.TorchBackend(), device)
     assert (d_g - d_c).abs().max() < 1e-4
     assert (v_g - v_c).abs().max() < 1e-4
     assert (p_g - p_c).abs().max() < 1e-3

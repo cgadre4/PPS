@@ -9,23 +9,22 @@ from particle_mesh.physics.nbody_solver import DirectNBodySolver
 
 
 def test_kernels_are_half_spectrum_and_real_where_possible(make_engine):
-    """AUDIT 3.1: kernels live in rfft2 layout, and all of them are real: the analytic ones by construction, the
-    sampled ones because the minimum-image sample grid is even (AUDIT §9)."""
+    """AUDIT 3.1: kernels live in (padded) rfft2 layout, and all of them are real: the signed-offset sample grid is
+    even (AUDIT §9)."""
     import math
     eng = make_engine()
-    H, W = E.GRID_H, E.GRID_W
+    s = eng.pot_manager.isolated_size
     for force_range in (100.0, math.inf):
         params = dict(G=1.0, force_range=force_range, spring_k=0.1, epsilon=1000.0, sigma=40.0)
         for potential in ('gravity', 'coulomb', 'harmonic', 'lennard_jones'):
             K = eng.pot_manager.get_fourier_kernel(potential, params)
-            assert K.shape == (H, W // 2 + 1) and not K.is_complex() and K.dtype == torch.float32
+            assert K.shape == (s, s // 2 + 1) and not K.is_complex() and K.dtype == torch.float32
     assert eng.pm_solver.k_sq is eng.pot_manager.k_sq                  # shared, not duplicated
     assert not hasattr(eng.pot_manager, 'kx_grid') and not hasattr(eng.pot_manager, 'r')
 
 
 @pytest.mark.parametrize("potential", ["gravity", "harmonic", "lennard_jones", "coulomb"])
-@pytest.mark.parametrize("periodic", [True, False])
-def test_nbody_tiling_matches_single_tile(potential, periodic):
+def test_nbody_tiling_matches_single_tile(potential):
     """AUDIT 3.5: row tiling must not change the result."""
     dev = E.DEVICE
     g = torch.Generator(device=dev).manual_seed(7)
@@ -34,8 +33,8 @@ def test_nbody_tiling_matches_single_tile(potential, periodic):
     pos[1] = pos[0] + 0.01                                             # near-coincident pair (clamps/softening)
     masses = torch.randint(0, 2, (N,), device=dev, dtype=torch.int8, generator=g) * 2 - 1
     params = dict(G=0.64, force_range=300.0, spring_k=0.1, epsilon=1000.0, sigma=20.0, softening_length=1.5)
-    whole = DirectNBodySolver(dev, tile_elements=N * N, use_taichi=False).solve(pos, masses, potential, params, periodic, 800.0, 800.0)
-    tiled = DirectNBodySolver(dev, tile_elements=N * 37, use_taichi=False).solve(pos, masses, potential, params, periodic, 800.0, 800.0)
+    whole = DirectNBodySolver(dev, tile_elements=N * N, use_taichi=False).solve(pos, masses, potential, params)
+    tiled = DirectNBodySolver(dev, tile_elements=N * 37, use_taichi=False).solve(pos, masses, potential, params)
     for a, b in zip(whole, tiled):
         assert torch.allclose(a, b, rtol=1e-4, atol=1e-3)
 
