@@ -25,9 +25,17 @@ class ParticleMeshSolver:
         # PotentialsManager.cic_deconvolution. Part of the K_eff cache key, so toggling it applies on the next solve.
         self.cic_deconvolve = cic_deconvolve
 
-        # Grid allocations. fx/fy come from the backend: for the torch backend they are the interiors of a padded
-        # buffer the fused CIC gather reads directly; for Taichi they are plain contiguous grids.
-        self.density_grid = torch.zeros((self.grid_h, self.grid_w), device=self.device)
+        # Every solve is isolated (open boundary): zero-padded square FFT of side S (potentials.PotentialsManager)
+        self.isolated_size = s = potentials_manager.isolated_size
+
+        # Grid allocations. The deposit lands in a persistent row-padded (H, S) buffer whose columns >= W are always
+        # zero, and density_grid is its (H, W) view: the row FFT then needs no padding pass (AUDIT §11). fx/fy come
+        # from the backend: for the torch backend they are the interiors of a padded buffer the fused CIC gather
+        # reads directly; for Taichi they are plain contiguous grids.
+        self._row_pad = torch.zeros((self.grid_h, s), device=self.device)
+        self.density_grid = self._row_pad[:, :self.grid_w]
+        # Column-padded (S, S//2 + 1) spectrum buffer whose rows >= H are always zero (allocated on the first solve)
+        self._col_pad = None
         # The solve produces phi / phi_unit (phi_scaled): the central-difference 1 / (2 dx) is folded into the cached
         # kernel, so the force pass needs no scaling of its own (AUDIT §9 B1). phi (property) is the true potential.
         self.phi_unit = 2.0 * cell_size
@@ -35,19 +43,13 @@ class ParticleMeshSolver:
         self.fx, self.fy = kernels.force_buffers(self.grid_h, self.grid_w, self.device)
         self._px = torch.zeros((self.grid_h, self.grid_w), device=self.device)       # pressure acceleration
         self._py = torch.zeros((self.grid_h, self.grid_w), device=self.device)
-        self._number = None                                                          # Coulomb: |mass| deposit
+        self._number_pad = None    # Coulomb: |mass| deposit, row-padded like _row_pad (allocated on first use)
+        self._number = None        # its (H, W) view
         self._pressure_accel = None    # (px, py) gathered without the charge factor (Coulomb + pressure)
-        self._rho_k_padded = None  # padded spectrum of the last deposited density (kept for rho_k and pressure)
-        self._rho_k = None         # its unpadded rfft2 (see the rho_k property)
+        # Padded spectrum of the last deposited density: kept only while the same step's pressure smoothing needs
+        # it, otherwise the kernel multiply runs in place on it and it is released
+        self._rho_k_padded = None
         self.field_valid = False
-
-        # |k|^2 in rfft2 layout (H, W//2 + 1), shared with the potentials manager (band-pass view)
-        self.k_sq = potentials_manager.k_sq
-        # Every solve is isolated (open boundary): zero-padded square FFT of side S (potentials.PotentialsManager)
-        self.isolated_size = s = potentials_manager.isolated_size
-        # Zero padding to S = 2 * max(W, H) keeps every S / H-th row and S / W-th column of the padded spectrum equal
-        # to the unpadded rfft2, so rho_k needs no FFT of its own when both divide S (always for a square mesh)
-        self._spectrum_stride = (s // grid_h, s // grid_w) if s % grid_h == 0 and s % grid_w == 0 else None
 
         self.K_k = None
         self.active_potential_type = None
@@ -64,35 +66,23 @@ class ParticleMeshSolver:
         """The potential of the last solve (a new tensor; the renderer samples phi_scaled and rescales the view)."""
         return self.phi_scaled * self.phi_unit
 
-    @property
-    def rho_k(self):
-        """rfft2 of the last deposited density, (H, W//2 + 1), for the FFT minimap and the band-pass view: a strided
-        view of the solve's padded spectrum (no extra FFT), or an rfft2 when the mesh does not divide the padding."""
-        if self._rho_k is None and self.field_valid:
-            if self._spectrum_stride is not None and self._rho_k_padded is not None:
-                sy, sx = self._spectrum_stride
-                self._rho_k = self._rho_k_padded[::sy, ::sx]
-            else:
-                self._rho_k = torch.fft.rfft2(self.density_grid)
-        return self._rho_k
-
-    def filtered_density(self, padded_mask):
-        """The last deposited density filtered by a real mask on the padded spectrum layout (the band-pass view),
-        (H, W). Zero padding makes it a linear convolution: mass near one edge never shows up at the other."""
-        s = self.isolated_size
-        return self._padded_irfft(self._rho_k_padded * padded_mask).mul_(1.0 / (s * s))
-
     def update_kernel(self, potential_type, params):
         """Retrieves the updated (zero-padded, free-space) Fourier kernel from potentials.py."""
         self.active_potential_type = potential_type
         self.K_k = self.pot_manager.get_fourier_kernel(potential_type, params)
         self._kernel_version += 1
 
-    def _padded_rfft(self, grid):
-        """rfft2 of `grid` zero-padded to S x S: rows (only the H non-zero ones) padded to S, then columns padded
-        to S. The same layout as rfft2 at size (S, S), without transforming the empty padding rows."""
+    def _padded_rfft(self, row_buf):
+        """rfft2 of an (H, W) grid zero-padded to S x S, given as its row-padded (H, S) buffer (columns >= W zero):
+        a row rfft over only the H non-zero rows, copied into the persistent column buffer (rows >= H stay zero),
+        then a column fft. The same layout as rfft2 at size (S, S), and bit-for-bit what
+        fft(rfft(grid, n=S, dim=1), n=S, dim=0) gives: the FFTs see the same contiguous zero-padded inputs, but
+        torch no longer allocates, zero-fills and copies them (constant_pad_nd) every call (AUDIT §11)."""
         s = self.isolated_size
-        return torch.fft.fft(torch.fft.rfft(grid, n=s, dim=1), n=s, dim=0)
+        if self._col_pad is None:
+            self._col_pad = torch.zeros((s, s // 2 + 1), dtype=torch.complex64, device=self.device)
+        self._col_pad[:self.grid_h].copy_(torch.fft.rfft(row_buf, dim=1))
+        return torch.fft.fft(self._col_pad, dim=0)
 
     def _padded_irfft(self, spectrum):
         """The (H, W) mesh part of the inverse of a padded (S, S//2 + 1) spectrum, unnormalised (norm='forward';
@@ -100,22 +90,22 @@ class ParticleMeshSolver:
         rows = torch.fft.ifft(spectrum, dim=0, norm='forward')[:self.grid_h]
         return torch.fft.irfft(rows, n=self.isolated_size, dim=1, norm='forward')[:, :self.grid_w]
 
-    def _compute_field(self, stencil, pos, masses, num_active, potential_type, params):
+    def _compute_field(self, stencil, pos, masses, num_active, potential_type, params, keep_spectrum=False):
         """
         Deposit -> FFT -> kernel -> inverse FFT -> central differences, on the grid zero-padded to an S x S square
         (open boundary: no periodic images). Updates self.density_grid, self.phi, self.fx, self.fy (the force per
-        unit mass/charge) and the density spectrum (rho_k).
+        unit mass/charge). keep_spectrum: keep the density's padded spectrum in self._rho_k_padded (the pressure
+        smoothing of the same step reuses it); otherwise the kernel multiply runs in place on it.
         """
         if self.K_k is None or self.active_potential_type != potential_type:
             self.update_kernel(potential_type, params)
 
         # Release the previous spectrum before the new FFT allocates its own
-        self._rho_k_padded = self._rho_k = None
+        self._rho_k_padded = None
 
-        # Scatter masses (the backend overwrites density_grid)
-        self.kernels.deposit(stencil, pos, masses, num_active, self.density_grid, self.cell_size)
-        rho_k = self._padded_rfft(self.density_grid)
-        self._rho_k_padded = rho_k
+        # Scatter masses into the row-padded buffer (the backend overwrites density_grid, its (H, W) view)
+        self.kernels.deposit(stencil, pos, masses, num_active, self._row_pad, self.cell_size)
+        rho_k = self._padded_rfft(self._row_pad)
 
         # Kernel times the inverse-FFT 1/N and the central-difference 1/(2 dx) (cached product). Harmonic springs
         # use mean-field scaling, force per unit total mass as in the N-body solver: that 1/N rides in the cached
@@ -133,7 +123,13 @@ class ParticleMeshSolver:
                 self._K_eff.mul_(self.pot_manager.cic_deconvolution(CIC_DECONV_MAX_GAIN))
             self._K_eff_key = key
 
-        self.phi_scaled = self._padded_irfft(rho_k * self._K_eff)
+        if keep_spectrum:
+            self._rho_k_padded = rho_k
+            product = rho_k * self._K_eff
+        else:
+            product = rho_k.mul_(self._K_eff)      # same values, without a second 1 GB spectrum at 8192^2
+        self.phi_scaled = self._padded_irfft(product)
+        del rho_k, product
 
         # Forces F = -grad(phi), central differences written straight into the force buffers (already scaled)
         neg_gradient(self.phi_scaled, self.fx, self.fy, self.cell_size, prescaled=True)
@@ -148,11 +144,14 @@ class ParticleMeshSolver:
         """
         gamma_val = gamma if pressure_model == 'polytropic' else 1.0
         if potential_type == 'coulomb':
-            # density_grid holds charge here; pressure acts on particles, so deposit |mass| separately
-            if self._number is None:
-                self._number = torch.zeros_like(self.density_grid)
-            self.kernels.deposit(stencil, pos, masses[:num_active].abs(), num_active, self._number, self.cell_size)
-            number_k = self._padded_rfft(self._number)
+            # density_grid holds charge here; pressure acts on particles, so deposit |mass| separately (into its
+            # own row-padded buffer, like the density)
+            if self._number_pad is None:
+                self._number_pad = torch.zeros_like(self._row_pad)
+                self._number = self._number_pad[:, :self.grid_w]
+            self.kernels.deposit(stencil, pos, masses[:num_active].abs(), num_active, self._number_pad,
+                                 self.cell_size)
+            number_k = self._padded_rfft(self._number_pad)
         else:
             number_k = self._rho_k_padded
         smooth_len = max(params.get('softening_length', 1.5), self.cell_size)
@@ -163,7 +162,11 @@ class ParticleMeshSolver:
             self._smooth = self.pot_manager.padded_axes(lambda f: torch.exp(c * f * f)).mul_(1.0 / (s * s))
             self._smooth_key = smooth_len
         area = self.cell_size ** 2
-        rho_smooth = self._padded_irfft(number_k * self._smooth)
+        # number_k is used once (the kept density spectrum, or Coulomb's own transform): smooth it in place, so this
+        # step's peak memory is no higher than without pressure's kept spectrum
+        self._rho_k_padded = None
+        rho_smooth = self._padded_irfft(number_k.mul_(self._smooth))
+        del number_k
         rho_smooth.clamp_(min=0.0).div_(area)
         self.pot_manager.compute_pressure_forces(
             rho_smooth, pressure_strength, gamma_val, 0.05 / area, self._px, self._py
@@ -219,7 +222,8 @@ class ParticleMeshSolver:
 
         pressure_on = pressure_model != 'none' and pressure_strength > 1e-5
         if recompute_field or not self.field_valid or potential_type != self.active_potential_type:
-            self._compute_field(stencil, pos, masses, num_active, potential_type, params)
+            self._compute_field(stencil, pos, masses, num_active, potential_type, params,
+                                keep_spectrum=pressure_on and potential_type != 'coulomb')
             if before_gather is not None:
                 before_gather(self)
             if pressure_on:

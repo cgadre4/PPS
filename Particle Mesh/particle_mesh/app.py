@@ -81,8 +81,8 @@ class App:
                 # Circles coloured by speed (or charge in Coulomb mode), computed on the sim device
                 self.circle_renderer.render_nbody(canvas, engine, self.camera, active_map)
             elif engine.solver_type == 'pm':
-                # Density / potential / band-pass view, FFT minimap and force arrows (see MeshRenderer.render_pm)
-                self.mesh_renderer.render_pm(canvas, engine, self.camera, active_map, self.panel.ui_w, view=engine.view)
+                # Density or potential view and force arrows (see MeshRenderer.render_pm)
+                self.mesh_renderer.render_pm(canvas, engine, self.camera, active_map, view=engine.view)
 
         # Overlays, then the panel (or the "show panel" arrow while it is hidden)
         self.brush.draw_ring(canvas, intent.ring_norm, controls.radius, self.width, self.height, erasing=intent.erase)

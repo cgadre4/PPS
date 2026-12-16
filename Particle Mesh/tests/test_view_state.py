@@ -11,8 +11,8 @@ from particle_mesh.view_state import VIEW_FIELDS, ViewState
 def test_defaults_come_from_settings(make_engine):
     eng = make_engine(0)
     assert eng.view == ViewState.from_settings()
-    assert eng.show_fft == SETTINGS.show_fft and not eng.show_potential and eng.color_theme == 0
-    assert eng.bp_outer == SETTINGS.slider("bp_outer")[2]
+    assert not eng.show_potential and not eng.show_field and eng.color_theme == 0
+    assert eng.pot_max_log == SETTINGS.slider("potential_max_log")[2]
 
 
 def test_engine_forwards_every_view_field(make_engine):
@@ -22,11 +22,11 @@ def test_engine_forwards_every_view_field(make_engine):
         new = (not value) if isinstance(value, bool) else value + i + 1
         setattr(eng, name, new)
         assert getattr(eng.view, name) == new and getattr(eng, name) == new
-    assert "show_fft" not in vars(eng)          # stored on the ViewState, not the engine
+    assert "show_field" not in vars(eng)        # stored on the ViewState, not the engine
 
 
 def test_colormap_reexported_by_mesh_renderer():
-    for name in ("ALPHA", "_LUT_CACHE", "_color_lut", "_gradient", "_log_norm", "_pack_gray", "_pack_rgb", "colorize"):
+    for name in ("ALPHA", "_LUT_CACHE", "_color_lut", "_gradient", "_log_norm", "_pack_rgb", "colorize"):
         assert getattr(MR, name) is getattr(CM, name)
 
 

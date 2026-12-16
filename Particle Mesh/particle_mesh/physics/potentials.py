@@ -47,11 +47,6 @@ class PotentialsManager:
         # reaches equally far along both axes (Hockney & Eastwood's free-space convolution).
         self.isolated_size = 2 * max(grid_w, grid_h)
 
-        # |k|^2 in rfft2 layout (H, W//2 + 1) of the unpadded grid: the band-pass view of the density spectrum
-        kx = torch.fft.rfftfreq(grid_w, d=cell_size, device=device) * 2 * math.pi
-        ky = torch.fft.fftfreq(grid_h, d=cell_size, device=device) * 2 * math.pi
-        self.k_sq = ky[:, None] ** 2 + kx[None, :] ** 2
-
     def padded_axes(self, fn):
         """A separable factor on the padded (S, S//2 + 1) rfft2 layout: fn(frequency in cycles per cell) evaluated
         per axis (float64), then the outer product row (S, 1) x column (1, S//2 + 1) as a float32 grid."""
@@ -59,14 +54,6 @@ class PotentialsManager:
         fy = fn(torch.fft.fftfreq(s, device=self.device, dtype=torch.float64)).to(torch.float32)
         fx = fn(torch.fft.rfftfreq(s, device=self.device, dtype=torch.float64)).to(torch.float32)
         return fy[:, None] * fx[None, :]
-
-    def padded_k_sq(self):
-        """|k|^2 on the padded (S, S//2 + 1) rfft2 layout, in the same units as k_sq (bin m of S is k = 2 pi m /
-        (S cell_size)). Not cached: only the band-pass view needs it, once per slider change."""
-        s = self.isolated_size
-        ky = torch.fft.fftfreq(s, d=self.cell_size, device=self.device) * 2 * math.pi
-        kx = torch.fft.rfftfreq(s, d=self.cell_size, device=self.device) * 2 * math.pi
-        return ky[:, None] ** 2 + kx[None, :] ** 2
 
     def cic_deconvolution(self, max_gain=math.inf):
         """

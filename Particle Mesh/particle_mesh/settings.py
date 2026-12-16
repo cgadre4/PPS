@@ -75,9 +75,6 @@ _SLIDER_DEFAULTS = {
     "brush_radius": (20.0, 1000.0, 500.0),
     "spawn_velocity": (-2.0, 2.0, 1.0),
     "spawn_density": (0.001, 2.0, 1.0),
-    "bp_inner": (-0.5, 5.0, -0.5),
-    "bp_outer": (-0.5, 5.0, 5.0),
-    "bp_transition": (0.001, 1.0, 0.1),
     "potential_min_log": (-2.0, 10.0, 2.0),
     "potential_max_log": (-2.0, 15.0, 6.0),
     "field_min_log": (-2.0, 10.0, 0.0),
@@ -99,7 +96,6 @@ class Settings:
     fps_target: float = 120.0
     ui_width: float = 0.15
     pixels_per_arrow: int = 32
-    minimap_interval: int = 4
     arrow_width: float = 0.0002
     arrow_length_scale: float = 1
     arrow_head_size: float = 0.25
@@ -123,7 +119,6 @@ class Settings:
     sort_interval: int = 50
     field_interval: int = 1
     cic_deconvolve: bool = True
-    show_fft: bool = True
     sliders: MappingProxyType = MappingProxyType(_SLIDER_DEFAULTS)
 
     @classmethod
@@ -143,7 +138,6 @@ class Settings:
             fps_target=pick(d, "FPS_TARGET", "fps_target"),
             ui_width=pick(d, "ui_width", "ui_width"),
             pixels_per_arrow=pick(d, "pixels_per_arrow", "pixels_per_arrow"),
-            minimap_interval=max(1, int(pick(d, "minimap_interval", "minimap_interval"))),
             arrow_width=pick(d, "arrow_width", "arrow_width"),
             arrow_length_scale=pick(d, "arrow_length_scale", "arrow_length_scale"),
             arrow_head_size=pick(d, "arrow_head_size", "arrow_head_size"),
@@ -166,7 +160,6 @@ class Settings:
             sort_interval=pick(s, "SORT_INTERVAL", "sort_interval"),
             field_interval=max(1, int(pick(s, "FIELD_INTERVAL", "field_interval"))),
             cic_deconvolve=bool(pick(s, "CIC_DECONVOLVE", "cic_deconvolve")),
-            show_fft=pick(s, "show_fft", "show_fft"),
             sliders=MappingProxyType(sliders),
         )
 

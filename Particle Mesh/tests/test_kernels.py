@@ -47,6 +47,22 @@ def test_torch_matches_taichi():
     assert torch.equal(s_t, s_a)
 
 
+@pytest.mark.parametrize("backend", [K.TorchBackend(), K.TaichiBackend()], ids=["torch", "taichi"])
+def test_deposit_into_a_row_padded_buffer(backend):
+    """The PM solver deposits into an (H, S) buffer whose columns >= W are its FFT padding: the (H, W) part matches
+    the plain deposit, and the padding columns are never touched (overwrites in place, twice)."""
+    pos0, mass, _, _ = _inputs()
+    plain = torch.zeros(H, W)
+    stencil = backend.prepare(pos0, N, CS, W, H)
+    backend.deposit(stencil, pos0, mass, N, plain, CS)
+    wide = torch.full((H, 2 * W), 7.0)
+    wide[:, :W] = -1.0
+    for _ in range(2):
+        backend.deposit(stencil, pos0, mass, N, wide, CS)
+    assert (wide[:, :W] - plain).abs().max() < 1e-4
+    assert bool((wide[:, W:] == 7.0).all())
+
+
 @pytest.mark.skipif(not (torch.cuda.is_available() or (hasattr(torch, "xpu") and torch.xpu.is_available())),
                     reason="no GPU torch device")
 def test_torch_gpu_matches_cpu():
