@@ -1,10 +1,10 @@
 """
 Runs main.main() for a few frames with an offscreen GGUI window (used by test_smoke.py in a subprocess).
 
-    python tests/headless_main.py <pm|nbody|potential|bandpass>
+    python tests/headless_main.py <pm|nbody|potential>
 
-Input is stubbed: the cursor sits right of the UI panel, LMB is held on frames 1-2 (spawns a galaxy), and on
-frame 3 'f' (vector field) and, in 'potential' mode, 'p' are pressed. Prints one JSON line with the result.
+Input is stubbed: the cursor sits right of the UI panel and LMB is held on frames 1-2 (spawns a galaxy); in
+'potential' mode 'f' (vector field) and 'p' (potential view) are pressed on frame 3. Prints one JSON line.
 """
 import json
 import os
@@ -42,10 +42,8 @@ class HeadlessWindow:
     def is_pressed(self, *keys):
         if self.frames in (1, 2) and ti.ui.LMB in keys:
             return True
-        if self.frames == 3 and MODE in ("potential", "bandpass"):
-            if 'f' in keys:
-                return True
-            if MODE == "potential" and 'p' in keys:
+        if self.frames == 3 and MODE == "potential":
+            if 'f' in keys or 'p' in keys:
                 return True
         return False
 
@@ -66,7 +64,6 @@ _Engine = main.SimulationEngine
 class Engine(_Engine):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.use_bandpass_render = MODE == "bandpass"
         state["engine"] = self
 
 
@@ -75,9 +72,6 @@ main.main()
 
 eng = state["engine"]
 img = captured["img"]
-ui_px = int(main.WIDTH * main.CONFIG["display"].get("ui_width", 0.15))
-corner = img[:ui_px, :ui_px, :3]
-grey = (abs(corner[..., 0] - corner[..., 1]) < 1e-3) & (abs(corner[..., 1] - corner[..., 2]) < 1e-3) & (corner[..., 0] > 0.05)
 print(json.dumps({
     "mode": MODE,
     "frames": FRAMES,
@@ -85,7 +79,5 @@ print(json.dumps({
     "num_active": int(eng.num_active),
     "show_potential": bool(eng.show_potential),
     "show_field": bool(eng.show_field),
-    "bandpass": bool(eng.use_bandpass_render),
     "lit_fraction": float((img[..., :3].max(axis=-1) > 0.05).mean()),
-    "minimap_grey_fraction": float(grey.mean()),
 }))

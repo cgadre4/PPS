@@ -9,7 +9,7 @@ D, S = CONFIG["display"], CONFIG["simulation"]
 
 FIELDS = [
     ("width", D, "WIDTH"), ("height", D, "HEIGHT"), ("fps_target", D, "FPS_TARGET"), ("ui_width", D, "ui_width"),
-    ("pixels_per_arrow", D, "pixels_per_arrow"), ("minimap_interval", D, "minimap_interval"),
+    ("pixels_per_arrow", D, "pixels_per_arrow"),
     ("arrow_width", D, "arrow_width"), ("arrow_length_scale", D, "arrow_length_scale"),
     ("arrow_head_size", D, "arrow_head_size"), ("arrow_head_angle", D, "arrow_head_angle"),
     ("max_particles", S, "MAX_PARTICLES"), ("nbody_max_particles", S, "NBODY_MAX_PARTICLES"),

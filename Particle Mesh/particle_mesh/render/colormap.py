@@ -27,11 +27,6 @@ def _pack_rgb(rgb):
     return rgb[..., 0] | (rgb[..., 1] << 8) | (rgb[..., 2] << 16) | ALPHA
 
 
-def _pack_gray(gray):
-    """uint8 gray -> packed RGBA8 int32."""
-    return gray.to(torch.int32) * 0x010101 | ALPHA
-
-
 _LUT_CACHE = {}
 
 def _color_lut(color_map):

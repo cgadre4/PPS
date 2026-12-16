@@ -19,7 +19,7 @@ def test_kernels_are_half_spectrum_and_real_where_possible(make_engine):
         for potential in ('gravity', 'coulomb', 'harmonic', 'lennard_jones'):
             K = eng.pot_manager.get_fourier_kernel(potential, params)
             assert K.shape == (s, s // 2 + 1) and not K.is_complex() and K.dtype == torch.float32
-    assert eng.pm_solver.k_sq is eng.pot_manager.k_sq                  # shared, not duplicated
+    assert not hasattr(eng.pm_solver, 'k_sq') and not hasattr(eng.pot_manager, 'k_sq')   # band-pass view gone
     assert not hasattr(eng.pot_manager, 'kx_grid') and not hasattr(eng.pot_manager, 'r')
 
 

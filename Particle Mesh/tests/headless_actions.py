@@ -395,20 +395,12 @@ step("rescan images", 1, press={"Rescan Images"})
 for name in sorted(APP.panel.image_files):
     step(f"spawn image {name}", 2, press={f"Spawn {name}"})
 
-# --- PM views: FFT minimap, band-pass render with its sliders at the extremes
+# --- PM views: potential and field colour ranges at the extremes
 if PM:
-    step("fft minimap on", FRAMES, press={"Compute FFT Minimap: OFF"})
-    step("bandpass render on", FRAMES, press={"Apply Filter to Main Render: OFF"})
-    for lab in ("High-Pass (Inner)", "Low-Pass (Outer)", "Filter Softness"):
-        step(f"{lab} min", 2, sliders={lab: "min"})
-        step(f"{lab} max", 2, sliders={lab: "max"})
-    step("bandpass defaults", 2, sliders={"High-Pass (Inner)": -0.5, "Low-Pass (Outer)": 5.0, "Filter Softness": 0.1})
     for lab in ("Potential Min (Log)", "Potential Max (Log)", "Field Min (Log)", "Field Max (Log)"):
         step(f"{lab} min", 1, sliders={lab: "min"}, held={'p', 'f'} if lab.startswith("Potential") else ())
         step(f"{lab} max", 1, sliders={lab: "max"})
     release()
-    step("bandpass render off", 1, press={"Apply Filter to Main Render: ON"})
-    step("fft minimap off", 1, press={"Compute FFT Minimap: ON"})
 
 # --- every potential, with each potential's own sliders at both extremes
 POTENTIAL_BUTTONS = {"gravity": "Force: Gravity", "lennard_jones": "Force: Lennard-Jones",
@@ -480,7 +472,6 @@ step("empty universe", FRAMES)
 if PM:
     step("empty universe views", FRAMES, held={'p'})
     release()
-    step("empty universe fft", FRAMES, press={"Compute FFT Minimap: OFF"})
 step("spawn into empty universe", FRAMES, held={LMB}, cursor=SCENE)
 frame_ok("final frame")
 

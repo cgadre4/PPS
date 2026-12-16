@@ -58,7 +58,7 @@ def test_present_public_fallback_matches_private_bytes(make_engine):
     g = torch.Generator().manual_seed(2)
     image = torch.randint(-2**31, 2**31 - 1, (MR.VIEW_W, MR.VIEW_H), dtype=torch.int32, generator=g).to(eng.device)
     fake = FakeCanvas()
-    renderer._present(fake, image.clone(), None)
+    renderer._present(fake, image.clone())
     expected = renderer._host_np.view(np.uint8).reshape(MR.VIEW_W, MR.VIEW_H, 4)[..., :3]
     assert fake.received is not None and np.array_equal(fake.received, expected)
     assert np.array_equal(renderer._host_np.view(np.int32), image.cpu().numpy())

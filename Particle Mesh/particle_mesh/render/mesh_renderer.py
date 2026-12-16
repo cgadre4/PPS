@@ -19,28 +19,14 @@ NUM_ARROWS_X = VIEW_W // PIXELS_PER_ARROW
 NUM_ARROWS_Y = VIEW_H // PIXELS_PER_ARROW
 TOTAL_ARROWS = NUM_ARROWS_X * NUM_ARROWS_Y
 
-# FFT minimap: recompute the thumbnail every N frames (the spectrum changes slowly; it is ~0.5-1 ms per refresh)
-MINIMAP_INTERVAL = SETTINGS.minimap_interval
 # Largest count-indexed colour LUT (entries); beyond this the float colour path is used
 MAX_COUNT_LUT = 1 << 20
 from particle_mesh.render.colormap import (  # noqa: E402,F401  (re-exported)
-    ALPHA, _LUT_CACHE, _color_lut, _gradient, _log_norm, _pack_gray, _pack_rgb, colorize,
+    ALPHA, _LUT_CACHE, _color_lut, _gradient, _log_norm, _pack_rgb, colorize,
 )
 
 
 from particle_mesh.render.viewport import _sample, build_view_grid  # noqa: E402,F401  (re-exported)
-
-
-def _radial_bandpass(k_sq, inner, outer, transition):
-    """Smooth radial band-pass in |k|: sigmoid edges at inner and outer, `transition` wide."""
-    k_mag = torch.sqrt(k_sq)
-    trans = max(transition, 0.001)
-    mask = torch.ones_like(k_mag)
-    if inner > 0.01:
-        mask *= torch.sigmoid((k_mag - inner) / trans * 4.0)
-    if outer < 4.99:
-        mask *= torch.sigmoid((outer - k_mag) / trans * 4.0)
-    return mask
 
 
 class MeshRenderer:
@@ -52,17 +38,10 @@ class MeshRenderer:
         self.zoom_intensity_scale = settings.zoom_intensity_scale
         self.arrow_style = (settings.arrow_length_scale, settings.arrow_head_size, settings.arrow_head_angle,
                             settings.arrow_width)
-        self._bandpass = None
-        self._bandpass_key = None
-        self._padded_bandpass = None      # the same band-pass on the solver's padded spectrum (main render view)
-        self._padded_bandpass_key = None
         self._count_lut = None
         self._count_lut_key = None
         self._view_grid = None
         self._view_grid_key = None
-        self._thumb = None
-        self._thumb_key = None
-        self._frame = 0
         # Presentation: the finished frame goes to GGUI through one persistent (pinned) host buffer
         self._presenter = HostFramePresenter(VIEW_W, VIEW_H)
         self._host = self._presenter.host
@@ -75,31 +54,6 @@ class MeshRenderer:
             self.vector_colors = ti.Vector.field(3, dtype=ti.f32, shape=TOTAL_ARROWS * 6)
 
     # ------------------------------------------------------------------ caches
-
-    def bandpass_mask(self, k_sq, inner, outer, transition):
-        """
-        Smooth radial band-pass in |k| (rfft2 layout), cached until the sliders or the grid change.
-        Returns None when the band-pass is the identity (default sliders), so callers can skip the multiply.
-        """
-        if inner <= 0.01 and outer >= 4.99:
-            return None
-        key = (k_sq.data_ptr(), inner, outer, transition)
-        if self._bandpass_key != key:
-            self._bandpass, self._bandpass_key = _radial_bandpass(k_sq, inner, outer, transition), key
-        return self._bandpass
-
-    def padded_bandpass_mask(self, solver, inner, outer, transition):
-        """bandpass_mask on the solver's zero-padded (S, S//2 + 1) spectrum layout, for the band-passed main view:
-        filtering the padded spectrum is a linear (not circular) convolution, so nothing wraps across an edge.
-        None when the band-pass is the identity. Cached; |k|^2 of the padded grid is only built on a change."""
-        if inner <= 0.01 and outer >= 4.99:
-            return None
-        key = (solver.isolated_size, inner, outer, transition)
-        if self._padded_bandpass_key != key:
-            self._padded_bandpass = None          # free the old mask before building the new one
-            k_sq = solver.pot_manager.padded_k_sq()
-            self._padded_bandpass, self._padded_bandpass_key = _radial_bandpass(k_sq, inner, outer, transition), key
-        return self._padded_bandpass
 
     def _counts_lut(self, color_map, min_log, max_log, scale):
         """
@@ -127,74 +81,23 @@ class MeshRenderer:
             self._view_grid_key = key
         return self._view_grid
 
-    # ------------------------------------------------------------------ minimap
-
-    def fft_thumbnail(self, rho_k, mask, size):
-        """
-        Grayscale log-magnitude spectrum, size x size render cells, DC at the centre.
-        Returns an overlay tuple (packed RGBA8 int32 tensor in [x, y] layout, width, height).
-        mask None means identity (no multiply).
-        """
-        mag = torch.abs(rho_k)
-        if mask is not None:
-            mag.mul_(mask)
-        # antialias=True low-pass filters while shrinking (e.g. 2048x1025 -> 216x108); plain bilinear sampling
-        # would alias fine spectral detail into moire (AUDIT 2.1)
-        thumb_half = torch.nn.functional.interpolate(
-            mag[None, None], size=(size, size // 2), mode='bilinear', align_corners=False, antialias=True
-        )[0, 0]
-        thumb_half = torch.fft.fftshift(torch.log1p(thumb_half), dim=0)
-        # Real input: |F(-kx, -ky)| = |F(kx, ky)|, so the negative-kx half is a point reflection
-        thumb = torch.cat([torch.flip(thumb_half, dims=[0, 1]), thumb_half], dim=1)
-        gray = (thumb / (thumb.max() + 1e-5) * 255.0).to(torch.uint8)       # [y, x]
-        return _pack_gray(gray.t()).contiguous(), gray.shape[1], size
-
-    def _minimap(self, rho_k, mask, size):
-        """fft_thumbnail, refreshed every MINIMAP_INTERVAL frames (or when its size or band-pass changes)."""
-        key = (size, self._bandpass_key if mask is not None else None)
-        if self._thumb is None or self._thumb_key != key or self._frame % MINIMAP_INTERVAL == 0:
-            self._thumb, self._thumb_key = self.fft_thumbnail(rho_k, mask, size), key
-        return self._thumb
-
     # ------------------------------------------------------------------ frames
 
-    def render_pm(self, canvas, engine, camera, color_map, ui_w, view=None):
+    def render_pm(self, canvas, engine, camera, color_map, view=None):
         """
-        Draws a full PM-mode frame: the particle density (or the potential / band-passed density view), the
-        optional FFT minimap overlay and the optional force-arrow overlay. view: a ViewState (default engine.view).
+        Draws a full PM-mode frame: the particle density (or the potential view) and the optional force arrows.
+        view: a ViewState (default engine.view).
         """
         view = engine.view if view is None else view
-        self._frame += 1
         solver = engine.pm_solver
-        rho_k = solver.rho_k  # density spectrum from this step's solve (no extra FFT)
-        mask = None
-        if rho_k is not None and (view.show_fft or view.use_bandpass_render):
-            mask = self.bandpass_mask(solver.k_sq, view.bp_inner, view.bp_outer, view.bp_transition)
-
-        # FFT radar thumbnail, pasted into the frame before it is presented. It spans ui_w of the window width,
-        # measured in render cells.
-        overlay = None
-        if view.show_fft and rho_k is not None:
-            overlay = self._minimap(rho_k, mask, int(camera.width * ui_w / RENDER_CELL_SIZE))
 
         if view.show_potential:
             # The solver keeps phi / phi_unit; rescale on the (small) viewport rather than the whole grid
             image = _sample(solver.phi_scaled, self._view_grid_for(camera, engine)).abs_().mul_(solver.phi_unit)
-            self.render_grid(canvas, image, color_map, view.pot_min_log, view.pot_max_log, 1.0, overlay=overlay)
-        elif view.use_bandpass_render and rho_k is not None:
-            # Identity band-pass: the filtered density is just the density grid (no inverse FFT)
-            padded_mask = self.padded_bandpass_mask(solver, view.bp_inner, view.bp_outer, view.bp_transition)
-            if padded_mask is None:
-                filtered = solver.density_grid
-            else:
-                filtered = solver.filtered_density(padded_mask)
-            image = _sample(filtered, self._view_grid_for(camera, engine)).clamp_(min=0.0)
-            self.render_grid(canvas, image, color_map, self.min_log_density, self.max_log_density, 1.0,
-                             overlay=overlay)
+            self.render_grid(canvas, image, color_map, view.pot_min_log, view.pot_max_log, 1.0)
         else:
             self.render(canvas, engine.pos, engine.num_active, camera.cam_x, camera.cam_y, camera.zoom, color_map,
-                        self.min_log_density, self.max_log_density, self.zoom_intensity_scale,
-                        overlay=overlay)
+                        self.min_log_density, self.max_log_density, self.zoom_intensity_scale)
 
         if view.show_field:
             self.render_vectors(
@@ -202,11 +105,8 @@ class MeshRenderer:
                 view.field_min_log, view.field_max_log, *self.arrow_style
             )
 
-    def render(self, canvas, pos_tensor, num_active, cam_x, cam_y, zoom, color_map_tensor, min_log, max_log, zoom_intensity_scale, overlay=None):
-        """
-        Splats particles onto the viewport grid, maps counts through the colour map and presents it.
-        overlay: optional (packed thumb tensor [x, y], thumb_w, thumb_h) drawn in the bottom-left corner.
-        """
+    def render(self, canvas, pos_tensor, num_active, cam_x, cam_y, zoom, color_map_tensor, min_log, max_log, zoom_intensity_scale):
+        """Splats particles onto the viewport grid, maps counts through the colour map and presents it."""
         counts = self.kernels.splat_view(pos_tensor, num_active, cam_x, cam_y, zoom, VIEW_W, VIEW_H, RENDER_CELL_SIZE)
         scale = float(max(1.0, zoom) ** zoom_intensity_scale)
         lut = self._counts_lut(color_map_tensor, min_log, max_log, scale)
@@ -215,19 +115,16 @@ class MeshRenderer:
             image = lut[counts.clamp_(max=lut.shape[0] - 1)]
         else:
             image = colorize(counts.to(torch.float32), color_map_tensor, min_log, max_log, scale)
-        self._present(canvas, image, overlay)
+        self._present(canvas, image)
 
-    def render_grid(self, canvas, view_dens_tensor, color_map_tensor, min_log, max_log, scale, overlay=None):
-        """
-        Renders a grid-sampled potential or bandpass density map (VIEW_H, VIEW_W) directly.
-        overlay: optional (packed thumb tensor [x, y], thumb_w, thumb_h) drawn in the bottom-left corner.
-        """
+    def render_grid(self, canvas, view_dens_tensor, color_map_tensor, min_log, max_log, scale):
+        """Renders a grid-sampled map (VIEW_H, VIEW_W), e.g. the potential, directly."""
         # Colour through the transposed view so the packed image comes out in GGUI's [x, y] layout
-        self._present(canvas, colorize(view_dens_tensor.t(), color_map_tensor, min_log, max_log, float(scale)), overlay)
+        self._present(canvas, colorize(view_dens_tensor.t(), color_map_tensor, min_log, max_log, float(scale)))
 
-    def _present(self, canvas, image, overlay):
+    def _present(self, canvas, image):
         """image: (VIEW_W, VIEW_H) packed RGBA8 int32 on the sim device (see HostFramePresenter.present)."""
-        self._presenter.present(canvas, image, overlay)
+        self._presenter.present(canvas, image)
 
     def render_vectors(self, canvas, fx_grid, fy_grid, camera, universe_w, universe_h, color_map_tensor, min_log, max_log,
                        length_scale, head_size, head_angle, width):

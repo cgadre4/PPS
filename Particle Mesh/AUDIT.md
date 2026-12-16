@@ -427,3 +427,24 @@ Engine step at 8192² (cell 1, 3840×2160, `bench_frame.py`), ms. Only one `mast
 | 100M | 25.7 | 24.8–25.1 |
 
 The 16384² isolated FFT dominates the step until ~100M particles. These changes are about accuracy and correctness; speed moves by a few percent at most.
+
+---
+
+## 11. FFT minimap removed, persistent FFT padding (2026-12-15)
+
+Branch `perf/fft-padding`. The user asked to remove the FFT minimap and all FFT filtering, and to plan speeding up the 16384² isolated solve. A read-only design panel (four approaches plus a judge) estimated the 8192² solve at ~17.7 GB of memory traffic per step (~10–12 ms of the ~14 ms step at 1M): cuFFT passes ~55%, padding/copies/multiply ~35%, gradient ~6%, particle work ~3% at 1M.
+
+| ID | Change | Where | Measured | Status |
+|---|---|---|---|---|
+| D1 | FFT minimap, band-pass view and its filter removed: thumbnail and overlay plumbing, panel buttons and sliders, `show_fft` / `minimap_interval` / `bp_*` settings, the solver's `rho_k` / `filtered_density` / `k_sq` and `padded_k_sq`. The separate density spectrum is no longer kept between steps. | renderer, presenter, panel, view_state, settings, config, pm_solver, potentials | `test_render_pm_has_no_fft_views` | Done |
+| F1 | Persistent zero-padded FFT buffers: the deposit lands in a row-padded `(H, S)` buffer (`density_grid` is its view) and the row spectrum is copied into a persistent `(S, S/2+1)` column buffer, so neither transform takes `n=`. With `n=`, ATen's `resize_fft_input` ran `constant_pad_nd` (allocate, zero-fill, copy) for both: ~3.2 GB of traffic replaced by one 1.07 GB copy at 8192². The kernel multiply now runs in place unless the same step's pressure needs the spectrum, and the pressure smoothing runs in place. Memory: the persistent column buffer (1.07 GB at 8192²) takes the place of the spectrum master kept between steps, and the row-padded deposit buffer is 0.54 GB instead of 0.27 GB, so held memory is ~0.27 GB higher (0.54 GB with Coulomb pressure). The per-step 1–2 GB padded temporaries are gone. | `pm_solver._padded_rfft`, `_compute_field`, `_apply_pressure`, both backends' `deposit` | bit-identical (`test_padded_rfft_is_bit_identical_to_n_padding`, `test_field_is_bit_identical_to_the_n_padded_solve`); speed: pending an idle GPU (expected 1.0–1.5 ms per solve) | Done, timing pending |
+| T1 | `bench_frame.py --solve-only` (device-event timing of the field solve, median/p10/p90, peak memory) and `--pressure`; `tools/profile_field.py` (kernels per solve, spectrum vs `K_eff` strides, cuFFT launches at S and S/2). | tools | — | Done |
+
+Measured facts so far (profile_field.py at 2048², GPU shared with another job, so launch counts and strides only): the padded spectrum comes out of the column FFT with strides `(1, S)` while `K_eff` is row-major `(S/2+1, 1)`, and the multiply is the single heaviest kernel of the solve (it runs on ATen's non-vectorised strided path). A length-4096 column FFT is one cuFFT launch, as is length 2048.
+
+Candidates for the next round, each gated on an idle-GPU measurement against `master`:
+- **K_eff in the spectrum's layout** (exact): build `K_eff` and the pressure Gaussian with `empty_strided` matching the FFT output. Expected 0–0.5 ms.
+- **`irfft2` for the inverse** (exact to rounding): drops the transposing clone before the row `irfft`. 0–0.3 ms; holds 0.54 GB more.
+- **Even/odd split of the column FFT** (exact to rounding): only if a length-8192 column FFT takes fewer cuFFT passes than length 16384 (check with `profile_field.py` at 8192²). ~1.3–1.6 ms if so, ~0.9 ms slower if not.
+
+Rejected by the panel, with reasons: complex32 FFTs (the DC term overflows fp16; no XPU half FFT), CUDA graphs (launch gaps <0.1 ms; Taichi kernels can't be captured), `torch.compile` and cuFFT callbacks (Triton / a compiled extension), `out=` FFT variants (compute into a temporary, then copy), inverse-output pruning and 2×2 quadrant splits on their own (the twiddle/combine passes cost more than they save), DCT/DST, Vico–Greengard and James methods (no R2R transforms in torch; no byte saving or Laplacian-only), occupied-box padding (scene-dependent frame time), a fused gradient kernel (~0.2 ms, below the A/B noise floor), and multi-rate field updates by default (already opt-in, `FIELD_INTERVAL`). The two-grid long/short-range split (~4.5–6.5 ms more) changes forces by ~0.1% and adds 250–350 lines, so it was not proposed under "keep the simulator mostly as is".
