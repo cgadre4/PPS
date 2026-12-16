@@ -91,10 +91,10 @@ Where the time goes at 1M:
 - **Open boundary** (isolated solve, padded square FFT, 4× the cells): synced `engine.step` at 1M measured 12.9–14.0 ms vs 5.7–6.0 ms periodic on 2048² (cell 2), and 52.6–55.7 ms vs 19.5–21.7 ms on 4096² (an 8192² FFT). (Periodic mode has since been removed; open is the only boundary.)
 - **Whole windowed `App.frame`** (visible window, panel open, no throttle): ~9.7 ms at 1M. Wall-clock per section: step 4–5.7, render_pm ~3.9, brush ring 0.4, panel 0.4, `window.show()` 0.8–1.2, input under 0.1.
 
-### Measured performance (RTX 5090, Taichi kernels, `AUDIT.md` §9 and §10)
+### Measured performance (RTX 5090, Taichi kernels, `AUDIT.md` §9–§11)
 
 - 2048² shipped config, 1M: step ~1.3 ms; render ~3.2–3.5 ms. N-body 25k: 1.92 ms per step (was 5.05).
-- 8192² (cell 1, 3840×2160, the `cuda` profile), `bench_frame.py` step: 1M 13.8–14.2 ms, 16M 15.4–15.7 ms, 100M 24.8–25.1 ms (the 16384² isolated FFT dominates below ~100M); render ~4–5 ms.
+- 8192² (cell 1, 3840×2160, the `cuda` profile), `bench_frame.py` step: 1M 11.8–12.2 ms, 16M 13.4–13.5 ms, 100M 22.3–23.0 ms (the 16384² isolated FFT dominates below ~100M); render ~3–5 ms. Field solve alone (`--solve-only`, 1M): 10.7–10.9 ms; per-kernel breakdown in `AUDIT.md` §11.
 
 The next speed-up is fused Triton kernels / `torch.compile` (`AUDIT.md` §5.4 option B). That needs MSVC Build Tools; then set `TORCH_COMPILE: true`. Without a compiler it prints one notice and stays eager.
 
