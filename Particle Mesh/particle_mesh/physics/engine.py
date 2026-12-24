@@ -79,7 +79,7 @@ class SimulationEngine:
         
         self.uniform_spawn = False
         
-        # Rendering & Visualization States (view toggles, colour ranges, band-pass, theme)
+        # Rendering & Visualization States (view toggles, colour ranges, theme)
         self.view = ViewState.from_settings()
         
         # Particle State Tensors
@@ -443,6 +443,6 @@ class SimulationEngine:
         self._drop_outside()
 
 
-# View toggles, colour ranges, band-pass and theme live in engine.view (a ViewState); engine.<name> forwards to it
+# View toggles, colour ranges and theme live in engine.view (a ViewState); engine.<name> forwards to it
 for _name in VIEW_FIELDS:
     setattr(SimulationEngine, _name, _forward_to_view(_name))

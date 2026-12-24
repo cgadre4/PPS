@@ -3,7 +3,9 @@ Particle-kernel backend selection.
 
 Both backends expose the same methods, used by the PM solver, the engine and the renderers:
     prepare(pos, n, cell_size, grid_w, grid_h)          -> stencil shared by deposit + gather
-    deposit(stencil, pos, mass, n, density, cell_size)   overwrites density (H, W) with the (clamped) CIC deposit
+    deposit(stencil, pos, mass, n, density, cell_size)   overwrites density[:, :W] with the (clamped) CIC deposit;
+                                                         density is (H, W) or a wider (H, >= W) buffer whose
+                                                         columns >= W are left untouched (the solver's FFT padding)
     force_buffers(grid_h, grid_w, device)                -> (fx, fy) tensors the field solver writes into
     gather_integrate(stencil, pos, vel, mass, n, fx, fy, cell_size, dt, damping, use_charge,
                      accel_x=None, accel_y=None, uniform_accel=(0, 0))
@@ -111,7 +113,9 @@ class TaichiBackend:
 
     def deposit(self, stencil, pos, mass, n, density, cell_size):
         grid_w, grid_h = stencil
-        density.zero_()
+        # density may be wider than the mesh (contiguous (H, >= W) buffer; Taichi needs contiguous ndarrays): the
+        # kernel only indexes columns < grid_w, so only those are cleared and the padding columns stay zero
+        density[:, :grid_w].zero_()
         KTI.deposit_kernel(pos, mass, density, n, grid_w, grid_h, float(cell_size))
 
     def force_buffers(self, grid_h, grid_w, device):

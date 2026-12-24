@@ -65,13 +65,14 @@ def _fold_halo(padded):
 
 
 def deposit(stencil, mass, num_active, density):
-    """CIC-scatter particle masses onto `density` (H, W), overwriting it."""
+    """CIC-scatter particle masses onto `density[:, :W]`, overwriting it. density is (H, W) or a wider (H, >= W)
+    buffer; columns >= W are left untouched."""
     h, w = stencil.grid_h, stencil.grid_w
     weights = mass[:num_active].to(torch.float32).view(1, 1, 1, num_active)
     zeros = _buffer("deposit_input", (1, 1, h + 2, w + 2), density.device)   # shape carrier; never written
     padded, _ = torch.ops.aten.grid_sampler_2d_backward(
         weights, zeros, stencil.grid, 0, 1, False, [True, False])          # bilinear, border, align_corners=False
-    density.copy_(_fold_halo(padded[0, 0]))
+    density[:, :w].copy_(_fold_halo(padded[0, 0]))
 
 
 def force_buffers(grid_h, grid_w, device):

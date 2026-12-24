@@ -68,19 +68,14 @@ class HostFramePresenter:
         self.host_np = self.host.numpy().view(np.uint32)
         self.host_info = get_field_info(self.host_np)
 
-    def present(self, canvas, image, overlay=None):
+    def present(self, canvas, image):
         """
         image: (view_w, view_h) packed RGBA8 int32 on the sim device, GGUI [x, y] layout, y = 0 at the bottom.
-        overlay: optional (packed thumb tensor [x, y], thumb_w, thumb_h), pasted into the bottom-left corner first.
 
         The frame is copied once into the host buffer and handed to GGUI as a host-mapped uint32 image: exactly
         what Taichi's own Canvas.set_image does after its to_rgba8 conversion, minus that conversion and the
         field.from_torch upload (two Taichi kernel launches and two Vulkan waits per frame; AUDIT §8 F01).
         """
-        if overlay is not None:
-            thumb, thumb_w, thumb_h = overlay
-            w, h = min(thumb_w, self.view_w), min(thumb_h, self.view_h)
-            image[:w, :h] = thumb[:w, :h]
         self.host.copy_(image)
         py_canvas = _py_canvas(canvas, "set_image")
         if py_canvas is not None:

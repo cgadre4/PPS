@@ -83,12 +83,7 @@ class SimulationGUI:
     def render(self, gui, fps_display):
         """Renders the ImGui panel. Brush, spawn and time-scale sliders write self.controls in place."""
         controls = self.controls
-        # Define layout height depending on FFT minimap presence
-        # Minimap takes some height at the bottom left
-        minimap_h_px = int(self.camera.width * self.ui_w)
-        panel_height = 1.0 - (minimap_h_px / float(self.camera.height)) if (self.engine.solver_type == 'pm' and self.engine.show_fft) else 1.0
-        
-        gui.begin("Simulation Controls", 0.0, 0.0, self.ui_w, panel_height)
+        gui.begin("Simulation Controls", 0.0, 0.0, self.ui_w, 1.0)
         
         # --- System Stats ---
         gui.text("--- SYSTEM STATS ---")
@@ -238,23 +233,6 @@ class SimulationGUI:
             if img_name != self.custom_image_name and gui.button(f"Spawn {img_name}"):
                 self._spawn_image(img_name, controls.spawn_density)
 
-        # --- Bandpass & FFT Minimap (PM Mode only) ---
-        if self.engine.solver_type == 'pm':
-            gui.text("")
-            gui.text("--- BANDPASS & FFT RADAR ---")
-            
-            show_fft_text = "Compute FFT Minimap: ON" if self.engine.show_fft else "Compute FFT Minimap: OFF"
-            if gui.button(show_fft_text):
-                self.engine.show_fft = not self.engine.show_fft
-                
-            bp_render_text = "Apply Filter to Main Render: ON" if self.engine.use_bandpass_render else "Apply Filter to Main Render: OFF"
-            if gui.button(bp_render_text):
-                self.engine.use_bandpass_render = not self.engine.use_bandpass_render
-                
-            self.engine.bp_inner = gui.slider_float("High-Pass (Inner)", self.engine.bp_inner, *self._range("bp_inner", (-0.5, 5.0)))
-            self.engine.bp_outer = gui.slider_float("Low-Pass (Outer)", self.engine.bp_outer, *self._range("bp_outer", (-0.5, 5.0)))
-            self.engine.bp_transition = gui.slider_float("Filter Softness", self.engine.bp_transition, *self._range("bp_transition", (0.001, 1.0)))
-            
         # --- Shortcuts Legend ---
         gui.text("")
         gui.text("--- CONTROL HOTKEYS ---")
