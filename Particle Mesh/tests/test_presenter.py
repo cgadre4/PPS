@@ -13,9 +13,9 @@ from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.frame_presenter import FramePresenter
 from particle_mesh.render.themes import THEMES
-from particle_mesh.settings import SETTINGS
 from particle_mesh.ui.state import Controls
 from particle_mesh.view_state import ViewWindow
+from support import TEST_SETTINGS, VIEW
 
 W, H = 6, 4
 
@@ -137,7 +137,7 @@ def arrow_engine(make_engine, force):
 
 def test_arrow_vertices(make_engine):
     eng = arrow_engine(make_engine, (30.0, 40.0))
-    arrows = ForceArrows(320, 160, SETTINGS)
+    arrows = ForceArrows(320, 160, TEST_SETTINGS)
     step = arrows.spacing
     # Render cells of 2 world units; the view starts 4 arrows left of the mesh, so those have no force
     window = ViewWindow(-4 * step * 2.0, 100.0, 0.5, 320, 160)
@@ -154,15 +154,15 @@ def test_arrow_vertices(make_engine):
     assert torch.allclose(pixels[:4], foot[:4, :, None].float().expand(-1, -1, VERTICES_PER_ARROW, -1), atol=1e-3)
 
     # |force| = 50 between 10 and 100: 4/9 of the full length, along (0.6, 0.8)
-    length = (50.0 - 10.0) / 90.0 * SETTINGS.arrow_length_scale * step
+    length = (50.0 - 10.0) / 90.0 * TEST_SETTINGS.arrow_length_scale * step
     shaft = pixels[4:, :, 1] - pixels[4:, :, 0]
     assert torch.allclose(shaft, torch.tensor([0.6, 0.8]) * length, atol=2e-2)
     for start in (2, 4):                            # wings: from the tip, head_size long, head_angle off the shaft
         assert torch.allclose(pixels[4:, :, start], pixels[4:, :, 1], atol=1e-3)
         wing = pixels[4:, :, start + 1] - pixels[4:, :, start]
-        assert torch.allclose(wing.norm(dim=-1), torch.tensor(length * SETTINGS.arrow_head_size), atol=2e-2)
+        assert torch.allclose(wing.norm(dim=-1), torch.tensor(length * TEST_SETTINGS.arrow_head_size), atol=2e-2)
         cos = -(wing * shaft).sum(-1) / wing.norm(dim=-1) / shaft.norm(dim=-1)
-        assert torch.allclose(cos, torch.tensor(math.cos(SETTINGS.arrow_head_angle)), atol=1e-2)
+        assert torch.allclose(cos, torch.tensor(math.cos(TEST_SETTINGS.arrow_head_angle)), atol=1e-2)
     assert not torch.allclose(pixels[4:, :, 3], pixels[4:, :, 5], atol=0.1)     # one wing on each side
 
     # Colour on the log scale: log10(50.1) of the way from decade 1 to 2, over the 8 gradient steps
@@ -178,7 +178,7 @@ def test_arrows_follow_the_camera(make_engine):
     s = eng.pm_solver
     s.phi_scaled = torch.zeros_like(s.phi_scaled)
     s.phi_scaled[:, s.grid_w // 2:] = -1.0          # a pull to the right at the middle column only
-    arrows = ForceArrows(320, 160, SETTINGS)
+    arrows = ForceArrows(320, 160, TEST_SETTINGS)
     palette = torch.zeros((9, 3), device=eng.device)
     middle = eng.universe_w / 2.0
     # The first arrow column sits half a spacing right of the view's left edge
@@ -195,8 +195,8 @@ def test_arrows_follow_the_camera(make_engine):
 
 def test_no_arrows_in_a_tiny_view(make_engine):
     eng = make_engine()
-    tiny = ForceArrows(SETTINGS.pixels_per_arrow - 1, 400, SETTINGS)
-    assert tiny.vertices(eng, ViewWindow(0.0, 0.0, 1.0, SETTINGS.pixels_per_arrow - 1, 400), None, 0.0, 1.0) is None
+    tiny = ForceArrows(TEST_SETTINGS.pixels_per_arrow - 1, 400, TEST_SETTINGS)
+    assert tiny.vertices(eng, ViewWindow(0.0, 0.0, 1.0, TEST_SETTINGS.pixels_per_arrow - 1, 400), None, 0.0, 1.0) is None
 
 
 # ---------------------------------------------------------------------- the app's frame
@@ -219,9 +219,9 @@ def make_app(eng, canvas, overlap):
     """The real App, engine and renderer with stubbed input, panel and overlays."""
     intent = SimpleNamespace(spawn=False, erase=False, ring_norm=(0.5, 0.5))
     stub = SimpleNamespace(process=lambda *a: intent, draw_ring=lambda *a, **k: None, render=lambda *a: None, ui_w=0.15)
-    camera = SimulationCamera(MR.WIDTH, MR.HEIGHT, eng.universe_w, eng.universe_h)
-    return A.App(StubWindow(canvas), eng, camera, Palettes(THEMES, eng.device), Controls.from_settings(), stub, stub, stub,
-                 None, MR.MeshRenderer(eng.kernels, overlap=overlap))
+    camera = SimulationCamera(VIEW.screen_w, VIEW.screen_h, eng.universe_w, eng.universe_h)
+    return A.App(StubWindow(canvas), eng, camera, Palettes(THEMES, eng.device), Controls.from_settings(TEST_SETTINGS),
+                 stub, stub, stub, None, MR.MeshRenderer(eng.kernels, TEST_SETTINGS, overlap=overlap), TEST_SETTINGS)
 
 
 @pytest.mark.parametrize("overlap", [False, True])
@@ -240,7 +240,7 @@ def test_app_draws_the_particles_of_its_step(make_engine, monkeypatch, overlap):
         r = app.mesh_renderer
         counts = splat(eng.pos, eng.num_active, r.window(app.camera))
         image = r._density_image(counts, app.camera, app.palettes.get(eng.color_theme)).cpu().numpy()
-        reference.append(np.ascontiguousarray(image).view(np.uint8).reshape(MR.VIEW_W, MR.VIEW_H, 4)[..., :3])
+        reference.append(np.ascontiguousarray(image).view(np.uint8).reshape(VIEW.width, VIEW.height, 4)[..., :3])
     assert not separate_splats
     assert not np.array_equal(reference[0], reference[-1])
     order = [0, 0, 1, 2] if overlap else [0, 1, 2, 3]

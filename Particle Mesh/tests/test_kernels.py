@@ -10,6 +10,7 @@ from particle_mesh import kernels as K
 from particle_mesh.kernels import torch_impl as KT
 from particle_mesh.kernels.interface import PARKED
 from particle_mesh.view_state import ViewWindow
+from support import DEVICE
 
 W, H, CS = 64, 48, 2.0
 UW, UH = W * CS, H * CS
@@ -106,9 +107,8 @@ def test_torch_stencil_is_shared_but_never_stale(monkeypatch):
 
 
 def test_backend_selection_never_hands_taichi_unshared_tensors():
-    from particle_mesh.physics import engine as E
-    backend = K.make_backend(E.DEVICE, "auto")
-    if K.taichi_shares_memory(E.DEVICE):
+    backend = K.make_backend(DEVICE, "auto")
+    if K.taichi_shares_memory(DEVICE):
         assert backend.name == "taichi"
     else:
         assert backend.name == "torch"

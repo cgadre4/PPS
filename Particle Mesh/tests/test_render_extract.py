@@ -2,10 +2,10 @@
 import pytest
 import torch
 
-from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.circle_renderer import CircleRenderer
 from particle_mesh.render.overlays import BrushOverlay
 from particle_mesh.render.themes import THEMES
+from support import VIEW
 from test_safety_net import reference_nbody_colors
 
 
@@ -105,7 +105,7 @@ def test_brush_overlay_public_api_fallback():
 @pytest.mark.parametrize("erasing", [False, True])
 def test_brush_ring_reaches_the_frame(headless_canvas, erasing):
     window, canvas = headless_canvas
-    w, h = MR.VIEW_W, MR.VIEW_H
+    w, h = VIEW.width, VIEW.height
     canvas.set_background_color((0.0, 0.0, 0.0))
     BrushOverlay().draw_ring(canvas, (0.5, 0.5), 100.0, w, h, erasing=erasing)
     img = window.get_image_buffer_as_numpy()                     # [x, y, rgba], y = 0 at the bottom

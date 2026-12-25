@@ -8,12 +8,12 @@ import taichi as ti
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.themes import THEMES
-from particle_mesh.settings import SETTINGS
 from particle_mesh.ui.input import KEY_ZOOM_RATE, MAX_KEY_DT, WHEEL_ZOOM_STEP, InputController, KeyEdges
 from particle_mesh.ui.state import Controls
+from support import CONFIG, TEST_SETTINGS
 
 W, H = 1000, 500
-LIMITS = SETTINGS.slider("brush_radius")[:2]
+LIMITS = TEST_SETTINGS.slider("brush_radius")[:2]
 
 
 class FakeWindow:
@@ -66,7 +66,7 @@ def rig():
 
     clock = FakeClock()
     controller = InputController(window, camera, W, H, LIMITS, wheel=take, clock=clock)
-    controls = Controls.from_settings()
+    controls = Controls.from_settings(TEST_SETTINGS)
     engine = FakeEngine()
     palettes = SimpleNamespace(cycle=lambda i, step=1: (i + step) % 5)
 
@@ -392,10 +392,9 @@ class FakeImGui:
 
 def test_panel_writes_controls_in_place(make_engine):
     from particle_mesh.render.camera import SimulationCamera as Cam
-    from particle_mesh.settings import CONFIG
     from particle_mesh.ui.panel import SimulationGUI
     eng = make_engine(0)
-    controls = Controls.from_settings()
+    controls = Controls.from_settings(TEST_SETTINGS)
     gui = SimulationGUI(eng, Cam(W, H, eng.universe_w, eng.universe_h), CONFIG, Palettes(THEMES, eng.device),
                         controls, scan=lambda: [])
     imgui = FakeImGui({"Brush Radius": 123.0, "Spawn Velocity (x orbit)": -1.0, "Density (stars/px^2)": 0.5,
@@ -406,11 +405,11 @@ def test_panel_writes_controls_in_place(make_engine):
 
 
 def _panel(make_engine):
-    from particle_mesh.settings import CONFIG
     from particle_mesh.ui.panel import SimulationGUI
     eng = make_engine(0)
     cam = SimulationCamera(W, H, eng.universe_w, eng.universe_h)
-    gui = SimulationGUI(eng, cam, CONFIG, Palettes(THEMES, eng.device), Controls.from_settings(), scan=lambda: [])
+    gui = SimulationGUI(eng, cam, CONFIG, Palettes(THEMES, eng.device), Controls.from_settings(TEST_SETTINGS),
+                        scan=lambda: [])
     return gui, cam
 
 

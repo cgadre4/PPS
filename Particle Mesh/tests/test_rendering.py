@@ -6,20 +6,21 @@ import torch
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.viewport import build_view_grid
 from particle_mesh.render.camera import SimulationCamera
+from support import TEST_SETTINGS, VIEW
 
 
 def test_splat_and_colormap_reach_the_frame(make_engine, headless_canvas):
     window, canvas = headless_canvas
     eng = make_engine()
-    renderer = MR.MeshRenderer(eng.kernels)
+    renderer = MR.MeshRenderer(eng.kernels, TEST_SETTINGS)
     red = torch.tensor([[255, 0, 0]] * 9, dtype=torch.float32, device=eng.device)
-    cam_x, cam_y = (eng.universe_w - MR.WIDTH) / 2.0, (eng.universe_h - MR.HEIGHT) / 2.0
+    cam_x, cam_y = (eng.universe_w - VIEW.screen_w) / 2.0, (eng.universe_h - VIEW.screen_h) / 2.0
     gx, gy = 1000, 600
-    wx = cam_x + (gx + 0.5) * MR.RENDER_CELL_SIZE
-    wy = cam_y + (gy + 0.5) * MR.RENDER_CELL_SIZE
+    wx = cam_x + (gx + 0.5) * VIEW.cell
+    wy = cam_y + (gy + 0.5) * VIEW.cell
     eng.pos[:500] = torch.tensor([wx, wy])
     eng.num_active = 500
-    cam = SimulationCamera(MR.WIDTH, MR.HEIGHT, eng.universe_w, eng.universe_h)
+    cam = SimulationCamera(VIEW.screen_w, VIEW.screen_h, eng.universe_w, eng.universe_h)
     cam.cam_x, cam.cam_y, cam.zoom = cam_x, cam_y, 1.0
     renderer.render_pm(canvas, eng, cam, red)
     img = window.get_image_buffer_as_numpy()                     # [x, y, rgba], y = 0 at the bottom
@@ -32,20 +33,20 @@ def test_splat_and_colormap_reach_the_frame(make_engine, headless_canvas):
 def test_view_grid_aligns_with_particle_view(make_engine, zoom, frac):
     """AUDIT 2.10: a marker on the physics grid and particles at the same world point land in the same cell."""
     eng = make_engine()
-    rcs = MR.RENDER_CELL_SIZE
+    rcs = VIEW.cell
     cs = eng.pm_solver.cell_size
     gh, gw = eng.pm_solver.density_grid.shape
-    cam = SimulationCamera(MR.WIDTH, MR.HEIGHT, eng.universe_w, eng.universe_h)
+    cam = SimulationCamera(VIEW.screen_w, VIEW.screen_h, eng.universe_w, eng.universe_h)
     if zoom != 1.0:
-        cam.zoom_around_mouse(MR.WIDTH * 0.5, MR.HEIGHT * 0.5, zoom)
-    wx, wy = cam.screen_to_world(frac[0] * MR.WIDTH, frac[1] * MR.HEIGHT)
+        cam.zoom_around_mouse(VIEW.screen_w * 0.5, VIEW.screen_h * 0.5, zoom)
+    wx, wy = cam.screen_to_world(frac[0] * VIEW.screen_w, frac[1] * VIEW.screen_h)
     i, j = int(wx // cs), int(wy // cs)
     mx, my = (i + 0.5) * cs, (j + 0.5) * cs
 
     pos = torch.tensor([[mx, my]], device=eng.device).repeat(500, 1)
-    counts = eng.kernels.splat_view(pos, 500, cam.window(MR.VIEW_W, MR.VIEW_H, rcs))
+    counts = eng.kernels.splat_view(pos, 500, cam.window(VIEW.width, VIEW.height, rcs))
     pidx = int(torch.argmax(counts))                           # counts are (VIEW_W, VIEW_H), x-major
-    particle_cell = (pidx // MR.VIEW_H, pidx % MR.VIEW_H)
+    particle_cell = (pidx // VIEW.height, pidx % VIEW.height)
     expected = (int(((mx - cam.cam_x) * cam.zoom) // rcs), int(((my - cam.cam_y) * cam.zoom) // rcs))
     assert particle_cell == expected
 
@@ -67,8 +68,8 @@ def test_render_pm_has_no_fft_views(make_engine, headless_canvas):
     eng = make_engine(1000)
     eng.precompute_kernel()
     eng.step(1e-3)
-    renderer = MR.MeshRenderer(eng.kernels)
-    cam = SimulationCamera(MR.WIDTH, MR.HEIGHT, eng.universe_w, eng.universe_h)
+    renderer = MR.MeshRenderer(eng.kernels, TEST_SETTINGS)
+    cam = SimulationCamera(VIEW.screen_w, VIEW.screen_h, eng.universe_w, eng.universe_h)
     cmap = torch.tensor([[255, 255, 255]] * 9, dtype=torch.float32, device=eng.device)
     assert list(inspect.signature(renderer.render_pm).parameters) == ["canvas", "engine", "camera", "color_map",
                                                                        "view", "counts"]

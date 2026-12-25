@@ -5,10 +5,10 @@ import numpy as np
 import pytest
 import torch
 
-from particle_mesh.physics import engine as E
+from support import TEST_SETTINGS, WORLD_H, WORLD_W
 
-UW, UH = E.UNIVERSE_W, E.UNIVERSE_H
-CS = E.PHYSICS_CELL_SIZE
+
+UW, UH = WORLD_W, WORLD_H
 
 
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
@@ -71,9 +71,9 @@ def test_nbody_particle_cap(make_engine, centre):
     """AUDIT 2.5: brush and image spawning respect NBODY_MAX_PARTICLES; PM is not capped by it."""
     eng = make_engine(100, 'nbody')
     eng.add_galaxy(*centre, 200.0, count=10**6)
-    assert eng.num_active == E.NBODY_MAX_PARTICLES
+    assert eng.num_active == TEST_SETTINGS.nbody_max_particles
     eng.load_particles_from_array(np.full((5000, 2), centre[0], dtype=np.float32))
-    assert eng.num_active == E.NBODY_MAX_PARTICLES
+    assert eng.num_active == TEST_SETTINGS.nbody_max_particles
     pm = make_engine(100, 'pm')
     pm.add_galaxy(*centre, 200.0, count=50000)
     assert pm.num_active == 50100

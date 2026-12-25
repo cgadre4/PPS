@@ -25,12 +25,14 @@ Always A/B performance changes back to back (e.g. against a git worktree of mast
 """
 import argparse
 import dataclasses
+import functools
 import time
 
 import _common as C  # first: starts Taichi and torch the way the app does
 import taichi as ti
 import torch
 
+from _offscreen import OffscreenWindow
 from particle_mesh.app import build_app, overlaps_frames
 from particle_mesh.physics import engine as E
 from particle_mesh.render import mesh_renderer as MR
@@ -138,27 +140,9 @@ def bench_frame(scene, frames, warmup):
 
 def bench_app(n, frames, solver, upload_heap):
     """Milliseconds of every App.frame (input, step, render, overlays, ImGui panel) on an offscreen window."""
-    class OffscreenWindow:
-        def __init__(self, name, res, vsync=False, pos=(0, 0)):
-            self._w = ti.ui.Window(name, res, vsync=vsync, show_window=False, pos=pos)
-            self.running = True
-
-        def __getattr__(self, k):
-            return getattr(self._w, k)
-
-        def get_cursor_pos(self):
-            return (0.6, 0.5)
-
-        def get_events(self, *args):
-            return []
-
-        def is_pressed(self, *keys):
-            return False
-
-        def show(self):  # the real show() needs a visible window; the frame is still built and uploaded
-            pass
-
-    app = build_app(solver, window_factory=OffscreenWindow,
+    # Not read back: the frame is built and uploaded, but not drawn, which is where the measurement ends
+    window = functools.partial(OffscreenWindow, read_back=False)
+    app = build_app(solver, window_factory=window,
                     engine_factory=lambda solver: E.SimulationEngine(initial_particles=n, solver=solver),
                     settings=dataclasses.replace(SETTINGS, hold_upload_heap=upload_heap))
     times = []

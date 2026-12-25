@@ -3,15 +3,15 @@ import torch
 
 from particle_mesh.render import colormap as CM
 from particle_mesh.render.themes import THEMES
-from particle_mesh.settings import SETTINGS
 from particle_mesh.view_state import VIEW_FIELDS, ViewState
+from support import TEST_SETTINGS
 
 
 def test_defaults_come_from_settings(make_engine):
     eng = make_engine(0)
-    assert eng.view == ViewState.from_settings()
+    assert eng.view == ViewState.from_settings(TEST_SETTINGS)
     assert not eng.show_potential and not eng.show_field and eng.color_theme == 0
-    assert eng.pot_max_log == SETTINGS.slider("potential_max_log")[2]
+    assert eng.pot_max_log == TEST_SETTINGS.slider("potential_max_log")[2]
 
 
 def test_engine_forwards_every_view_field(make_engine):

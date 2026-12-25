@@ -9,21 +9,21 @@ import torch
 from particle_mesh import kernels as K
 from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights
 from particle_mesh.kernels.interface import PARKED, PARKED_KEY, Gas, Push
-from particle_mesh.physics import engine as E
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.view_state import ViewWindow
+from support import DEVICE
 
 W, H, CS = 128, 96, 2.0
 UW, UH = W * CS, H * CS
 N = 20000
 WINDOW = ViewWindow(30.3, 20.7, 0.85, 90, 70)          # zoomed and offset: part of the mesh, plus some of nothing
 CPU = torch.device('cpu')
-ON_CUDA = ti.lang.impl.current_cfg().arch == ti.cuda and E.DEVICE.type == 'cuda'
+ON_CUDA = ti.lang.impl.current_cfg().arch == ti.cuda and DEVICE.type == 'cuda'
 
 # (block-local deposit, device). Taichi takes CPU tensors on every arch; ti.simt needs CUDA
 FUSED = [pytest.param(False, CPU, id="global-cpu"),
-         pytest.param(False, E.DEVICE, id="global-gpu", marks=pytest.mark.skipif(not ON_CUDA, reason="needs CUDA")),
-         pytest.param(True, E.DEVICE, id="block-local", marks=pytest.mark.skipif(not ON_CUDA, reason="needs CUDA"))]
+         pytest.param(False, DEVICE, id="global-gpu", marks=pytest.mark.skipif(not ON_CUDA, reason="needs CUDA")),
+         pytest.param(True, DEVICE, id="block-local", marks=pytest.mark.skipif(not ON_CUDA, reason="needs CUDA"))]
 
 
 def _state(edges=True):
@@ -121,8 +121,8 @@ def test_block_local_deposit_matches_the_global_one(tile, sort):
     pos, vel, mass, _, _ = _state()
     pos[1000:1010] = torch.tensor([UW + 0.4, -0.3])
     pos[2000:2600] = PARKED
-    store = _store(K.TaichiBackend(), E.DEVICE, pos, vel, mass, tile, sort)
-    grids = [torch.full((H, 2 * W), 7.0, device=E.DEVICE) for _ in range(2)]
+    store = _store(K.TaichiBackend(), DEVICE, pos, vel, mass, tile, sort)
+    grids = [torch.full((H, 2 * W), 7.0, device=DEVICE) for _ in range(2)]
     for grid, block_local in zip(grids, (False, True)):
         K.TaichiBackend(block_local).deposit(store.pos, store.masses, N, grid, CS, W, tile)
     assert (grids[0] - grids[1]).abs().max() < 1e-4 and bool((grids[1][:, W:] == 7.0).all())
@@ -147,7 +147,7 @@ def test_force_is_not_halved_at_any_edge(block_local, device):
     assert (store.vel[:len(pos)].cpu() / 1e-3 - 1.0).abs().max() < 1e-4
 
 
-@pytest.mark.parametrize("device", {CPU, E.DEVICE if ON_CUDA else CPU}, ids=str)
+@pytest.mark.parametrize("device", {CPU, DEVICE if ON_CUDA else CPU}, ids=str)
 @pytest.mark.parametrize("sigma", [1.0, 10.0])
 def test_smoothing_matches_the_torch_backend(device, sigma):
     """On a row-padded buffer whose other columns are garbage, with a kernel wider than the distance to the edges."""
@@ -199,8 +199,8 @@ def test_a_whole_block_in_one_cell_does_not_overflow():
     for q in (1, -1):
         pos = torch.full((2048, 2), 33.0)                   # a cell centre: all the weight goes to one cell
         backend = K.TaichiBackend(True)
-        store = _store(backend, E.DEVICE, pos, torch.zeros(2048, 2), torch.full((2048,), q, dtype=torch.int8))
-        density = torch.zeros(H, 2 * W, device=E.DEVICE)
+        store = _store(backend, DEVICE, pos, torch.zeros(2048, 2), torch.full((2048,), q, dtype=torch.int8))
+        density = torch.zeros(H, 2 * W, device=DEVICE)
         backend.advance(store, torch.zeros_like(density), density, CS, Push(1.0))
         assert float(density[16, 16]) == 2048 * q and float(density.abs().sum()) == 2048
 
@@ -208,7 +208,7 @@ def test_a_whole_block_in_one_cell_does_not_overflow():
 def test_torch_sort_keys():
     """The row-major tile index minus 32768; positions beyond an edge belong to the edge tiles."""
     pos = torch.tensor([[0.5, 0.5], [8191.5, 0.5], [0.5, 40.0], [70.0, 100.0], [8191.5, 8191.5], [-3.0, 9000.0]])
-    keys = K.TorchBackend().sort_keys(pos.to(E.DEVICE), len(pos), 32.0, 256, 256)
+    keys = K.TorchBackend().sort_keys(pos.to(DEVICE), len(pos), 32.0, 256, 256)
     assert keys.dtype == torch.int16
     assert (keys.int() + 32768).tolist() == [0, 255, 256, 3 * 256 + 2, 65535, 255 * 256]
 

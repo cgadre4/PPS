@@ -3,23 +3,23 @@ the whole overlap. Work is queued on the GPU, then the call has to return while 
 import pytest
 import torch
 
-from particle_mesh.physics import engine as E
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.themes import THEMES
 from particle_mesh import kernels as K
+from support import DEVICE, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W
 
-pytestmark = pytest.mark.skipif(E.DEVICE.type != "cuda" or not K.make_backend(E.DEVICE).fused,
+pytestmark = pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
                                 reason="frames overlap on CUDA with the fused kernels only")
 LOAD_MS = 150.0
-CX, CY = E.UNIVERSE_W / 2, E.UNIVERSE_H / 2
+CX, CY = WORLD_W / 2, WORLD_H / 2
 
 
 @pytest.fixture(scope="module")
 def queue_work():
     """A function that queues about LOAD_MS of GPU work and returns an event that completes with it."""
-    a = torch.rand((4000, 4000), device=E.DEVICE)
+    a = torch.rand((4000, 4000), device=DEVICE)
     out = torch.empty_like(a)
     torch.mm(a, a, out=out)
     start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
@@ -58,8 +58,8 @@ class Scene:
     def __init__(self, eng):
         self.eng = eng
         eng.precompute_kernel()
-        self.camera = SimulationCamera(MR.WIDTH, MR.HEIGHT, eng.universe_w, eng.universe_h)
-        self.renderer = MR.MeshRenderer(eng.kernels, overlap=True)
+        self.camera = SimulationCamera(VIEW.screen_w, VIEW.screen_h, eng.universe_w, eng.universe_h)
+        self.renderer = MR.MeshRenderer(eng.kernels, TEST_SETTINGS, overlap=True)
         self.palettes = Palettes(THEMES, eng.device)
         self.theme = 0
         self.zoom_in = False
@@ -75,7 +75,7 @@ class Scene:
 
     def zoom(self):
         self.zoom_in = not self.zoom_in
-        self.camera.zoom_around_mouse(MR.WIDTH / 3, MR.HEIGHT / 3, 2.0 if self.zoom_in else 1.0 / 1.9)
+        self.camera.zoom_around_mouse(VIEW.screen_w / 3, VIEW.screen_h / 3, 2.0 if self.zoom_in else 1.0 / 1.9)
 
     def zoom_and_draw(self):
         self.zoom()
@@ -138,5 +138,5 @@ def test_nbody_lennard_jones_solve_does_not_wait(make_engine, queue_work):
 
 
 def test_the_check_notices_a_wait(queue_work):
-    x = torch.zeros(3, device=E.DEVICE)
+    x = torch.zeros(3, device=DEVICE)
     assert waits(lambda: x.sum().item(), queue_work)

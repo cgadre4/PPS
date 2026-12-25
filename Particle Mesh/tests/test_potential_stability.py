@@ -10,21 +10,21 @@ from particle_mesh.kernels.interface import LJ_CORE
 from particle_mesh.physics import engine as E
 from particle_mesh.physics.nbody_solver import own_tile_count
 from particle_mesh.physics.potentials import Crowding, attraction
-from particle_mesh.settings import SETTINGS
+from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W
 
 DT = 1.0 / 120.0
-CX, CY = E.UNIVERSE_W / 2, E.UNIVERSE_H / 2
+CX, CY = WORLD_W / 2, WORLD_H / 2
 # One frame of the default brush at zoom 1
-BRUSH_RADIUS = SETTINGS.slider("brush_radius")[2]
-BRUSH_COUNT = int(math.pi * BRUSH_RADIUS ** 2 * SETTINGS.slider("spawn_density")[2])
+BRUSH_RADIUS = TEST_SETTINGS.slider("brush_radius")[2]
+BRUSH_COUNT = int(math.pi * BRUSH_RADIUS ** 2 * TEST_SETTINGS.slider("spawn_density")[2])
 
 
 def _scene(make_engine, name, potential):
     if name == "start":
-        eng = make_engine(SETTINGS.initial_particles)
+        eng = make_engine(TEST_SETTINGS.initial_particles)
     else:
         eng = make_engine(6000 if name == "nbody" else 0, "nbody" if name == "nbody" else "pm")
-    eng.sort_interval = SETTINGS.sort_interval
+    eng.sort_interval = TEST_SETTINGS.sort_interval
     eng.set_potential(potential)
     if name == "brush":
         eng.add_galaxy(CX, CY, BRUSH_RADIUS, count=BRUSH_COUNT, vel_mult=1.0)
@@ -97,10 +97,10 @@ def test_a_lone_pair_feels_the_plain_law(make_engine, solver):
 
 
 def test_the_held_value_only_rises_until_something_starts_it_again():
-    c = Crowding(E.DEVICE)
+    c = Crowding(DEVICE)
 
     def update(own, sigma=40.0):
-        return float(c.update(torch.tensor(own, device=E.DEVICE), sigma))
+        return float(c.update(torch.tensor(own, device=DEVICE), sigma))
     assert [update(own) for own in (1.0, 11.0, 5.0, 21.0, 2.0)] == [1.0, 10.0, 10.0, 20.0, 20.0]
     assert update(5.0, sigma=80.0) == 4.0           # other tiles
     assert update(0.0, sigma=80.0) == 1.0           # an empty scene
@@ -114,8 +114,8 @@ def test_the_held_value_only_rises_until_something_starts_it_again():
 
 
 def _sync():
-    if E.DEVICE.type != "cpu":
-        getattr(torch, E.DEVICE.type).synchronize()
+    if DEVICE.type != "cpu":
+        getattr(torch, DEVICE.type).synchronize()
 
 
 @pytest.mark.parametrize("solver,count", [("pm", 100000), ("nbody", 5000)])
@@ -128,7 +128,7 @@ def test_what_resets_the_crowding(make_engine, solver, count):
     assert dense > 10.0
     # The scene spreads out: the value is held, also through a change of the kernel that leaves sigma alone
     n = eng.num_active
-    eng.pos[:n] = torch.rand((n, 2), device=E.DEVICE) * 0.9 * E.UNIVERSE_W
+    eng.pos[:n] = torch.rand((n, 2), device=DEVICE) * 0.9 * WORLD_W
     eng.softening_length = 3.0
     eng.precompute_kernel()
     eng.step(1e-6)
@@ -157,7 +157,7 @@ def test_painting_after_erasing_everything(make_engine, solver, start, count):
     eng = make_engine(start, solver)
     eng.set_potential("lennard_jones")
     eng.step(DT)
-    eng.remove_particles(CX, CY, 2.0 * E.UNIVERSE_W)
+    eng.remove_particles(CX, CY, 2.0 * WORLD_W)
     eng.step(DT)
     assert _held(eng) == 1.0
     assert paint(eng) == pytest.approx(expected, rel=0.02)
@@ -188,7 +188,7 @@ def test_nbody_tile_count_is_the_bincount_one(sigma):
     tile = (pos / sigma).long()
     counts = torch.bincount(tile[:, 1] * 2000 + tile[:, 0]).double()
     expected = float((counts ** 2).sum() / counts.sum())
-    assert float(own_tile_count(pos.to(E.DEVICE), sigma)) == pytest.approx(expected, rel=1e-5)
+    assert float(own_tile_count(pos.to(DEVICE), sigma)) == pytest.approx(expected, rel=1e-5)
 
 
 def test_the_smallest_sigma_works_in_nbody(make_engine):
@@ -201,7 +201,7 @@ def test_the_smallest_sigma_works_in_nbody(make_engine):
 
 @pytest.mark.parametrize("size", [1, 3, 8, 100])
 def test_block_sums_cover_the_whole_grid(size):
-    grid = torch.randint(0, 9, (40, 100), device=E.DEVICE, dtype=torch.float32)[:, :53]     # a non-contiguous view
+    grid = torch.randint(0, 9, (40, 100), device=DEVICE, dtype=torch.float32)[:, :53]     # a non-contiguous view
     sums = block_sums(grid, size)
     assert sums.shape == (math.ceil(53 / size), math.ceil(40 / size))
     for i in range(sums.shape[0]):

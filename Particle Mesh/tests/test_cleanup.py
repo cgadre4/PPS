@@ -6,6 +6,7 @@ import torch
 
 from particle_mesh.physics import engine as E
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
+from support import DEVICE
 
 
 def test_kernels_are_half_spectrum_and_real_where_possible(make_engine):
@@ -26,7 +27,7 @@ def test_kernels_are_half_spectrum_and_real_where_possible(make_engine):
 @pytest.mark.parametrize("potential", ["gravity", "harmonic", "lennard_jones", "coulomb"])
 def test_nbody_tiling_matches_single_tile(potential):
     """AUDIT 3.5: row tiling must not change the result."""
-    dev = E.DEVICE
+    dev = DEVICE
     g = torch.Generator(device=dev).manual_seed(7)
     N = 1500
     pos = torch.rand(N, 2, device=dev, generator=g) * 800.0

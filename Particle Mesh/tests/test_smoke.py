@@ -5,6 +5,8 @@ import os
 import subprocess
 import sys
 
+from support import TEST_SETTINGS
+
 HARNESS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "headless_main.py")
 
 
@@ -22,10 +24,9 @@ def test_pm_loop():
 
 
 def test_nbody_loop_spawn_is_capped():
-    from particle_mesh.physics import engine as E
     r = _run("nbody")
     assert r["solver"] == "nbody"
-    assert r["num_active"] <= E.NBODY_MAX_PARTICLES
+    assert r["num_active"] <= TEST_SETTINGS.nbody_max_particles
 
 
 def test_potential_view_with_vector_field():

@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from conftest import PM_DIR
-from particle_mesh.physics import engine as E
+from support import DEVICE
 
 
 def _run(script, *args):
@@ -33,7 +33,7 @@ def test_bench_frame(args):
 
 def test_profile_field():
     out = _run("profile_field.py", "2e3", "--calls", "2")
-    if E.DEVICE.type == "cpu":
+    if DEVICE.type == "cpu":
         assert "nothing to profile" in out
     else:
         assert re.search(r"Device kernels of 2 solves: (?!0\.00)[\d.]+ ms per solve", out)

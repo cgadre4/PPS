@@ -2,9 +2,9 @@
 import pytest
 import torch
 
-from particle_mesh.physics import engine as E
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.colormap import colorize
+from support import TEST_SETTINGS, WORLD_H, WORLD_W
 
 
 def reference_nbody_colors(engine, color_map):
@@ -27,7 +27,7 @@ def reference_nbody_colors(engine, color_map):
 
 def test_remove_particles_keeps_survivors_in_order(make_engine):
     eng = make_engine(0)
-    cx, cy = E.UNIVERSE_W / 2, E.UNIVERSE_H / 2
+    cx, cy = WORLD_W / 2, WORLD_H / 2
     clumps = [(cx - 300, cy), (cx, cy), (cx + 300, cy)]
     per = 100
     for k, (x, y) in enumerate(clumps):
@@ -47,7 +47,7 @@ def test_remove_particles_keeps_survivors_in_order(make_engine):
 
 def test_count_lut_matches_colorize(make_engine):
     eng = make_engine()
-    renderer = MR.MeshRenderer(eng.kernels)
+    renderer = MR.MeshRenderer(eng.kernels, TEST_SETTINGS)
     cmap = torch.tensor([[i * 30, 255 - i * 25, (i * 77) % 256] for i in range(9)], dtype=torch.float32,
                         device=eng.device)
     lut = renderer._counts_lut(cmap, 0.0, 3.0, 1.0)

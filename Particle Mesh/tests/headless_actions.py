@@ -14,6 +14,7 @@ pressed and panel sliders set (by label; "min"/"max" pick the slider's own bound
 real ImGui object, so its widgets are drawn and its own code paths run.
 """
 import argparse
+import functools
 import json
 import math
 import os
@@ -23,7 +24,7 @@ import traceback
 from types import SimpleNamespace
 
 PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, PM_DIR)
+sys.path[:0] = [PM_DIR, os.path.join(PM_DIR, "tools")]
 os.chdir(PM_DIR)
 
 parser = argparse.ArgumentParser()
@@ -41,47 +42,15 @@ bootstrap.init_taichi()
 import taichi as ti  # noqa: E402
 import torch  # noqa: E402
 
+from _offscreen import SCENE, OffscreenWindow  # noqa: E402
 from particle_mesh.app import build_app  # noqa: E402
 from particle_mesh.kernels.interface import PARKED  # noqa: E402
 from particle_mesh.physics import engine as E  # noqa: E402
+from support import TEST_SETTINGS, lit_fraction  # noqa: E402
 
 LMB, RMB, MMB, CTRL, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SPACE
 UP, DOWN, LEFT, RIGHT = ti.ui.UP, ti.ui.DOWN, ti.ui.LEFT, ti.ui.RIGHT
-SCENE = (0.6, 0.5)            # cursor over the scene, right of the panel
 FRAMES = 2 if ARGS.quick else 4   # frames per "hold" step
-
-
-class ScriptedWindow:
-    """Real GGUI window (offscreen unless --visible) with scripted input."""
-
-    def __init__(self, name, res, vsync=False, pos=(0, 0)):
-        self._w = ti.ui.Window(name, res, vsync=vsync, show_window=ARGS.visible, pos=pos)
-        self.running = True
-        self.held = set()
-        self.cursor = SCENE
-        self.events = []
-
-    def __getattr__(self, k):
-        return getattr(self._w, k)
-
-    def is_pressed(self, *keys):
-        return any(k in self.held for k in keys)
-
-    def get_cursor_pos(self):
-        return self.cursor
-
-    def get_events(self, *args):
-        events, self.events = self.events, []
-        return events
-
-    def show(self):
-        """Visible: present the frame. Offscreen: the real show() crashes without a window, so draw the frame
-        into the image buffer instead; never drawing lets GGUI work pile up until the GPU runs out of resources
-        (UR_RESULT_ERROR_OUT_OF_RESOURCES), which the real app never does."""
-        if ARGS.visible:
-            self._w.show()
-        else:
-            self.last_image = self._w.get_image_buffer_as_numpy()
 
 
 class ScriptedGui:
@@ -121,7 +90,8 @@ def build():
     factory = None
     if ARGS.particles is not None:
         factory = lambda solver: E.SimulationEngine(initial_particles=ARGS.particles, solver=solver)  # noqa: E731
-    app = build_app(ARGS.solver, window_factory=ScriptedWindow, engine_factory=factory)
+    app = build_app(ARGS.solver, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible),
+                    engine_factory=factory)
     app.imgui = ScriptedGui(app.imgui)
     return app
 
@@ -250,8 +220,7 @@ def frame_ok(label):
     show() breaks ImGui's frame scope (an assertion abort), and there the frame is on screen anyway."""
     if ARGS.visible:
         return None
-    img = WIN.last_image
-    lit = float((img[..., :3].max(axis=-1) > 0.05).mean())
+    lit = lit_fraction(WIN.last_image)
     if not lit > 0.0:
         FAILURES.append(f"{label}: empty frame")
     return lit
@@ -418,7 +387,7 @@ OWN_SLIDERS = {"gravity": ["Gravity (Log)"], "coulomb": ["Coulomb Const (Log)"],
                "lennard_jones": ["LJ Epsilon", "LJ Sigma"]}
 SHARED = ["Force Range", "Friction (Gas Cooling)", "Force Softening Length", "Time Scale (Log)",
           "Gravity Mag", "Gravity Angle (Deg)", "Spawn Velocity (x orbit)", "Density (stars/px^2)"]
-REBUILD = int(math.ceil(E.KERNEL_REBUILD_DELAY * E.FPS_TARGET)) + 2   # frames until a debounced rebuild runs
+REBUILD = int(math.ceil(E.KERNEL_REBUILD_DELAY * TEST_SETTINGS.fps_target)) + 2   # frames until a debounced rebuild runs
 
 
 def wait_rebuild(label):

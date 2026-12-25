@@ -6,14 +6,13 @@ import pytest
 import torch
 
 from particle_mesh import kernels as K
-from particle_mesh.physics import engine as E
 from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights, pressure_acceleration
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pm_solver import ParticleMeshSolver
 from particle_mesh.physics.potentials import PotentialsManager, attraction
+from support import CS, DEVICE, GRID, WORLD_H, WORLD_W
 
-CS = E.PHYSICS_CELL_SIZE
-CY = E.UNIVERSE_H / 2.0 + CS / 2
+CY = WORLD_H / 2.0 + CS / 2
 # LJ checks scale with the grid: PM resolves the core only to about the CIC width (sigma = 20 cells here)
 LJ_SIGMA = 20 * CS
 
@@ -51,12 +50,12 @@ def test_open_boundary_deletes_escaped_particles(make_engine):
     eng.G = 1e-6
     eng.friction = 0.0
     eng.precompute_kernel()
-    eng.pos[:3] = torch.tensor([[1.0, CY], [E.UNIVERSE_W / 2, CY], [E.UNIVERSE_W - 1.0, CY]])
+    eng.pos[:3] = torch.tensor([[1.0, CY], [WORLD_W / 2, CY], [WORLD_W - 1.0, CY]])
     eng.vel[:3] = torch.tensor([[-2000.0, 0.0], [0.0, 0.0], [5.0, 3.0]])
     eng.step(1.0 / 120.0)
     eng.settle()                                                 # escapes are parked first
     assert eng.num_active == 2                                   # the first one left through x = 0
-    assert eng.pos[0, 0].item() == pytest.approx(E.UNIVERSE_W / 2, abs=1e-2)
+    assert eng.pos[0, 0].item() == pytest.approx(WORLD_W / 2, abs=1e-2)
     assert eng.vel[1, 1].item() == pytest.approx(3.0, abs=1e-3)  # survivors keep their state, compacted in order
     for _ in range(60):
         eng.step(1.0 / 120.0)
@@ -67,7 +66,7 @@ def test_open_boundary_deletes_escaped_particles(make_engine):
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
 def test_nothing_wraps_around_at_any_edge(make_engine, solver):
     """A particle leaving through any edge is gone: it never reappears at the opposite edge."""
-    W, H = E.UNIVERSE_W, E.UNIVERSE_H
+    W, H = WORLD_W, WORLD_H
     eng = make_engine(5, solver)
     eng.G = 1e-6
     eng.friction = 0.0
@@ -85,7 +84,6 @@ def test_nothing_wraps_around_at_any_edge(make_engine, solver):
 def test_periodic_mode_is_gone(make_engine):
     """The periodic torus was removed (and reflective walls before it): open is the only boundary."""
     eng = make_engine(1)
-    assert not hasattr(E, 'BOUNDARY_MODES')
     for name in ('boundary_mode', 'periodic', 'toggle_boundary'):
         assert not hasattr(eng, name), name
     for backend in (K.TorchBackend(), K.TaichiBackend()):
@@ -102,7 +100,7 @@ def test_open_spawn_outside_the_mesh_is_dropped(make_engine):
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
 def test_no_attraction_through_the_edge(make_engine, solver):
     """Two particles near opposite edges attract across the mesh, never through the edge (no periodic images)."""
-    x0, x1 = 100.0 + CS / 2, E.UNIVERSE_W - 100.0 + CS / 2
+    x0, x1 = 100.0 + CS / 2, WORLD_W - 100.0 + CS / 2
     a = _pair_accel(make_engine, solver, 'gravity', x0, x1)
     assert a > 0
     assert a == pytest.approx(1.0 / (x1 - x0), rel=0.05)         # free-space |a| = G m / r
@@ -114,9 +112,9 @@ def test_pressure_smoothing_does_not_wrap(make_engine):
     eng = make_engine(0)
     n = 20000
     g = torch.Generator(device=eng.device).manual_seed(3)
-    pos = torch.rand(n, 2, device=eng.device, generator=g) * torch.tensor([2 * CS, E.UNIVERSE_H / 4],
+    pos = torch.rand(n, 2, device=eng.device, generator=g) * torch.tensor([2 * CS, WORLD_H / 4],
                                                                           device=eng.device)
-    pos[:, 1] += E.UNIVERSE_H * 3 / 8
+    pos[:, 1] += WORLD_H * 3 / 8
     eng.load_particles_from_array(pos.cpu().numpy())
     eng.G = 1e-6
     eng.softening_length = 4 * CS                                 # smoothing length: 4 cells
@@ -124,7 +122,7 @@ def test_pressure_smoothing_does_not_wrap(make_engine):
     eng.pressure_strength = 1000.0
     eng.precompute_kernel()
     eng.step(1e-6)
-    grids = [torch.empty((E.GRID_H, E.GRID_W), device=eng.device) for _ in range(2)]
+    grids = [torch.empty((GRID.height, GRID.width), device=eng.device) for _ in range(2)]
     px, _ = pressure_acceleration(eng.pm_solver.gas, CS, *grids)
     assert float(px[:, :8].abs().max()) > 0
     assert float(px[:, -8:].abs().max()) <= 1e-4 * float(px[:, :8].abs().max())
@@ -141,7 +139,7 @@ def test_pressure_smoothing_does_not_wrap(make_engine):
     ("lennard_jones", 1.5 * LJ_SIGMA, 8192.0, 0.25),   # beyond the minimum: attractive tail
 ])
 def test_open_pm_matches_nbody_force_law(make_engine, potential, sep, force_range, rel):
-    cx = E.UNIVERSE_W / 2.0 + CS / 2
+    cx = WORLD_W / 2.0 + CS / 2
     x0, x1 = cx - sep / 2, cx + sep / 2
     params = {"sigma": LJ_SIGMA} if potential == "lennard_jones" else {}
     a_pm = _pair_accel(make_engine, "pm", potential, x0, x1, force_range, **params)
@@ -156,27 +154,27 @@ def test_open_pm_matches_nbody_force_law(make_engine, potential, sep, force_rang
 
 def test_lennard_jones_core_repels_in_nbody(make_engine):
     """N-body LJ had the sign flipped (core attracted, tail repelled)."""
-    cx = E.UNIVERSE_W / 2.0
+    cx = WORLD_W / 2.0
     assert _pair_accel(make_engine, 'nbody', 'lennard_jones', cx - 15.0, cx + 15.0) < 0
     assert _pair_accel(make_engine, 'nbody', 'lennard_jones', cx - 30.0, cx + 30.0) > 0
 
 
 def test_harmonic_springs_stay_attractive(make_engine):
     """The PM spring potential was screened instead of the force, so springs pushed apart beyond 2 x range."""
-    cx = E.UNIVERSE_W / 2.0 + CS / 2
+    cx = WORLD_W / 2.0 + CS / 2
     assert _pair_accel(make_engine, 'pm', 'harmonic', cx - 300.0, cx + 300.0, 100.0) > 0
 
 
 def test_isolated_kernel_is_square(make_engine):
     eng = make_engine(0)
-    s = 2 * max(E.GRID_W, E.GRID_H)
+    s = 2 * max(GRID.width, GRID.height)
     assert eng.pm_solver.effective_kernel('gravity', eng._physics_params()).shape == (s, s // 2 + 1)
-    assert eng.pm_solver.phi.shape == (E.GRID_H, E.GRID_W)
+    assert eng.pm_solver.phi.shape == (GRID.height, GRID.width)
 
 
 def test_force_range_at_max_means_no_screening(make_engine):
     eng = make_engine(0)
-    eng.gravity_range = E.FORCE_RANGE_OFF
+    eng.gravity_range = math.inf
     assert eng._physics_params()['force_range'] == math.inf
     eng.gravity_range = 100.0
     assert eng._physics_params()['force_range'] == 100.0
@@ -186,7 +184,7 @@ def test_force_range_at_max_means_no_screening(make_engine):
 @pytest.mark.parametrize("sep_cells,force_range", [(30, 300.0), (60, 300.0), (200, 300.0), (20, 1000.0)])
 def test_screened_pm_matches_nbody(make_engine, potential, sep_cells, force_range):
     """Gravity/Coulomb with a finite force range use the N-body law exp(-r/range) / r in both solvers."""
-    cx = E.UNIVERSE_W / 2.0 + CS / 2
+    cx = WORLD_W / 2.0 + CS / 2
     sep = sep_cells * CS
     x0, x1 = cx - sep / 2, cx + sep / 2
     a_pm = _pair_accel(make_engine, "pm", potential, x0, x1, force_range)
@@ -240,7 +238,7 @@ def test_gaussian_smoothing_is_a_free_space_gaussian(sigma):
     line = torch.exp(-0.5 * (x / sigma) ** 2)
     window = torch.fft.fft(line / line.sum()).real
     ref = torch.fft.ifft2(torch.fft.fft2(grid.double(), s=(s, s)) * window[:, None] * window[None, :]).real[:n, :n]
-    for device in {torch.device('cpu'), E.DEVICE}:
+    for device in {torch.device('cpu'), DEVICE}:
         out = gaussian_smooth(grid.to(device), gaussian_weights(sigma, device)).cpu()
         assert (out - ref).abs().max() <= 1e-4 * ref.max()
         assert float(out.min()) >= 0.0
