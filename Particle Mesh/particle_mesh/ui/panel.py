@@ -84,12 +84,11 @@ class SimulationGUI:
             self.engine.G = 10 ** new_log
 
     def _spawn_image(self, path, spawn_density):
-        camera, view = self.camera, self.settings.view
+        camera = self.camera
         np_coords = self._load(
             path,
             camera.cam_x, camera.cam_y, camera.zoom,
             spawn_density, camera.width, camera.height,
-            view.width, view.height, view.cell,
             self.engine.universe_w, self.engine.universe_h
         )
         if np_coords is not None:

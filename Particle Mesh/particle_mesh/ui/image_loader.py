@@ -26,10 +26,11 @@ def browse_custom_image():
         print(f"Error browsing image: {e}")
     return None, None
 
-def load_image_particles(file_path, cam_x, cam_y, zoom, spawn_density, width, height, view_w, view_h, render_cell_size, universe_w, universe_h):
+def load_image_particles(file_path, cam_x, cam_y, zoom, spawn_density, width, height, universe_w, universe_h):
     """
-    Loads an image, resizes it to fit the screen aspect ratio,
-    and stochastically generates particle coordinates based on pixel grayscale intensity.
+    Loads an image, resizes it to fit the window (width x height screen pixels, whatever the size of a render cell),
+    and stochastically generates particle coordinates based on pixel grayscale intensity, at most spawn_density per
+    screen pixel on average.
     
     Returns a numpy array of shape (N, 2) with coordinates.
     """
@@ -43,14 +44,14 @@ def load_image_particles(file_path, cam_x, cam_y, zoom, spawn_density, width, he
         w_raw, h_raw = img_rgb.size
         
         aspect_img = float(w_raw) / float(h_raw)
-        aspect_screen = float(view_w) / float(view_h)
+        aspect_screen = float(width) / float(height)
         
         if aspect_img > aspect_screen:
-            target_w = view_w
-            target_h = int(view_w / aspect_img)
+            target_w = width
+            target_h = int(width / aspect_img)
         else:
-            target_h = view_h
-            target_w = int(view_h * aspect_img)
+            target_h = height
+            target_w = int(height * aspect_img)
             
         target_w = max(1, target_w)
         target_h = max(1, target_h)
@@ -59,23 +60,22 @@ def load_image_particles(file_path, cam_x, cam_y, zoom, spawn_density, width, he
         img_data = np.array(img_resized, dtype=np.float32)
         intensities = np.mean(img_data, axis=2)
         
-        col_start = (view_w - target_w) // 2
-        row_start = (view_h - target_h) // 2
+        col_start = (width - target_w) // 2
+        row_start = (height - target_h) // 2
         
-        cell_w = (width / zoom) / float(view_w)
-        cell_h = (height / zoom) / float(view_h)
+        pixel = 1.0 / zoom      # in world units
         
         cols_mesh, rows_mesh = np.meshgrid(np.arange(target_w), np.arange(target_h))
         screen_cols_all = col_start + cols_mesh
         screen_rows_all = row_start + rows_mesh
         
-        x_world_all = cam_x + (screen_cols_all + 0.5) * cell_w
-        y_world_all = cam_y + (view_h - screen_rows_all - 0.5) * cell_h
+        x_world_all = cam_x + (screen_cols_all + 0.5) * pixel
+        y_world_all = cam_y + (height - screen_rows_all - 0.5) * pixel
         
         in_grid_mask = (x_world_all >= 0.0) & (x_world_all < float(universe_w)) & \
                        (y_world_all >= 0.0) & (y_world_all < float(universe_h))
         
-        expected_counts = (intensities / 255.0) * spawn_density * (render_cell_size ** 2)
+        expected_counts = (intensities / 255.0) * spawn_density
         expected_counts[~in_grid_mask] = 0.0
         
         floor_counts = np.floor(expected_counts).astype(np.int32)
@@ -96,8 +96,8 @@ def load_image_particles(file_path, cam_x, cam_y, zoom, spawn_density, width, he
         screen_rows = row_start + np.repeat(r_indices, counts_to_spawn)
         
         new_pos = np.zeros((total_spawn, 2), dtype=np.float32)
-        new_pos[:, 0] = cam_x + (screen_cols + np.random.rand(total_spawn)) * cell_w
-        new_pos[:, 1] = cam_y + (view_h - screen_rows - 1 + np.random.rand(total_spawn)) * cell_h
+        new_pos[:, 0] = cam_x + (screen_cols + np.random.rand(total_spawn)) * pixel
+        new_pos[:, 1] = cam_y + (height - screen_rows - 1 + np.random.rand(total_spawn)) * pixel
         
         new_pos[:, 0] = np.clip(new_pos[:, 0], 0.0, float(universe_w - 0.001))
         new_pos[:, 1] = np.clip(new_pos[:, 1], 0.0, float(universe_h - 0.001))

@@ -22,7 +22,8 @@ class ForceArrows:
     def __init__(self, view, settings):
         """view: the picture's size (geometry.ViewSpec). settings: the arrows' spacing and shape."""
         self.view = view
-        self.spacing = settings.pixels_per_arrow            # in render cells; also the length of the longest arrow
+        # In render cells, but as far apart on the screen whatever their size. Also the length of the longest arrow
+        self.spacing = max(1, round(settings.pixels_per_arrow / view.cell))
         self.length_scale = settings.arrow_length_scale
         self.head_size = settings.arrow_head_size           # wing length relative to the shaft
         self.head_angle = settings.arrow_head_angle         # between wing and shaft, radians

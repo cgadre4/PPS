@@ -50,11 +50,12 @@ def test_count_lut_matches_colorize(make_engine):
     renderer = MR.MeshRenderer(eng.kernels, TEST_SETTINGS)
     cmap = torch.tensor([[i * 30, 255 - i * 25, (i * 77) % 256] for i in range(9)], dtype=torch.float32,
                         device=eng.device)
-    lut = renderer._counts_lut(cmap, 0.0, 3.0, 1.0)
-    counts = torch.arange(lut.shape[0] + 5, device=eng.device)
-    via_lut = lut[counts.clamp(max=lut.shape[0] - 1)]
-    via_float = colorize(counts.to(torch.float32), cmap, 0.0, 3.0, 1.0)
-    assert torch.equal(via_lut, via_float)
+    for curve in ((0.0, 3.0, 1.0, 1.0), (0.0, 3.0, 1.2 / 16.0, 1.2)):       # scale, faintest: multipliers 1 and 4
+        lut = renderer._counts_lut(cmap, *curve)
+        counts = torch.arange(lut.shape[0] + 5, device=eng.device)
+        via_lut = lut[counts.clamp(max=lut.shape[0] - 1)]
+        via_float = colorize(counts.to(torch.float32), cmap, *curve)
+        assert torch.equal(via_lut, via_float)
 
 
 @pytest.mark.parametrize("potential", ["gravity", "coulomb"])

@@ -3,6 +3,7 @@
 import pytest
 import torch
 
+from particle_mesh.geometry import RENDER_MULTIPLIERS, ViewSpec
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.viewport import build_view_grid
 from particle_mesh.render.camera import SimulationCamera
@@ -29,31 +30,33 @@ def test_splat_and_colormap_reach_the_frame(make_engine, headless_canvas):
     assert float(img[:60, :50, :3].max()) == 0.0                 # no minimap pasted into the corner any more
 
 
+@pytest.mark.parametrize("cell", RENDER_MULTIPLIERS)
 @pytest.mark.parametrize("zoom,frac", [(1.0, (0.70, 0.40)), (3.0, (0.30, 0.65)), (0.5, (0.55, 0.30))])
-def test_view_grid_aligns_with_particle_view(make_engine, zoom, frac):
-    """AUDIT 2.10: a marker on the physics grid and particles at the same world point land in the same cell."""
+def test_view_grid_aligns_with_particle_view(make_engine, zoom, frac, cell):
+    """AUDIT 2.10: a marker on the physics grid and particles at the same world point land in the same cell,
+    whatever its size in screen pixels."""
     eng = make_engine()
-    rcs = VIEW.cell
+    view = ViewSpec(VIEW.screen_w, VIEW.screen_h, cell)
     cs = eng.grid.cell_size
     gh, gw = eng.pm_solver.density_grid.shape
-    cam = SimulationCamera(VIEW.screen_w, VIEW.screen_h, eng.universe_w, eng.universe_h)
+    cam = SimulationCamera(view.screen_w, view.screen_h, eng.universe_w, eng.universe_h)
     if zoom != 1.0:
-        cam.zoom_around_mouse(VIEW.screen_w * 0.5, VIEW.screen_h * 0.5, zoom)
-    wx, wy = cam.screen_to_world(frac[0] * VIEW.screen_w, frac[1] * VIEW.screen_h)
+        cam.zoom_around_mouse(view.screen_w * 0.5, view.screen_h * 0.5, zoom)
+    wx, wy = cam.screen_to_world(frac[0] * view.screen_w, frac[1] * view.screen_h)
     i, j = int(wx // cs), int(wy // cs)
     mx, my = (i + 0.5) * cs, (j + 0.5) * cs
 
     pos = torch.tensor([[mx, my]], device=eng.device).repeat(500, 1)
-    counts = eng.kernels.splat_view(pos, 500, cam.window(VIEW.width, VIEW.height, rcs))
-    pidx = int(torch.argmax(counts))                           # counts are (VIEW_W, VIEW_H), x-major
-    particle_cell = (pidx // VIEW.height, pidx % VIEW.height)
-    expected = (int(((mx - cam.cam_x) * cam.zoom) // rcs), int(((my - cam.cam_y) * cam.zoom) // rcs))
+    counts = eng.kernels.splat_view(pos, 500, cam.window(view.width, view.height, cell))
+    pidx = int(torch.argmax(counts))                           # counts are (width, height), x-major
+    particle_cell = (pidx // view.height, pidx % view.height)
+    expected = (int(((mx - cam.cam_x) * cam.zoom) // cell), int(((my - cam.cam_y) * cam.zoom) // cell))
     assert particle_cell == expected
 
     jj, ii = torch.meshgrid(torch.arange(gh, device=eng.device, dtype=torch.float32),
                             torch.arange(gw, device=eng.device, dtype=torch.float32), indexing='ij')
     blob = torch.exp(-((ii - i) ** 2 + (jj - j) ** 2) / (2 * 3.0 ** 2))
-    grid = build_view_grid(VIEW, cam, eng.universe_w, eng.universe_h, eng.device)
+    grid = build_view_grid(view, cam, eng.universe_w, eng.universe_h, eng.device)
     sampled = torch.nn.functional.grid_sample(blob[None, None], grid, align_corners=False)[0, 0]
     sidx = int(torch.argmax(sampled))
     view_cell = (sidx % sampled.shape[1], sidx // sampled.shape[1])
