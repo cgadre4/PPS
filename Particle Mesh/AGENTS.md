@@ -43,7 +43,7 @@ uv run python main.py              # from this folder
     - `taichi` when Taichi shares memory with the torch device (torch CUDA + Taichi CUDA, or torch CPU + Taichi CPU);
     - `torch` otherwise. The development laptop (Intel Arc B390) uses torch XPU + Taichi Vulkan, so it gets `torch`.
     - Override with `simulation.KERNEL_BACKEND`.
-- **Tests:** `uv run pytest` from this folder (~35 s, all headless). Run the suite before and after any change. `uv run pytest -m actions` adds the end-to-end action tests (~6 min, below).
+- **Tests:** `uv run pytest` from this folder (~55 s on the desktop, all headless). Run the suite before and after any change. `uv run pytest -m actions` adds the end-to-end action tests (~6 min, below).
   - `test_kernels.py`: torch vs Taichi backend parity. `test_nbody.py`: fused Taichi N-body kernel vs the torch reference.
   - `test_physics.py`, `test_physics_units.py`, `test_step_paths.py`: audit-bug regressions, open-boundary behaviour, PM vs N-body unit parity, step-path variants.
   - `test_boundaries.py`: open-boundary deletion at every edge (nothing wraps), no periodic images in the field or the pressure smoothing, PM vs N-body agreement for every potential, screening on and off, the square isolated kernel, FFT padding that stays zero.
@@ -51,15 +51,17 @@ uv run python main.py              # from this folder
   - `test_particle_pass.py`, `test_particle_store.py`, `test_taichi_launch.py`: the fused particle passes against the torch backend (all four mesh edges, charges, pressure, zoomed views, parked escapes), and the particle arrays (sorting, compaction, live count, the stale-density key).
   - `test_deconvolution.py`: the capped CIC deconvolution (near-field bias down, far field still isotropic, no self-force).
   - `test_rendering.py`, `test_render_extract.py`, `test_safety_net.py`: frame contents, view alignment, the extracted render pieces, and behaviour pinned before the refactor.
+  - `test_no_waits.py` (CUDA only): stepping, drawing, zooming, changing the theme, painting, erasing and dragging a slider return while the GPU is still busy. Add a case for anything new that runs inside a frame.
   - `test_presenter.py`: which frame is shown with and without overlap, the force arrows' vertices, `App.frame` drawing from the step's own splat.
   - `test_engine_commands.py`, `test_view_state.py`, `test_controls.py`, `test_settings.py`: engine commands, ViewState forwarding and palettes, input handling with a scripted fake window and clock (wheel, frame-rate independent key zoom, panel zoom controls), settings vs `config.json`.
   - `test_wheel.py` (Windows only): the WM_MOUSEWHEEL subclass hook on a plain ctypes-made window (notch counting, message chaining, detach on destroy).
   - `test_layering.py`, `test_imports.py`, `test_cleanup.py`: package layering rules, import with no side effects, removed dead code.
+  - `test_tools.py`: `bench_frame.py` and `profile_field.py` still run (each in a subprocess), and the percentile they report.
   - `test_smoke.py`: the full app loop per mode, each in a subprocess via `tests/headless_main.py`.
   - `test_actions.py` (marker `actions`, a few minutes): every user action and the extremes of every slider through the real `App.frame`, in PM and N-body, via `tests/headless_actions.py` in a subprocess. It drives the real panel through a proxy of the ImGui object (scripted button presses and slider values; every widget still drawn), and after every frame checks: no crash, finite positions and velocities, count within capacity, every particle on the mesh or parked and counted, zoom within limits. It fails if any panel button (except the file-dialog Browse) or slider was never exercised. Not part of the default run (`pytest.ini` deselects the marker; ~6 min): run it with `uv run pytest -m actions`, at least after changes to input, the panel, the camera, rendering or the engine step.
   - `uv run python tests/headless_actions.py pm --visible` (or `nbody`) runs the same script in a real window, presenting every frame. `ACTIONS_TRACE=1` prints each step with the particle count, zoom and XPU memory; `ACTIONS_SYNC=1` synchronises and times each frame section, so an asynchronous GPU error is attributed to its section.
 - **Benchmark:** `uv run python tools/bench_frame.py [1e6 16e6 ...]` reports median, p90 and p99 of three things, with the app's backend selection: `step` (including the splat with fused kernels), `present` (the rest of the frame, serially), and `frame` (both as the app runs them, overlapped where the app overlaps).
-  - Flags: `--present` (add a stand-in for `window.show()`, which needs a visible window: reading GGUI's depth buffer makes it draw the frame, and overstates `show()` somewhat), `--zoom Z`, `--field` (force arrows), `--frames N`, `--warmup N`, `--solver nbody`, `--overlap auto|on|off`, `--potential P`, `--range R` (force range; default no screening), `--pressure M`, `--solve-only` (only the PM field solve, timed with device events, without the deposit; the gate for FFT-path changes), `--app` (whole `App.frame`, one count; A/B only, because unpresented GGUI work stalls the shared GPU of the B390).
+  - Flags: `--present` (add a stand-in for `window.show()`, which needs a visible window: reading GGUI's depth buffer makes it draw the frame, and overstates `show()` somewhat), `--zoom Z`, `--field` (force arrows), `--frames N`, `--warmup N`, `--solver nbody`, `--overlap auto|on|off`, `--potential P`, `--range R` (force range; default no screening), `--pressure M`, `--solve-only` (only the PM field solve, timed with device events, plus the density smoothing if `--pressure` is given; without the deposit, except that Coulomb with pressure deposits the number density in every call; the gate for FFT-path changes), `--app` (whole `App.frame`, one count; A/B only, because unpresented GGUI work stalls the shared GPU of the B390).
   - `uv run python tools/profile_field.py [1e6]` lists the device kernels of one field solve with launches and time each. `tools/_common.py` holds what the tools share.
   - Compare before and after performance changes, back to back. The tools follow the current API, so to time another commit, run that commit's own copy, or a script that handles both.
 - **Headless technique:** wrap `ti.ui.Window` with `show_window=False`, stub the input methods, and read `get_image_buffer_as_numpy()`. Don't call `window.show()` without a visible window; it crashes. Offscreen, call `get_image_buffer_as_numpy()` every frame in its place: a loop that never draws lets GGUI work pile up until Level Zero fails with `UR_RESULT_ERROR_OUT_OF_RESOURCES` (seen after ~600 frames at 4M particles). On a visible window, don't read the image buffer outside `show()`: it breaks ImGui's frame scope (`g.WithinFrameScope` assertion abort). GGUI supports one window per process. `app.build_app(window_factory=...)` takes the wrapper directly.
@@ -76,10 +78,10 @@ uv run python main.py              # from this folder
 ### Intel XPU rule: never pass XPU tensors to Taichi kernels
 
 Taichi 1.7.4 has no XPU backend. On Vulkan it copies every non-CPU tensor argument to the host before a kernel and back again after (`taichi/lang/kernel_impl.py`). Measured on the B390, 1M-particle physics took 115 ms per step that way, against 11.5 ms with the torch backend.
-- Particle hot paths go through `engine.kernels`. Particle Taichi kernels are launched only from the `particle_mesh.kernels` package (`kernels.nbody_accel` for N-body).
+- Particle hot paths go through `engine.kernels`. Particle Taichi kernels are launched only from the `particle_mesh.kernels` package (`kernels.nbody_accel` for N-body), always through `taichi_launch.launch`.
 - Data destined for a Taichi field (the N-body circles' vertex buffers) goes through `runtime.device.to_taichi(tensor)` then `field.from_torch(...)`. That makes one explicit host copy only when memory isn't shared.
 - PM frames and the force arrows don't go through a Taichi field at all. They're copied once into persistent pinned host buffers and handed to GGUI as host-mapped memory (`render/frame_presenter.FramePresenter`).
-- The brush ring and the "show panel" arrow don't either. Their vertices sit in persistent NumPy buffers in GGUI's vertex layout, handed to the PyCanvas directly (`ggui_present.draw_host_circles`/`draw_host_triangles`). The public `canvas.circles`/`triangles` launch a Taichi copy kernel into a fresh NumPy buffer on every call, which waits for the Vulkan queue: ~1.3 ms of every windowed frame for the 64-dot ring.
+- The brush ring and the "show panel" arrow don't either. Their vertices sit in persistent NumPy buffers in GGUI's vertex layout, handed to the PyCanvas directly (`ggui_present.draw_host_lines`/`draw_host_triangles`). The public `canvas.lines`/`triangles` launch a Taichi copy kernel into a fresh NumPy buffer on every call, which waits for the Vulkan queue: ~1.3 ms of every windowed frame when the ring was still 64 dots (it is a 128-segment outline now).
 
 ### Measured performance (Arc B390, torch backend, 2048² grid, 2880×1800 window, `RENDER_CELL_SIZE` 2)
 
@@ -103,11 +105,13 @@ Where the time goes at 1M:
 
 | Particles | Step with splat, `master` | Step, now | p99 | Frame with a `show()` stand-in, `master` | Frame, now | Peak memory |
 |---|---|---|---|---|---|---|
-| 1M | 10.9 ms | 6.35 ms | 7.1 ms | 28.4 ms | 17.7 ms | 6.1 GB |
-| 16M | 12.5 ms | 7.05 ms | 8.8 ms | 30.1 ms | 17.9 ms | 6.1 GB |
-| 100M | 23.3 ms | 13.3 ms | 23.3 ms | 40.7 ms | 20.6 ms | 8.6 GB |
+| 1M | 10.9 ms | 6.35 ms | 7.0 ms | 28.6–29.8 ms | 18.7–19.8 ms | 6.1 GB |
+| 16M | 12.4 ms | 7.05 ms | 8.8 ms | 30.9 ms | 18.6–18.9 ms | 6.1 GB |
+| 100M | 23.4 ms | 13.3 ms | 22.1 ms | 41.8 ms | 21.1 ms | 8.6 GB |
+| 1M, isothermal or polytropic pressure | 21.2 ms | 7.45 ms | 8.1 ms | 39.3 ms | 18.8–19.6 ms | 6.4 GB |
 
-- The field solve is ~6.0 ms of the step at any particle count (padded 16384² FFT); the particle pass, deposit and splat included, is ~0.3 ms at 1M and most of the rest at 100M, where the slowest steps are the ones that sort. Isothermal pressure adds ~5 ms per step.
+- The field solve is ~6.0 ms of the step at any particle count (padded 16384² FFT); the particle pass, deposit and splat included, is ~0.3 ms at 1M and most of the rest at 100M, where the slowest steps are the ones that sort. Gas pressure adds ~1.1 ms per step at 1M and ~2.2 ms at 100M.
+- Painting or erasing in every frame adds under 1.5 ms to a whole frame at 1M and ~4 ms at 100M; zooming adds nothing measurable. The force arrows add ~1.1 ms.
 - At 1M and 16M the frame is limited by GGUI taking over the 4K image (~16 ms of CPU per frame offscreen, for `set_image` and the draw), not by the simulation. No way round it was found in Taichi's Python API (`AUDIT.md` §12).
 - N-body 25k: ~1.7 ms per step.
 
@@ -125,7 +129,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 - `display`: window size, FPS cap, arrow-overlay styling, `ui_width` (panel width as a fraction of the window), `OVERLAP_FRAMES` (`"auto"`/`true`/`false`: show each PM frame one frame late while the GPU computes the next; `"auto"` means on CUDA with the fused kernels).
 - `simulation`:
   - `SOLVER` (`"pm"` or `"nbody"`; chosen at startup only, there is no runtime switch).
-  - `TAICHI_BACKEND`, `KERNEL_BACKEND` (`"auto"`/`"torch"`/`"taichi"`), `TORCH_COMPILE`.
+  - `TAICHI_BACKEND`, `KERNEL_BACKEND` (`"auto"`/`"torch"`/`"taichi"`; anything else is an error), `TORCH_COMPILE`.
   - `FFT_KERNEL` (`"auto"`/`"torch"`/`"taichi"`): the field solve's column transform. `"auto"` takes the fused Taichi kernel where it runs (8192² mesh, torch and Taichi both on CUDA) unless `KERNEL_BACKEND` is `"torch"`; an explicit `"taichi"` that cannot run is an error.
   - `SORT_INTERVAL`: re-sort particles by grid tile every N PM steps; 0 disables.
   - `FIELD_INTERVAL`: opt-in multi-rate PM. Rebuild the field every N steps and reuse it in between; spawns and erases force a rebuild. Default 1.
@@ -144,14 +148,14 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 | `view_state.py` | `ViewState`: view toggles, colour ranges, theme index. `ViewWindow`: the part of the world on screen, in render cells. Pure Python. |
 | `runtime/bootstrap.py` | `configure_torch_env`, idempotent `init_taichi`, `print_status`. The only place that calls `ti.init`/`ti.reset`. |
 | `runtime/device.py` | `get_torch_device`, `taichi_shares_memory`, `to_taichi`, `const_tensor`, `record_event`, `AsyncCounter` (reads a device counter without waiting). |
-| `kernels/__init__.py`, `interface.py` | Backend selection (`make_backend`), the two backends and `nbody_accel`; the `ParticleKernels` protocol, `Push` and the parking convention. |
+| `kernels/__init__.py`, `interface.py` | Backend selection (`make_backend`), the two backends and `nbody_accel`; the `ParticleKernels` protocol, `Push`, `Gas` and the parking convention. |
 | `kernels/torch_impl.py`, `taichi_impl.py` | The particle kernels of the two backends. |
 | `kernels/convolution.py`, `taichi_fft.py` | The field solve's zero-padded FFT convolution (`TorchConvolution`, `TaichiConvolution`, `make_convolution`); the fused Taichi column kernel. |
-| `kernels/grid_ops.py` | Finite differences, sampling at positions, Gaussian smoothing. Pure PyTorch. |
+| `kernels/grid_ops.py` | Finite differences, sampling forces and pressure at positions, Gaussian smoothing. Pure PyTorch. |
 | `kernels/taichi_launch.py` | `launch`: how every Taichi kernel on torch tensors is started. |
 | `physics/engine.py` | `SimulationEngine`: parameters, commands, `step`. |
 | `physics/particles.py` | `ParticleStore`: the particle arrays, sorting, adding and removing. |
-| `physics/pm_solver.py`, `potentials.py`, `nbody_solver.py` | PM field solve and step, force laws with their Fourier kernels and pressure, direct N-body. |
+| `physics/pm_solver.py`, `potentials.py`, `nbody_solver.py` | PM field solve and step, force laws with their Fourier kernels, direct N-body. |
 | `render/mesh_renderer.py`, `arrows.py` | `MeshRenderer.render_pm`: PM density and potential views; `ForceArrows`. |
 | `render/frame_presenter.py`, `ggui_present.py` | `FramePresenter`: device image to window, overlapped or serial. The calls into Taichi's private canvas API. |
 | `render/colormap.py`, `viewport.py` | Colour LUTs and `Palettes`; viewport `grid_sample` coordinates. |
@@ -169,14 +173,17 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 
 Input (`InputController.process` → `FrameIntent`) → brush spawn/erase → `engine.step(dt, window)` → render (`MeshRenderer.render_pm` or `CircleRenderer.render_nbody`) → brush ring → ImGui panel (or the "show panel" arrow) → `window.show()`. `App.run()` adds the FPS throttle. `dt = (1/FPS_TARGET) * 10**controls.log_time` (the previous frame's slider value).
 
-With fused kernels (CUDA) one PM frame does this on the GPU, without the CPU ever waiting for it:
+With fused kernels (CUDA) one PM frame does this on the GPU, without the CPU waiting for it (exceptions below):
 
 ```
 density of the current positions is already in the padded buffer (left there by the previous pass)
 rfft rows -> column_conv (one Taichi kernel) -> irfft rows -> phi
-one particle pass: gather from phi, kick, drift, park escapes, deposit for the next step, splat the view
+(gas pressure: smooth the density into a grid of its own)
+one particle pass: gather from phi and that grid, kick, drift, park escapes, deposit for the next step, splat the view
 colour -> non-blocking copy to a host slot; meanwhile the CPU hands the previous frame to GGUI
 ```
+
+The CPU does wait in a step that sorts (once per `SORT_INTERVAL`), when a brush stroke crosses the edge of the mesh, when a stroke or image no longer fits and parked particles have to make room, and for one-off work such as a kernel rebuild. `present` waits for the previous frame's copy, which is the pacing.
 
 | torch device / Taichi | field solve | particle pass | escapes | presentation |
 |---|---|---|---|---|
@@ -187,9 +194,11 @@ colour -> non-blocking copy to a host slot; meanwhile the CPU hands the previous
 | N-body, any device | – | – | deleted every step | circles |
 
 - **`SimulationEngine`** is the single source of simulation state:
-  - The particles are in `engine.particles`, a `ParticleStore`: preallocated `pos`/`vel` (`MAX_PARTICLES x 2`, float32) and `masses` (int8), of which the first `num_active` slots are in use. Every per-particle op must slice `[:num_active]`. `engine.pos` and the others forward to it.
+  - The particles are in `engine.particles`, a `ParticleStore`: preallocated `pos`/`vel` (`capacity() x 2`, float32) and `masses` (int8), of which the first `num_active` slots are in use. Every per-particle op must slice `[:num_active]`. `engine.pos` and the others forward to it.
   - Spawning appends. Deletion and sorting gather the survivors once into spare arrays and swap those in (`_take`), so never keep a reference to `pos`/`vel`/`masses` across a step.
-  - **Parked particles:** with fused kernels a particle that leaves the mesh is moved to `(PARKED, PARKED)` (`kernels/interface.py`) and dropped by the next sort (every `SORT_INTERVAL` steps) or compaction, because deleting it at once would cost a GPU sync per step. So `num_active` may include dead slots. Code that touches all particles must skip them (`x >= ALIVE_MIN`); `engine.live_count` is the number to show (it lags a few steps, but never waits); `engine.settle()` drops them now, for tests, tools and exact counts.
+  - **Parked particles:** with fused kernels a particle that leaves the mesh, or is erased (`ParticleStore.park_disk`), is moved to `(PARKED, PARKED)` (`kernels/interface.py`) and dropped by the next sort (every `SORT_INTERVAL` steps) or compaction, because deleting it at once would cost a GPU sync per step. So `num_active` may include dead slots. Code that touches all particles must skip them (`x >= ALIVE_MIN`); `engine.live_count` is the number to show (it lags a few steps, but never waits); `engine.settle()` drops them now, for tests, tools and exact counts. When new particles do not fit, `ParticleStore.free_slots` drops the parked ones first.
+  - Tests and tools may fill rows by hand and then assign `engine.num_active`. That raises an error while particles are parked, because the next sort would drop or move rows: call `settle()` before filling them.
+  - In N-body mode `engine.pm_solver` is `None`, and the arrays only have room for the N-body cap.
   - Constructor: `SimulationEngine(initial_particles=None, solver=None)` (defaults from settings).
   - Commands used by the panel: `set_potential(kind)` (resets masses/charges and rebuilds the kernel), `set_pressure_model(model)`. Slider-driven parameters (G, friction, ...) are plain attributes the panel writes, followed by `request_kernel_rebuild()` for those that shape a kernel (force range, softening, epsilon, sigma).
   - View state lives in `engine.view` (a `ViewState`); `engine.show_potential`, `engine.show_field`, `engine.color_theme` and the other `ViewState` fields forward to it.
@@ -200,16 +209,16 @@ colour -> non-blocking copy to a host slot; meanwhile the CPU hands the previous
   - CIC clamps at the edge (edge-replicated halo in torch; Taichi clamps to `[0, W-1]`), which only affects the outer half cell. The force differences are one-sided at the edges.
   - The periodic torus (and before it, reflective walls) was removed: there is no `boundary_mode`, `toggle_boundary` or `kernels.wrap`. Don't reintroduce a wrapped FFT, wrapped CIC indices, minimum-image distances or an unpadded smoothing.
   - Mirror symmetry in the default scene is the initial condition, not a bug: the startup particles are a uniform rectangle centred in the universe, which collapses symmetrically.
-- **Particle kernels (`particle_mesh.kernels`)** have one interface (`interface.ParticleKernels`: `deposit`, `advance`, `splat_view`, `sort_keys`) with two implementations. `backend.fused` says which contract `advance` follows.
-  - `TaichiBackend` (`taichi_impl.py`, shared memory only, `fused = True`): `advance` is one pass that gathers straight from phi (no force grids), kicks, drifts, parks escapes, deposits the moved particles for the next solve and splats the view. Escapes are counted in `particles.escaped`.
-    - `advance_local_kernel` (CUDA): 512 consecutive, sorted particles sum their deposit into a 48×48 patch in shared memory, in 2⁻²⁰ fixed point, and add each touched cell to the grid once. Particles outside their patch use global atomics, so a stale sort costs time, not accuracy.
+- **Particle kernels (`particle_mesh.kernels`)** have one interface (`interface.ParticleKernels`: `deposit`, `smooth`, `advance`, `splat_view`, `sort_keys`, and `park_disk` on the fused one) with two implementations. `backend.fused` says which contract `advance` follows.
+  - `TaichiBackend` (`taichi_impl.py`, shared memory only, `fused = True`): `advance` is one pass that gathers straight from phi and, with gas pressure, from the smoothed density (no force grids), kicks, drifts, parks escapes, deposits the moved particles for the next solve and splats the view. Escapes are counted in `particles.escaped`.
+    - `advance_local_kernel` (CUDA): 512 consecutive, sorted particles sum their deposit into a 48×48 patch in shared memory, in 2⁻²⁰ fixed point, and add each touched cell to the grid once. Particles outside their patch use global atomics, so a stale sort costs time, not accuracy. `deposit_local_kernel` does the same for a separate deposit, which only frames that paint or erase need.
     - `advance_kernel`: the same pass with global atomics, for any Taichi arch and particle order.
-    - Both share `_push_particle` and `_gradient_at` (one-sided, factor 2, on the first *and* last cell). `with_accel` and `with_splat` are template arguments, each combination compiled on first use.
+    - Both share `_push_particle` and `_weighted_gradient` (one-sided, factor 2, on the first *and* last cell). The gas model and `with_splat` are template arguments, each combination compiled on first use.
   - `TorchBackend` (`torch_impl.py`, any device, `fused = False`): separate passes. CIC uses the fused bilinear sampler on a one-cell-padded grid: gather = `grid_sample`, deposit = `aten::grid_sampler_2d_backward` with the masses as the gradient; the halo replicates the edge (clamped CIC). A step's deposits and its gather share one `CICStencil` (the normalised sampler coordinates). Measured 6.5 → 1.9 ms at 1M and 24.6 → 6.3 ms at 4M on the B390 against the old 4-index stencil.
-  - `deposit` **overwrites** the target grid's mesh columns. `launch` (`taichi_launch.py`) compiles a kernel on one-element arrays before the first real call: Taichi 1.7.4 keeps the tensors of a kernel's first call alive for the whole process (1.1 GB at 8192²).
+  - `deposit` **overwrites** the target grid's mesh columns. `launch` (`taichi_launch.py`) starts every Taichi kernel and compiles it on one-element arrays before the first real call: Taichi 1.7.4 keeps the tensors of a kernel's first call alive for the whole process (1.1 GB at 8192²).
   - Validate changes to either with the same inputs through both backends (`test_kernels.py`, `test_particle_pass.py`).
-- **Stale density.** After a fused pass the buffer holds the deposit of the moved particles, so the next solve deposits nothing. The solver trusts it only while `_density_state` is unchanged: `ParticleStore.key()` (array identities, torch's in-place write counters, `num_active`) plus the buffer's own counter. Any torch write is noticed by itself. **Writes by Taichi kernels are not**, so a new Taichi kernel that moves particles must not leave the old stamp in place.
-- **Sorting:** `ParticleStore.sort()` reorders particles by grid tile every `SORT_INTERVAL` PM steps (memory-coherent scatter/gather is 2-4× faster) and drops the parked ones. Keys are int16 tile indices (8×8 cells on 2048², 32×32 on 8192², where int32 keys argsorted ~2× slower); parked particles have a key of their own, `PARKED_KEY`, because the argsort is not stable. Sorting is deferred while spawned disks await orbit speeds, then done at the first chance.
+- **Stale density.** After a fused pass the buffer holds the deposit of the moved particles, so the next solve deposits nothing. The solver trusts it only while `_density_state` is unchanged: `ParticleStore.key()` (array identities, torch's in-place write counters, `num_active`) plus the buffer's own counter. Any torch write is noticed by itself. **Writes by Taichi kernels are not**: after a Taichi kernel that moves particles, either stamp the density it left (`stamp_density`) or call `torch.autograd.graph.increment_version(pos)`, as `park_disk` does.
+- **Sorting:** `ParticleStore.sort()` reorders particles by grid tile every `SORT_INTERVAL` PM steps (memory-coherent scatter/gather is 2-4× faster) and drops the parked ones. Keys are int16 tile indices (8×8 cells on 2048², 32×32 on 8192², where int32 keys argsorted ~2× slower); parked particles have a key of their own, `PARKED_KEY`, because the argsort is not stable. Sorting is deferred while spawned disks await orbit speeds, then done at the end of the step that sets them, so painting without a pause does not put it off.
 - **`masses` doubles as charge.**
   - It is 1 for every particle except in Coulomb mode. There `set_potential('coulomb')` randomises it to +/-1, and new spawns get random +/-1 (`SimulationEngine._new_masses`). Switching potential resets it.
   - In Coulomb mode the PM gather scales each particle's force by its own charge (`Push.use_charge`).
@@ -220,9 +229,9 @@ colour -> non-blocking copy to a host slot; meanwhile the CPU hands the previous
      - `TorchConvolution` does the columns with torch on a transposed, contiguous `(S/2+1, S)` buffer, so that the multiply walks both operands in memory order. Any device, any size.
      - `TaichiConvolution` does the whole column half in one Taichi kernel (`taichi_fft.column_conv`; the algorithm is in its docstring) that never stores the padded columns. It is written for S = 16384. It compiles for about 20 s on a machine's first launch, then ~1 s per start from Taichi's offline cache; `engine.warm_up()` does that at startup and says so.
   3. The kernel (`effective_kernel`) is the **unit-strength** force law (G = 1, spring_k = 1) with the inverse FFT's 1/S², the central difference's 1/(2·cell_size) and the CIC deconvolution folded in. So `phi_scaled` is phi per unit strength over `phi_unit = 2·cell_size`.
-  4. `before_gather` hook (spawned-disk orbit speeds), then optional gas pressure: separable real-space Gaussian smoothing of the number density (`grid_ops.gaussian_smooth`; Coulomb deposits `|mass|` separately) and `compute_pressure_forces` into `(px, py)`. It reads `density_grid`, so it runs before the particle pass overwrites that.
-  5. `kernels.advance`: the gathered field force is multiplied by `solver.strength` (`potentials.strength`: G, the Coulomb constant, or spring_k / particle count), pressure and uniform gravity are not. With `FIELD_INTERVAL` > 1, steps that don't rebuild the field skip 1–4.
-  - `solver.phi` is a property giving the true potential (a new tensor per call). `solver.sample_forces(positions)` gives exactly what the particle pass gives at those positions, edges included; it is what orbit speeds and arrows use. There are no force grids on the solver any more.
+  4. `before_gather` hook (spawned-disk orbit speeds), then optional gas pressure: `update_gas` smooths the number density with a separable real-space Gaussian (`kernels.smooth`; Coulomb deposits `|mass|` separately) into `solver.gas`, a `Gas`. It reads `density_grid`, so it runs before the particle pass overwrites that.
+  5. `kernels.advance`: the gathered field force is multiplied by `solver.strength` (`potentials.strength`: G, the Coulomb constant, or spring_k / particle count), pressure and uniform gravity are not. The fused pass samples the pressure from the smoothed density itself; the torch backend builds two grids first (`grid_ops.pressure_acceleration`). With `FIELD_INTERVAL` > 1, steps that don't rebuild the field skip 1–4 and keep the smoothed density, but the pressure strength still acts at once.
+  - `solver.phi` is a property giving the true potential (a new tensor per call). `solver.sample_forces(solver.corners(positions))` gives exactly what the particle pass gives at those positions, edges included; it is what orbit speeds and arrows use. Keep the `corners` for points that are sampled every frame. There are no force grids on the solver any more.
 - **CIC deconvolution** (`simulation.CIC_DECONVOLVE`, default on): the kernel is divided by `W(k)²`, `W = sinc²(f_x)·sinc²(f_y)` the CIC assignment window (the deposit and the gather each smooth once), with the gain capped at `pm_solver.CIC_DECONV_MAX_GAIN = 4` (uncapped it reaches ~37 at the spectrum's corner). Measured against the exact pair force (mean radial bias over random orientations and sub-cell offsets): 8192² cell 1, 2 cells apart −14% → −5%; 2048² cell 4, −5% → −4%, with far-field direction error at 5–10 cells ≤1.3%. Uncapped, the coarse mesh's far-field direction error grew to 8–12% (amplified aliasing). Below ~2 cells the direction error grows (8k 3% → 4%, laptop 7% → 12% at 2 cells); that is the price of the sharper near field. Not applied to Lennard-Jones, whose steep core would ring.
 - **Units and force laws (shared by both solvers; `tests/test_physics_units.py` and `tests/test_boundaries.py` check PM vs N-body parity):**
   - **One force law.** `potentials.attraction(kind, params, d)` is the N-body law: Plummer-softened `r = sqrt(d² + ε²)`, screening `exp(-r/range)`. Every PM kernel is the potential `V(d) = -∫_d^{r_max} a(s) ds` of that law (integrated on a fine radial table in float64, zero at `r_max` to keep float32 precision), sampled on the grid and FFT'd. So PM and N-body agree by construction, screening included.
@@ -231,7 +240,7 @@ colour -> non-blocking copy to a host slot; meanwhile the CPU hands the previous
   - Harmonic springs use mean-field scaling (force per unit total mass, i.e. ÷N) in both solvers. Screening multiplies the force, so springs always attract (the old PM kernel screened the potential and turned repulsive beyond 2·range).
   - Lennard-Jones: the repulsive `F = 24ε/r·(2(σ/r)¹² − (σ/r)⁶)`, clamped to ±5e5, pushes the target away from the source in both solvers (N-body had the sign flipped). PM resolves the core only to about the CIC width (~1.4× too strong at 15 cells' separation).
   - Sampled kernels need no area factor (a discrete convolution with mass per cell already sums `V` over particles).
-  - Pressure is `a = -∇P/ρ`, `P = K·ρ^γ`, on a Gaussian-smoothed number density per unit area with a density floor. In Coulomb mode, pressure uses a separate `|mass|` deposit and is gathered without the charge factor (`accel_x/accel_y`).
+  - Pressure is `a = -∇P/ρ`, `P = K·ρ^γ`, on a Gaussian-smoothed number density per unit area with a density floor. In Coulomb mode, pressure uses a separate `|mass|` deposit and is gathered without the charge factor.
   - Spawned gravity disks get their circular speed from the field they actually feel: `v = vel_mult · sqrt(r · a_inward)`.
     - `add_galaxy` queues the disk in `_pending_orbits`. The next `step()` sets the speeds from that step's own field, via `pm_solver.sample_forces` or the N-body accelerations, so spawning costs no extra solve.
     - Erasing before the next step flushes the queue with a separate field evaluation (`_flush_pending_orbits`).
@@ -251,7 +260,7 @@ colour -> non-blocking copy to a host slot; meanwhile the CPU hands the previous
   - **Default:** one fused Taichi kernel (`taichi_impl.nbody_accel_kernel`, one thread per target, no N×N temporaries), launched through `kernels.nbody_accel`. The potential kind and screened (finite range) are Taichi template arguments, so each combination compiles to its own branch-free kernel (no `exp` when screening is off, one `rsqrt` and no divisions per pair). It's zero-copy where Taichi shares memory with torch. On the laptop it deliberately hops through small CPU tensors (8 B/particle), the one place where crossing between XPU and Vulkan is cheap.
   - **Reference/fallback:** the tiled PyTorch path (`_solve_torch`, `TILE_ELEMENTS` per tile).
   - `tests/test_nbody.py` checks that the two agree.
-- **Adding or changing a potential touches five places:** `potentials.py` (`attraction`, the force law the PM kernels are built from); `nbody_solver` (`_KINDS`, `_solve_torch`) plus `taichi_impl.nbody_accel_kernel` (N-body, same law as `attraction`); `engine.POTENTIALS` and the `precompute_kernel`/`step` param dicts; the buttons/sliders in `ui/panel.py`. A parameter that merely scales the force goes into `potentials.strength` and `unit_params` as well.
+- **Adding or changing a potential touches five places:** `potentials.py` (`attraction`, the force law the PM kernels are built from); `nbody_solver` (`_KINDS`, `_solve_torch`) plus `taichi_impl.nbody_accel_kernel` (N-body, same law as `attraction`); `engine.POTENTIALS` and, for a new parameter, `engine._physics_params`; the buttons/sliders in `ui/panel.py`. A parameter that merely scales the force goes into `potentials.strength` and `unit_params` as well.
 
 ### Taichi initialisation order
 
@@ -263,7 +272,7 @@ colour -> non-blocking copy to a host slot; meanwhile the CPU hands the previous
 
 - PyTorch grids (`density_grid`, `phi_scaled`, pressure, viewport density) are `[row=y, col=x]`; flat index `j * W + i`. `density_grid` and `phi_scaled` are non-contiguous views (row stride `S`): use `.clone()` or `.contiguous()` before `.view()`. Taichi kernels refuse non-contiguous tensors, so they get the `(H, S)` base buffers.
 - Presented frames are `(VIEW_W, VIEW_H)` packed RGBA8 int32 (R in the low byte, alpha 255) in GGUI's `[x, y]` layout, with y = 0 at the bottom. `splat_view` returns counts already in that x-major layout. The potential view comes from `grid_sample` as `(VIEW_H, VIEW_W)` and is coloured through a transposed view.
-- World coordinates span `[0, PHYSICS_GRID_W * PHYSICS_CELL_SIZE)`. `render/camera.py` maps screen pixels to world via `cam_x/cam_y` (world-space bottom-left of the view) and `zoom`. Advanced PM views resample grids into the viewport with `grid_sample`, using normalised `[-1, 1]` coordinates from `render/viewport.build_view_grid()` (re-exported by `mesh_renderer`).
+- World coordinates span `[0, PHYSICS_GRID_W * PHYSICS_CELL_SIZE)`. `render/camera.py` maps screen pixels to world via `cam_x/cam_y` (world-space bottom-left of the view) and `zoom`. Advanced PM views resample grids into the viewport with `grid_sample`, using normalised `[-1, 1]` coordinates from `render/viewport.build_view_grid()`.
 - The viewport is measured in **render cells** (`RENDER_CELL_SIZE` screen pixels each; `VIEW_W = WIDTH / RENDER_CELL_SIZE`), not pixels.
   - Any code that maps a render-cell index to world coordinates must multiply by `RENDER_CELL_SIZE` before dividing by `zoom`.
   - Anything drawn into the frame is sized in render cells.
@@ -281,8 +290,8 @@ All image math runs in PyTorch on the simulation device; Taichi only receives fi
   - Serial (one slot, the default of `MeshRenderer`): a blocking copy, so tests and tools see the frame they just rendered.
   - `render/ggui_present.py` is the only module touching Taichi's private canvas API (`PyCanvas.set_image(host_info)` and the like: what `Canvas.set_image` does after its to_rgba8 conversion, minus that conversion and the `from_torch` upload). A public-API fallback covers the case where the PyCanvas attribute disappears.
 - **Overlays:** the brush ring and the "show panel" arrow are GGUI primitives drawn afterwards from host vertex buffers (`render/overlays.BrushOverlay`; the ring is recomputed only when the cursor or brush size changes).
-- **Force arrows** (`render/arrows.ForceArrows`) sample the field and the gas pressure only at the arrows' feet (`solver.sample_forces`). Their line vertices are built on the device in GGUI's layout and travel with their frame through the presenter.
-- **N-body mode:** `CircleRenderer.render_nbody` colours particles by speed (theme gradient over 0–50) or by charge in Coulomb mode, normalises on-screen particles on the device and uploads them into buffers sized `min(290000, NBODY_MAX_PARTICLES)`. Dot radius is `circle_renderer.dot_radius(zoom)`: `DOT_RADIUS` (0.0005) up to zoom 1, then growing with the zoom like a world object, capped at `DOT_MAX_SCALE` (16×).
+- **Force arrows** (`render/arrows.ForceArrows`) sample the field and the gas pressure only at the arrows' feet (`solver.sample_forces`; the cells around the feet are kept while the camera is still). Their line vertices are built on the device in GGUI's layout and travel with their frame through the presenter.
+- **N-body mode:** `CircleRenderer.render_nbody` colours particles by speed (theme gradient over 0 to `MAX_SPEED`, 50) or by charge in Coulomb mode, normalises on-screen particles on the device and uploads them into buffers sized `min(290000, NBODY_MAX_PARTICLES)`. Dot radius is `circle_renderer.dot_radius(zoom)`: `DOT_RADIUS` (0.0005) up to zoom 1, then growing with the zoom like a world object, capped at `DOT_MAX_SCALE` (16×).
 - Colour themes (`render/themes.py`) must have exactly **9** RGB entries in 0-255; the gradient interpolates between indices 0-8.
 
 ## Known issues

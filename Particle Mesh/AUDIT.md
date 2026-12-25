@@ -483,34 +483,52 @@ Branch `perf/fast-frame-core`, compared with `master` b2c3449. Aim: fewer passes
 | G1 | Force strength (G, Coulomb constant, spring k / N) split from the kernel's shape: it multiplies the gathered force, so it acts on the next step without a rebuild or debounce. | `potentials.strength`, `unit_params` | — | Done |
 | G2 | Column FFTs over a transposed, contiguous buffer, so the kernel multiply walks both operands in memory order. The path for every device and mesh size. | `convolution.TorchConvolution` | field solve at 1M 10.8 → 9.4 ms | Done |
 | G3 | The whole column half (zero-pad, FFT, kernel, inverse FFT, crop) in one Taichi kernel, 16 KB of shared memory per column; the padded columns are never stored. CUDA and 8192² only. | `taichi_fft.column_conv`, `TaichiConvolution` | field solve at 1M 10.5 → 7.0 ms, deposit included (3.6 ms of it `column_conv`); compiles for ~20 s once per machine, ~1 s per start | Done |
-| G4 | Pressure smoothing in real space (separable, zeros around the mesh) instead of a padded FFT. | `grid_ops.gaussian_smooth` | 2.3 / 2.9 / 4.5 ms at σ = 1.5 / 4 / 10 cells (`conv2d`: 2.4 / 4.6 / 9.6) | Done |
+| G4 | Pressure smoothing in real space (separable, zeros around the mesh) instead of a padded FFT; in one Taichi kernel where the kernels are fused. | `kernels.smooth` | 1.1 / 1.3 / 2.4 / 5.3 ms at σ = 1 / 1.5 / 4 / 10 cells (torch's `conv1d`: 2.5 / 2.6 / 3.2 / 4.9, so slightly slower at the slider's end only) | Done |
 | G5 | One particle pass: gather from phi without force grids, kick, drift, park escapes, deposit for the next solve, splat the view. Block-local deposit in shared memory on CUDA. | `taichi_impl.advance_local_kernel`, `advance_kernel` | the pass alone: 1.03 ms at 16M, 3.42 ms at 100M (before, as four passes: 2.4 and 12.0) | Done |
 | G6 | Escapes are parked and dropped at the next sort, instead of a test, a sync and a compaction in every step. The solver keeps the last pass's density only while a key over torch's write counters matches. | `particles.ParticleStore`, `pm_solver._density_state` | — | Done |
 | G7 | Taichi 1.7.4 keeps the tensors of each kernel's first call alive for the whole process. Kernels are now compiled on one-element arrays first. | `kernels/taichi_launch.py` | 1.1 GB | Done |
 | G8 | Overlapped presentation: the CPU hands frame k−1 to GGUI while the GPU computes frame k. One frame of latency. On with CUDA and the fused kernels (`OVERLAP_FRAMES`). | `render/frame_presenter.py`, `app.py` | whole frame at 1M, serial vs overlapped, 3 pairs: 23.1 / 24.8 / 24.9 → 17.6 / 18.9 / 18.7 ms | Done |
-| G9 | Force arrows sample the potential at their feet only, and go to GGUI as host vertices with their frame, without Taichi fields. | `render/arrows.py`, `grid_ops.sample_gradient` | building the vertices: 1.2 → 0.65 ms of CPU after batching the four CIC corners | Done |
-| G10 | The colour table cache was keyed by memory address, so a new theme tensor could inherit a freed one's colours. It never happened in the app, which keeps its themes; a test ran into it. | `colormap._color_lut` | `test_color_table_is_not_reused_for_another_theme` | Done |
-| T2 | `bench_frame.py`: median, p90 and p99 of step, present and the whole overlapped frame, `--present`; `tools/_common.py`. | tools | — | Done |
+| G9 | Force arrows sample the potential at their feet only, and go to GGUI as host vertices with their frame, without Taichi fields. | `render/arrows.py`, `grid_ops.sample_gradient` | queuing the vertices: 0.38 ms of CPU, 0.72 while the camera moves (the cells around the feet are kept while it is still) | Done |
+| G10 | The colour table cache was keyed by memory address, so a new theme tensor could inherit a freed one's colours. It never happened in the app, which keeps its themes; a test ran into it. | `colormap.color_lut` | `test_color_table_is_not_reused_for_another_theme` | Done |
+| T2 | `bench_frame.py`: median, p90 and p99 of step, present and the whole overlapped frame, `--present`; `tools/_common.py`. | tools | `test_tools.py` | Done |
+
+The branch was then reviewed. These came out of it:
+
+| ID | Change | Where | Measured (8192², RTX 5090) | Status |
+|---|---|---|---|---|
+| H1 | Zooming, changing the theme, painting and dragging a slider with pressure on waited for the GPU, because of small tensors created from Python values and a boolean mask. A wait cancels the overlap of that frame. | `mesh_renderer`, `grid_ops.gaussian_weights`, `engine.add_galaxy`, `ParticleStore.contains_disk` | whole frame at 1M: zoom 22.0 → 17.8 ms, paint 24.8 → 18.8 ms (18 ms with nothing going on); at 100M: zoom 25 → 19.9 ms, paint 28.1 → 23.6 ms. `test_no_waits.py` | Done |
+| H2 | Gas pressure is sampled from the smoothed density inside the particle pass, instead of being built as two force grids. | `taichi_impl._pressure_at`, `interface.Gas` | pressure adds 1.1 ms per step at 1M (was 5.0) and 2.2 ms at 100M | Done |
+| H3 | Erasing parks particles in one Taichi pass instead of reading a count back and compacting the arrays in every frame. | `taichi_impl.park_disk_kernel` | 0.6 ms at 90M particles; whole frame at 100M 29.6 → 23.4 ms | Done |
+| H4 | The separate deposit of frames that paint or erase sums in shared memory too. | `taichi_impl.deposit_local_kernel` | 16M 0.89 → 0.39 ms, 100M 4.43 → 1.12 ms | Done |
+| H5 | Painting without a pause put the sort off for as long as it lasted. The sort now runs right after the step that sets the painted disks' orbit speeds. | `engine._step_pm` | `test_sort_is_due_not_scheduled` | Done |
+| H6 | Where Taichi has to copy arrays in and out, a pass without a splat could overwrite the count of escaped particles: the same dummy array stood in for two arguments. | `TaichiBackend._dummy` | `test_escapes_are_parked_counted_and_ignored` | Done |
+| H7 | An image or a stroke that did not fit was cut short although parked particles held enough slots; and assigning `num_active` with parked particles around could lose rows. The first now drops them, the second is an error. | `ParticleStore.free_slots`, `engine.num_active` | `test_a_nearly_full_engine_reuses_the_slots_of_particles_that_left`, `test_rows_cannot_be_filled_while_particles_are_parked` | Done |
+| H8 | N-body mode still built the PM solver and 100M particle slots. | `engine.__init__` | 3.85 → under 0.01 GB allocated at 25k | Done |
+| H9 | An unknown `KERNEL_BACKEND` silently meant `"torch"`. It is an error now. | `kernels.make_backend` | `test_unknown_backend_is_an_error` | Done |
 
 ### Final A/B
 
-RTX 5090, 8192² mesh, 3840×2160 view, offscreen, 100 frames after 60 steps, the same script on both sides. Gravity: medians of 3 alternating pairs. Pressure, N-body and the laptop profile: 2 pairs. 900 steps: one. p99 is the slowest of the 100 frames. The desktop and other programs were open, but idle.
+RTX 5090, 8192² mesh, 3840×2160 view, offscreen, 100 frames after 60 steps, the same script on both sides. Medians, from 2 alternating pairs after the review (900 steps: one), averaged. p99 is the second slowest of the 100 frames. The desktop and other programs were open.
 
 - **Step** is `engine.step` plus the splat of the view, with the GPU synchronised after each.
 - **Frame** is the step, the image and GGUI's hand-off, plus a stand-in for `window.show()`: reading GGUI's depth buffer, which makes it draw. `show()` itself needs a visible window and was **not measured**.
 
 | Case | Step, `master` | Step, branch | p99 | Frame, `master` | Frame, branch |
 |---|---|---|---|---|---|
-| 1M | 10.91 ms | 6.35 ms | 13.4 → 7.1 ms | 28.4 ms | 17.7 ms |
-| 16M | 12.51 ms | 7.05 ms | 15.2 → 8.8 ms | 30.1 ms | 17.9 ms |
-| 100M | 23.29 ms | 13.33 ms | 41.2 → 23.3 ms | 40.7 ms | 20.6 ms |
-| 100M, after 900 steps | 26.75 ms | 17.11 ms | 41.1 → 26.4 ms | 45.3 ms | 22.9 ms |
-| 1M, isothermal pressure | 21.2 ms | 11.4 ms | 23.7 → 12.4 ms | 38.4 ms | 18.6 ms |
-| 1M, Coulomb + isothermal | 24.8 ms | 11.7 ms | 26.3 → 12.7 ms | 42.5 ms | 19.0 ms |
-| N-body, 25k | 1.76 ms | 1.75 ms | 2.4 → 4.1 ms (one slow step; a longer check run found one on `master` too) | 4.4 ms | 4.3 ms |
-| 2048² laptop profile, torch kernels, 1M (on the 5090, not the Arc) | 0.92 ms | 0.81 ms | 1.3 → 1.2 ms | 12.4 ms | 12.2 ms |
+| 1M | 10.92 ms | 6.34 ms | 12.3 → 7.0 ms | 29.2 ms | 19.3 ms |
+| 16M | 12.44 ms | 7.07 ms | 14.9 → 8.8 ms | 30.9 ms | 18.8 ms |
+| 100M | 23.38 ms | 13.28 ms | 37.0 → 22.1 ms | 41.8 ms | 21.1 ms |
+| 100M, after 900 steps | 27.03 ms | 17.14 ms | 41.5 → 26.3 ms | 45.9 ms | 23.6 ms |
+| 1M, isothermal pressure | 21.17 ms | 7.45 ms | 22.4 → 8.1 ms | 39.3 ms | 18.9 ms |
+| 1M, polytropic pressure | 21.21 ms | 7.45 ms | 22.2 → 8.2 ms | 39.2 ms | 19.2 ms |
+| 1M, Coulomb + isothermal | 24.74 ms | 7.73 ms | 25.6 → 8.4 ms | 42.8 ms | 19.5 ms |
+| 100M, isothermal pressure | 33.36 ms | 15.54 ms | 47.2 → 24.3 ms | 51.6 ms | 23.8 ms |
+| N-body, 25k | 1.74 ms | 1.74 ms | 2.2 → 2.2 ms | 4.3 ms | 4.4 ms |
+| 2048² laptop profile, torch kernels, 1M (on the 5090, not the Arc) | 0.92 ms | 0.82–0.92 ms | 1.3 → 1.2 ms | 12.4 ms (the other run was disturbed: 20.4) | 12.3 ms |
 
-Memory: 7.70 → 5.55 GB allocated after 60 steps; peak 10.92 → 6.08 GB at 1M and 16M, 10.92 → 8.57 GB at 100M, 12.53 → 6.89 GB at 1M with isothermal pressure.
+The frames varied by about 1 ms from run to run; a session before the review measured 17.7, 17.9 and 20.6 ms on the branch at 1M, 16M and 100M, with the same steps.
+
+Memory: 7.70 → 5.55 GB allocated after 60 steps; peak 10.92 → 6.08 GB at 1M and 16M, 10.92 → 8.57 GB at 100M, 12.53 → 6.35 GB at 1M with isothermal pressure. N-body: 4.12 GB → under 0.01 GB.
 
 Accuracy: force error against a float64 solve at 8192² 3.1e-4 rms with the Taichi kernel and 3.2e-4 with torch. The two agree to 4–6e-7 of phi for all four potentials. Trajectories after 40 steps differ from `master` by a median of at most 6e-3 cells, with Lennard-Jones excepted: it is chaotic, and `master` differs from itself there too.
 
@@ -518,15 +536,14 @@ Accuracy: force error against a float64 solve at 8192² 3.1e-4 rms with the Taic
 
 | Target | Result |
 |---|---|
-| Frame ≤ 16.5 ms at 1M, ≤ 17.0 ms at 16M | 17.7 and 17.9 ms. The targets came from a prototype measured in an earlier session (14.7 and 15.0 ms). Rerun in this session, the 1M prototype took 17.4–17.8 ms and `master` 28.5–28.8 (25.4 before), so GGUI's hand-off was slower on that day, not the branch. |
-| Isothermal pressure ≤ 4.5 ms per step | 5.0 ms. About 2.7 ms is the smoothing, most of the rest full-grid passes in `compute_pressure_forces`. In the overlapped frame at 1M it costs under 1 ms, because the GPU has time to spare. |
-| Allocated ≤ 5.5 GB | 5.55 GB |
+| Frame ≤ 16.5 ms at 1M, ≤ 17.0 ms at 16M | 17.7 and 17.9 ms before the review, 19.3 and 18.8 ms in the last session. The targets came from a prototype measured in an earlier session (14.7 and 15.0 ms). Rerun next to the 17.7 ms, the 1M prototype took 17.4–17.8 ms and `master` 28.5–28.8 (25.4 before), so GGUI's hand-off was slower on those days, not the branch. |
+| Allocated ≤ 5.5 GB | 5.55 GB. Left as it is: what remains is used from one step to the next. |
 
-Arrows add 1.1–1.7 ms to the frame at 1M (3 pairs, median 1.3; target ≤ 1.5). On `master` they added 0.8–0.9 ms by the same measure, not the 4–5 ms assumed before. `master`'s frame is serial, so the two are not directly comparable, but the arrows did not get cheaper: what is left is launching ~50 small torch operations and GGUI's own line drawing.
+Met since the review: isothermal pressure ≤ 4.5 ms per step (5.0 before, 1.1 now). The arrows' target of ≤ 1.5 ms per frame was borderline and is now met with room to spare. They add 1.0–1.2 ms at 1M (3 runs; 1.2–1.6 before). On `master` they added 0.7–0.9 ms by the same measure, not the 4–5 ms assumed before. `master`'s frame is serial, so the two are not directly comparable, but the arrows did not get cheaper: what is left is launching the small torch operations and GGUI's own line drawing.
 
 ### What limits the frame now
 
-GGUI's hand-off of the 4K image: `set_image` plus the draw took ~16 ms of CPU on their own in this session (1.0 ms for an empty frame), against 6.35 ms for the step. Its cost jumps between a 3.2 and a 3.7 MB image, so a render cell size of 2 (1080p) does not help, but 4 does. Not tested: the Intel Arc (nothing here ran on it; its path is the torch one, with serial presentation), and a visible window.
+GGUI's hand-off of the 4K image: `set_image` plus the draw took ~16 ms of CPU on their own when measured before the review (1.0 ms for an empty frame), against 6.34 ms for the step. Its cost jumps between a 3.2 and a 3.7 MB image, so a render cell size of 2 (1080p) does not help, but 4 does. Not tested: the Intel Arc (nothing here ran on it; its path is the torch one, with serial presentation), and a visible window.
 
 ### Rejected
 
@@ -543,4 +560,6 @@ GGUI's hand-off of the 4K image: `set_image` plus the draw took ~16 ms of CPU on
 | Sorting more often in violent scenes | Estimated ~1 ms on average at 100M, for more frequent hitches. |
 | Centring the deposit patch on its block's mean position | No reliable gain with a stale sort. |
 
-Next, if the hand-off ever stops being the limit: gradient and division of the gas pressure in one kernel or in the particle gather; a sort spread over several steps (the slowest steps at 100M are the ones that sort).
+Known and left as they are: the springs' 1/N uses `live_count`, which lags a few steps behind escapes and erasing; a brush stroke across the edge of the mesh still masks its particles, and so waits for the GPU.
+
+Next, if the hand-off ever stops being the limit: a sort spread over several steps (the slowest steps at 100M are the ones that sort, and the only regular ones that wait for the GPU).
