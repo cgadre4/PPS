@@ -4,10 +4,10 @@ Brings finished frames from the simulation device to the window.
 A frame is an image plus, optionally, line vertices (the force arrows). submit() copies it into a host slot and present()
 hands a slot to GGUI.
 
-Overlapping: up to ~16M particles, GGUI's hand-off of a 4K image takes longer than the whole simulation step (AUDIT §12).
-With two slots, submit() only queues the copy and present() draws the previous frame, so the GPU computes one frame while
-the CPU hands over the one before. That costs one frame of latency. Without overlap there is one slot, a blocking copy
-and no added latency.
+Overlapping: with two slots, submit() only queues the copy and present() draws the previous frame, so the GPU computes one
+frame while the CPU hands over the one before. On an RTX 5090 that saves 0.3 to 1.6 ms of a frame with 4K images and about
+0.3 ms with 1080p ones (AUDIT §13), and costs one frame of latency. Without overlap there is one slot, a blocking copy and
+no added latency.
 """
 import numpy as np
 import taichi as ti

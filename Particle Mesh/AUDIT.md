@@ -624,6 +624,28 @@ The table was measured with 192 MiB held; at this picture size it makes no diffe
 
 **Side effect:** while the app runs, other programs find that heap full and use host memory too. **Not tested:** a visible window, another driver, Resizable BAR on.
 
+### Overlapped frames, measured again
+
+Frames were overlapped because the hand-off took longer than the step (§12). With the heap held it no longer does, so: serial against overlapped, whole frame with the `show()` stand-in, 4K window, gravity, heap held (196 MiB). Medians of three alternating rounds; no two rounds of a case differed by more than 0.3 ms.
+
+| Particles | Physics | Render | Serial | Overlapped | Saved |
+|---|---|---|---|---|---|
+| 1M | x1 | x1 | 10.53 ms | 9.47 ms | 1.1 ms |
+| 16M | x1 | x1 | 11.45 ms | 10.29 ms | 1.2 ms |
+| 100M | x1 | x1 | 18.41 ms | 17.48 ms | 0.9 ms |
+| 1M | x2 | x1 | 6.27 ms | 4.68 ms | 1.6 ms |
+| 1M | x4 | x1 | 4.80 ms | 4.50 ms | 0.3 ms |
+| 1M | x1 | x2 | 8.43 ms | 8.14 ms | 0.3 ms |
+| 1M | x2 | x2 | 4.15 ms | 3.86 ms | 0.3 ms |
+| 16M | x2 | x2 | 4.72 ms | 4.44 ms | 0.3 ms |
+| 100M | x2 | x2 | 9.72 ms | 9.45 ms | 0.3 ms |
+
+It is faster in every case, so `"auto"` stays as it is. The price is one frame of latency, for which there is little in return at render x2 or physics x4: `OVERLAP_FRAMES: false` is worth a try there.
+
+### Frame rate cap
+
+`App.run` slept for the rest of each frame by itself, and `time.sleep` wakes up 0.2-0.3 ms late. At 1M, physics x4 and render x2 (over 300 FPS without a cap), a cap of 120 gave 117.5 FPS and one of 240 gave 226. With a schedule kept across frames they give 120.1 and 240.0.
+
 ### Lennard-Jones
 
 Hundreds of particles sit within one σ, and `master` clamped each pair force only at 5e5. Its default scene fell from 1M to 4,975 particles in 60 steps. Two changes (`potentials.py`): within 0.9 σ the force stays at its value there, and it is divided by the *crowding*, the largest average number of other particles in a particle's own σ-sized tile seen so far.

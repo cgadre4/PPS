@@ -164,7 +164,7 @@ class App:
 
 def overlaps_frames(choice: bool | str, engine: SimulationEngine) -> bool:
     """Whether to show each PM frame one frame late while the GPU computes the next (display.OVERLAP_FRAMES). "auto":
-    where it was measured to pay off, on CUDA with the fused kernels, whose steps never wait for the GPU."""
+    where it was measured to pay off (AUDIT §13), on CUDA with the fused kernels, whose steps never wait for the GPU."""
     if choice == "auto":
         return engine.device.type == "cuda" and engine.kernels.fused
     if not isinstance(choice, bool):
