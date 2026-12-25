@@ -119,6 +119,7 @@ class Settings:
     sort_interval: int = 50
     field_interval: int = 1
     cic_deconvolve: bool = True
+    fft_kernel: str = "auto"
     sliders: MappingProxyType = MappingProxyType(_SLIDER_DEFAULTS)
 
     @classmethod
@@ -160,6 +161,7 @@ class Settings:
             sort_interval=pick(s, "SORT_INTERVAL", "sort_interval"),
             field_interval=max(1, int(pick(s, "FIELD_INTERVAL", "field_interval"))),
             cic_deconvolve=bool(pick(s, "CIC_DECONVOLVE", "cic_deconvolve")),
+            fft_kernel=str(pick(s, "FFT_KERNEL", "fft_kernel")).lower(),
             sliders=MappingProxyType(sliders),
         )
 

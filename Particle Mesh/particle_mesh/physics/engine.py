@@ -6,6 +6,7 @@ from particle_mesh.physics.potentials import PotentialsManager
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
 from particle_mesh.kernels import make_backend
+from particle_mesh.kernels.convolution import make_convolution
 from particle_mesh.runtime.device import const_tensor, get_torch_device
 from particle_mesh.view_state import VIEW_FIELDS, ViewState
 
@@ -136,8 +137,14 @@ class SimulationEngine:
         # Direct N-body: fused Taichi kernel by default, tiled torch path if NBODY_KERNEL is "torch"
         self.nbody_solver = DirectNBodySolver(
             self.device, use_taichi=SETTINGS.nbody_kernel != "torch")
-        self.pm_solver = ParticleMeshSolver(GRID_W, GRID_H, PHYSICS_CELL_SIZE, self.device, self.pot_manager,
-                                            self.kernels, cic_deconvolve=SETTINGS.cic_deconvolve)
+        # KERNEL_BACKEND "torch" asks for a run without Taichi kernels, so it also decides an "auto" FFT_KERNEL
+        fft_kernel = SETTINGS.fft_kernel
+        if fft_kernel == "auto" and self.kernels.name.startswith("torch"):
+            fft_kernel = "torch"
+        self.pm_solver = ParticleMeshSolver(
+            GRID_W, GRID_H, PHYSICS_CELL_SIZE, self.device, self.pot_manager, self.kernels,
+            cic_deconvolve=SETTINGS.cic_deconvolve,
+            convolution=make_convolution(GRID_W, GRID_H, self.device, fft_kernel))
 
     def sort_keys(self, n=None):
         """Row-major tile index of each active particle (int16 when the tile count fits, else int32)."""
@@ -164,6 +171,11 @@ class SimulationEngine:
         torch.index_select(self.masses[:n], 0, order, out=masses_alt[:n])
         self._sort_alt = (self.pos, self.vel, self.masses)
         self.pos, self.vel, self.masses = pos_alt, vel_alt, masses_alt
+
+    def warm_up(self):
+        """Compile the field solver's kernels now instead of in the first step (nothing to do for N-body)."""
+        if self.solver_type == 'pm':
+            self.pm_solver.convolution.warm_up()
 
     def request_kernel_rebuild(self):
         """

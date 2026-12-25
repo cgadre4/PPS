@@ -10,6 +10,9 @@ from typing import Protocol
 
 import torch
 
+from particle_mesh.kernels import taichi_fft
+from particle_mesh.runtime.device import taichi_shares_memory
+
 
 class Convolution(Protocol):
     """The interface of a field convolution (documentation; the implementations are duck-typed)."""
@@ -56,6 +59,55 @@ class TorchConvolution:
         pass
 
 
+class TaichiConvolution:
+    """
+    8192 x 8192 mesh on CUDA only: torch does the row transforms, one fused Taichi kernel the whole column half
+    (taichi_fft.column_conv), so the padded columns are never stored. The spectrum buffer is half the size of
+    TorchConvolution's, and the results agree to float32 rounding.
+    """
+    name = "taichi"
+
+    def __init__(self, device):
+        self._size = taichi_fft.SIZE
+        self._cols = taichi_fft.SIZE // 2 + 1
+        self._kernel = None        # (M, 4, 4096) float32, in the kernel's thread order
+        self._columns = torch.zeros((self._cols, taichi_fft.ROWS), dtype=torch.complex64, device=device)
+        self._twiddles = taichi_fft.twiddles(device)
+
+    @staticmethod
+    def supports(grid_w, grid_h, device):
+        """The kernel is written for one size, and Taichi has to see torch's memory on the same GPU."""
+        return grid_w == grid_h == taichi_fft.ROWS and device.type == "cuda" and taichi_shares_memory(device)
+
+    def set_kernel(self, kernel):
+        self._kernel = taichi_fft.thread_kernel(kernel)
+
+    def solve(self, row_pad):
+        rows = torch.fft.rfft(row_pad, dim=1)
+        taichi_fft.column_conv(rows.view(torch.int64), self._kernel, self._columns.view(torch.int64), self._twiddles,
+                               self._cols)
+        del rows
+        return torch.fft.irfft(self._columns.t(), n=self._size, dim=1, norm="forward")
+
+    def warm_up(self):
+        """Compile column_conv by running it on a single empty column."""
+        print("[Kernels] Preparing the FFT kernel (about 20 s the first time on this machine)", flush=True)
+        device = self._twiddles.device
+        column = torch.zeros((taichi_fft.ROWS, 1), dtype=torch.int64, device=device)
+        kernel = torch.zeros((1, taichi_fft.SPLIT, taichi_fft.POINTS), device=device)
+        taichi_fft.column_conv(column, kernel, column.clone().view(1, -1), self._twiddles, 1)
+
+
 def make_convolution(grid_w, grid_h, device, choice="auto"):
-    """The field convolution for this mesh and device."""
+    """choice: "auto" (the Taichi kernel where it runs, else torch) | "torch" | "taichi" (simulation.FFT_KERNEL)."""
+    choice = (choice or "auto").lower()
+    if choice not in ("auto", "torch", "taichi"):
+        raise ValueError(f'Unknown FFT_KERNEL {choice!r}: use "auto", "torch" or "taichi"')
+    supported = TaichiConvolution.supports(grid_w, grid_h, device)
+    if choice == "taichi" and not supported:
+        n = taichi_fft.ROWS
+        raise ValueError(f'FFT_KERNEL "taichi" needs a {n} x {n} mesh with torch and Taichi both on CUDA, not '
+                         f'{grid_w} x {grid_h} on {device}. Use "auto".')
+    if supported and choice != "torch":
+        return TaichiConvolution(device)
     return TorchConvolution(grid_w, grid_h)

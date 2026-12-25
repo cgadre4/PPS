@@ -2,7 +2,7 @@
 import pytest
 import torch
 
-from particle_mesh.kernels.convolution import TorchConvolution, make_convolution
+from particle_mesh.kernels.convolution import TaichiConvolution, TorchConvolution, make_convolution
 from particle_mesh.kernels.grid_ops import neg_gradient
 from particle_mesh.physics import engine as E
 from particle_mesh.physics.potentials import PotentialsManager, unit_params
@@ -69,6 +69,51 @@ def test_kernels_are_even_in_ky(potential):
     assert (kernel[1:] - kernel[1:].flip(0)).abs().max() <= 1e-6 * kernel.abs().max()
 
 
-def test_auto_choice():
-    """Small meshes always use the torch path, whatever the device."""
-    assert make_convolution(64, 64, E.DEVICE).name == 'torch'
+N = 8192
+needs_taichi_fft = pytest.mark.skipif(not TaichiConvolution.supports(N, N, E.DEVICE),
+                                      reason="needs torch and Taichi on CUDA")
+
+
+@needs_taichi_fft
+@pytest.mark.parametrize("potential", POTENTIALS)
+def test_taichi_convolution_matches_torch(potential):
+    """The fused column kernel against the torch path on the full-size mesh, twice (it sums into a reused buffer)."""
+    kernel, row_pad = _kernel(N, N, E.DEVICE, potential), _density(N, N, E.DEVICE)
+    torch_path, taichi_path = TorchConvolution(N, N), TaichiConvolution(E.DEVICE)
+    torch_path.set_kernel(kernel)
+    taichi_path.set_kernel(kernel)
+    del kernel
+    ref = torch_path.solve(row_pad)[:, :N]
+    for _ in range(2):
+        phi = taichi_path.solve(row_pad)
+        assert phi.shape == row_pad.shape and phi.is_contiguous()
+        assert (phi[:, :N] - ref).abs().max() <= 2e-6 * ref.abs().max()
+    assert not row_pad[:, N:].any()
+
+
+@needs_taichi_fft
+def test_warm_up_only_compiles(capsys):
+    conv = TaichiConvolution(E.DEVICE)
+    conv.warm_up()
+    assert "FFT kernel" in capsys.readouterr().out
+    assert conv._kernel is None and not conv._columns.any()
+
+
+def test_choice():
+    """Only the 8192 mesh on CUDA gets the Taichi kernel; asking for it anywhere else is an error, not a fallback."""
+    cpu = torch.device('cpu')
+    auto = 'taichi' if TaichiConvolution.supports(N, N, E.DEVICE) else 'torch'
+    assert make_convolution(N, N, E.DEVICE).name == auto
+    assert make_convolution(N, N, E.DEVICE, 'torch').name == 'torch'
+    assert make_convolution(N, N, cpu).name == make_convolution(64, 64, E.DEVICE).name == 'torch'
+    for args in ((64, 64, E.DEVICE, 'taichi'), (N, N, cpu, 'taichi'), (N, N, E.DEVICE, 'cufft')):
+        with pytest.raises(ValueError, match="FFT_KERNEL"):
+            make_convolution(*args)
+
+
+def test_the_torch_backend_never_gets_the_taichi_fft(monkeypatch):
+    """KERNEL_BACKEND "torch" (for machines where Taichi cannot see torch's memory) covers the FFT too."""
+    import dataclasses
+    from particle_mesh.settings import SETTINGS
+    monkeypatch.setattr(E, "SETTINGS", dataclasses.replace(SETTINGS, kernel_backend="torch"))
+    assert E.SimulationEngine(initial_particles=0).pm_solver.convolution.name == 'torch'

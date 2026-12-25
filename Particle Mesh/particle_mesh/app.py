@@ -118,6 +118,7 @@ def build_app(solver=None, window_factory=None, engine_factory=None, settings=SE
     # Startup count and solver from the configuration (the engine caps N-body startup counts)
     engine = engine_factory(solver=solver or settings.solver)
     bootstrap.print_status(engine)
+    engine.warm_up()
     engine.precompute_kernel()
 
     # Colour themes on the sim device; the active index is engine.color_theme (engine.view)

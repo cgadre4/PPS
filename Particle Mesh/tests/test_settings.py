@@ -19,6 +19,7 @@ FIELDS = [
     ("max_log_density", S, "MAX_LOG_DENSITY"), ("kernel_backend", S, "KERNEL_BACKEND"),
     ("torch_compile", S, "TORCH_COMPILE"), ("sort_interval", S, "SORT_INTERVAL"),
     ("field_interval", S, "FIELD_INTERVAL"), ("cic_deconvolve", S, "CIC_DECONVOLVE"),
+    ("fft_kernel", S, "FFT_KERNEL"),
 ]
 
 
