@@ -63,7 +63,7 @@ class MeshRenderer:
                 return None
             counts = torch.arange(c_max + 1, device=color_map.device, dtype=torch.float32)
             idx = (_log_norm(counts * scale, min_log, max_log) * 255.0).round_().to(torch.int64)
-            idx[0] = 256  # empty cell -> black
+            idx[:1].fill_(256)      # empty cell -> black. (idx[0] = 256 would wait for the GPU, in every zooming frame)
             self._count_lut, self._count_lut_key = table[idx], key
         return self._count_lut
 

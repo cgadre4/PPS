@@ -287,13 +287,14 @@ class SimulationEngine:
         field acceleration at those particles from a real field evaluation (the step's PM solve or direct N-body),
         including the new disk itself, existing particles, softening and force-range screening.
         """
-        d = self.pos[start:end] - torch.tensor([world_x, world_y], device=self.device)
-        r = d.norm(dim=1).clamp_(min=1e-6)
-        a_inward = -(ax * d[:, 0] + ay * d[:, 1]) / r
+        dx = self.pos[start:end, 0] - float(world_x)    # Python scalars: a tensor of them would wait for the GPU
+        dy = self.pos[start:end, 1] - float(world_y)
+        r = torch.hypot(dx, dy).clamp_(min=1e-6)
+        a_inward = -(ax * dx + ay * dy) / r
         speed = torch.sqrt((a_inward * r).clamp_(min=0.0)) * vel_mult
         # Clockwise tangent (sin(theta), -cos(theta)) = (dy, -dx) / r
-        self.vel[start:end, 0] = d[:, 1] / r * speed
-        self.vel[start:end, 1] = -d[:, 0] / r * speed
+        self.vel[start:end, 0] = dy / r * speed
+        self.vel[start:end, 1] = -dx / r * speed
 
     def _free_slots(self):
         """How many particles may be added. At capacity this first drops the ones that have left the mesh."""
@@ -322,12 +323,14 @@ class SimulationEngine:
         else:
             # Thermal velocities; vel_mult = 1 (the slider default) gives the same spread as before
             new_vel = (torch.rand((count, 2), device=self.device) - 0.5) * THERMAL_SPEED * vel_mult
-        # Spawns outside the physics mesh would be deleted on the next step anyway
-        inside = self.particles.inside(new_pos)
-        new_pos, new_vel = new_pos[inside], new_vel[inside]
-        count = len(new_pos)
-        if count == 0:
-            return
+        # Spawns outside the physics mesh would be deleted on the next step anyway. Counting them waits for the GPU, so
+        # only look for them if the brush reaches over an edge.
+        if not self.particles.contains_disk(world_x, world_y, world_radius):
+            inside = self.particles.inside(new_pos)
+            new_pos, new_vel = new_pos[inside], new_vel[inside]
+            count = len(new_pos)
+            if count == 0:
+                return
 
         start, end = self.particles.append(new_pos, new_vel, self._new_masses(count))
         self._field_dirty = True
@@ -339,7 +342,7 @@ class SimulationEngine:
             return
         self._flush_pending_orbits()   # compaction below would invalidate their index ranges
         p = self.pos[:self.num_active]
-        dx = p[:, 0] - float(world_x)      # Python scalars: no host->device tensor (and no cache entry) per frame
+        dx = p[:, 0] - float(world_x)
         dy = p[:, 1] - float(world_y)
         keep = dx.mul_(dx).add_(dy.mul_(dy)) > float(world_radius) ** 2
         if self.particles.keep(keep):

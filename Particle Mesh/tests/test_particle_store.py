@@ -176,3 +176,13 @@ def test_live_count_catches_up_without_a_sync():
         time.sleep(0.005)
         store.tick()
     assert store.live_count == 97 and store.num_active == 100
+
+
+def test_contains_disk():
+    """The host-side check that spares painting a wait: true only if no point of the disk can be off the mesh."""
+    store = _store()
+    assert store.contains_disk(SIZE / 2, SIZE / 2, 1000.0) and store.contains_disk(202.0, 5000.0, 200.0)
+    for x, y in ((SIZE / 2, 199.0), (SIZE / 2, SIZE - 199.0), (199.0, SIZE / 2), (SIZE - 199.0, SIZE / 2),
+                 (-500.0, SIZE / 2), (float('nan'), SIZE / 2)):
+        assert not store.contains_disk(x, y, 200.0), (x, y)
+    assert not store.contains_disk(SIZE / 2, SIZE / 2, SIZE)

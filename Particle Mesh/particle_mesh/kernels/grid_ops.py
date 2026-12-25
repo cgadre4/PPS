@@ -72,11 +72,12 @@ def sample_gradient(phi, corners):
 
 
 def gaussian_weights(sigma_cells, device):
-    """Normalised (2 r + 1,) weights of a Gaussian with standard deviation sigma_cells, cut at r = ceil(4 sigma)."""
+    """Normalised (2 r + 1,) weights of a Gaussian with standard deviation sigma_cells, cut at r = ceil(4 sigma). Computed
+    on the device: uploading them would wait for the GPU, in every frame in which the softening slider moves."""
     r = math.ceil(4.0 * sigma_cells)
-    x = torch.arange(-r, r + 1, dtype=torch.float64)
+    x = torch.arange(-r, r + 1, dtype=torch.float64, device=device)
     w = torch.exp(-0.5 * (x / sigma_cells) ** 2)
-    return (w / w.sum()).to(device=device, dtype=torch.float32)
+    return (w / w.sum()).to(torch.float32)
 
 
 def gaussian_smooth(grid, weights):

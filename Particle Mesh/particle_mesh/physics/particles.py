@@ -61,6 +61,12 @@ class ParticleStore:
         size = const_tensor(self.size, positions.device, positions.dtype)
         return ((positions >= 0) & (positions < size)).all(dim=1)
 
+    def contains_disk(self, x, y, radius):
+        """Whether every point of a disk is on the mesh, with a cell to spare for float32 rounding. Known without asking
+        the GPU, unlike inside()."""
+        margin = radius + self.cell_size
+        return margin <= x <= self.size[0] - margin and margin <= y <= self.size[1] - margin
+
     def tick(self):
         """Call once per step: lets live_count follow the number of parked particles, without a sync."""
         self._escaped_seen.poll()

@@ -1,0 +1,121 @@
+"""Nothing a frame does may wait for the GPU: with overlapped presentation (render.frame_presenter) a single wait costs the
+whole overlap. Work is queued on the GPU, then the call has to return while that work still runs."""
+import pytest
+import torch
+
+from particle_mesh.physics import engine as E
+from particle_mesh.render import mesh_renderer as MR
+from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.colormap import Palettes
+from particle_mesh.render.themes import THEMES
+from particle_mesh import kernels as K
+
+pytestmark = pytest.mark.skipif(E.DEVICE.type != "cuda" or not K.make_backend(E.DEVICE).fused,
+                                reason="frames overlap on CUDA with the fused kernels only")
+LOAD_MS = 150.0
+CX, CY = E.UNIVERSE_W / 2, E.UNIVERSE_H / 2
+
+
+@pytest.fixture(scope="module")
+def queue_work():
+    """A function that queues about LOAD_MS of GPU work and returns an event that completes with it."""
+    a = torch.rand((4000, 4000), device=E.DEVICE)
+    out = torch.empty_like(a)
+    torch.mm(a, a, out=out)
+    start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+    start.record()
+    for _ in range(10):
+        torch.mm(a, a, out=out)
+    end.record()
+    end.synchronize()
+    repeats = max(1, round(LOAD_MS / (start.elapsed_time(end) / 10)))
+
+    def queue():
+        for _ in range(repeats):
+            torch.mm(a, a, out=out)
+        event = torch.cuda.Event()
+        event.record()
+        return event
+    return queue
+
+
+def waits(call, queue_work):
+    """Whether call() waits for the GPU. A stalled CPU looks the same, so only three waits out of three count."""
+    for _ in range(2):              # compile kernels and fill caches first
+        call()
+    for _ in range(3):
+        torch.cuda.synchronize()
+        event = queue_work()
+        call()
+        if not event.query():
+            return False
+    return True
+
+
+class Scene:
+    """An engine with a renderer and a camera, and the things that can happen in a frame."""
+
+    def __init__(self, eng):
+        self.eng = eng
+        eng.precompute_kernel()
+        self.camera = SimulationCamera(MR.WIDTH, MR.HEIGHT, eng.universe_w, eng.universe_h)
+        self.renderer = MR.MeshRenderer(eng.kernels, overlap=True)
+        self.palettes = Palettes(THEMES, eng.device)
+        self.theme = 0
+        self.zoom_in = False
+
+    def step(self):
+        return self.eng.step(1e-3, self.renderer.window(self.camera))
+
+    def draw(self):
+        """Everything of a density frame up to GGUI's hand-off, which has to wait for the frame before."""
+        colors = self.palettes.get(self.theme)
+        image = self.renderer._density_image(self.step(), self.camera, colors)
+        self.renderer._presenter.submit(image)
+
+    def zoom(self):
+        self.zoom_in = not self.zoom_in
+        self.camera.zoom_around_mouse(MR.WIDTH / 3, MR.HEIGHT / 3, 2.0 if self.zoom_in else 1.0 / 1.9)
+
+    def zoom_and_draw(self):
+        self.zoom()
+        self.draw()
+
+    def change_theme_and_draw(self):
+        self.theme = self.palettes.cycle(self.theme)
+        self.draw()
+
+    def zoom_with_arrows(self):
+        self.zoom()
+        view = self.eng.view
+        self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera), self.palettes.get(0),
+                                       view.field_min_log, view.field_max_log)
+
+    def zoom_the_potential(self):
+        self.zoom()
+        self.renderer._potential_image(self.eng, self.camera, self.palettes.get(0), self.eng.view)
+
+    def paint(self):
+        self.eng.add_galaxy(CX, CY, 200.0, count=2000, vel_mult=1.0)
+        self.step()
+
+    def paint_charges(self):
+        if self.eng.potential_type != "coulomb":
+            self.eng.set_potential("coulomb")
+        self.paint()
+
+    def drag_softening_with_pressure(self):
+        self.eng.set_pressure_model("isothermal")
+        self.eng.softening_length += 0.01
+        self.step()
+
+
+@pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "change_theme_and_draw", "zoom_with_arrows",
+                                    "zoom_the_potential", "paint", "paint_charges", "drag_softening_with_pressure"])
+def test_frames_never_wait_for_the_gpu(make_engine, queue_work, action):
+    assert not waits(getattr(Scene(make_engine(20000)), action), queue_work)
+
+
+def test_the_check_notices_a_wait(queue_work):
+    x = torch.zeros(3, device=E.DEVICE)
+    assert waits(lambda: x.sum().item(), queue_work)
