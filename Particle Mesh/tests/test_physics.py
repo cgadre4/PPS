@@ -88,6 +88,7 @@ def test_particle_leaving_does_not_reappear(make_engine, centre):
     eng.pos[0] = torch.tensor([UW - 1.0, centre[1]])
     eng.vel[0] = torch.tensor([300.0, 0.0])
     eng.step(0.01)
+    eng.settle()
     assert eng.num_active == 0
 
 
@@ -108,8 +109,9 @@ def test_sorting_preserves_physics(make_engine):
     for eng in (a, b):
         eng.G = 1.0
         eng.precompute_kernel()
-    b.sort_particles()
-    keys = b.sort_keys().to(torch.int32)                       # tile keys (int16 on the 2048^2 grid)
+    b.particles.sort()
+    p = b.particles
+    keys = b.kernels.sort_keys(p.pos, n, p.cell_size * p.tile, p.tiles_x, p.tiles_y).to(torch.int32)
     assert bool((keys[1:] >= keys[:-1]).all())
     a.step(0.01)
     b.step(0.01)

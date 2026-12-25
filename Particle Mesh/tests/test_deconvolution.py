@@ -7,7 +7,7 @@ import torch
 
 from particle_mesh.physics import engine as E
 from particle_mesh.physics.pm_solver import CIC_DECONV_MAX_GAIN
-from particle_mesh.physics.potentials import attraction
+from particle_mesh.physics.potentials import attraction, unit_params
 from particle_mesh.settings import SETTINGS
 
 CS = E.PHYSICS_CELL_SIZE
@@ -36,6 +36,7 @@ def _accel(eng, points):
     eng.masses[:n] = 1
     dt = 1e-4
     eng.step(dt)
+    eng.settle()
     assert eng.num_active == n
     return eng.vel[0].cpu() / dt
 
@@ -110,10 +111,19 @@ def test_lennard_jones_kernel_is_not_deconvolved(eng):
     assert 'lennard_jones' not in CIC_DECONV_POTENTIALS and 'gravity' in CIC_DECONV_POTENTIALS
     s = eng.pm_solver
     s.cic_deconvolve = True
-    eng.set_potential('lennard_jones')
-    _accel(eng, [[CX, CY], [CX + 30 * CS, CY]])
-    k = s.isolated_size
-    assert torch.allclose(s._K_eff, s.K_k * (1.0 / (k * k) / s.phi_unit))
-    eng.set_potential('gravity')
-    _accel(eng, [[CX, CY], [CX + 30 * CS, CY]])
-    assert not torch.allclose(s._K_eff, s.K_k * (1.0 / (k * k) / s.phi_unit))
+    params = unit_params(eng._physics_params())
+    scale = 1.0 / s.isolated_size ** 2 / s.phi_unit
+    for potential in ('lennard_jones', 'gravity'):
+        plain = eng.pot_manager.get_fourier_kernel(potential, params).mul_(scale)
+        assert torch.allclose(s.effective_kernel(potential, params), plain) == (potential == 'lennard_jones')
+
+
+def test_toggling_deconvolution_applies_on_the_next_solve(eng):
+    s = eng.pm_solver
+    pair = [[CX, CY], [CX + 2 * CS, CY]]
+    s.cic_deconvolve = False
+    off = float(_accel(eng, pair)[0])
+    version = s.kernel_version
+    s.cic_deconvolve = True
+    on = float(_accel(eng, pair)[0])
+    assert s.kernel_version == version + 1 and on > off * 1.01

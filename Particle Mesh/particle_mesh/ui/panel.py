@@ -89,7 +89,7 @@ class SimulationGUI:
         gui.text("--- SYSTEM STATS ---")
         gui.text(f"Solver: {self.engine.solver_type.upper()}")
         gui.text(f"FPS: {fps_display:.1f} / {self.config['display']['FPS_TARGET']:.0f}")
-        gui.text(f"Total Stars: {self.engine.num_active} / {self.engine.capacity()}")
+        gui.text(f"Total Stars: {self.engine.live_count} / {self.engine.capacity()}")
         
         gui.text("")
         gui.text("--- ACTIVE POTENTIAL ---")
@@ -175,15 +175,11 @@ class SimulationGUI:
             new_G = 10 ** self.log_G_val
             if new_G != self.engine.G:
                 self.engine.G = new_G
-                self.engine.request_kernel_rebuild()
             val_label = "Active ke" if self.engine.potential_type == 'coulomb' else "Active G"
             gui.text(f"{val_label}: {self.engine.G:.4f}")
             
         elif self.engine.potential_type == 'harmonic':
-            old_k = self.engine.spring_k
             self.engine.spring_k = gui.slider_float("Spring K", self.engine.spring_k, self.config["sliders"]["spring_k"][0], self.config["sliders"]["spring_k"][1])
-            if old_k != self.engine.spring_k:
-                self.engine.request_kernel_rebuild()
                 
         elif self.engine.potential_type == 'lennard_jones':
             old_eps = self.engine.epsilon

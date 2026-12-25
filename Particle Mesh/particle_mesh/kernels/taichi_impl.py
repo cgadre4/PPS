@@ -3,19 +3,41 @@ Particle hot paths as Taichi kernels operating directly on PyTorch tensors.
 
 Only used when Taichi can share memory with the torch device (torch CUDA + Taichi CUDA, or torch CPU + Taichi CPU).
 On any other pairing (e.g. torch XPU + Taichi Vulkan) Taichi copies every tensor argument to the host and back
-on every call, so kernels.py selects kernels_torch instead.
+on every call, so kernels.make_backend selects torch_impl instead.
 
-Grid layout: physics grids are (H, W) row-major, indexed [j, i].
+Grid layout: physics grids are (H, W) row-major, indexed [j, i]. Particles whose x is below ALIVE_MIN are parked (see
+kernels.interface) and skipped everywhere.
+
+The PM step is one pass over the particles (advance_kernel / advance_local_kernel): gather from the potential, kick,
+drift, park escapes, deposit for the next field solve, splat for the frame.
 """
 import taichi as ti
 
+from particle_mesh.kernels.interface import ALIVE_MIN, PARKED, PARKED_KEY
+
+ndarray = ti.types.ndarray
+
+# Block-local deposit, for CUDA and particles sorted by tiles of at most MAX_LOCAL_TILE cells: BLOCK consecutive
+# particles sum their deposit into a patch of SIDE x SIDE cells in shared memory, in fixed point, and add every touched
+# cell to the grid once. The patch is the sort tile of the block's middle particle plus a margin of 8 cells or more.
+# Particles outside it use global atomics, so a stale sort costs time, never accuracy.
+BLOCK = 512
+SIDE = 48
+MAX_LOCAL_TILE = 32
+# Unit of the patch's fixed-point sums. Even a whole block in one cell cannot overflow while |mass| <= 3
+# (512 * 3 * 2^20 < 2^31); masses and charges are +/-1.
+FIXED_ONE = float(1 << 20)
+
+# Gas pressure in the particle pass (its template argument gas_model)
+NO_GAS, ISOTHERMAL, POLYTROPIC = 0, 1, 2
+
 
 @ti.func
-def _cic_corners(px, py, cell_size, grid_w, grid_h):
+def _cic_corners(px, py, inv_cell, grid_w, grid_h):
     # Clamped CIC (open boundary, isolated solve on the unpadded mesh): identical to the torch backend's
     # edge-replicated halo
-    x = ti.max(0.0, ti.min(px / cell_size - 0.5, grid_w - 1.0))
-    y = ti.max(0.0, ti.min(py / cell_size - 0.5, grid_h - 1.0))
+    x = ti.max(0.0, ti.min(px * inv_cell - 0.5, grid_w - 1.0))
+    y = ti.max(0.0, ti.min(py * inv_cell - 0.5, grid_h - 1.0))
     fx = ti.floor(x)
     fy = ti.floor(y)
     wx = x - fx
@@ -27,63 +49,323 @@ def _cic_corners(px, py, cell_size, grid_w, grid_h):
     return i0, j0, i1, j1, wx, wy
 
 
+@ti.func
+def _edge_factor(i, size):
+    # The difference at the first and the last cell is one-sided, over one cell instead of two, so it counts twice
+    return ti.select(i == 0 or i == size - 1, 2.0, 1.0)
+
+
+@ti.func
+def _corner_weights(wx, wy):
+    return (1.0 - wx) * (1.0 - wy), wx * (1.0 - wy), (1.0 - wx) * wy, wx * wy
+
+
+@ti.func
+def _value(grid: ti.template(), j, i, gamma, with_power: ti.template()):
+    value = grid[j, i]
+    if ti.static(with_power):
+        value = ti.pow(value, gamma)
+    return value
+
+
+@ti.func
+def _weighted_gradient(f: ti.template(), i0, j0, i1, j1, w00, w10, w01, w11, grid_w, grid_h, gamma,
+                       with_power: ti.template()):
+    # The sum over the four corner cells of weight * -grad(p), where p = f or f^gamma, prescaled by 1 / (2 dx)
+    west = ti.max(i0 - 1, 0)
+    east = ti.min(i1 + 1, grid_w - 1)
+    south = ti.max(j0 - 1, 0)
+    north = ti.min(j1 + 1, grid_h - 1)
+    p00 = _value(f, j0, i0, gamma, with_power)
+    p10 = _value(f, j0, i1, gamma, with_power)
+    p01 = _value(f, j1, i0, gamma, with_power)
+    p11 = _value(f, j1, i1, gamma, with_power)
+    west0 = _value(f, j0, west, gamma, with_power)
+    west1 = _value(f, j1, west, gamma, with_power)
+    east0 = _value(f, j0, east, gamma, with_power)
+    east1 = _value(f, j1, east, gamma, with_power)
+    south0 = _value(f, south, i0, gamma, with_power)
+    south1 = _value(f, south, i1, gamma, with_power)
+    north0 = _value(f, north, i0, gamma, with_power)
+    north1 = _value(f, north, i1, gamma, with_power)
+    gx = (_edge_factor(i0, grid_w) * ((west0 - p10) * w00 + (west1 - p11) * w01)
+          + _edge_factor(i1, grid_w) * ((p00 - east0) * w10 + (p01 - east1) * w11))
+    gy = (_edge_factor(j0, grid_h) * ((south0 - p01) * w00 + (south1 - p11) * w10)
+          + _edge_factor(j1, grid_h) * ((p00 - north0) * w01 + (p10 - north1) * w11))
+    return gx, gy
+
+
+@ti.func
+def _gradient_at(phi: ti.template(), i0, j0, i1, j1, wx, wy, grid_w, grid_h):
+    # CIC gather of -grad(phi) for a prescaled phi: neg_gradient and a bilinear gather in one, without gradient grids
+    w00, w10, w01, w11 = _corner_weights(wx, wy)
+    return _weighted_gradient(phi, i0, j0, i1, j1, w00, w10, w01, w11, grid_w, grid_h, 1.0, False)
+
+
+@ti.func
+def _pressure_at(rho: ti.template(), i0, j0, i1, j1, wx, wy, grid_w, grid_h, scale, gamma, floor,
+                 with_power: ti.template()):
+    # CIC gather of -grad(P) / rho with P = K rho^gamma and scale = K / (2 dx): grid_ops.pressure_acceleration and a
+    # bilinear gather in one. Each corner cell divides by its own rho, so that goes into the corner's weight.
+    w00, w10, w01, w11 = _corner_weights(wx, wy)
+    w00 *= scale / ti.max(rho[j0, i0], floor)
+    w10 *= scale / ti.max(rho[j0, i1], floor)
+    w01 *= scale / ti.max(rho[j1, i0], floor)
+    w11 *= scale / ti.max(rho[j1, i1], floor)
+    return _weighted_gradient(rho, i0, j0, i1, j1, w00, w10, w01, w11, grid_w, grid_h, gamma, with_power)
+
+
+@ti.func
+def _add_to_grid(density: ti.template(), m, i0, j0, i1, j1, wx, wy):
+    ti.atomic_add(density[j0, i0], m * (1.0 - wx) * (1.0 - wy))
+    ti.atomic_add(density[j0, i1], m * wx * (1.0 - wy))
+    ti.atomic_add(density[j1, i0], m * (1.0 - wx) * wy)
+    ti.atomic_add(density[j1, i1], m * wx * wy)
+
+
+@ti.func
+def _to_fixed(v):
+    # floor, not a plain cast, which would round negative charges towards zero
+    return ti.cast(ti.floor(v * FIXED_ONE + 0.5), ti.i32)
+
+
+@ti.func
+def _patch_origin(pos: ti.template(), p, n, inv_cell, tile):
+    # Cell (0, 0) of the patch of thread p's block. Call it before any thread of the block moves its particle.
+    middle = ti.min(p - (p & (BLOCK - 1)) + BLOCK // 2, n - 1)
+    margin = (SIDE - tile) // 2
+    ox = ti.cast(ti.max(pos[middle, 0] * inv_cell, 0.0), ti.i32) // tile * tile - margin
+    oy = ti.cast(ti.max(pos[middle, 1] * inv_cell, 0.0), ti.i32) // tile * tile - margin
+    return ox, oy
+
+
+@ti.func
+def _patch_share(thread):
+    # How many of the patch's cells this thread clears and flushes: thread, thread + BLOCK, ...
+    return (SIDE * SIDE + BLOCK - 1 - thread) // BLOCK
+
+
+@ti.func
+def _clear_patch(patch: ti.template(), p):
+    thread = p & (BLOCK - 1)
+    for k in range(_patch_share(thread)):
+        patch[k * BLOCK + thread] = 0
+
+
+@ti.func
+def _add_to_patch(patch: ti.template(), density: ti.template(), ox, oy, m, i0, j0, i1, j1, wx, wy):
+    u = i0 - ox
+    v = j0 - oy
+    if 0 <= u < SIDE - 1 and 0 <= v < SIDE - 1:
+        cell = v * SIDE + u
+        du = i1 - i0                                # 0 at the clamped far edge
+        dv = (j1 - j0) * SIDE
+        ti.atomic_add(patch[cell], _to_fixed(m * (1.0 - wx) * (1.0 - wy)))
+        ti.atomic_add(patch[cell + du], _to_fixed(m * wx * (1.0 - wy)))
+        ti.atomic_add(patch[cell + dv], _to_fixed(m * (1.0 - wx) * wy))
+        ti.atomic_add(patch[cell + du + dv], _to_fixed(m * wx * wy))
+    else:
+        _add_to_grid(density, m, i0, j0, i1, j1, wx, wy)
+
+
+@ti.func
+def _flush_patch(patch: ti.template(), density: ti.template(), ox, oy, p):
+    thread = p & (BLOCK - 1)
+    for k in range(_patch_share(thread)):
+        cell = k * BLOCK + thread
+        total = patch[cell]
+        if total != 0:                              # only cells of the mesh were ever touched
+            ti.atomic_add(density[oy + cell // SIDE, ox + cell % SIDE], total * (1.0 / FIXED_ONE))
+
+
+@ti.func
+def _splat(counts: ti.template(), x, y, cam_x, cam_y, scale, view_w, view_h):
+    # counts is (view_w, view_h) int32, x-major (GGUI [x, y] layout), like the torch backend's
+    gx = ti.floor((x - cam_x) * scale)
+    gy = ti.floor((y - cam_y) * scale)
+    if 0 <= gx < view_w and 0 <= gy < view_h:
+        ti.atomic_add(counts[ti.cast(gx, ti.i32), ti.cast(gy, ti.i32)], 1)
+
+
+@ti.func
+def _push_particle(p, pos: ti.template(), vel: ti.template(), mass: ti.template(), phi: ti.template(),
+                   rho: ti.template(), escaped: ti.template(), grid_w, grid_h, inv_cell, size_x, size_y, dt, damping,
+                   strength, use_charge, uniform_x, uniform_y, gas_scale, gas_gamma, gas_floor,
+                   gas_model: ti.template()):
+    """Gather, kick and drift particle p. Returns its new (x, y), its mass and whether it is still on the mesh; one that
+    leaves (or whose state is not finite) is parked and counted."""
+    x = pos[p, 0]
+    y = pos[p, 1]
+    q = ti.cast(mass[p], ti.f32)
+    alive = 0
+    if x >= ALIVE_MIN:
+        i0, j0, i1, j1, wx, wy = _cic_corners(x, y, inv_cell, grid_w, grid_h)
+        ax, ay = _gradient_at(phi, i0, j0, i1, j1, wx, wy, grid_w, grid_h)
+        # phi is per unit strength. In Coulomb mode it is a charge potential: the force scales with the own charge too
+        f = strength
+        if use_charge != 0:
+            f *= q
+        ax = ax * f + uniform_x
+        ay = ay * f + uniform_y
+        if ti.static(gas_model != NO_GAS):      # its pressure depends on neither
+            px, py = _pressure_at(rho, i0, j0, i1, j1, wx, wy, grid_w, grid_h, gas_scale, gas_gamma, gas_floor,
+                                  ti.static(gas_model == POLYTROPIC))
+            ax += px
+            ay += py
+        vx = (vel[p, 0] + ax * dt) * damping
+        vy = (vel[p, 1] + ay * dt) * damping
+        x += vx * dt
+        y += vy * dt
+        if x >= 0.0 and x < size_x and y >= 0.0 and y < size_y:     # false for NaN
+            alive = 1
+        else:
+            ti.atomic_add(escaped[0], 1)
+            x = PARKED
+            y = PARKED
+            vx = 0.0
+            vy = 0.0
+        pos[p, 0] = x
+        pos[p, 1] = y
+        vel[p, 0] = vx
+        vel[p, 1] = vy
+    return x, y, q, alive
+
+
+@ti.kernel
+def advance_kernel(
+    pos: ndarray(), vel: ndarray(), mass: ndarray(), phi: ndarray(), rho: ndarray(), density: ndarray(),
+    escaped: ndarray(), counts: ndarray(),
+    n: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, dt: ti.f32, damping: ti.f32, strength: ti.f32,
+    use_charge: ti.i32, uniform_x: ti.f32, uniform_y: ti.f32, gas_scale: ti.f32, gas_gamma: ti.f32, gas_floor: ti.f32,
+    cam_x: ti.f32, cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32,
+    gas_model: ti.template(), with_splat: ti.template()
+):
+    """The fused particle pass on any Taichi arch and in any particle order: every deposit is a global atomic add."""
+    inv_cell = 1.0 / cell_size
+    for p in range(n):
+        x, y, m, alive = _push_particle(
+            p, pos, vel, mass, phi, rho, escaped, grid_w, grid_h, inv_cell, grid_w * cell_size, grid_h * cell_size, dt,
+            damping, strength, use_charge, uniform_x, uniform_y, gas_scale, gas_gamma, gas_floor, gas_model)
+        if alive != 0:
+            i0, j0, i1, j1, wx, wy = _cic_corners(x, y, inv_cell, grid_w, grid_h)
+            _add_to_grid(density, m, i0, j0, i1, j1, wx, wy)
+            if ti.static(with_splat):
+                _splat(counts, x, y, cam_x, cam_y, scale, view_w, view_h)
+
+
+@ti.kernel
+def advance_local_kernel(
+    pos: ndarray(), vel: ndarray(), mass: ndarray(), phi: ndarray(), rho: ndarray(), density: ndarray(),
+    escaped: ndarray(), counts: ndarray(),
+    n: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, dt: ti.f32, damping: ti.f32, strength: ti.f32,
+    use_charge: ti.i32, uniform_x: ti.f32, uniform_y: ti.f32, gas_scale: ti.f32, gas_gamma: ti.f32, gas_floor: ti.f32,
+    cam_x: ti.f32, cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32, tile: ti.i32,
+    gas_model: ti.template(), with_splat: ti.template()
+):
+    """advance_kernel with the block-local deposit (see BLOCK)."""
+    inv_cell = 1.0 / cell_size
+    ti.loop_config(block_dim=BLOCK)
+    for p in range((n + BLOCK - 1) // BLOCK * BLOCK):           # whole blocks: every thread reaches every barrier
+        patch = ti.simt.block.SharedArray((SIDE * SIDE,), ti.i32)
+        _clear_patch(patch, p)
+        ox, oy = _patch_origin(pos, p, n, inv_cell, tile)
+        ti.simt.block.sync()
+        if p < n:
+            x, y, m, alive = _push_particle(
+                p, pos, vel, mass, phi, rho, escaped, grid_w, grid_h, inv_cell, grid_w * cell_size, grid_h * cell_size,
+                dt, damping, strength, use_charge, uniform_x, uniform_y, gas_scale, gas_gamma, gas_floor, gas_model)
+            if alive != 0:
+                i0, j0, i1, j1, wx, wy = _cic_corners(x, y, inv_cell, grid_w, grid_h)
+                _add_to_patch(patch, density, ox, oy, m, i0, j0, i1, j1, wx, wy)
+                if ti.static(with_splat):
+                    _splat(counts, x, y, cam_x, cam_y, scale, view_w, view_h)
+        ti.simt.block.sync()
+        _flush_patch(patch, density, ox, oy, p)
+        ti.simt.block.sync()
+
+
 @ti.kernel
 def deposit_kernel(
-    pos: ti.types.ndarray(), mass: ti.types.ndarray(), density: ti.types.ndarray(),
-    num_active: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32
+    pos: ndarray(), mass: ndarray(), density: ndarray(), n: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32
 ):
-    for p in range(num_active):
-        i0, j0, i1, j1, wx, wy = _cic_corners(pos[p, 0], pos[p, 1], cell_size, grid_w, grid_h)
-        m = ti.cast(mass[p], ti.f32)
-        ti.atomic_add(density[j0, i0], m * (1.0 - wx) * (1.0 - wy))
-        ti.atomic_add(density[j0, i1], m * wx * (1.0 - wy))
-        ti.atomic_add(density[j1, i0], m * (1.0 - wx) * wy)
-        ti.atomic_add(density[j1, i1], m * wx * wy)
+    inv_cell = 1.0 / cell_size
+    for p in range(n):
+        if pos[p, 0] >= ALIVE_MIN:
+            i0, j0, i1, j1, wx, wy = _cic_corners(pos[p, 0], pos[p, 1], inv_cell, grid_w, grid_h)
+            _add_to_grid(density, ti.cast(mass[p], ti.f32), i0, j0, i1, j1, wx, wy)
 
 
 @ti.kernel
-def gather_integrate_kernel(
-    pos: ti.types.ndarray(), vel: ti.types.ndarray(), mass: ti.types.ndarray(),
-    force_x: ti.types.ndarray(), force_y: ti.types.ndarray(),
-    accel_x: ti.types.ndarray(), accel_y: ti.types.ndarray(),
-    num_active: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, dt: ti.f32, damping: ti.f32,
-    use_charge: ti.i32, has_accel: ti.i32,
-    uniform_x: ti.f32, uniform_y: ti.f32
+def deposit_local_kernel(
+    pos: ndarray(), mass: ndarray(), density: ndarray(), n: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32,
+    tile: ti.i32
 ):
-    for p in range(num_active):
-        i0, j0, i1, j1, wx, wy = _cic_corners(pos[p, 0], pos[p, 1], cell_size, grid_w, grid_h)
-        w00 = (1.0 - wx) * (1.0 - wy)
-        w10 = wx * (1.0 - wy)
-        w01 = (1.0 - wx) * wy
-        w11 = wx * wy
-        fx = force_x[j0, i0] * w00 + force_x[j0, i1] * w10 + force_x[j1, i0] * w01 + force_x[j1, i1] * w11
-        fy = force_y[j0, i0] * w00 + force_y[j0, i1] * w10 + force_y[j1, i0] * w01 + force_y[j1, i1] * w11
+    """deposit_kernel with the block-local deposit (see BLOCK)."""
+    inv_cell = 1.0 / cell_size
+    ti.loop_config(block_dim=BLOCK)
+    for p in range((n + BLOCK - 1) // BLOCK * BLOCK):           # whole blocks: every thread reaches every barrier
+        patch = ti.simt.block.SharedArray((SIDE * SIDE,), ti.i32)
+        _clear_patch(patch, p)
+        ox, oy = _patch_origin(pos, p, n, inv_cell, tile)
+        ti.simt.block.sync()
+        if p < n:
+            if pos[p, 0] >= ALIVE_MIN:
+                i0, j0, i1, j1, wx, wy = _cic_corners(pos[p, 0], pos[p, 1], inv_cell, grid_w, grid_h)
+                _add_to_patch(patch, density, ox, oy, ti.cast(mass[p], ti.f32), i0, j0, i1, j1, wx, wy)
+        ti.simt.block.sync()
+        _flush_patch(patch, density, ox, oy, p)
+        ti.simt.block.sync()
 
-        # Coulomb: the field is a charge potential, so the force scales with the particle's own charge (+/-1)
-        q = 1.0
-        if use_charge != 0:
-            q = ti.cast(mass[p], ti.f32)
-        fx *= q
-        fy *= q
-        # Charge-independent extra acceleration (gas pressure in Coulomb mode)
-        if has_accel != 0:
-            fx += accel_x[j0, i0] * w00 + accel_x[j0, i1] * w10 + accel_x[j1, i0] * w01 + accel_x[j1, i1] * w11
-            fy += accel_y[j0, i0] * w00 + accel_y[j0, i1] * w10 + accel_y[j1, i0] * w01 + accel_y[j1, i1] * w11
-        # Uniform gravity, folded into the kick
-        fx += uniform_x
-        fy += uniform_y
 
-        vel[p, 0] = (vel[p, 0] + fx * dt) * damping
-        vel[p, 1] = (vel[p, 1] + fy * dt) * damping
-        pos[p, 0] += vel[p, 0] * dt
-        pos[p, 1] += vel[p, 1] * dt
+@ti.kernel
+def park_disk_kernel(
+    pos: ndarray(), vel: ndarray(), escaped: ndarray(), n: ti.i32, x: ti.f32, y: ti.f32, radius: ti.f32
+):
+    for p in range(n):
+        dx = pos[p, 0] - x
+        dy = pos[p, 1] - y
+        if pos[p, 0] >= ALIVE_MIN and dx * dx + dy * dy <= radius * radius:
+            ti.atomic_add(escaped[0], 1)
+            for k in range(2):
+                pos[p, k] = PARKED
+                vel[p, k] = 0.0
+
+
+@ti.kernel
+def smooth_kernel(src: ndarray(), dst: ndarray(), weights: ndarray(), rows: ti.i32, cols: ti.i32, radius: ti.i32,
+                  along_x: ti.template()):
+    """One axis of a separable smoothing with 2 radius + 1 weights, zeros around the grid. src may be wider than cols.
+    Both axes together take 1.3 / 2.4 / 5.3 ms at 8192^2 for sigma 1.5 / 4 / 10 cells on an RTX 5090, against 2.6 / 3.2 /
+    4.9 for grid_ops.gaussian_smooth (cuDNN and two transposes)."""
+    for j, i in ti.ndrange(rows, cols):
+        total = 0.0
+        if ti.static(along_x):
+            for k in range(ti.max(-radius, -i), ti.min(radius, cols - 1 - i) + 1):
+                total += src[j, i + k] * weights[radius + k]
+        else:
+            for k in range(ti.max(-radius, -j), ti.min(radius, rows - 1 - j) + 1):
+                total += src[j + k, i] * weights[radius + k]
+        dst[j, i] = total
+
+
+@ti.kernel
+def sort_keys_kernel(pos: ndarray(), keys: ndarray(), n: ti.i32, inv_tile: ti.f32, tiles_x: ti.i32, tiles_y: ti.i32):
+    for p in range(n):
+        key = PARKED_KEY
+        if pos[p, 0] >= ALIVE_MIN:
+            i = ti.min(ti.max(ti.cast(pos[p, 0] * inv_tile, ti.i32), 0), tiles_x - 1)
+            j = ti.min(ti.max(ti.cast(pos[p, 1] * inv_tile, ti.i32), 0), tiles_y - 1)
+            # The 65536th tile would share PARKED_KEY, and its particles could be cut off with the parked ones (the sort
+            # is not stable), so it shares its neighbour's key instead
+            key = ti.min(j * tiles_x + i - 32768, PARKED_KEY - 1)
+        keys[p] = ti.cast(key, ti.i16)
 
 
 @ti.kernel
 def nbody_accel_kernel(
     pos: ti.types.ndarray(), mass: ti.types.ndarray(), acc: ti.types.ndarray(), num_active: ti.i32,
-    kind: ti.template(), strength: ti.f32, spring_k_over_n: ti.f32, epsilon: ti.f32, sigma: ti.f32,
-    soft2: ti.f32, inv_range: ti.f32, screened: ti.template()
+    strength: ti.f32, spring_k_over_n: ti.f32, epsilon: ti.f32, sigma: ti.f32, soft2: ti.f32, inv_range: ti.f32,
+    kind: ti.template(), screened: ti.template()
 ):
     """
     Exact pairwise accelerations, one thread per target particle, same force laws as nbody_solver's torch path
@@ -131,12 +413,9 @@ def nbody_accel_kernel(
 
 @ti.kernel
 def splat_view_kernel(
-    pos: ti.types.ndarray(), out: ti.types.ndarray(), num_active: ti.i32,
-    cam_x: ti.f32, cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32
+    pos: ndarray(), counts: ndarray(), n: ti.i32, cam_x: ti.f32, cam_y: ti.f32, scale: ti.f32, view_w: ti.i32,
+    view_h: ti.i32
 ):
-    for p in range(num_active):
-        gx = ti.floor((pos[p, 0] - cam_x) * scale)
-        gy = ti.floor((pos[p, 1] - cam_y) * scale)
-        if 0 <= gx < view_w and 0 <= gy < view_h:
-            # out is (view_w, view_h) int32, x-major (GGUI [x, y] layout), like kernels_torch.splat_view
-            ti.atomic_add(out[ti.cast(gx, ti.i32), ti.cast(gy, ti.i32)], 1)
+    for p in range(n):
+        if pos[p, 0] >= ALIVE_MIN:
+            _splat(counts, pos[p, 0], pos[p, 1], cam_x, cam_y, scale, view_w, view_h)

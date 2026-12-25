@@ -31,7 +31,7 @@ def build_view_grid(camera, universe_w, universe_h, device):
     return torch.stack((grid_x_norm, grid_y_norm), dim=-1).unsqueeze(0)
 
 
-def _sample(grid, view_grid):
+def sample_view(grid, view_grid):
     """grid_sample one (H, W) physics grid onto the viewport -> (VIEW_H, VIEW_W)."""
     return torch.nn.functional.grid_sample(grid[None, None], view_grid, align_corners=False,
                                            padding_mode='zeros')[0, 0]

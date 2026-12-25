@@ -1,8 +1,9 @@
 import taichi as ti
 import torch
 
-from particle_mesh.settings import SETTINGS
+from particle_mesh.render.colormap import gradient
 from particle_mesh.runtime.device import to_taichi
+from particle_mesh.settings import SETTINGS
 
 # Only N-body mode draws circles, and it is capped at NBODY_MAX_PARTICLES, so size the buffers to that
 MAX_RENDER_PARTICLES = SETTINGS.circle_buffer_size
@@ -10,6 +11,7 @@ MAX_RENDER_PARTICLES = SETTINGS.circle_buffer_size
 # DOT_MAX_SCALE times this, so a zoomed-in view shows bigger dots rather than the same specks spread apart.
 DOT_RADIUS = 0.0005
 DOT_MAX_SCALE = 16.0
+MAX_SPEED = 50.0        # world units per time unit: the last colour of the theme
 
 
 def dot_radius(zoom):
@@ -40,7 +42,7 @@ class CircleRenderer:
 
     def _nbody_colors(self, engine, color_map):
         """(N, 3) colours 0-255 on the sim device: red/blue for +/- charges in Coulomb mode, else the theme
-        gradient over speed (0 to 50 world units per time unit)."""
+        gradient over speed (0 to MAX_SPEED)."""
         n = engine.num_active
         if engine.potential_type == 'coulomb':
             if self._charge_colors is None:
@@ -49,14 +51,7 @@ class CircleRenderer:
             positive_color, negative_color = self._charge_colors
             positive = (engine.masses[:n] > 0).unsqueeze(1)
             return torch.where(positive, positive_color, negative_color)
-        speed = torch.norm(engine.vel[:n], dim=1)
-        max_speed = 50.0
-        norm_speed = torch.clamp(speed / max_speed, 0.0, 1.0)
-        idx_f = norm_speed * 8.0
-        idx_lower = torch.clamp(idx_f.long(), 0, 7)
-        idx_upper = torch.clamp(idx_lower + 1, 0, 8)
-        weight = (idx_f - idx_lower.float()).unsqueeze(1)
-        return color_map[idx_lower] * (1.0 - weight) + color_map[idx_upper] * weight
+        return gradient((engine.vel[:n].norm(dim=1) / MAX_SPEED).clamp_(0.0, 1.0), color_map)
 
     def render(self, canvas, pos_tensor, color_tensor, num_active, cam_x, cam_y, screen_w, screen_h, particle_radius):
         """

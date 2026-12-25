@@ -75,10 +75,10 @@ def deposit(stencil, mass, num_active, density):
     density[:, :w].copy_(_fold_halo(padded[0, 0]))
 
 
-def force_buffers(grid_h, grid_w, device):
-    """(fx, fy) tensors the field solver writes forces into: the interiors of one persistent (2, H+2, W+2)
-    padded buffer, so the gather only has to refresh the thin halo (no 32 MB copy per step)."""
-    buf = _buffer("forces", (1, 2, grid_h + 2, grid_w + 2), device)
+def force_buffers(grid_h, grid_w, device, name="forces"):
+    """(x, y) grids to write the accelerations of the field ("forces") or of the gas pressure ("accel") into: interiors
+    of one persistent (2, H+2, W+2) padded buffer, so the gather only has to refresh its thin halo, without a copy."""
+    buf = _buffer(name, (1, 2, grid_h + 2, grid_w + 2), device)
     return buf[0, 0, 1:-1, 1:-1], buf[0, 1, 1:-1, 1:-1]
 
 
@@ -109,26 +109,26 @@ def _gather(buf, stencil):
                                            align_corners=False)[0, :, 0, :]
 
 
-def gather_integrate(stencil, pos, vel, mass, num_active, force_x, force_y, dt, damping, use_charge,
+def gather_integrate(stencil, pos, vel, mass, num_active, force_x, force_y, dt, damping, use_charge, strength,
                      accel_x=None, accel_y=None, uniform_accel=(0.0, 0.0)):
     """Interpolate forces at the particles, kick and drift (semi-implicit Euler), in place.
-    use_charge scales force_x/force_y by each particle's +/-1 charge; accel_x/accel_y (optional grids, e.g. gas
-    pressure in Coulomb mode) and uniform_accel (uniform gravity) are added without that factor."""
+    force_x/force_y are scaled by `strength` and, with use_charge, by each particle's +/-1 charge; accel_x/accel_y
+    (optional grids: gas pressure) and uniform_accel (uniform gravity) are added without those factors."""
     p = pos[:num_active]
     v = vel[:num_active]
     acc = _gather(_padded_pair("forces", force_x, force_y), stencil)
     if use_charge:
         acc = acc * mass[:num_active].to(acc.dtype)
+    v.add_(acc.t(), alpha=dt * strength)
     if accel_x is not None:
-        acc = acc + _gather(_padded_pair("accel", accel_x, accel_y), stencil)
-    v.add_(acc.t(), alpha=dt)
+        v.add_(_gather(_padded_pair("accel", accel_x, accel_y), stencil).t(), alpha=dt)
     if uniform_accel[0] != 0.0 or uniform_accel[1] != 0.0:
         v.add_(_const((uniform_accel[0] * dt, uniform_accel[1] * dt), v.device, v.dtype))
     v.mul_(damping)
     p.add_(v, alpha=dt)
 
 
-def splat_view(pos, num_active, cam_x, cam_y, zoom, view_w, view_h, render_cell_size):
+def splat_view(pos, num_active, cam_x, cam_y, scale, view_w, view_h):
     """
     Count particles per viewport render cell. Returns integer counts, shape (view_w, view_h): x-major, i.e. GGUI's
     [x, y] image layout, so the renderer needs no transpose.
@@ -138,9 +138,16 @@ def splat_view(pos, num_active, cam_x, cam_y, zoom, view_w, view_h, render_cell_
     the ring's ~2*(W+H) cells instead of one hot bin.
     """
     p = pos[:num_active]
-    scale = zoom / render_cell_size
     gx = (p[:, 0] - cam_x).mul_(scale).floor_().add_(1.0).clamp_(0.0, view_w + 1.0)
     gy = (p[:, 1] - cam_y).mul_(scale).floor_().add_(1.0).clamp_(0.0, view_h + 1.0)
     flat = gx.mul_(view_h + 2).add_(gy).to(torch.int64)        # exact in float32 below 2^24 cells
     counts = torch.bincount(flat, minlength=(view_w + 2) * (view_h + 2))
     return counts.view(view_w + 2, view_h + 2)[1:-1, 1:-1]
+
+
+def sort_keys(pos, num_active, tile_size, tiles_x, tiles_y):
+    """Row-major tile index of each particle minus 32768, int16 (at most 65536 tiles). This backend never parks
+    particles, so no key is reserved for them."""
+    tiles = (pos[:num_active] * (1.0 / tile_size)).to(torch.int32).clamp_(min=0)
+    tiles = torch.minimum(tiles, _const((tiles_x - 1, tiles_y - 1), pos.device, torch.int32))
+    return (tiles[:, 1] * tiles_x + tiles[:, 0] - 32768).to(torch.int16)

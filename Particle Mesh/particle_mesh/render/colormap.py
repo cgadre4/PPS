@@ -2,12 +2,13 @@
 Colour mapping: 9-stop theme gradients, log normalisation, packed RGBA8 words and the per-theme 257-entry LUT.
 """
 import torch
+from torch.utils.weak import WeakTensorKeyDictionary
 
 # Opaque alpha in the packed RGBA8 word (little-endian bytes R, G, B, A), as a signed int32
 ALPHA = -(1 << 24)  # 0xFF000000
 
 
-def _gradient(norm, color_map):
+def gradient(norm, color_map):
     """Interpolate the 9-stop theme gradient. norm in [0, 1], any shape -> (..., 3) float 0-255."""
     idx_f = norm * 8.0
     lower = torch.floor(idx_f).to(torch.int64).clamp_(0, 8)
@@ -16,7 +17,8 @@ def _gradient(norm, color_map):
     return color_map[lower] * (1.0 - weight) + color_map[upper] * weight
 
 
-def _log_norm(values, min_log, max_log):
+def log_norm(values, min_log, max_log):
+    """log10(values + 0.1), scaled so that min_log..max_log becomes 0..1, and clamped to that."""
     log_v = torch.log10(values + 0.1)
     return ((log_v - min_log) / max(max_log - min_log, 1e-6)).clamp_(0.0, 1.0)
 
@@ -27,30 +29,30 @@ def _pack_rgb(rgb):
     return rgb[..., 0] | (rgb[..., 1] << 8) | (rgb[..., 2] << 16) | ALPHA
 
 
-_LUT_CACHE = {}
+# Theme tensor -> its table. Weak keys: an address would be reused by the next tensor once a theme is freed
+_LUT_CACHE = WeakTensorKeyDictionary()
 
-def _color_lut(color_map):
+
+def color_lut(color_map):
     """257-entry packed-RGBA8 table for a theme: 256 gradient steps plus opaque black for empty cells."""
-    key = (color_map.data_ptr(), str(color_map.device))
-    lut = _LUT_CACHE.get(key)
+    lut = _LUT_CACHE.get(color_map)
     if lut is None:
-        steps = _gradient(torch.linspace(0.0, 1.0, 256, device=color_map.device), color_map)
+        steps = gradient(torch.linspace(0.0, 1.0, 256, device=color_map.device), color_map)
         rgb = torch.cat((steps, torch.zeros((1, 3), device=color_map.device))).to(torch.uint8)
         lut = _pack_rgb(rgb)
-        _LUT_CACHE[key] = lut
+        _LUT_CACHE[color_map] = lut
     return lut
 
 
 def colorize(values, color_map, min_log, max_log, scale):
     """Float image (any 2D layout) -> packed RGBA8 int32 of the same shape via log10; zero/empty -> black."""
-    idx = (_log_norm(values * scale, min_log, max_log) * 255.0).round_().to(torch.int64)
+    idx = (log_norm(values * scale, min_log, max_log) * 255.0).round_().to(torch.int64)
     idx = torch.where(values > 0, idx, 256)
-    return _color_lut(color_map)[idx]
+    return color_lut(color_map)[idx]
 
 
 class Palettes:
-    """The colour themes as (9, 3) float tensors on the sim device, kept alive for the whole run (the LUT cache
-    is keyed by tensor address)."""
+    """The colour themes as (9, 3) float tensors on the sim device."""
 
     def __init__(self, themes, device):
         self.names = list(themes.keys())

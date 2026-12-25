@@ -1,0 +1,49 @@
+"""The benchmark and profiling tools (tools/) still run: they use solver internals and gate performance changes."""
+import math
+import os
+import re
+import subprocess
+import sys
+
+import pytest
+
+from conftest import PM_DIR
+from particle_mesh.physics import engine as E
+
+
+def _run(script, *args):
+    r = subprocess.run([sys.executable, os.path.join("tools", script), *args], cwd=PM_DIR, capture_output=True,
+                       text=True, timeout=300)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    return r.stdout
+
+
+@pytest.mark.parametrize("args", [
+    ("--solve-only", "--potential", "coulomb", "--pressure", "polytropic"),
+    ("--field", "--present", "--pressure", "isothermal"),
+    ("--solver", "nbody"),
+], ids=["solve only", "frames", "nbody"])
+def test_bench_frame(args):
+    out = _run("bench_frame.py", "2e3", "--frames", "3", "--warmup", "2", *args)
+    assert "2,000  kernels=" in out
+    medians = [float(ms) for ms in re.findall(r"([\d.]+) ms \(p90", out)]
+    assert len(medians) == (1 if "--solve-only" in args else 3) and all(ms > 0 for ms in medians)
+
+
+def test_profile_field():
+    out = _run("profile_field.py", "2e3", "--calls", "2")
+    if E.DEVICE.type == "cpu":
+        assert "nothing to profile" in out
+    else:
+        assert re.search(r"Device kernels of 2 solves: (?!0\.00)[\d.]+ ms per solve", out)
+
+
+def test_percentile_is_the_nearest_rank():
+    sys.path.insert(0, os.path.join(PM_DIR, "tools"))
+    try:
+        from _common import percentile
+    finally:
+        sys.path.pop(0)
+    values = list(range(100, 0, -1))
+    assert [percentile(values, q) for q in (0.5, 0.9, 0.99, 1.0)] == [50, 90, 99, 100]
+    assert percentile([7.0], 0.5) == 7.0 and math.isclose(percentile([1.0, 2.0, 3.0], 0.5), 2.0)

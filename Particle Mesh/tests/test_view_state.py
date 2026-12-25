@@ -1,8 +1,7 @@
-"""ViewState forwarding on the engine, the colormap module split and Palettes."""
+"""ViewState forwarding on the engine, colour tables and Palettes."""
 import torch
 
 from particle_mesh.render import colormap as CM
-from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.themes import THEMES
 from particle_mesh.settings import SETTINGS
 from particle_mesh.view_state import VIEW_FIELDS, ViewState
@@ -25,9 +24,13 @@ def test_engine_forwards_every_view_field(make_engine):
     assert "show_field" not in vars(eng)        # stored on the ViewState, not the engine
 
 
-def test_colormap_reexported_by_mesh_renderer():
-    for name in ("ALPHA", "_LUT_CACHE", "_color_lut", "_gradient", "_log_norm", "_pack_rgb", "colorize"):
-        assert getattr(MR, name) is getattr(CM, name)
+def test_color_table_is_not_reused_for_another_theme(make_engine):
+    """A freed theme's address goes to the next tensor, which must not inherit its colours."""
+    device = make_engine(0).device
+    for shade in (10.0, 200.0, 90.0):
+        theme = torch.full((9, 3), shade, device=device)
+        assert int(CM.color_lut(theme)[0]) & 0xFF == int(shade)
+        del theme
 
 
 def test_palettes(make_engine):

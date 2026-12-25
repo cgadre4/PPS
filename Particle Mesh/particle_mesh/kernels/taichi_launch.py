@@ -1,0 +1,26 @@
+"""
+Launching Taichi kernels on PyTorch tensors.
+
+Taichi 1.7.4 never lets go of the arguments a kernel was compiled with: each specialisation's syntax-tree context holds
+the tensors of its first launch (kernel_impl.Kernel.materialize). Compiling on the real arrays therefore pinned one
+potential, one spectrum and one key array for the life of the process: 1.1 GB on the 8192^2 mesh.
+"""
+import torch
+
+_COMPILED = set()
+
+
+def compile_kernel(kernel, arrays, scalars=(), templates=()):
+    """Compile this specialisation of a kernel, if it has not been yet, by launching it for zero elements on one-element
+    arrays. Signature and arguments as in launch()."""
+    if (kernel, templates) not in _COMPILED:
+        tiny = [torch.zeros((1,) * a.dim(), dtype=a.dtype, device=a.device) for a in arrays]
+        kernel(*tiny, 0, *scalars, *templates)
+        _COMPILED.add((kernel, templates))
+
+
+def launch(kernel, arrays, count, scalars=(), templates=()):
+    """Run kernel(*arrays, count, *scalars, *templates). It must do nothing for count 0, and `templates` must hold all of
+    its ti.template() arguments."""
+    compile_kernel(kernel, arrays, scalars, templates)
+    kernel(*arrays, count, *scalars, *templates)

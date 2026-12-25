@@ -2,7 +2,7 @@
 Process bootstrap: the torch allocator environment and Taichi initialisation.
 
 This is the only module that calls ti.init / ti.reset. init_taichi() is idempotent and must run before a
-SimulationEngine (kernels.make_backend reads the active arch) or any renderer (they create Taichi fields) is built.
+SimulationEngine (kernels.make_backend reads the active arch) or a CircleRenderer (it creates Taichi fields) is built.
 """
 import os
 

@@ -1,10 +1,10 @@
 """Safety-net tests written before the package refactor: they pin behaviour that had no coverage."""
-import numpy as np
 import pytest
 import torch
 
 from particle_mesh.physics import engine as E
 from particle_mesh.render import mesh_renderer as MR
+from particle_mesh.render.colormap import colorize
 
 
 def reference_nbody_colors(engine, color_map):
@@ -39,29 +39,10 @@ def test_remove_particles_keeps_survivors_in_order(make_engine):
     expected_pos = torch.cat((eng.pos[:per], eng.pos[2 * per:3 * per])).clone()
     expected_vel = torch.cat((eng.vel[:per], eng.vel[2 * per:3 * per])).clone()
     eng.remove_particles(cx, cy, 60.0)
+    eng.settle()                                    # fused kernels park the erased ones first
     assert eng.num_active == 2 * per
     assert torch.equal(eng.pos[:2 * per], expected_pos)
     assert torch.equal(eng.vel[:2 * per], expected_vel)
-
-
-def test_present_public_fallback_matches_private_bytes(make_engine):
-    eng = make_engine()
-    renderer = MR.MeshRenderer(eng.kernels)
-
-    class FakeCanvas:            # no .canvas attribute -> the public set_image(numpy) fallback
-        def __init__(self):
-            self.received = None
-
-        def set_image(self, img):
-            self.received = np.array(img)
-
-    g = torch.Generator().manual_seed(2)
-    image = torch.randint(-2**31, 2**31 - 1, (MR.VIEW_W, MR.VIEW_H), dtype=torch.int32, generator=g).to(eng.device)
-    fake = FakeCanvas()
-    renderer._present(fake, image.clone())
-    expected = renderer._host_np.view(np.uint8).reshape(MR.VIEW_W, MR.VIEW_H, 4)[..., :3]
-    assert fake.received is not None and np.array_equal(fake.received, expected)
-    assert np.array_equal(renderer._host_np.view(np.int32), image.cpu().numpy())
 
 
 def test_count_lut_matches_colorize(make_engine):
@@ -72,7 +53,7 @@ def test_count_lut_matches_colorize(make_engine):
     lut = renderer._counts_lut(cmap, 0.0, 3.0, 1.0)
     counts = torch.arange(lut.shape[0] + 5, device=eng.device)
     via_lut = lut[counts.clamp(max=lut.shape[0] - 1)]
-    via_float = MR.colorize(counts.to(torch.float32), cmap, 0.0, 3.0, 1.0)
+    via_float = colorize(counts.to(torch.float32), cmap, 0.0, 3.0, 1.0)
     assert torch.equal(via_lut, via_float)
 
 

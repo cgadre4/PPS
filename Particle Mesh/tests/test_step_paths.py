@@ -4,7 +4,7 @@ import torch
 
 from particle_mesh.physics import engine as E
 from particle_mesh import kernels as K
-from particle_mesh.physics.grid_ops import neg_gradient
+from particle_mesh.kernels.grid_ops import neg_gradient
 
 
 def test_neg_gradient_matches_reference():
@@ -37,10 +37,9 @@ def test_deposit_overwrites(backend):
     pos = torch.rand(5000, 2) * torch.tensor([128.0, 96.0])
     mass = torch.ones(5000, dtype=torch.int8)
     dens = torch.full((48, 64), 7.0)
-    st = b.prepare(pos, 5000, 2.0, 64, 48)
-    b.deposit(st, pos, mass, 5000, dens, 2.0)
+    b.deposit(pos, mass, 5000, dens, 2.0, 64)
     first = dens.clone()
-    b.deposit(st, pos, mass, 5000, dens, 2.0)
+    b.deposit(pos, mass, 5000, dens, 2.0, 64)
     assert torch.allclose(dens, first) and abs(float(dens.sum()) - 5000) < 1e-2
 
 
@@ -50,8 +49,8 @@ def test_field_interval_skips_solves(make_engine, monkeypatch):
     eng.field_interval = 2
     eng.precompute_kernel()
     calls = []
-    real = eng.pm_solver._compute_field
-    monkeypatch.setattr(eng.pm_solver, "_compute_field", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    real = eng.pm_solver.solve_field
+    monkeypatch.setattr(eng.pm_solver, "solve_field", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
     for _ in range(6):
         eng.step(1e-3)
     assert len(calls) == 3              # steps 0 (dirty and due), 2 and 4; steps 1, 3, 5 reuse the field
@@ -104,26 +103,293 @@ def test_neg_gradient_prescaled_skips_the_scale():
 
 
 def test_phi_is_the_true_potential(make_engine):
-    """The solver keeps phi / (2 dx); phi (property) undoes that, and the forces are -grad(phi)."""
+    """The solver keeps phi / (2 dx * strength); phi (property) undoes that, and the forces are -grad(phi)."""
     eng = make_engine(5000)
-    eng.precompute_kernel()
+    eng.G = 0.5                                         # a power of two: rescaling phi is then exact
     eng.step(1e-6)
     s = eng.pm_solver
-    assert torch.allclose(s.phi, s.phi_scaled * (2.0 * E.PHYSICS_CELL_SIZE))
+    assert s.strength == 0.5
+    assert torch.allclose(s.phi, s.phi_scaled * (2.0 * E.PHYSICS_CELL_SIZE * eng.G))
     fx, fy = torch.empty_like(s.phi), torch.empty_like(s.phi)
     neg_gradient(s.phi, fx, fy, E.PHYSICS_CELL_SIZE)
-    scale = float(s.fx.abs().max())
-    assert (fx[2:-2, 2:-2] - s.fx[2:-2, 2:-2]).abs().max().item() <= 1e-5 * scale + 1e-12
+    # At cell centres sample_forces reads one grid value: every 7th cell, edges included
+    j, i = torch.meshgrid(torch.arange(0, s.grid_h, 7, device=eng.device),
+                          torch.arange(0, s.grid_w, 7, device=eng.device), indexing='ij')
+    ax, ay = s.sample_forces(s.corners((torch.stack((i, j), -1).view(-1, 2) + 0.5) * E.PHYSICS_CELL_SIZE))
+    scale = float(fx.abs().max())
+    assert (fx[j, i].flatten() - ax).abs().max().item() <= 1e-5 * scale + 1e-12
+    assert (fy[j, i].flatten() - ay).abs().max().item() <= 1e-5 * scale + 1e-12
 
 
-def test_harmonic_mean_field_scale_follows_n(make_engine):
-    """AUDIT §9 B2: the harmonic 1/N lives in the cached kernel, so it must be rebuilt when N changes."""
-    eng = make_engine(1000)
+def _pair_velocity(eng, centre, **params):
+    """x-velocity given to particle 0 by one step next to particle 1, a quarter mesh to the right, after setting
+    params. That far, so that float32 rounding in the harmonic potential (~r^2) is well below the force."""
+    x, y = centre
+    for name, value in params.items():
+        setattr(eng, name, value)
+    eng.pos[:2] = torch.tensor([[x, y], [x + E.UNIVERSE_W / 4, y]])
+    eng.vel[:2] = 0.0
+    eng.step(1e-3)
+    return eng.vel[0, 0].item()
+
+
+@pytest.mark.parametrize("potential,name", [("gravity", "G"), ("coulomb", "G"), ("harmonic", "spring_k")])
+@pytest.mark.parametrize("field_interval", [1, 2])
+def test_strength_acts_on_the_next_step_without_a_rebuild(make_engine, centre, potential, name, field_interval):
+    """G, the Coulomb constant and spring_k scale the gathered force: no kernel rebuild, no debounce, and they act
+    even on a step that reuses the field (FIELD_INTERVAL 2)."""
+    eng = make_engine(2)
+    eng.friction = 0.0
+    eng.field_interval = field_interval
+    eng.set_potential(potential)
+    eng.masses[:2] = 1
+    v1 = _pair_velocity(eng, centre, **{name: 1.0})
+    version = eng.pm_solver.kernel_version
+    v2 = _pair_velocity(eng, centre, **{name: 2.5})
+    assert eng.pm_solver.kernel_version == version
+    assert v1 != 0.0 and v2 == pytest.approx(2.5 * v1, rel=1e-5)
+
+
+def test_pressure_settings_act_on_steps_that_reuse_the_field(make_engine, centre):
+    """FIELD_INTERVAL 2: like G, the pressure's strength does not wait for the next solve, and neither does turning it
+    off."""
+    eng = make_engine(2)
+    eng.friction = 0.0
+    eng.G = 1e-6
+    eng.field_interval = 1000
+    eng.set_pressure_model('isothermal')
+    eng.precompute_kernel()
+    x, y = centre
+    cs = E.PHYSICS_CELL_SIZE
+
+    def kick():
+        eng.pos[:2] = torch.tensor([[x, y], [x + 2 * cs, y]])
+        eng.vel[:2] = 0.0
+        eng.step(1e-6)
+        return eng.vel[0, 0].item()
+    eng.pressure_strength = 10.0
+    v1 = kick()
+    eng.pressure_strength = 25.0
+    assert v1 < 0.0 and kick() == pytest.approx(2.5 * v1, rel=1e-3)     # pushed away from its neighbour
+    eng.set_pressure_model('none')
+    assert abs(kick()) < 1e-3 * abs(v1) and eng.pm_solver.gas is None
+
+
+def test_harmonic_mean_field_scale_follows_n(make_engine, centre):
+    """The harmonic 1/N is part of the strength: it follows the particle count without a kernel rebuild."""
+    eng = make_engine(2)
+    eng.friction = 0.0
     eng.set_potential('harmonic')
-    eng.step(1e-6)
-    k1 = eng.pm_solver._K_eff
-    eng.add_galaxy(E.UNIVERSE_W / 2, E.UNIVERSE_H / 2, 50.0, count=1000, vel_mult=0.0)
-    eng.step(1e-6)
-    k2 = eng.pm_solver._K_eff
-    assert eng.pm_solver._K_eff_key[1] == 2000
-    assert torch.allclose(k2 * 2.0, k1, rtol=1e-5, atol=0.0)       # twice the particles, half the spring per pair
+    v2 = _pair_velocity(eng, centre)
+    version = eng.pm_solver.kernel_version
+    # Two more particles on top of particle 0: the pull on it is unchanged, but shared among 4 instead of 2
+    eng.num_active = 4
+    eng.pos[2:4] = torch.tensor(centre)
+    eng.vel[2:4] = 0.0
+    eng.masses[2:4] = 1
+    v4 = _pair_velocity(eng, centre)
+    assert eng.pm_solver.kernel_version == version
+    assert eng.pm_solver.strength == pytest.approx(eng.spring_k / 4)
+    assert v4 == pytest.approx(0.5 * v2, rel=1e-2)
+
+
+# ---------------------------------------------------------------- the density left behind by the fused particle pass
+
+def _count_deposits(eng, monkeypatch):
+    """Counts deposits into the solver's own density grid."""
+    calls, real = [], eng.kernels.deposit
+    monkeypatch.setattr(eng.kernels, "deposit", lambda *a: (calls.append(1), real(*a))[1])
+    return calls
+
+
+def _fresh_density(eng):
+    n, s = eng.num_active, eng.pm_solver
+    out = torch.zeros_like(s.density_grid).contiguous()
+    K.make_backend(eng.device, eng.kernels.name).deposit(eng.pos, eng.masses, n, out, s.cell_size, s.grid_w)
+    return out
+
+
+def test_plain_steps_need_no_deposit(make_engine, monkeypatch):
+    """Fused kernels leave the density of the moved particles behind. Sorting does not invalidate it."""
+    eng = make_engine(20000)
+    eng.sort_interval = 3
+    eng.precompute_kernel()
+    calls = _count_deposits(eng, monkeypatch)
+    for _ in range(8):
+        eng.step(1e-3)
+    assert len(calls) == (1 if eng.kernels.fused else 8)
+    if eng.kernels.fused:
+        assert eng.pm_solver.density_is_current(eng.particles)
+        assert (eng.pm_solver.density_grid - _fresh_density(eng)).abs().max() < 1e-4
+
+
+CX, CY = E.UNIVERSE_W / 2, E.UNIVERSE_H / 2
+
+
+def _set_first_half(eng):
+    eng.pos[:eng.num_active // 2, 0] = CX + 500.0
+
+
+# Everything that can change the particles between two steps
+CHANGES = {
+    "write positions": _set_first_half,
+    "write through a view": lambda e: e.pos[:e.num_active][:, 1].mul_(0.9),
+    "write one row": lambda e: e.pos.__setitem__(0, torch.tensor([CX - 700.0, CY])),
+    "write masses": lambda e: e.masses[:e.num_active:2].mul_(-1),
+    "spawn": lambda e: e.add_galaxy(CX, CY, 200.0, count=3000, vel_mult=0.0),
+    "spawn with orbit speeds": lambda e: e.add_galaxy(CX, CY, 200.0, count=3000, vel_mult=1.0),
+    "spawn, then erase": lambda e: (e.add_galaxy(CX, CY, 200.0, count=3000, vel_mult=1.0),
+                                    e.remove_particles(CX, CY, 100.0)),
+    "erase": lambda e: e.remove_particles(CX, CY, 300.0),
+    "erase and refill to the same count": lambda e: (
+        e.remove_particles(CX, CY, 300.0), e.settle(),
+        e.load_particles_from_array((torch.rand(20000 - e.num_active, 2) * 50 + 1000).numpy())),
+    "load an image": lambda e: e.load_particles_from_array((torch.rand(500, 2) * 100 + 900).numpy()),
+    "shrink": lambda e: (e.settle(), setattr(e, "num_active", 5000)),
+    "random charges": lambda e: e.set_potential("coulomb"),
+    "sort": lambda e: e.particles.sort(),
+    "settle": lambda e: e.settle(),
+    "write the density": lambda e: e.pm_solver.density_grid.mul_(3.0),
+    "nothing": lambda e: None,
+}
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_the_field_never_uses_a_stale_density(make_engine, change, monkeypatch):
+    """After a step the solver holds the density of the moved particles. Whatever changes the particles before the next
+    step has to be in that step's field: the density it solves for is a fresh deposit of what is there."""
+    eng = make_engine(20000)
+    eng.precompute_kernel()
+    escaper = torch.tensor([[1.0, CY]])
+    eng.pos[7], eng.vel[7] = escaper, torch.tensor([-2000.0, 0.0])      # one parked particle in the arrays
+    for _ in range(2):
+        eng.step(1e-2)
+    CHANGES[change](eng)
+
+    solved, real = [], eng.pm_solver.convolution.solve
+    monkeypatch.setattr(eng.pm_solver.convolution, "solve", lambda rho: (solved.append(rho.clone()), real(rho))[1])
+    expected = _fresh_density(eng)
+    eng.step(1e-3)
+    assert (solved[-1][:, :eng.pm_solver.grid_w] - expected).abs().max() < 1e-4
+    assert not solved[-1][:, eng.pm_solver.grid_w:].any()
+
+
+def test_written_positions_change_the_next_force(make_engine, centre):
+    """The stale-density guard, seen from the physics: move the attractor, and the pull follows at once."""
+    eng = make_engine(2)
+    eng.friction = 0.0
+    eng.precompute_kernel()
+    x, y = centre
+    eng.pos[:2] = torch.tensor([[x, y], [x + 400.0, y]])
+    eng.vel[:2] = 0.0
+    eng.step(1e-4)
+    assert eng.vel[0, 0].item() > 0
+    eng.pos[:2] = torch.tensor([[x, y], [x - 400.0, y]])
+    eng.vel[:2] = 0.0
+    eng.step(1e-4)
+    assert eng.vel[0, 0].item() < 0
+
+
+def test_sort_is_due_not_scheduled(make_engine, monkeypatch):
+    """A sort that comes due while spawned disks wait for their orbit speeds happens right after the step that sets them:
+    painting without a pause must not put it off, and the sort must not invalidate the density."""
+    eng = make_engine(1000)
+    eng.sort_interval = 4
+    eng.precompute_kernel()
+    sorts, real = [], eng.particles.sort
+    monkeypatch.setattr(eng.particles, "sort", lambda: (sorts.append(eng.step_count), real())[1])
+    for i in range(12):
+        if i >= 3:
+            eng.add_galaxy(CX, CY, 50.0, count=100, vel_mult=1.0)
+        eng.step(1e-3)
+        assert eng.pm_solver.density_is_current(eng.particles) == eng.kernels.fused
+    assert sorts == [0, 4, 8]
+
+
+def test_step_returns_the_splat_of_the_moved_particles(make_engine):
+    from particle_mesh.view_state import ViewWindow
+    eng = make_engine(20000)
+    eng.precompute_kernel()
+    window = ViewWindow(eng.universe_w / 4, eng.universe_h / 4, 0.1, 300, 200)
+    counts = eng.step(1e-2, window)
+    if eng.kernels.fused:
+        assert torch.equal(counts, eng.kernels.splat_view(eng.pos, eng.num_active, window)) and int(counts.sum()) > 0
+        assert eng.step(1e-2) is None
+    else:
+        assert counts is None
+
+
+def test_rows_cannot_be_filled_while_particles_are_parked(make_engine):
+    """Growing num_active after writing rows by hand must not lose them to a compaction."""
+    eng = make_engine(100)
+    eng.precompute_kernel()
+    eng.pos[7], eng.vel[7] = torch.tensor([1.0, CY]), torch.tensor([-2000.0, 0.0])
+    eng.step(1e-2)
+    if eng.kernels.fused:
+        with pytest.raises(RuntimeError, match="settle"):
+            eng.num_active = 110
+    eng.settle()
+    eng.pos[99:110] = CX
+    eng.num_active = 110
+    assert bool((eng.pos[99:110] == CX).all())
+
+
+def test_a_nearly_full_engine_reuses_the_slots_of_particles_that_left(make_engine, monkeypatch):
+    """An image or a brush stroke that does not fit next to the parked particles gets their slots."""
+    eng = make_engine(1000)
+    eng.precompute_kernel()
+    monkeypatch.setattr(eng, "capacity", lambda: 1010)
+    eng.pos[:400], eng.vel[:400] = torch.tensor([1.0, CY]), torch.tensor([-2000.0, 0.0])
+    eng.step(1e-2)
+    eng.load_particles_from_array((torch.rand(300, 2) * 100 + 900).numpy())
+    eng.settle()
+    assert eng.num_active == 900
+    eng.add_galaxy(CX, CY, 100.0, count=300, vel_mult=1.0)
+    assert eng.num_active == 1010
+
+
+def test_erased_particles_are_gone_at_once(make_engine):
+    """From the physics, the picture and (within a few steps) the count, also when they are only parked."""
+    from particle_mesh.view_state import ViewWindow
+    eng = make_engine(20000)
+    eng.precompute_kernel()
+    eng.step(1e-3)
+    inside = int(((eng.pos[:20000] - torch.tensor([CX, CY], device=eng.device)).norm(dim=1) <= 300.0).sum())
+    eng.remove_particles(CX, CY, 300.0)
+    assert 0 < inside < 20000
+    assert float(_fresh_density(eng).sum()) == pytest.approx(20000 - inside, abs=1e-1)
+    window = ViewWindow(0.0, 0.0, 0.25, int(eng.universe_w / 4), int(eng.universe_h / 4))
+    assert int(eng.kernels.splat_view(eng.pos, eng.num_active, window).sum()) == 20000 - inside
+    eng.settle()
+    assert eng.num_active == eng.live_count == 20000 - inside
+
+
+def test_live_count_and_settle(make_engine):
+    """Particles that leave are gone from the physics at once, from live_count within a few steps, and from the arrays at
+    the next sort, clean-up or settle()."""
+    import time
+    eng = make_engine(100)
+    eng.G = 1e-6
+    eng.precompute_kernel()
+    eng.pos[:10] = torch.tensor([1.0, CY])
+    eng.vel[:10] = torch.tensor([-1000.0, 0.0])
+    eng.step(1e-2)
+    assert float(_fresh_density(eng).sum()) == pytest.approx(90, abs=1e-3)
+    for _ in range(E.PARKED_CLEANUP_INTERVAL - 1):              # up to just before the clean-up
+        eng.step(1e-4)
+        time.sleep(1e-3)
+    assert eng.live_count == 90
+    assert eng.num_active == (100 if eng.kernels.fused else 90)
+    eng.settle()
+    assert eng.num_active == eng.live_count == 90 and int(eng.particles.escaped) == 0
+    assert bool(eng.particles.inside(eng.pos[:90]).all())
+
+
+def test_parked_particles_are_cleaned_up_without_sorting(make_engine):
+    eng = make_engine(100)
+    eng.precompute_kernel()
+    eng.pos[0], eng.vel[0] = torch.tensor([1.0, CY]), torch.tensor([-1000.0, 0.0])
+    for _ in range(E.PARKED_CLEANUP_INTERVAL + 1):
+        eng.step(1e-3)
+        torch.zeros(1, device=eng.device).item()                # let the escape count arrive
+    assert eng.num_active == 99

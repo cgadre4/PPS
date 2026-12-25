@@ -44,13 +44,15 @@ def test_slider_kernel_rebuild_is_debounced(make_engine, centre):
     eng = make_engine(1)
     eng.precompute_kernel()
     eng.pos[0] = torch.tensor(centre)
-    before = eng.pm_solver.K_k
-    eng.G *= 2.0
+    before = eng.pm_solver.kernel_version
+    eng.step(1e-4)
+    depth = float(eng.pm_solver.phi.min())
+    eng.softening_length *= 4.0
     eng.request_kernel_rebuild()
     eng.step(1e-4)
-    assert eng.pm_solver.K_k is before                                  # still dragging: no rebuild yet
+    assert eng.pm_solver.kernel_version == before                       # still dragging: no rebuild yet
+    assert float(eng.pm_solver.phi.min()) == pytest.approx(depth, rel=1e-3)
     time.sleep(E.KERNEL_REBUILD_DELAY + 0.05)
     eng.step(1e-4)
-    assert eng.pm_solver.K_k is not before
-    ratio = float(eng.pm_solver.K_k[1, 1] / before[1, 1])
-    assert ratio == pytest.approx(2.0, rel=1e-5)
+    assert eng.pm_solver.kernel_version == before + 1
+    assert float(eng.pm_solver.phi.min()) > depth + 1e-3 * abs(depth)   # the softer well is shallower

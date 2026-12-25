@@ -1,0 +1,119 @@
+"""The field solve's free-space convolution (kernels.convolution) against a float64 zero-padded reference."""
+import pytest
+import torch
+
+from particle_mesh.kernels.convolution import TaichiConvolution, TorchConvolution, make_convolution
+from particle_mesh.kernels.grid_ops import neg_gradient
+from particle_mesh.physics import engine as E
+from particle_mesh.physics.potentials import PotentialsManager, unit_params
+
+PARAMS = unit_params({'epsilon': 1000.0, 'sigma': 5.0, 'softening_length': 1.5})
+POTENTIALS = ('gravity', 'coulomb', 'harmonic', 'lennard_jones')
+# rms force error allowed, relative to the rms force. This is float32 rounding in phi, whose range grows with the mesh:
+# measured 4e-6 (gravity) to 1.0e-5 (harmonic) at 64 cells and 1.9e-5 to 3.5e-5 at 256, the same on CPU and CUDA and
+# the same as rfft2 / irfft2 in float32.
+MAX_ERROR = {64: 1.5e-5, 256: 5e-5}
+DEVICES = sorted({'cpu', E.DEVICE.type})
+
+
+def _kernel(w, h, device, potential):
+    """The potential's kernel with the inverse FFT's 1 / S^2 folded in, as the solver hands it over."""
+    manager = PotentialsManager(w, h, 1.0, device)
+    return manager.get_fourier_kernel(potential, PARAMS).mul_(1.0 / manager.isolated_size ** 2)
+
+
+def _density(w, h, device):
+    """A clumpy random density in the row-padded (H, S) layout."""
+    g = torch.Generator().manual_seed(1)
+    rho = torch.zeros(h, 2 * max(w, h))
+    rho[:, :w] = torch.rand(h, w, generator=g) ** 6
+    return rho.to(device)
+
+
+def _reference(row_pad, kernel, w, h):
+    s = row_pad.shape[1]
+    spectrum = torch.fft.rfft2(row_pad.double(), s=(s, s))
+    return torch.fft.irfft2(spectrum * kernel.double(), s=(s, s), norm='forward')[:h, :w]
+
+
+def _force_error(phi, ref):
+    """rms force error relative to the rms force."""
+    gx, gy, rx, ry = (torch.empty_like(ref) for _ in range(4))
+    neg_gradient(phi.to(ref.dtype), gx, gy, 1.0)
+    neg_gradient(ref, rx, ry, 1.0)
+    return float(torch.hypot(gx - rx, gy - ry).norm() / torch.hypot(rx, ry).norm())
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("potential", POTENTIALS)
+@pytest.mark.parametrize("w,h", [(64, 64), (64, 48), (48, 64), (256, 256)])
+def test_torch_convolution_matches_float64(w, h, potential, device):
+    kernel, row_pad = _kernel(w, h, torch.device(device), potential), _density(w, h, device)
+    conv = TorchConvolution(w, h)
+    conv.set_kernel(kernel)
+    ref = _reference(row_pad, kernel, w, h)
+    before = row_pad.clone()
+    first = conv.solve(row_pad)
+    assert first.shape == row_pad.shape and first.is_contiguous()
+    assert _force_error(first[:, :w], ref) <= MAX_ERROR[max(w, h)]
+    assert torch.equal(row_pad, before)                                 # the density is left alone
+    second = conv.solve(row_pad)                                        # and the buffers stay clean between calls
+    assert torch.equal(second[:, :w], first[:, :w]) and second.data_ptr() != first.data_ptr()
+    assert not conv._columns[:, h:].any()
+
+
+@pytest.mark.parametrize("potential", POTENTIALS)
+def test_kernels_are_even_in_ky(potential):
+    """TaichiConvolution stores only the rows ky <= S / 2 and mirrors them."""
+    kernel = _kernel(256, 256, torch.device('cpu'), potential)
+    assert (kernel[1:] - kernel[1:].flip(0)).abs().max() <= 1e-6 * kernel.abs().max()
+
+
+N = 8192
+needs_taichi_fft = pytest.mark.skipif(not TaichiConvolution.supports(N, N, E.DEVICE),
+                                      reason="needs torch and Taichi on CUDA")
+
+
+@needs_taichi_fft
+@pytest.mark.parametrize("potential", POTENTIALS)
+def test_taichi_convolution_matches_torch(potential):
+    """The fused column kernel against the torch path on the full-size mesh, twice (it sums into a reused buffer)."""
+    kernel, row_pad = _kernel(N, N, E.DEVICE, potential), _density(N, N, E.DEVICE)
+    torch_path, taichi_path = TorchConvolution(N, N), TaichiConvolution(E.DEVICE)
+    torch_path.set_kernel(kernel)
+    taichi_path.set_kernel(kernel)
+    del kernel
+    ref = torch_path.solve(row_pad)[:, :N]
+    for _ in range(2):
+        phi = taichi_path.solve(row_pad)
+        assert phi.shape == row_pad.shape and phi.is_contiguous()
+        assert (phi[:, :N] - ref).abs().max() <= 2e-6 * ref.abs().max()
+    assert not row_pad[:, N:].any()
+
+
+@needs_taichi_fft
+def test_warm_up_only_compiles(capsys):
+    conv = TaichiConvolution(E.DEVICE)
+    conv.warm_up()
+    assert "FFT kernel" in capsys.readouterr().out
+    assert conv._kernel is None and not conv._columns.any()
+
+
+def test_choice():
+    """Only the 8192 mesh on CUDA gets the Taichi kernel; asking for it anywhere else is an error, not a fallback."""
+    cpu = torch.device('cpu')
+    auto = 'taichi' if TaichiConvolution.supports(N, N, E.DEVICE) else 'torch'
+    assert make_convolution(N, N, E.DEVICE).name == auto
+    assert make_convolution(N, N, E.DEVICE, 'torch').name == 'torch'
+    assert make_convolution(N, N, cpu).name == make_convolution(64, 64, E.DEVICE).name == 'torch'
+    for args in ((64, 64, E.DEVICE, 'taichi'), (N, N, cpu, 'taichi'), (N, N, E.DEVICE, 'cufft')):
+        with pytest.raises(ValueError, match="FFT_KERNEL"):
+            make_convolution(*args)
+
+
+def test_the_torch_backend_never_gets_the_taichi_fft(monkeypatch):
+    """KERNEL_BACKEND "torch" (for machines where Taichi cannot see torch's memory) covers the FFT too."""
+    import dataclasses
+    from particle_mesh.settings import SETTINGS
+    monkeypatch.setattr(E, "SETTINGS", dataclasses.replace(SETTINGS, kernel_backend="torch"))
+    assert E.SimulationEngine(initial_particles=0).pm_solver.convolution.name == 'torch'

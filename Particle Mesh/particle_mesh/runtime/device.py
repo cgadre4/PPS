@@ -56,6 +56,46 @@ def to_taichi(tensor):
     return tensor if taichi_shares_memory(tensor.device) else tensor.cpu()
 
 
+def record_event(device):
+    """An event on the device's current stream that completes when all work queued so far has (None on the CPU, where
+    everything has already happened)."""
+    if device.type == 'cpu':
+        return None
+    event = getattr(torch, device.type).Event()
+    event.record()
+    return event
+
+
+class AsyncCounter:
+    """
+    Follows a one-element int32 device tensor from the host without ever waiting for the GPU: `value` is what it held at
+    some recent poll(). Every poll that finds the previous readback finished starts the next one.
+    """
+
+    def __init__(self, source):
+        self.value = 0
+        self._source = source
+        self._event = None          # completes with the readback in flight
+        self._host = None           # pinned copy, allocated by the first poll
+
+    def poll(self):
+        if self._source.device.type == 'cpu':
+            self.value = int(self._source.item())
+        elif self._event is None or self._event.query():
+            if self._event is not None:
+                self.value = int(self._host.item())
+            elif self._host is None:
+                self._host = torch.zeros(1, dtype=self._source.dtype, pin_memory=True)
+            self._host.copy_(self._source, non_blocking=True)
+            self._event = record_event(self._source.device)
+        return self.value
+
+    def reset(self):
+        """The source was set to 0 on the device: forget the readback in flight."""
+        self.value = 0
+        self._event = None
+
+
 def const_tensor(values, device, dtype):
     """Small constant tensor, created once per (values, device, dtype). Creating it per call costs a host->device
     copy and an implicit queue sync on every step (AUDIT §8 F07)."""

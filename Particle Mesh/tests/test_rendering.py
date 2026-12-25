@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from particle_mesh.render import mesh_renderer as MR
+from particle_mesh.render.viewport import build_view_grid
 from particle_mesh.render.camera import SimulationCamera
 
 
@@ -18,7 +19,9 @@ def test_splat_and_colormap_reach_the_frame(make_engine, headless_canvas):
     wy = cam_y + (gy + 0.5) * MR.RENDER_CELL_SIZE
     eng.pos[:500] = torch.tensor([wx, wy])
     eng.num_active = 500
-    renderer.render(canvas, eng.pos, eng.num_active, cam_x, cam_y, 1.0, red, 0.0, 3.0, 0.01)
+    cam = SimulationCamera(MR.WIDTH, MR.HEIGHT, eng.universe_w, eng.universe_h)
+    cam.cam_x, cam.cam_y, cam.zoom = cam_x, cam_y, 1.0
+    renderer.render_pm(canvas, eng, cam, red)
     img = window.get_image_buffer_as_numpy()                     # [x, y, rgba], y = 0 at the bottom
     assert img[gx, gy, 0] > 0.9 and img[gx, gy, 1] < 0.1        # clump drawn at its render cell
     assert float(img[1300, 100, :3].max()) == 0.0               # empty cells stay black
@@ -40,7 +43,7 @@ def test_view_grid_aligns_with_particle_view(make_engine, zoom, frac):
     mx, my = (i + 0.5) * cs, (j + 0.5) * cs
 
     pos = torch.tensor([[mx, my]], device=eng.device).repeat(500, 1)
-    counts = eng.kernels.splat_view(pos, 500, cam.cam_x, cam.cam_y, cam.zoom, MR.VIEW_W, MR.VIEW_H, rcs)
+    counts = eng.kernels.splat_view(pos, 500, cam.window(MR.VIEW_W, MR.VIEW_H, rcs))
     pidx = int(torch.argmax(counts))                           # counts are (VIEW_W, VIEW_H), x-major
     particle_cell = (pidx // MR.VIEW_H, pidx % MR.VIEW_H)
     expected = (int(((mx - cam.cam_x) * cam.zoom) // rcs), int(((my - cam.cam_y) * cam.zoom) // rcs))
@@ -49,7 +52,7 @@ def test_view_grid_aligns_with_particle_view(make_engine, zoom, frac):
     jj, ii = torch.meshgrid(torch.arange(gh, device=eng.device, dtype=torch.float32),
                             torch.arange(gw, device=eng.device, dtype=torch.float32), indexing='ij')
     blob = torch.exp(-((ii - i) ** 2 + (jj - j) ** 2) / (2 * 3.0 ** 2))
-    grid = MR.build_view_grid(cam, eng.universe_w, eng.universe_h, eng.device)
+    grid = build_view_grid(cam, eng.universe_w, eng.universe_h, eng.device)
     sampled = torch.nn.functional.grid_sample(blob[None, None], grid, align_corners=False)[0, 0]
     sidx = int(torch.argmax(sampled))
     view_cell = (sidx % sampled.shape[1], sidx // sampled.shape[1])
@@ -68,7 +71,7 @@ def test_render_pm_has_no_fft_views(make_engine, headless_canvas):
     cam = SimulationCamera(MR.WIDTH, MR.HEIGHT, eng.universe_w, eng.universe_h)
     cmap = torch.tensor([[255, 255, 255]] * 9, dtype=torch.float32, device=eng.device)
     assert list(inspect.signature(renderer.render_pm).parameters) == ["canvas", "engine", "camera", "color_map",
-                                                                       "view"]
+                                                                       "view", "counts"]
     renderer.render_pm(canvas, eng, cam, cmap)
     for name in ("fft_thumbnail", "bandpass_mask", "padded_bandpass_mask", "_minimap"):
         assert not hasattr(renderer, name)

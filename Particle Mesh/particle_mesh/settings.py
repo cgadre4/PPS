@@ -100,6 +100,7 @@ class Settings:
     arrow_length_scale: float = 1
     arrow_head_size: float = 0.25
     arrow_head_angle: float = 0.5
+    overlap_frames: bool | str = "auto"
     # simulation
     solver: str = "pm"
     max_particles: int = 4000000
@@ -119,6 +120,7 @@ class Settings:
     sort_interval: int = 50
     field_interval: int = 1
     cic_deconvolve: bool = True
+    fft_kernel: str = "auto"
     sliders: MappingProxyType = MappingProxyType(_SLIDER_DEFAULTS)
 
     @classmethod
@@ -142,6 +144,7 @@ class Settings:
             arrow_length_scale=pick(d, "arrow_length_scale", "arrow_length_scale"),
             arrow_head_size=pick(d, "arrow_head_size", "arrow_head_size"),
             arrow_head_angle=pick(d, "arrow_head_angle", "arrow_head_angle"),
+            overlap_frames=pick(d, "OVERLAP_FRAMES", "overlap_frames"),
             solver=str(pick(s, "SOLVER", "solver")).lower(),
             max_particles=pick(s, "MAX_PARTICLES", "max_particles"),
             nbody_max_particles=pick(s, "NBODY_MAX_PARTICLES", "nbody_max_particles"),
@@ -160,6 +163,7 @@ class Settings:
             sort_interval=pick(s, "SORT_INTERVAL", "sort_interval"),
             field_interval=max(1, int(pick(s, "FIELD_INTERVAL", "field_interval"))),
             cic_deconvolve=bool(pick(s, "CIC_DECONVOLVE", "cic_deconvolve")),
+            fft_kernel=str(pick(s, "FFT_KERNEL", "fft_kernel")).lower(),
             sliders=MappingProxyType(sliders),
         )
 

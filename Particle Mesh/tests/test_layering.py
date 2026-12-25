@@ -1,6 +1,6 @@
 """
 Architecture rules for the particle_mesh package, checked statically (AST) so a violation fails fast:
-- only particle_mesh.kernels imports the Taichi kernel module (taichi_impl);
+- only particle_mesh.kernels imports the Taichi kernel modules (taichi_*), and it never imports physics;
 - ti.init / ti.reset appear only in particle_mesh.runtime.bootstrap;
 - physics never imports render / ui / app, and render never imports ui / app;
 - package modules never import the transitional flat top-level names (config, engine, ...).
@@ -50,11 +50,13 @@ def test_layering(module, path):
     tree, imports = _imports(path)
     layer = _layer(module)
     for imp in imports:
-        if imp.endswith("taichi_impl"):
+        if imp.startswith("particle_mesh.kernels.taichi_"):
             assert module.startswith("particle_mesh.kernels"), f"{module} imports {imp}"
         assert imp.split(".")[0] not in FLAT_NAMES, f"{module} imports flat module {imp}"
         if imp.startswith("particle_mesh."):
             target = _layer(imp)
+            if layer == "kernels":
+                assert target not in ("physics", "render", "ui", "app"), f"{module} imports {imp}"
             if layer == "physics":
                 assert target not in ("render", "ui", "app"), f"{module} imports {imp}"
             if layer == "render":
@@ -76,8 +78,6 @@ def test_init_taichi_is_idempotent():
 
 
 def test_runtime_device_is_shared():
-    from particle_mesh.kernels import to_taichi, taichi_shares_memory
     from particle_mesh.physics import engine
     from particle_mesh.runtime import device
-    assert to_taichi is device.to_taichi and taichi_shares_memory is device.taichi_shares_memory
     assert engine.DEVICE == device.get_torch_device()

@@ -1,0 +1,68 @@
+"""
+What the two particle-kernel backends (taichi_impl, torch_impl) have in common: the interface the physics and the
+renderers program against, and the convention for particles that left the mesh.
+
+Parking. The boundary is open: a particle that leaves the mesh is gone. Removing it at once would cost a GPU-to-CPU sync
+and a compaction in every step, so a fused backend only moves it to (PARKED, PARKED), far outside the mesh, with zero
+velocity. Every kernel skips parked particles, and the next sort or compaction (physics.particles.ParticleStore) drops
+them for good.
+"""
+from typing import NamedTuple, Protocol
+
+PARKED = -1.0e6         # both coordinates of a particle that left the mesh and waits for the next compaction
+ALIVE_MIN = -5.0e5      # x >= ALIVE_MIN: a live particle (false for NaN too)
+PARKED_KEY = 32767      # sort key of parked particles: the largest int16, shared with no live particle
+
+
+class Push(NamedTuple):
+    """The scalars of one kick and drift."""
+    dt: float
+    damping: float = 1.0            # exp(-friction * dt), applied to the velocity after the kick
+    use_charge: bool = False        # Coulomb: the field force also scales with the particle's own charge
+    strength: float = 1.0           # scales the field force only (the solver fills it in: potentials.strength)
+    uniform: tuple = (0.0, 0.0)     # uniform acceleration
+
+
+class Gas(NamedTuple):
+    """Gas pressure P = strength * rho^gamma, whose acceleration is -grad(P) / rho. It depends on neither the particles'
+    charge nor the field strength."""
+    density: object                 # rho: contiguous (H, W) smoothed number density per unit area, >= 0
+    strength: float
+    gamma: float = 1.0              # 1: isothermal, which only depends on the density's profile, not on its amplitude
+    floor: float = 0.0              # the rho divided by is at least this, which keeps nearly empty cells finite
+
+
+class ParticleKernels(Protocol):
+    """The interface both backends implement (documentation; the backends are duck-typed)."""
+    name: str
+    fused: bool     # advance() parks escapes, leaves the moved particles' density in `density` and draws `window`
+
+    def deposit(self, pos, mass, n, density, cell_size, grid_w, tile=None):
+        """Overwrite density[:, :grid_w] with the clamped CIC deposit. density is (H, W) or a wider (H, >= W) buffer
+        whose other columns (the solver's FFT padding) are left alone. The Taichi backend needs it contiguous.
+        tile: the particles are more or less sorted by tiles of this many cells (ParticleStore.tile), which a backend
+        may use to go faster."""
+
+    def park_disk(self, particles, x, y, radius):
+        """Fused backends only: park the live particles within radius of (x, y), and count them in particles.escaped."""
+
+    def smooth(self, density, grid_w, weights):
+        """density[:, :grid_w] smoothed along both axes with symmetric 1D weights (an odd number of them), as if zeros
+        surrounded the mesh. density is laid out as for deposit(). Returns a new contiguous (H, grid_w) grid."""
+
+    def advance(self, particles, phi_pad, density, cell_size, push, gas=None, window=None):
+        """
+        Gather -grad(phi) at the particles (a physics.particles.ParticleStore), kick and drift them in place.
+        phi_pad: contiguous (H, S) potential, prescaled by 1 / (2 cell_size), of which the columns < W count.
+        gas: an optional Gas, whose pressure is added.
+        A fused backend also parks the particles that leave the mesh, counts them in particles.escaped, overwrites
+        density[:, :W] with the deposit of the moved particles, and returns their splat_view counts if a window (a
+        view_state.ViewWindow) is given. Any other returns None, leaves escapes where they are and density untouched.
+        """
+
+    def splat_view(self, pos, n, window):
+        """Integer particle counts per render cell, (window.width, window.height): x-major, GGUI's [x, y] layout."""
+
+    def sort_keys(self, pos, n, tile_size, tiles_x, tiles_y):
+        """int16 sort keys, ascending with the row-major index of the particle's tile, for at most 65536 tiles of side
+        tile_size (world units). Parked particles get PARKED_KEY, which no live particle has."""
