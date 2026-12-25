@@ -6,9 +6,9 @@ import math
 import torch
 
 from particle_mesh.render.arrows import ForceArrows
-from particle_mesh.render.colormap import color_lut, log_norm, colorize
+from particle_mesh.render.colormap import color_lut, colorize, log_norm
 from particle_mesh.render.frame_presenter import FramePresenter
-from particle_mesh.render.viewport import sample_view, build_view_grid
+from particle_mesh.render.viewport import build_view_grid, sample_view
 from particle_mesh.settings import SETTINGS
 
 WIDTH = SETTINGS.width

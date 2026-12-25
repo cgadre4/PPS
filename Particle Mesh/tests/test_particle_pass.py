@@ -205,16 +205,25 @@ def test_a_whole_block_in_one_cell_does_not_overflow():
         assert float(density[16, 16]) == 2048 * q and float(density.abs().sum()) == 2048
 
 
-def test_sort_keys_match_and_reserve_one_for_parked_particles():
+def test_torch_sort_keys():
+    """The row-major tile index minus 32768; positions beyond an edge belong to the edge tiles."""
+    pos = torch.tensor([[0.5, 0.5], [8191.5, 0.5], [0.5, 40.0], [70.0, 100.0], [8191.5, 8191.5], [-3.0, 9000.0]])
+    keys = K.TorchBackend().sort_keys(pos.to(E.DEVICE), len(pos), 32.0, 256, 256)
+    assert keys.dtype == torch.int16
+    assert (keys.int() + 32768).tolist() == [0, 255, 256, 3 * 256 + 2, 65535, 255 * 256]
+
+
+@pytest.mark.skipif(ti.lang.impl.current_cfg().arch not in (ti.cuda, ti.x64, ti.arm64),
+                    reason="the kernel needs int16 arrays, and is only used on these Taichi archs")
+def test_taichi_sort_keys_match_and_reserve_one_for_parked_particles():
     pos = _state()[0]
     pos[7] = PARKED
     store = ParticleStore(1, W, H, CS, CPU, K.TorchBackend())
     live = torch.arange(N) != 7
     args = (N, CS * store.tile, store.tiles_x, store.tiles_y)
-    if ti.lang.impl.current_cfg().arch in (ti.cuda, ti.x64, ti.arm64):       # int16 arrays
-        keys = K.TaichiBackend().sort_keys(pos, *args)
-        assert keys.dtype == torch.int16 and int(keys[7]) == PARKED_KEY
-        assert torch.equal(keys[live], K.TorchBackend().sort_keys(pos, *args)[live])
-        # The last tile of a 256 x 256 tile grid does not get the parked particles' key
-        corner = torch.tensor([[8191.5, 8191.5], [0.5, 0.5], [PARKED, PARKED]])
-        assert K.TaichiBackend().sort_keys(corner, 3, 32.0, 256, 256).tolist() == [PARKED_KEY - 1, -32768, PARKED_KEY]
+    keys = K.TaichiBackend().sort_keys(pos, *args)
+    assert keys.dtype == torch.int16 and int(keys[7]) == PARKED_KEY
+    assert torch.equal(keys[live], K.TorchBackend().sort_keys(pos, *args)[live])
+    # The last tile of a 256 x 256 tile grid does not get the parked particles' key
+    corner = torch.tensor([[8191.5, 8191.5], [0.5, 0.5], [PARKED, PARKED]])
+    assert K.TaichiBackend().sort_keys(corner, 3, 32.0, 256, 256).tolist() == [PARKED_KEY - 1, -32768, PARKED_KEY]
