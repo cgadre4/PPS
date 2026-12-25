@@ -4,7 +4,6 @@ Composition root: builds the window, engine, renderers and UI, and runs the fram
 Frame: input -> brush spawn/erase -> engine.step(dt) -> render (PM mesh or N-body circles) -> overlays -> ImGui
 panel -> window.show() -> FPS throttle (run() only). dt = (1 / FPS_TARGET) * 10**controls.log_time.
 """
-import dataclasses
 import time
 
 import taichi as ti
@@ -19,7 +18,7 @@ from particle_mesh.render.themes import THEMES
 from particle_mesh.runtime import bootstrap
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.runtime.upload_heap import hold_upload_heap
-from particle_mesh.settings import CONFIG, SETTINGS
+from particle_mesh.settings import load_settings
 from particle_mesh.ui.input import InputController
 from particle_mesh.ui.panel import SimulationGUI
 from particle_mesh.ui.state import Controls
@@ -31,7 +30,7 @@ BACKGROUND = (0.02, 0.02, 0.03)
 
 class App:
     def __init__(self, window, engine, camera, palettes, controls, controller, panel, brush, circle_renderer,
-                 mesh_renderer, settings=SETTINGS):
+                 mesh_renderer, settings):
         self.window = window
         self.canvas = window.get_canvas()
         self.imgui = window.get_gui()
@@ -130,14 +129,13 @@ def overlaps_frames(choice, engine):
     return choice
 
 
-def build_app(solver=None, window_factory=None, engine_factory=None, settings=SETTINGS):
+def build_app(settings, window_factory=None, engine_factory=SimulationEngine):
     """
-    Wires the app together. Requires bootstrap.init_taichi() first (the engine reads the active arch, CircleRenderer
-    creates Taichi fields).
-    window_factory defaults to ti.ui.Window, looked up at call time so test harnesses can patch it.
+    Wires the app together: everything it makes gets its sizes and start values from `settings`. Requires
+    bootstrap.init_taichi() first (the engine reads the active arch, CircleRenderer creates Taichi fields).
+    window_factory: called like ti.ui.Window, the default. engine_factory(settings) makes the engine.
     """
     window_factory = window_factory or ti.ui.Window
-    engine_factory = engine_factory or SimulationEngine
     # Before the window, whose first uploads would otherwise go into that heap. Released by App.close, or at exit
     upload_heap = hold_upload_heap(settings.hold_upload_heap, get_torch_device())
     if upload_heap is not None:
@@ -147,7 +145,7 @@ def build_app(solver=None, window_factory=None, engine_factory=None, settings=SE
     wheel = attach_wheel(WINDOW_TITLE)
     brush = BrushOverlay()
 
-    engine = engine_factory(dataclasses.replace(settings, solver=solver or settings.solver))
+    engine = engine_factory(settings)
     bootstrap.print_status(engine)
     engine.warm_up()
     engine.precompute_kernel()
@@ -155,11 +153,11 @@ def build_app(solver=None, window_factory=None, engine_factory=None, settings=SE
     # Colour themes on the sim device; the active index is engine.color_theme (engine.view)
     palettes = Palettes(THEMES, engine.device)
     camera = SimulationCamera(settings.width, settings.height, engine.universe_w, engine.universe_h)
-    circle_renderer = CircleRenderer()
+    circle_renderer = CircleRenderer(settings.circle_buffer_size)
     mesh_renderer = MeshRenderer(engine.kernels, settings, overlap=overlaps_frames(settings.overlap_frames, engine))
     # Brush, spawn, time-scale and panel state shared by input handling and the panel
     controls = Controls.from_settings(settings)
-    panel = SimulationGUI(engine, camera, CONFIG, palettes, controls)
+    panel = SimulationGUI(engine, camera, settings, palettes, controls)
     controller = InputController(window, camera, settings.width, settings.height, settings.slider("brush_radius")[:2],
                                  wheel=wheel.take if wheel is not None else None)
     app = App(window, engine, camera, palettes, controls, controller, panel, brush, circle_renderer, mesh_renderer,
@@ -169,7 +167,11 @@ def build_app(solver=None, window_factory=None, engine_factory=None, settings=SE
     return app
 
 
-def main(solver=None, window_factory=None, engine_factory=None):
+def main(settings=None, window_factory=None):
+    """Run the app until its window closes. settings: default, this machine's (load_settings). Returns the App."""
+    settings = settings or load_settings()
     bootstrap.configure_torch_env()
-    bootstrap.init_taichi()
-    build_app(solver, window_factory, engine_factory).run()
+    bootstrap.init_taichi(settings.taichi_backend)
+    app = build_app(settings, window_factory)
+    app.run()
+    return app

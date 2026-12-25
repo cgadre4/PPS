@@ -8,6 +8,7 @@ Heaviest kernels first, as time and launches per solve; Taichi's kernels are lis
 the times on an idle GPU, and A/B them back to back (tools/bench_frame.py --solve-only) before acting on them.
 """
 import argparse
+import dataclasses
 
 import _common as C  # first: starts Taichi and torch the way the app does
 from torch.profiler import ProfilerActivity, profile
@@ -44,9 +45,10 @@ def main_():
     C.add_scene_arguments(parser)
     args = parser.parse_args()
 
-    n = C.particle_count(args.count)
-    eng = C.build_engine(n, args)
-    print(f"{C.describe(args)} particles={n:,d} convolution={eng.pm_solver.convolution.name}")
+    settings = dataclasses.replace(C.SETTINGS, solver="pm")
+    n = C.particle_count(args.count, settings)
+    eng = C.build_engine(n, args, settings)
+    print(f"{C.describe(args, settings)} particles={n:,d} convolution={eng.pm_solver.convolution.name}")
     if eng.device.type not in ("cuda", "xpu"):
         print("no GPU device: nothing to profile")
         return

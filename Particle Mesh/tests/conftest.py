@@ -17,9 +17,10 @@ os.chdir(PM_DIR)
 from particle_mesh.runtime import bootstrap  # noqa: E402
 
 bootstrap.configure_torch_env()
-bootstrap.init_taichi()
 
 import support  # noqa: E402
+
+bootstrap.init_taichi(support.TEST_SETTINGS.taichi_backend)
 
 
 @pytest.fixture

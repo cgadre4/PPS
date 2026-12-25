@@ -3,8 +3,6 @@ User-controlled values shared by the input handler, the panel and the frame loop
 """
 from dataclasses import dataclass
 
-from particle_mesh.settings import SETTINGS
-
 
 @dataclass
 class Controls:
@@ -15,7 +13,7 @@ class Controls:
     ui_open: bool = True    # panel visible
 
     @classmethod
-    def from_settings(cls, settings=SETTINGS):
+    def from_settings(cls, settings):
         s = settings.slider
         return cls(radius=s("brush_radius")[2], spawn_vel=s("spawn_velocity")[2],
                    spawn_density=s("spawn_density")[2], log_time=s("time_scale_log")[2])

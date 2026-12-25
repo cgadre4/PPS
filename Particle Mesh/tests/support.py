@@ -8,8 +8,9 @@ import torch
 
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.runtime.device import get_torch_device
-from particle_mesh.settings import CONFIG, SETTINGS as TEST_SETTINGS  # noqa: F401  (CONFIG: what the panel still takes)
+from particle_mesh.settings import load_settings
 
+TEST_SETTINGS = load_settings()
 DEVICE = get_torch_device()
 GRID = TEST_SETTINGS.grid
 CS = GRID.cell_size

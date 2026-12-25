@@ -3,10 +3,7 @@ import torch
 
 from particle_mesh.render.colormap import gradient
 from particle_mesh.runtime.device import to_taichi
-from particle_mesh.settings import SETTINGS
 
-# Only N-body mode draws circles, and it is capped at NBODY_MAX_PARTICLES, so size the buffers to that
-MAX_RENDER_PARTICLES = SETTINGS.circle_buffer_size
 # N-body dot radius (normalised GGUI units) at zoom <= 1. Zooming in grows the dots like world objects, up to
 # DOT_MAX_SCALE times this, so a zoomed-in view shows bigger dots rather than the same specks spread apart.
 DOT_RADIUS = 0.0005
@@ -20,10 +17,12 @@ def dot_radius(zoom):
 
 
 class CircleRenderer:
-    def __init__(self):
+    def __init__(self, capacity):
+        """capacity: the most particles it can draw (settings.circle_buffer_size); more are left out."""
+        self.capacity = capacity
         # GGUI vertex buffers, created here (after ti.init) rather than at import
-        self.render_pos_field = ti.Vector.field(2, dtype=ti.f32, shape=MAX_RENDER_PARTICLES)
-        self.render_color_field = ti.Vector.field(3, dtype=ti.f32, shape=MAX_RENDER_PARTICLES)
+        self.render_pos_field = ti.Vector.field(2, dtype=ti.f32, shape=self.capacity)
+        self.render_color_field = ti.Vector.field(3, dtype=ti.f32, shape=self.capacity)
         self._charge_colors = None  # (positive, negative) Coulomb colours, created on the first Coulomb frame
 
     def render_nbody(self, canvas, engine, camera, color_map):
@@ -64,12 +63,12 @@ class CircleRenderer:
         p = pos_tensor[:num_active]
         u = (p[:, 0] - cam_x) / screen_w
         v = (p[:, 1] - cam_y) / screen_h
-        on_screen = torch.nonzero((u >= 0) & (u <= 1) & (v >= 0) & (v <= 1)).squeeze(1)[:MAX_RENDER_PARTICLES]
+        on_screen = torch.nonzero((u >= 0) & (u <= 1) & (v >= 0) & (v <= 1)).squeeze(1)[:self.capacity]
         count = on_screen.numel()
 
         # Unused slots are parked off-screen
-        pos_buf = torch.full((MAX_RENDER_PARTICLES, 2), -10.0, device=device)
-        col_buf = torch.zeros((MAX_RENDER_PARTICLES, 3), device=device)
+        pos_buf = torch.full((self.capacity, 2), -10.0, device=device)
+        col_buf = torch.zeros((self.capacity, 3), device=device)
         if count > 0:
             pos_buf[:count, 0] = u[on_screen]
             pos_buf[:count, 1] = v[on_screen]

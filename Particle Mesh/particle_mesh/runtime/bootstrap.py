@@ -10,7 +10,6 @@ import taichi as ti
 import torch
 
 from particle_mesh.runtime.device import torch_build_hint
-from particle_mesh.settings import PROFILE, SETTINGS
 
 
 def configure_torch_env():
@@ -26,12 +25,10 @@ def is_initialized():
 
 
 def init_taichi(preferred=None):
-    """Initialise Taichi on the best available arch (CUDA when torch sees CUDA, else Vulkan -> OpenGL -> CUDA -> CPU;
-    simulation.TAICHI_BACKEND overrides). Returns the active arch; a no-op if Taichi is already initialised."""
+    """Initialise Taichi on the best available arch (CUDA when torch sees CUDA, else Vulkan -> OpenGL -> CUDA -> CPU).
+    preferred: the name of the one to try first (settings.taichi_backend). Returns the active arch; a no-op if Taichi is already initialised."""
     if is_initialized():
         return ti.lang.impl.current_cfg().arch
-    if preferred is None:
-        preferred = SETTINGS.taichi_backend
     arch_map = {
         "cuda": ti.cuda,
         "vulkan": ti.vulkan,
@@ -81,6 +78,7 @@ def init_taichi(preferred=None):
 
 def print_status(engine):
     """Startup banner: Taichi arch, torch device/version and the particle-kernel backend in use."""
+    settings = engine.settings
     print("=" * 65)
     print("                    HARDWARE & COMPUTE STATUS                     ")
     print("=" * 65)
@@ -90,11 +88,11 @@ def print_status(engine):
     xpu_ok = hasattr(torch, "xpu") and torch.xpu.is_available()
     print(f"  Intel XPU Active: {xpu_ok}")
     print(f"  Particle Kernels: {engine.kernels.name}")
-    print(f"  Config Profile:   {PROFILE} (grid {SETTINGS.grid_w}x{SETTINGS.grid_h}, window "
-          f"{SETTINGS.width}x{SETTINGS.height}, max {SETTINGS.max_particles:,} particles)")
+    print(f"  Config Profile:   {settings.profile} (grid {settings.grid_w}x{settings.grid_h}, window "
+          f"{settings.width}x{settings.height}, max {settings.max_particles:,} particles)")
     if not xpu_ok and engine.device.type == "cpu":
         print("  [NOTE] PyTorch is performing FFTs on CPU cores.")
-        print(f"         Grid size: {SETTINGS.grid_w}x{SETTINGS.grid_h} cells.")
+        print(f"         Grid size: {settings.grid_w}x{settings.grid_h} cells.")
         print("         Consider reducing PHYSICS_GRID_W/H to 1024 or 2048 if CPU usage is too high.")
     hint = torch_build_hint(engine.device)
     if hint:

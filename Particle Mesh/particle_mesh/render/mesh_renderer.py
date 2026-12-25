@@ -9,24 +9,17 @@ from particle_mesh.render.arrows import ForceArrows
 from particle_mesh.render.colormap import color_lut, colorize, log_norm
 from particle_mesh.render.frame_presenter import FramePresenter
 from particle_mesh.render.viewport import build_view_grid, sample_view
-from particle_mesh.settings import SETTINGS
-
-WIDTH = SETTINGS.width
-HEIGHT = SETTINGS.height
-RENDER_CELL_SIZE = SETTINGS.render_cell_size
-
-VIEW_W = SETTINGS.view.width
-VIEW_H = SETTINGS.view.height
 
 # Largest count-indexed colour LUT (entries); beyond this the float colour path is used
 MAX_COUNT_LUT = 1 << 20
 
 
 class MeshRenderer:
-    def __init__(self, kernels, settings=SETTINGS, overlap=False):
+    def __init__(self, kernels, settings, overlap=False):
         """kernels: the particle backend (its splat_view draws the frames whose step did not). overlap: show each frame
         one frame late, so that the GPU computes the next one meanwhile (see FramePresenter)."""
         self.kernels = kernels
+        self.picture = settings.view        # geometry.ViewSpec: its size in render cells
         # Render settings, captured once (no per-frame config reads)
         self.min_log_density = settings.min_log_density
         self.max_log_density = settings.max_log_density
@@ -35,13 +28,14 @@ class MeshRenderer:
         self._count_lut_key = self._count_lut_table = None
         self._view_grid = None
         self._view_grid_key = None
-        self._arrows = ForceArrows(VIEW_W, VIEW_H, settings)
-        self._presenter = FramePresenter(VIEW_W, VIEW_H, overlap, line_width=settings.arrow_width)
+        self._arrows = ForceArrows(self.picture, settings)
+        self._presenter = FramePresenter(self.picture.width, self.picture.height, overlap,
+                                         line_width=settings.arrow_width)
 
     def window(self, camera):
         """The visible part of the world in this renderer's render cells. Pass it to engine.step, so that the step's own
         particle pass draws the particles."""
-        return camera.window(VIEW_W, VIEW_H, RENDER_CELL_SIZE)
+        return camera.window(self.picture.width, self.picture.height, self.picture.cell)
 
     # ------------------------------------------------------------------ caches
 
@@ -69,7 +63,7 @@ class MeshRenderer:
         """build_view_grid, cached while the camera and universe are unchanged."""
         key = (camera.cam_x, camera.cam_y, camera.zoom, engine.universe_w, engine.universe_h)
         if self._view_grid_key != key:
-            self._view_grid = build_view_grid(camera, engine.universe_w, engine.universe_h, engine.device)
+            self._view_grid = build_view_grid(self.picture, camera, engine.universe_w, engine.universe_h, engine.device)
             self._view_grid_key = key
         return self._view_grid
 
@@ -100,10 +94,10 @@ class MeshRenderer:
         with an old picture."""
         self._presenter.reset()
 
-    # Images are (VIEW_W, VIEW_H) packed RGBA8 int32 on the sim device: GGUI's [x, y] layout
+    # Images are (picture.width, picture.height) packed RGBA8 int32 on the sim device: GGUI's [x, y] layout
 
     def _density_image(self, counts, camera, color_map):
-        """Colours the (VIEW_W, VIEW_H) particle counts on a log scale. Overwrites counts."""
+        """Colours the particle counts on a log scale. Overwrites counts."""
         scale = float(max(1.0, camera.zoom) ** self.zoom_intensity_scale)
         lut = self._counts_lut(color_map, self.min_log_density, self.max_log_density, scale)
         if lut is not None:

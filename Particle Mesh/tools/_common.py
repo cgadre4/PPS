@@ -12,15 +12,16 @@ sys.path.insert(0, PM_DIR)
 os.chdir(PM_DIR)
 
 from particle_mesh.runtime import bootstrap  # noqa: E402
+from particle_mesh.settings import load_settings  # noqa: E402
 
+SETTINGS = load_settings()      # this machine's
 bootstrap.configure_torch_env()
-bootstrap.init_taichi()
+bootstrap.init_taichi(SETTINGS.taichi_backend)
 
 import torch  # noqa: E402
 from particle_mesh.physics import engine as E  # noqa: E402
 from particle_mesh.physics.pm_solver import Pressure  # noqa: E402
 from particle_mesh.runtime.device import get_torch_device  # noqa: E402
-from particle_mesh.settings import SETTINGS  # noqa: E402
 
 
 def add_scene_arguments(parser):
@@ -31,14 +32,14 @@ def add_scene_arguments(parser):
     parser.add_argument("--pressure", choices=E.PRESSURE_MODELS, default="none", help="gas pressure model")
 
 
-def particle_count(text, solver="pm"):
+def particle_count(text, settings):
     """A count argument such as 1e6, capped at what the solver may hold."""
-    return min(int(float(text)), SETTINGS.nbody_capacity if solver == "nbody" else SETTINGS.max_particles)
+    return min(int(float(text)), settings.nbody_capacity if settings.solver == "nbody" else settings.max_particles)
 
 
-def build_engine(n, args, solver="pm"):
+def build_engine(n, args, settings):
     """The startup scene with n particles and the options of add_scene_arguments."""
-    eng = E.SimulationEngine(dataclasses.replace(SETTINGS, initial_particles=n, solver=solver))
+    eng = E.SimulationEngine(dataclasses.replace(settings, initial_particles=n))
     if args.force_range is not None:
         eng.gravity_range = args.force_range
     eng.set_pressure_model(args.pressure)
@@ -46,8 +47,8 @@ def build_engine(n, args, solver="pm"):
     return eng
 
 
-def describe(args):
-    grid = SETTINGS.grid
+def describe(args, settings):
+    grid = settings.grid
     return (f"device={get_torch_device()} grid={grid.width}x{grid.height} isolated={grid.isolated_size} "
             f"potential={args.potential} pressure={args.pressure} range={args.force_range or 'default'}")
 

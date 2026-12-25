@@ -36,9 +36,10 @@ parser.add_argument("--quick", action="store_true")
 ARGS = parser.parse_args()
 
 from particle_mesh.runtime import bootstrap  # noqa: E402
+from particle_mesh.settings import load_settings  # noqa: E402
 
 bootstrap.configure_torch_env()
-bootstrap.init_taichi()
+bootstrap.init_taichi(load_settings().taichi_backend)
 
 import taichi as ti  # noqa: E402
 import torch  # noqa: E402
@@ -88,11 +89,10 @@ class ScriptedGui:
 
 
 def build():
-    settings = TEST_SETTINGS
+    settings = dataclasses.replace(TEST_SETTINGS, solver=ARGS.solver)
     if ARGS.particles is not None:
         settings = dataclasses.replace(settings, initial_particles=ARGS.particles)
-    app = build_app(ARGS.solver, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible),
-                    settings=settings)
+    app = build_app(settings, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible))
     app.imgui = ScriptedGui(app.imgui)
     return app
 

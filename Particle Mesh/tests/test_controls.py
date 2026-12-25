@@ -1,16 +1,19 @@
 """InputController / KeyEdges / Controls / panel API, driven by a scripted fake window (no GGUI)."""
+import ctypes
 import math
 from types import SimpleNamespace
 
 import pytest
 import taichi as ti
 
+from particle_mesh.physics import engine as E
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.themes import THEMES
 from particle_mesh.ui.input import KEY_ZOOM_RATE, MAX_KEY_DT, WHEEL_ZOOM_STEP, InputController, KeyEdges
+from particle_mesh.ui.panel import PANEL_ZOOM_STEP, SimulationGUI
 from particle_mesh.ui.state import Controls
-from support import CONFIG, TEST_SETTINGS
+from support import TEST_SETTINGS
 
 W, H = 1000, 500
 LIMITS = TEST_SETTINGS.slider("brush_radius")[:2]
@@ -391,12 +394,10 @@ class FakeImGui:
 
 
 def test_panel_writes_controls_in_place(make_engine):
-    from particle_mesh.render.camera import SimulationCamera as Cam
-    from particle_mesh.ui.panel import SimulationGUI
     eng = make_engine(0)
     controls = Controls.from_settings(TEST_SETTINGS)
-    gui = SimulationGUI(eng, Cam(W, H, eng.universe_w, eng.universe_h), CONFIG, Palettes(THEMES, eng.device),
-                        controls, scan=lambda: [])
+    gui = SimulationGUI(eng, SimulationCamera(W, H, eng.universe_w, eng.universe_h), TEST_SETTINGS,
+                        Palettes(THEMES, eng.device), controls, scan=lambda: [])
     imgui = FakeImGui({"Brush Radius": 123.0, "Spawn Velocity (x orbit)": -1.0, "Density (stars/px^2)": 0.5,
                        "Time Scale (Log)": 1.5})
     assert gui.render(imgui, 60.0) is None
@@ -405,16 +406,14 @@ def test_panel_writes_controls_in_place(make_engine):
 
 
 def _panel(make_engine):
-    from particle_mesh.ui.panel import SimulationGUI
     eng = make_engine(0)
     cam = SimulationCamera(W, H, eng.universe_w, eng.universe_h)
-    gui = SimulationGUI(eng, cam, CONFIG, Palettes(THEMES, eng.device), Controls.from_settings(TEST_SETTINGS),
+    gui = SimulationGUI(eng, cam, TEST_SETTINGS, Palettes(THEMES, eng.device), Controls.from_settings(TEST_SETTINGS),
                         scan=lambda: [])
     return gui, cam
 
 
 def test_panel_zoom_slider_and_buttons(make_engine):
-    from particle_mesh.ui.panel import PANEL_ZOOM_STEP
     gui, cam = _panel(make_engine)
     centre = gui._scene_centre()
     assert centre == pytest.approx(((gui.ui_w + (1 - gui.ui_w) / 2) * W, H / 2))
@@ -446,17 +445,66 @@ def test_panel_in_lennard_jones_mode(make_engine):
     assert "Dense scene: force divided by 190" in imgui.texts
 
 
+class Float32Gui(FakeImGui):
+    """Returns every value as ImGui does, which works in float32."""
+
+    def slider_float(self, label, value, lo, hi):
+        return ctypes.c_float(super().slider_float(label, value, lo, hi)).value
+
+
 def test_untouched_panel_zoom_slider_never_drifts(make_engine):
     """ImGui returns the slider value as a float32; an untouched slider must leave the camera alone."""
-    import numpy as np
     gui, cam = _panel(make_engine)
     cam.zoom_around_mouse(123.0, 45.0, 1.2345678)
     before = (cam.cam_x, cam.cam_y, cam.zoom)
-
-    class Float32Gui(FakeImGui):
-        def slider_float(self, label, value, lo, hi):
-            return float(np.float32(value))
-
     for _ in range(20):
         gui.render(Float32Gui({}), 60.0)
     assert (cam.cam_x, cam.cam_y, cam.zoom) == before
+
+
+# What each slider writes: the engine's attribute, or that of the Controls
+ENGINE_SLIDERS = {
+    "Potential Min (Log)": "pot_min_log", "Potential Max (Log)": "pot_max_log", "Field Min (Log)": "field_min_log",
+    "Field Max (Log)": "field_max_log", "Force Range": "gravity_range", "Gas Pressure P": "pressure_strength",
+    "Poly Index (Gamma)": "gamma", "Friction (Gas Cooling)": "friction", "Force Softening Length": "softening_length",
+    "Gravity (Log)": "G", "Coulomb Const (Log)": "G", "Spring K": "spring_k", "LJ Epsilon": "epsilon",
+    "LJ Sigma": "sigma", "Gravity Mag": "uniform_gravity_mag", "Gravity Angle (Deg)": "uniform_gravity_angle"}
+CONTROL_SLIDERS = {"Time Scale (Log)": "log_time", "Brush Radius": "radius", "Spawn Velocity (x orbit)": "spawn_vel",
+                   "Density (stars/px^2)": "spawn_density"}
+
+
+def test_untouched_sliders_never_drift(make_engine):
+    """Every value is one that float32 cannot hold, and stays exactly that until its slider moves; nor does an untouched
+    slider ask for a new kernel."""
+    gui, _ = _panel(make_engine)
+    engine, controls = gui.engine, gui.controls
+    engine.pressure_model = "polytropic"
+    targets = [(engine, name) for name in ENGINE_SLIDERS.values()] + \
+              [(controls, name) for name in CONTROL_SLIDERS.values()]
+    for target, name in targets:
+        setattr(target, name, 1.1)
+    seen = set()
+    for potential in E.POTENTIALS:
+        engine.potential_type = potential
+        for _ in range(3):
+            imgui = Float32Gui({})
+            gui.render(imgui, 60.0)
+            seen |= set(imgui.sliders)
+    assert seen == {*ENGINE_SLIDERS, *CONTROL_SLIDERS, "Zoom (log2)"}
+    assert [getattr(target, name) for target, name in targets] == [1.1] * len(targets)
+    assert engine._kernel_dirty_since is None
+
+
+def test_the_panel_shows_what_the_engine_has(make_engine):
+    """The engine's values are the only ones: what a command or a test sets is neither hidden nor overwritten."""
+    gui, _ = _panel(make_engine)
+    engine = gui.engine
+    gui.render(Float32Gui({}), 60.0)
+    engine.G, engine.friction, engine.softening_length = 7.7, 0.3, 2.2
+    gui.render(Float32Gui({}), 60.0)
+    assert (engine.G, engine.friction, engine.softening_length) == (7.7, 0.3, 2.2)
+    gui.render(Float32Gui({"Gravity (Log)": 0.5, "Friction (Gas Cooling)": 0.25}), 60.0)
+    assert (engine.G, engine.friction, engine.softening_length) == (10 ** 0.5, 0.25, 2.2)
+    assert engine._kernel_dirty_since is None
+    gui.render(Float32Gui({"Force Softening Length": 3.0}), 60.0)
+    assert engine.softening_length == 3.0 and engine._kernel_dirty_since is not None

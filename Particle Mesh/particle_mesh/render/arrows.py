@@ -19,14 +19,14 @@ class ForceArrows:
     defeat the overlapped frames.
     """
 
-    def __init__(self, view_w, view_h, settings):
-        self.view_w = view_w
-        self.view_h = view_h
+    def __init__(self, view, settings):
+        """view: the picture's size (geometry.ViewSpec). settings: the arrows' spacing and shape."""
+        self.view = view
         self.spacing = settings.pixels_per_arrow            # in render cells; also the length of the longest arrow
         self.length_scale = settings.arrow_length_scale
         self.head_size = settings.arrow_head_size           # wing length relative to the shaft
         self.head_angle = settings.arrow_head_angle         # between wing and shaft, radians
-        self.count = (view_w // self.spacing) * (view_h // self.spacing)
+        self.count = (view.width // self.spacing) * (view.height // self.spacing)
         self._feet = None               # (count, 2): the render cells the arrows start in
         self._zero_length = None        # their vertices, (count, VERTICES_PER_ARROW, VERTEX_STRIDE), in black
         self._shape = None              # (2, 2 * VERTICES_PER_ARROW): shaft (x, y) -> offsets of the vertices
@@ -37,8 +37,8 @@ class ForceArrows:
         half = self.spacing // 2
         self._feet = torch.cartesian_prod(*(
             torch.arange(half, half + size // self.spacing * self.spacing, self.spacing, device=device,
-                         dtype=torch.float32) for size in (self.view_w, self.view_h)))
-        view = torch.tensor([self.view_w, self.view_h], device=device)
+                         dtype=torch.float32) for size in (self.view.width, self.view.height)))
+        view = torch.tensor([self.view.width, self.view.height], device=device)
         self._zero_length = torch.zeros((self.count, VERTICES_PER_ARROW, VERTEX_STRIDE), device=device)
         self._zero_length[..., VERTEX_POSITION] = (self._feet / view)[:, None]
         self._zero_length[..., VERTEX_RGBA.stop - 1] = 1.0

@@ -64,7 +64,7 @@ uv run python main.py              # from this folder
   - `uv run python tests/headless_actions.py pm --visible` (or `nbody`) runs the same script in a real window, presenting every frame. `ACTIONS_TRACE=1` prints each step with the particle count, zoom and XPU memory; `ACTIONS_SYNC=1` synchronises and times each frame section, so an asynchronous GPU error is attributed to its section.
 - **Benchmark:** `uv run python tools/bench_frame.py [1e6 16e6 ...]` reports median, p90 and p99 of three things, with the app's backend selection: `step` (including the splat with fused kernels), `present` (the rest of the frame, serially), and `frame` (both as the app runs them, overlapped where the app overlaps).
   - Flags: `--upload-heap auto|off` (hold the small GPU upload heap as the app does; `off` for a comparison with commits before it existed), `--present` (add a stand-in for `window.show()`, which needs a visible window: reading GGUI's depth buffer makes it draw the frame, and overstates `show()` somewhat), `--zoom Z`, `--field` (force arrows), `--frames N`, `--warmup N`, `--solver nbody`, `--overlap auto|on|off`, `--potential P`, `--range R` (force range; default no screening), `--pressure M`, `--solve-only` (only the PM field solve, timed with device events, plus the density smoothing if `--pressure` is given; without the deposit, except that Coulomb with pressure deposits the number density in every call; the gate for FFT-path changes), `--app` (whole `App.frame`, one count; A/B only, because unpresented GGUI work stalls the shared GPU of the B390).
-  - `uv run python tools/profile_field.py [1e6]` lists the device kernels of one field solve with launches and time each. `tools/_common.py` holds what the tools share.
+  - `uv run python tools/profile_field.py [1e6]` lists the device kernels of one field solve with launches and time each. `tools/_common.py` holds what the tools share, `tools/_offscreen.py` the window that never opens (also for `headless_main.py` and `headless_actions.py`).
   - Compare before and after performance changes, back to back. The tools follow the current API, so to time another commit, run that commit's own copy, or a script that handles both.
 - **Headless technique:** wrap `ti.ui.Window` with `show_window=False`, stub the input methods, and read `get_image_buffer_as_numpy()`. Don't call `window.show()` without a visible window; it crashes. Offscreen, call `get_image_buffer_as_numpy()` every frame in its place: a loop that never draws lets GGUI work pile up until Level Zero fails with `UR_RESULT_ERROR_OUT_OF_RESOURCES` (seen after ~600 frames at 4M particles). On a visible window, don't read the image buffer outside `show()`: it breaks ImGui's frame scope (`g.WithinFrameScope` assertion abort). GGUI supports one window per process. `app.build_app(window_factory=...)` takes the wrapper directly.
 - There is no build step or linter.
@@ -121,12 +121,12 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 
 ## Configuration (`config.json`)
 
-- `particle_mesh/settings.py` is the only module that reads `config.json`. `load_settings()` returns a frozen `Settings`. Every key is declared once, as `option(default, section, key, ...)` on the field it sets, with the shipped value as its fallback and what it may hold; derived are `grid` (`geometry.GridSpec`), `view` (`geometry.ViewSpec`), `nbody_capacity` and `circle_buffer_size`. A new key is a new field, nothing else.
+- `particle_mesh/settings.py` is the only module that reads `config.json`. `load_settings()` returns a frozen `Settings`; there is no global one, and importing the package reads no file. `app.main` loads it and `build_app(settings)` hands it to the engine, the renderers, the panel and `Controls`. A test or tool that wants other values passes `dataclasses.replace(settings, ...)`. Every key is declared once, as `option(default, section, key, ...)` on the field it sets, with the shipped value as its fallback and what it may hold; derived are `grid` (`geometry.GridSpec`), `view` (`geometry.ViewSpec`), `nbody_capacity` and `circle_buffer_size`. A new key is a new field, nothing else.
 - **Errors:** anything wrong in the file (unknown section or key, wrong type, out of range, unknown choice, malformed slider), in any profile, raises one `ConfigError` that lists every problem. Keys that were removed say so (`_REMOVED`).
 - **Per-machine profiles:** the top-level `profiles` object maps a profile name to section overrides (`display`, `simulation`, `sliders`), merged key by key over the base sections. Only the keys listed change.
   - The profile is `$PPS_PROFILE` if set, otherwise the installed torch build's local version tag (`+cu130` → `cuda`, `+xpu` → `xpu`, `+cpu` → `cpu`), read with `importlib.metadata` so `settings.py` never imports torch. `setup_env.py` already chose that build for the machine's GPU, so the tag identifies the machine.
-  - A detected profile with no entry means the base values. `PPS_PROFILE=base` forces the base values; an unknown `PPS_PROFILE` raises at import.
-  - `BASE_CONFIG` is the file as written, `CONFIG` the merged result, `PROFILE` the name applied (or `"base"`). The startup banner prints the profile, grid, window and particle cap.
+  - A detected profile with no entry means the base values. `PPS_PROFILE=base` forces the base values; an unknown `PPS_PROFILE` is a `ConfigError`.
+  - `settings.profile` is the name applied (or `"base"`). The startup banner prints the profile, grid, window and particle cap.
   - The base sections are the B390 laptop's values (`xpu` is empty). `cuda` (the RTX 5090 desktop) sets a 3840×2160 window, an 8192² grid at `PHYSICS_CELL_SIZE: 1` (the same 8192-wide universe at 4× the resolution) and `MAX_PARTICLES` 100M.
   - Tests and `tools/bench_frame.py` run with the machine's profile. Use `PPS_PROFILE=xpu` (or `base`) on the desktop to reproduce laptop-sized runs.
 - `display`: window size, FPS cap, arrow-overlay styling, `ui_width` (panel width as a fraction of the window), `OVERLAP_FRAMES` (`"auto"`/`true`/`false`: show each PM frame one frame late while the GPU computes the next; `"auto"` means on CUDA with the fused kernels), `HOLD_UPLOAD_HEAP` (`"auto"`/`false`, below).
@@ -140,7 +140,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
   - `NBODY_MAX_PARTICLES`, `NBODY_KERNEL` (`"auto"`/`"taichi"` = fused Taichi kernel, `"torch"` = tiled reference), grid size, `PHYSICS_CELL_SIZE`, `RENDER_CELL_SIZE`, particle limits, log-density colour range.
   - The base values are sized for the B390: 2048² grid with `PHYSICS_CELL_SIZE: 4` (an 8192-wide universe), `RENDER_CELL_SIZE: 1` (the render grid is the full 2880×1800 window), 4M max particles, 1M at startup. The 2048² float32 grid is 16 MB, which fits the 16 MB last-level cache; 4096² makes CIC ~9× slower per particle, and in `open` mode its 8192² padded FFT puts the step at ~54 ms at 1M.
   - At cell size 4 the default LJ σ = 40 spans only 10 cells, so PM resolves the LJ core poorly (N-body is exact). Use σ ≳ 80 for PM Lennard-Jones.
-- `sliders`: every entry is `[min, max, default]`. Defaults (index `[2]`) are read through `SETTINGS.slider(name)` by `engine.py`, `view_state.py` and `ui/state.py`; `ui/panel.py` reads `[0]`/`[1]` for slider bounds. A new tunable parameter should follow this convention and get a shipped fallback in `settings._SLIDER_DEFAULTS`.
+- `sliders`: every entry is `[min, max, default]`. `settings.slider(name)` returns it: `engine.py`, `view_state.py` and `ui/state.py` take the default (`[2]`), `ui/panel.py` the bounds. ImGui rounds to float32, so the panel writes a value only when its slider moved (`panel.slider`). A new tunable parameter should follow this convention and get a shipped fallback in `settings._SLIDER_DEFAULTS`.
 
 ## Architecture
 
@@ -148,7 +148,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 
 | Module | Role |
 |---|---|
-| `settings.py` | `CONFIG` (raw dict) and `SETTINGS` (frozen typed view). |
+| `settings.py` | `Settings` (frozen, checked), `load_settings`, `ConfigError`. |
 | `geometry.py` | `GridSpec` (the mesh) and `ViewSpec` (the picture): sizes and what follows from them. |
 | `view_state.py` | `ViewState`: view toggles, colour ranges, theme index. `ViewWindow`: the part of the world on screen, in render cells. Pure Python. |
 | `runtime/bootstrap.py` | `configure_torch_env`, idempotent `init_taichi`, `print_status`. The only place that calls `ti.init`/`ti.reset`. |
@@ -274,16 +274,16 @@ The CPU does wait in a step that sorts (once per `SORT_INTERVAL`), when a brush 
 ### Taichi initialisation order
 
 - Importing never initialises Taichi or allocates fields, `main.py` included: every module can be imported in any order before `ti.init()`. `tests/test_imports.py` imports the whole package plus `main` and checks this.
-- `bootstrap.init_taichi()` is the single initialisation point and is idempotent. It must run before you construct a `SimulationEngine` (`kernels.make_backend` reads the active arch) or `CircleRenderer` (it creates Taichi fields in `__init__`). `app.main()`, `tests/conftest.py` and `tools/_common.py` call `configure_torch_env()` then `init_taichi()`.
+- `bootstrap.init_taichi()` is the single initialisation point and is idempotent. It must run before you construct a `SimulationEngine` (`kernels.make_backend` reads the active arch) or `CircleRenderer` (it creates Taichi fields in `__init__`). `app.main()`, `tests/conftest.py` and `tools/_common.py` call `configure_torch_env()` then `init_taichi(settings.taichi_backend)`.
 - Keep new Taichi fields out of module scope.
 
 ### Array layout conventions
 
 - PyTorch grids (`density_grid`, `phi_scaled`, pressure, viewport density) are `[row=y, col=x]`; flat index `j * W + i`. `density_grid` and `phi_scaled` are non-contiguous views (row stride `S`): use `.clone()` or `.contiguous()` before `.view()`. Taichi kernels refuse non-contiguous tensors, so they get the `(H, S)` base buffers.
-- Presented frames are `(VIEW_W, VIEW_H)` packed RGBA8 int32 (R in the low byte, alpha 255) in GGUI's `[x, y]` layout, with y = 0 at the bottom. `splat_view` returns counts already in that x-major layout. The potential view comes from `grid_sample` as `(VIEW_H, VIEW_W)` and is coloured through a transposed view.
+- Presented frames are `(view.width, view.height)` packed RGBA8 int32 (R in the low byte, alpha 255) in GGUI's `[x, y]` layout, with y = 0 at the bottom. `splat_view` returns counts already in that x-major layout. The potential view comes from `grid_sample` as `(view.height, view.width)` and is coloured through a transposed view.
 - World coordinates span `[0, PHYSICS_GRID_W * PHYSICS_CELL_SIZE)`. `render/camera.py` maps screen pixels to world via `cam_x/cam_y` (world-space bottom-left of the view) and `zoom`. Advanced PM views resample grids into the viewport with `grid_sample`, using normalised `[-1, 1]` coordinates from `render/viewport.build_view_grid()`.
-- The viewport is measured in **render cells** (`RENDER_CELL_SIZE` screen pixels each; `VIEW_W = WIDTH / RENDER_CELL_SIZE`), not pixels.
-  - Any code that maps a render-cell index to world coordinates must multiply by `RENDER_CELL_SIZE` before dividing by `zoom`.
+- The viewport is measured in **render cells** (`RENDER_CELL_SIZE` screen pixels each), not pixels: `settings.view` is a `ViewSpec` with `width` and `height` in cells, `screen_w` and `screen_h` in pixels, and `cell`.
+  - Any code that maps a render-cell index to world coordinates must multiply by `view.cell` before dividing by `zoom`.
   - Anything drawn into the frame is sized in render cells.
   - The shipped config now uses `RENDER_CELL_SIZE: 1`, which hides this bug class. When changing render code, also test with `RENDER_CELL_SIZE: 2` (`test_rendering.py` covers view alignment at the configured value).
 

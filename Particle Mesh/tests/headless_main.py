@@ -1,11 +1,12 @@
 """
-Runs main.main() for a few frames with an offscreen GGUI window (used by test_smoke.py in a subprocess).
+Runs app.main() for a few frames with an offscreen GGUI window (used by test_smoke.py in a subprocess).
 
     python tests/headless_main.py <pm|nbody|potential>
 
 Input is stubbed: the cursor sits right of the UI panel and LMB is held on frames 1-2 (spawns a galaxy); in
 'potential' mode 'f' (vector field) and 'p' (potential view) are pressed on frame 3. Prints one JSON line.
 """
+import dataclasses
 import json
 import os
 import sys
@@ -20,8 +21,9 @@ FRAMES = 8
 import taichi as ti  # noqa: E402
 
 from _offscreen import OffscreenWindow  # noqa: E402
-
-state = {}
+from particle_mesh.app import main  # noqa: E402
+from particle_mesh.settings import load_settings  # noqa: E402
+from support import lit_fraction  # noqa: E402
 
 
 class ScriptedWindow(OffscreenWindow):
@@ -34,29 +36,12 @@ class ScriptedWindow(OffscreenWindow):
         elif self.frames == 3 and MODE == "potential":
             self.held = {'f', 'p'}
         if self.frames == FRAMES:
-            state["image"] = self.last_image
             self.running = False
 
 
-import main  # noqa: E402
-
-ti.ui.Window = ScriptedWindow
-main.SOLVER_MODE = "nbody" if MODE == "nbody" else "pm"
-_Engine = main.SimulationEngine
-
-
-class Engine(_Engine):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        state["engine"] = self
-
-
-main.SimulationEngine = Engine
-main.main()
-
-from support import lit_fraction  # noqa: E402
-
-eng = state["engine"]
+settings = dataclasses.replace(load_settings(), solver="nbody" if MODE == "nbody" else "pm")
+app = main(settings, window_factory=ScriptedWindow)
+eng = app.engine
 print(json.dumps({
     "mode": MODE,
     "frames": FRAMES,
@@ -64,5 +49,5 @@ print(json.dumps({
     "num_active": int(eng.num_active),
     "show_potential": bool(eng.show_potential),
     "show_field": bool(eng.show_field),
-    "lit_fraction": lit_fraction(state["image"]),
+    "lit_fraction": lit_fraction(app.window.last_image),
 }))

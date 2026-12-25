@@ -6,8 +6,6 @@ Pure Python (bottom layer), so the engine can hold one; the renderers and the pa
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from particle_mesh.settings import SETTINGS
-
 
 class ViewWindow(NamedTuple):
     """The visible part of the world, as the particle kernels splat it: render cell (gx, gy) covers the world square of
@@ -30,7 +28,7 @@ class ViewState:
     color_theme: int = 0
 
     @classmethod
-    def from_settings(cls, settings=SETTINGS):
+    def from_settings(cls, settings):
         s = settings.slider
         return cls(
             pot_min_log=s("potential_min_log")[2], pot_max_log=s("potential_max_log")[2],

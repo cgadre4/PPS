@@ -7,6 +7,7 @@ import pytest
 import torch
 
 from particle_mesh import app as A
+from particle_mesh.geometry import ViewSpec
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.arrows import VERTICES_PER_ARROW, ForceArrows
 from particle_mesh.render.camera import SimulationCamera
@@ -137,7 +138,7 @@ def arrow_engine(make_engine, force):
 
 def test_arrow_vertices(make_engine):
     eng = arrow_engine(make_engine, (30.0, 40.0))
-    arrows = ForceArrows(320, 160, TEST_SETTINGS)
+    arrows = ForceArrows(ViewSpec(320, 160), TEST_SETTINGS)
     step = arrows.spacing
     # Render cells of 2 world units; the view starts 4 arrows left of the mesh, so those have no force
     window = ViewWindow(-4 * step * 2.0, 100.0, 0.5, 320, 160)
@@ -178,7 +179,7 @@ def test_arrows_follow_the_camera(make_engine):
     s = eng.pm_solver
     s.phi_scaled = torch.zeros_like(s.phi_scaled)
     s.phi_scaled[:, s.grid.width // 2:] = -1.0          # a pull to the right at the middle column only
-    arrows = ForceArrows(320, 160, TEST_SETTINGS)
+    arrows = ForceArrows(ViewSpec(320, 160), TEST_SETTINGS)
     palette = torch.zeros((9, 3), device=eng.device)
     middle = eng.universe_w / 2.0
     # The first arrow column sits half a spacing right of the view's left edge
@@ -195,7 +196,7 @@ def test_arrows_follow_the_camera(make_engine):
 
 def test_no_arrows_in_a_tiny_view(make_engine):
     eng = make_engine()
-    tiny = ForceArrows(TEST_SETTINGS.pixels_per_arrow - 1, 400, TEST_SETTINGS)
+    tiny = ForceArrows(ViewSpec(TEST_SETTINGS.pixels_per_arrow - 1, 400), TEST_SETTINGS)
     assert tiny.vertices(eng, ViewWindow(0.0, 0.0, 1.0, TEST_SETTINGS.pixels_per_arrow - 1, 400), None, 0.0, 1.0) is None
 
 

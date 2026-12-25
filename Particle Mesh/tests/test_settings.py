@@ -230,13 +230,3 @@ def test_load_settings_applies_the_profile(load):
     assert (base.width, base.height, base.grid_w, base.profile) == (500, 250, 64, "base")
     assert cuda == dataclasses.replace(base, width=900, grid_w=256, profile="cuda")
     assert cuda.slider("gravity") == (0.1, 1.0, 0.5) and cuda.sort_interval == 5
-
-
-# ---- until the constants are gone
-
-def test_module_constants_follow_settings():
-    from particle_mesh.render import circle_renderer as CR
-    from particle_mesh.render import mesh_renderer as MR
-    settings = SM.SETTINGS
-    assert (MR.VIEW_W, MR.VIEW_H) == (settings.view.width, settings.view.height)
-    assert CR.MAX_RENDER_PARTICLES == settings.circle_buffer_size

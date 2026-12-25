@@ -314,8 +314,3 @@ def load_settings(path=CONFIG_PATH, environ=os.environ) -> Settings:
         raise ConfigError(problems)
     name, merged = apply_profile(config, environ)
     return replace(Settings.from_config(merged), profile=name)
-
-
-BASE_CONFIG = _read_file(CONFIG_PATH)       # the file as written
-SETTINGS = load_settings()
-PROFILE, CONFIG = apply_profile(BASE_CONFIG)

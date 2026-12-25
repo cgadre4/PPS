@@ -1,6 +1,6 @@
 """Importing never initialises Taichi or allocates Taichi fields (AUDIT §7 item 5): every package module and main.py
-import cleanly before ti.init(); bootstrap.init_taichi() is the only initialisation point. Runs in a subprocess
-because this test session has already initialised Taichi via conftest."""
+import cleanly before ti.init(); bootstrap.init_taichi() is the only initialisation point. Nor does importing read
+config.json. Runs in a subprocess because this test session has already initialised Taichi via conftest."""
 import os
 import subprocess
 import sys
@@ -8,7 +8,12 @@ import sys
 PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 SCRIPT = r"""
-import importlib, pkgutil, sys, os
+import builtins, importlib, pkgutil, sys, os
+opened, real_open = [], builtins.open
+def spy(file, *args, **kwargs):
+    opened.append(os.path.basename(str(file)))
+    return real_open(file, *args, **kwargs)
+builtins.open = spy
 sys.path.insert(0, {pm!r}); os.chdir({pm!r})
 import particle_mesh
 names = [m.name for m in pkgutil.walk_packages(particle_mesh.__path__, "particle_mesh.")
@@ -18,6 +23,9 @@ for name in names:
 import main
 import taichi as ti
 assert not ti.lang.impl.get_runtime().prog, "a module initialised Taichi at import"
+assert "config.json" not in opened, "the configuration was read at import"
+particle_mesh.settings.load_settings()
+assert "config.json" in opened, "the check above sees nothing"
 print("IMPORT_OK", len(names))
 """
 
