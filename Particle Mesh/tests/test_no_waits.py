@@ -108,6 +108,11 @@ class Scene:
         self.eng.remove_particles(CX, CY, 100.0)
         self.step()
 
+    def lennard_jones(self):
+        if self.eng.potential_type != "lennard_jones":
+            self.eng.set_potential("lennard_jones")
+        self.step()
+
     def drag_softening_with_pressure(self):
         self.eng.set_pressure_model("isothermal")
         self.eng.softening_length += 0.01
@@ -116,9 +121,20 @@ class Scene:
 
 @pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "change_theme_and_draw", "zoom_with_arrows",
                                     "zoom_the_potential", "paint", "paint_charges", "erase",
-                                    "drag_softening_with_pressure"])
+                                    "lennard_jones", "drag_softening_with_pressure"])
 def test_frames_never_wait_for_the_gpu(make_engine, queue_work, action):
     assert not waits(getattr(Scene(make_engine(20000)), action), queue_work)
+
+
+def test_nbody_lennard_jones_solve_does_not_wait(make_engine, queue_work):
+    """The solve with its crowding, and the poll. Not the whole step: in N-body that counts the escapes, one sync."""
+    eng = make_engine(5000, "nbody")
+    eng.set_potential("lennard_jones")
+
+    def solve():
+        eng.nbody_solver.solve(eng.pos[:5000], eng.masses[:5000], "lennard_jones", eng._physics_params())
+        eng.crowding.poll()
+    assert not waits(solve, queue_work)
 
 
 def test_the_check_notices_a_wait(queue_work):

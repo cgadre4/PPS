@@ -66,32 +66,48 @@ def record_event(device):
     return event
 
 
+def host_buffer(shape, dtype):
+    """Uninitialised host tensor, pinned if the torch accelerator supports it (faster readback, and the only kind it
+    fills without blocking)."""
+    try:
+        return torch.empty(shape, dtype=dtype, pin_memory=True)
+    except RuntimeError:
+        return torch.empty(shape, dtype=dtype)
+
+
 class AsyncCounter:
     """
     Follows a one-element int32 device tensor from the host without ever waiting for the GPU: `value` is what it held at
-    some recent poll(). Every poll that finds the previous readback finished starts the next one.
+    some recent poll(). Every poll that finds the previous readback finished starts the next one. Where host memory
+    cannot be pinned, every poll reads the tensor and waits for it instead.
     """
 
     def __init__(self, source):
         self.value = 0
         self._source = source
         self._event = None          # completes with the readback in flight
-        self._host = None           # pinned copy, allocated by the first poll
+        self._host = None           # pinned copy, allocated by the first poll; False if there is none to be had
+
+    def _allocate(self):
+        if self._source.device.type == 'cpu':
+            return False
+        host = host_buffer(1, self._source.dtype)
+        return host if host.is_pinned() else False
 
     def poll(self):
-        if self._source.device.type == 'cpu':
+        if self._host is None:
+            self._host = self._allocate()
+        if self._host is False:
             self.value = int(self._source.item())
         elif self._event is None or self._event.query():
             if self._event is not None:
                 self.value = int(self._host.item())
-            elif self._host is None:
-                self._host = torch.zeros(1, dtype=self._source.dtype, pin_memory=True)
             self._host.copy_(self._source, non_blocking=True)
             self._event = record_event(self._source.device)
         return self.value
 
     def reset(self):
-        """The source was set to 0 on the device: forget the readback in flight."""
+        """The source was reset on the device: forget the readback in flight."""
         self.value = 0
         self._event = None
 

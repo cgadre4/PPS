@@ -371,6 +371,7 @@ class FakeImGui:
         self.values = values
         self.press = set(press)
         self.sliders = []
+        self.texts = []
 
     def begin(self, *a):
         pass
@@ -378,8 +379,8 @@ class FakeImGui:
     def end(self):
         pass
 
-    def text(self, *a):
-        pass
+    def text(self, line):
+        self.texts.append(line)
 
     def button(self, label):
         return label in self.press
@@ -428,6 +429,22 @@ def test_panel_zoom_slider_and_buttons(make_engine):
     assert cam.zoom == pytest.approx(8.0)
     gui.render(FakeImGui({"Zoom (log2)": -100.0}), 60.0)
     assert cam.zoom == pytest.approx(cam.min_zoom)
+
+
+def test_panel_in_lennard_jones_mode(make_engine):
+    """It says when a dense scene weakens the force, and only sigma asks for a new kernel."""
+    gui, _ = _panel(make_engine)
+    engine = gui.engine
+    engine.set_potential("lennard_jones")
+    imgui = FakeImGui({"LJ Epsilon": 2000.0})
+    gui.render(imgui, 60.0)
+    assert engine.epsilon == 2000.0 and engine._kernel_dirty_since is None
+    assert not any("Dense scene" in line for line in imgui.texts)
+    engine.crowding._seen.value = 190
+    imgui = FakeImGui({"LJ Sigma": 80.0})
+    gui.render(imgui, 60.0)
+    assert engine._kernel_dirty_since is not None
+    assert "Dense scene: force divided by 190" in imgui.texts
 
 
 def test_untouched_panel_zoom_slider_never_drifts(make_engine):

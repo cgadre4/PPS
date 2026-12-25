@@ -1,8 +1,10 @@
-import torch
 import math
 
+import torch
 
-LJ_FORCE_CLAMP = 500000.0
+from particle_mesh.kernels.interface import LJ_CORE
+from particle_mesh.runtime.device import AsyncCounter
+
 # Radial potential tables are integrated on this many samples per physics cell
 _TABLE_SAMPLES_PER_CELL = 16
 # Elements per chunk when sampling a radial table onto a grid (bounds the int64 index temporaries)
@@ -14,7 +16,8 @@ def attraction(potential_type, params, d):
     Radial acceleration a(d) of a target towards a unit source at distance d (positive = pulled towards it): the
     direct N-body force law (nbody_solver, taichi_impl.nbody_accel_kernel), so the PM kernels built from it match
     N-body by construction. Plummer softening r = sqrt(d^2 + eps^2) and exponential force-range screening.
-    Coulomb is gravity with the opposite sign (the gather multiplies by the target's own charge).
+    Coulomb is gravity with the opposite sign (the gather multiplies by the target's own charge). Lennard-Jones keeps
+    its force constant within LJ_CORE sigma; it is linear in epsilon.
     """
     eps2 = params.get('softening_length', 1.5) ** 2
     inv_range = 1.0 / params.get('force_range', math.inf)
@@ -27,29 +30,70 @@ def attraction(potential_type, params, d):
     if potential_type == 'harmonic':
         return params.get('spring_k', 0.1) * screen * d                # mean-field 1/N applied by the solver
     if potential_type == 'lennard_jones':
-        s6 = (params.get('sigma', 40.0) / r) ** 6
-        epsilon = params.get('epsilon', 1000.0)
-        repulsion = (24.0 * epsilon / r * (2.0 * s6 * s6 - s6)).clamp(-LJ_FORCE_CLAMP, LJ_FORCE_CLAMP)
+        sigma = params.get('sigma', 40.0)
+        rf = r.clamp(min=LJ_CORE * sigma)
+        s6 = (sigma / rf) ** 6
+        repulsion = 24.0 * params.get('epsilon', 1000.0) / rf * (2.0 * s6 * s6 - s6)
         return -repulsion * screen * d / r
     raise ValueError(f"Unknown potential type: {potential_type}")
 
 
 def unit_params(params):
-    """params with G = 1 and spring_k = 1: the shape of the force law, which the Fourier kernel is built from."""
-    return {**params, 'G': 1.0, 'spring_k': 1.0}
+    """params with G, spring_k and epsilon = 1: the shape of the force law, which the Fourier kernel is built from."""
+    return {**params, 'G': 1.0, 'spring_k': 1.0, 'epsilon': 1.0}
 
 
 def strength(potential_type, params, count):
     """
     The scalar in front of the force law, applied to the gathered field: changing it needs no kernel rebuild. Harmonic
-    springs use mean-field scaling (force per unit total mass, as in the N-body solver), hence 1 / count. The
-    Lennard-Jones epsilon stays in the kernel, because the force clamp makes the law nonlinear in it.
+    springs use mean-field scaling (force per unit total mass, as in the N-body solver), hence 1 / count.
     """
     if potential_type in ('gravity', 'coulomb'):
         return params.get('G', 1.0)
     if potential_type == 'harmonic':
         return params.get('spring_k', 0.1) / max(count, 1)
-    return 1.0
+    return params.get('epsilon', 1000.0)
+
+
+class Crowding:
+    """
+    How many other particles share a particle's sigma-sized tile, on average and at least 1: the largest value since the
+    last reset. Dense Lennard-Jones scenes divide their force by it, because hundreds of particles within one sigma would
+    otherwise blow each other off the mesh. The value is held while the scene spreads out: following the density down
+    would let the force grow again and lose particles after all. Never waits for the GPU.
+    """
+
+    def __init__(self, device):
+        self._sigma = None              # what _held was measured with
+        self._held = torch.ones((), device=device)
+        self._rounded = torch.ones(1, dtype=torch.int32, device=device)
+        self._seen = AsyncCounter(self._rounded)
+
+    @property
+    def value(self):
+        """The held number, rounded, as of some recent poll(): what the panel shows."""
+        return max(1, self._seen.value)
+
+    def update(self, own, sigma):
+        """own: 0-dim tensor, the average number of particles in a particle's own tile, itself included; 0 if there are
+        no particles, which starts again from 1. So does another sigma, because the tiles grow with it. Returns the held
+        value, 0-dim."""
+        if sigma != self._sigma:
+            self._sigma = sigma
+            self._held = torch.ones_like(self._held)
+        self._held = torch.maximum(self._held, own - 1.0).masked_fill_(own == 0, 1.0)
+        self._rounded.copy_(self._held.round())
+        return self._held
+
+    def reset(self):
+        self._sigma = None
+        self._held = torch.ones_like(self._held)
+        self._rounded.fill_(1)
+        self._seen.reset()
+
+    def poll(self):
+        """Call once per step: lets `value` follow the held one, without a sync."""
+        self._seen.poll()
 
 
 class PotentialsManager:

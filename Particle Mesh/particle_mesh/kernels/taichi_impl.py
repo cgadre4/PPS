@@ -13,7 +13,7 @@ drift, park escapes, deposit for the next field solve, splat for the frame.
 """
 import taichi as ti
 
-from particle_mesh.kernels.interface import ALIVE_MIN, PARKED, PARKED_KEY
+from particle_mesh.kernels.interface import ALIVE_MIN, LJ_CORE, PARKED, PARKED_KEY
 
 ndarray = ti.types.ndarray
 
@@ -370,13 +370,14 @@ def nbody_accel_kernel(
     """
     Exact pairwise accelerations, one thread per target particle, same force laws as nbody_solver's torch path
     (kind: 0 gravity, 1 Coulomb, 2 harmonic, 3 Lennard-Jones). Fused: no N x N temporaries at all.
-    The self term needs no special case: its displacement is exactly 0 and every force is softened/clamped.
+    The self term needs no special case: its displacement is exactly 0 and every force is finite there.
     kind and screened (inv_range > 0) are compile-time constants: one specialised kernel per
     combination, with no per-pair branches, no exp when unscreened (the default), one rsqrt and no divisions.
     """
     for i in range(num_active):
         xi = pos[i, 0]
         yi = pos[i, 1]
+        max_inv_rf = 1.0 / (LJ_CORE * sigma)
         ax = 0.0
         ay = 0.0
         for j in range(num_active):
@@ -396,10 +397,11 @@ def nbody_accel_kernel(
             elif ti.static(kind == 2):
                 f = spring_k_over_n * mj * screen
             else:
-                s = sigma * inv_r
+                inv_rf = ti.min(inv_r, max_inv_rf)          # the force stays constant inside the core
+                s = sigma * inv_rf
                 s6 = s * s * s * s * s * s
-                # Repulsive -dV/dr (clamped): pushes the target away from the source, along -(dx, dy)
-                force_mag = ti.min(ti.max(24.0 * epsilon * inv_r * (2.0 * s6 * s6 - s6), -500000.0), 500000.0)
+                # Repulsive -dV/dr: pushes the target away from the source, along -(dx, dy)
+                force_mag = 24.0 * epsilon * inv_rf * (2.0 * s6 * s6 - s6)
                 f = -force_mag * inv_r * mj * screen
             ax += f * dx
             ay += f * dy

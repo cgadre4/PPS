@@ -6,16 +6,16 @@ A fused kernel backend leaves the density of the moved particles behind, so the 
 remembers which state of the particles its density belongs to (ParticleStore.key) and deposits again whenever anything
 else has written to them.
 
-The convolution works with the unit-strength force law (G = 1, spring_k = 1). Everything that merely scales the field
-(potentials.strength: G, the Coulomb constant, spring_k / N) multiplies the gathered force instead, so changing it
-takes effect on the next step without rebuilding a kernel.
+The convolution works with the unit-strength force law (G = 1, spring_k = 1, epsilon = 1). Everything that merely scales
+the field (potentials.strength: G, the Coulomb constant, spring_k / N, epsilon) multiplies the gathered force instead, so
+changing it takes effect on the next step without rebuilding a kernel.
 """
 from typing import NamedTuple
 
 import torch
 
 from particle_mesh.kernels.convolution import make_convolution
-from particle_mesh.kernels.grid_ops import cic_corners, gaussian_weights, sample_gradient, sample_pressure
+from particle_mesh.kernels.grid_ops import block_sums, cic_corners, gaussian_weights, sample_gradient, sample_pressure
 from particle_mesh.kernels.interface import Gas
 from particle_mesh.physics.potentials import strength, unit_params
 
@@ -48,14 +48,16 @@ class Pressure(NamedTuple):
 
 
 class ParticleMeshSolver:
-    def __init__(self, grid_w, grid_h, cell_size, device, potentials_manager, kernels, cic_deconvolve=False,
-                 convolution=None):
+    def __init__(self, grid_w, grid_h, cell_size, device, potentials_manager, kernels, crowding=None,
+                 cic_deconvolve=False, convolution=None):
+        """crowding: potentials.Crowding, which the Lennard-Jones field is divided by; None: the plain pair law."""
         self.grid_w = grid_w
         self.grid_h = grid_h
         self.cell_size = cell_size
         self.device = device
         self.pot_manager = potentials_manager
         self.kernels = kernels  # particle backend (kernels.make_backend)
+        self.crowding = crowding
         self.convolution = convolution or make_convolution(grid_w, grid_h, device)
         # Divide the kernel by the (capped) CIC window squared (deposit + gather smoothing); see
         # PotentialsManager.cic_deconvolution. Toggling it applies on the next solve.
@@ -81,6 +83,7 @@ class ParticleMeshSolver:
         # What the convolution's kernel was built for: (potential, deconvolved). kernel_version counts the builds.
         self._kernel_key = None
         self.kernel_version = 0
+        self.kernel_sigma = None           # the Lennard-Jones sigma it was built with
 
         # Gas pressure
         self.gas = None                    # kernels.interface.Gas while pressure is on; kept by steps without a solve
@@ -108,8 +111,9 @@ class ParticleMeshSolver:
 
     def update_kernel(self, kind, params):
         """Rebuild the convolution kernel. Needed when a parameter of the force law's shape changes (force range,
-        softening, epsilon, sigma); a new potential or cic_deconvolve value is picked up by the next solve."""
+        softening, sigma); a new potential or cic_deconvolve value is picked up by the next solve."""
         self.convolution.set_kernel(self.effective_kernel(kind, params))
+        self.kernel_sigma = params.get('sigma', 40.0)
         self._kernel_key = (kind, self._deconvolves(kind))
         self.kernel_version += 1
         self.field_valid = False
@@ -147,7 +151,17 @@ class ParticleMeshSolver:
         self.phi_pad = self.phi_scaled = None
         self.phi_pad = self.convolution.solve(self._row_pad)
         self.phi_scaled = self.phi_pad[:, :self.grid_w]
+        if kind == 'lennard_jones' and self.crowding is not None:
+            # With the sigma of the kernel in use: while its slider moves, the engine's is ahead of it
+            self.phi_scaled.div_(self.crowding.update(self._own_tile_count(self.kernel_sigma), self.kernel_sigma))
         self.field_valid = True
+
+    def _own_tile_count(self, sigma):
+        """How many particles share a particle's own sigma-sized tile, itself included, on average: sum(c^2) / sum(c)
+        over the tile counts c, and 0 on an empty mesh. The masses are all 1 in Lennard-Jones mode, so the density counts
+        particles."""
+        counts = block_sums(self.density_grid, max(1, round(sigma / self.cell_size)))
+        return (counts * counts).sum() / counts.sum().clamp(min=1.0)
 
     def corners(self, positions):
         """What sample_forces needs to know about (M, 2) positions. Keep it for points that are sampled every frame."""

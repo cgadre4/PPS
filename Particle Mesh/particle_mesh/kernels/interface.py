@@ -13,6 +13,8 @@ PARKED = -1.0e6         # both coordinates of a particle that left the mesh and 
 ALIVE_MIN = -5.0e5      # x >= ALIVE_MIN: a live particle (false for NaN too)
 PARKED_KEY = 32767      # sort key of parked particles: the largest int16, shared with no live particle
 
+LJ_CORE = 0.9           # Lennard-Jones: closer than this many sigma, the force stays what it is there
+
 
 class Push(NamedTuple):
     """The scalars of one kick and drift."""

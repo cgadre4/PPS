@@ -13,23 +13,14 @@ import numpy as np
 import torch
 
 from particle_mesh.render import ggui_present
-from particle_mesh.runtime.device import record_event
-
-
-def _host_buffer(shape, dtype):
-    """Uninitialised host tensor, pinned if the torch accelerator supports it (faster readback, and the only kind it
-    fills without blocking)."""
-    try:
-        return torch.empty(shape, dtype=dtype, pin_memory=True)
-    except RuntimeError:
-        return torch.empty(shape, dtype=dtype)
+from particle_mesh.runtime.device import host_buffer, record_event
 
 
 class _Slot:
     """Host memory for one frame, and the event that completes with the copies into it."""
 
     def __init__(self, view_w, view_h):
-        self.image = _host_buffer((view_w, view_h), torch.int32)
+        self.image = host_buffer((view_w, view_h), torch.int32)
         self.image_array = self.image.numpy().view(np.uint32)
         self.lines = None               # allocated by the first frame that has lines
         self.has_lines = False
@@ -40,7 +31,7 @@ class _Slot:
         self.has_lines = lines is not None
         if self.has_lines:
             if self.lines is None or self.lines.shape != lines.shape:
-                self.lines = _host_buffer(lines.shape, torch.float32)
+                self.lines = host_buffer(lines.shape, torch.float32)
             self.lines.copy_(lines, non_blocking=not blocking)
         self.event = None if blocking else record_event(image.device)
 

@@ -2,7 +2,7 @@ import time
 import torch
 import math
 from particle_mesh.settings import SETTINGS
-from particle_mesh.physics.potentials import PotentialsManager
+from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
 from particle_mesh.kernels import Push, make_backend
@@ -126,9 +126,12 @@ class SimulationEngine:
 
         # Initialize helper managers and solvers
         self.pot_manager = PotentialsManager(GRID_W, GRID_H, PHYSICS_CELL_SIZE, self.device)
+        # What Lennard-Jones divides its force by. Survives kernel rebuilds and mesh changes; starts again when the
+        # potential is selected, sigma changes or the scene is empty
+        self.crowding = Crowding(self.device)
         # Direct N-body: fused Taichi kernel by default, tiled torch path if NBODY_KERNEL is "torch"
         self.nbody_solver = DirectNBodySolver(
-            self.device, use_taichi=SETTINGS.nbody_kernel != "torch")
+            self.device, self.crowding, use_taichi=SETTINGS.nbody_kernel != "torch")
         # None in N-body mode, where its grids (2 GB at 8192^2) would only take up memory
         self.pm_solver = self._make_pm_solver() if self.solver_type == 'pm' else None
 
@@ -138,7 +141,7 @@ class SimulationEngine:
         if fft_kernel == "auto" and self.kernels.name.startswith("torch"):
             fft_kernel = "torch"
         return ParticleMeshSolver(
-            GRID_W, GRID_H, PHYSICS_CELL_SIZE, self.device, self.pot_manager, self.kernels,
+            GRID_W, GRID_H, PHYSICS_CELL_SIZE, self.device, self.pot_manager, self.kernels, self.crowding,
             cic_deconvolve=SETTINGS.cic_deconvolve,
             convolution=make_convolution(GRID_W, GRID_H, self.device, fft_kernel))
 
@@ -213,8 +216,8 @@ class SimulationEngine:
         """
         Debounced kernel rebuild for slider drags (AUDIT 3.6): the rebuild happens in step() once the parameter
         has been unchanged for KERNEL_REBUILD_DELAY seconds, instead of every frame while dragging (a rebuild is a
-        full-grid FFT). Only for parameters that shape the force law: force range, softening, epsilon, sigma. G, the
-        Coulomb constant and spring_k just scale the field (potentials.strength) and act on the next step.
+        full-grid FFT). Only for parameters that shape the force law: force range, softening, sigma. G, the Coulomb
+        constant, spring_k and epsilon just scale the field (potentials.strength) and act on the next step.
         """
         self._kernel_dirty_since = time.perf_counter()
 
@@ -233,6 +236,7 @@ class SimulationEngine:
         if kind not in POTENTIALS:
             raise ValueError(f"Unknown potential: {kind}")
         self.potential_type = kind
+        self.crowding.reset()
         self.masses[:self.num_active] = self._new_masses(self.num_active)
         self.precompute_kernel()
 
@@ -387,6 +391,7 @@ class SimulationEngine:
         if self._kernel_dirty_since is not None and time.perf_counter() - self._kernel_dirty_since >= KERNEL_REBUILD_DELAY:
             self.precompute_kernel()
         if self.num_active == 0:
+            self.crowding.reset()
             return None
 
         # Uniform background gravity, folded into the kick of either solver
@@ -402,6 +407,8 @@ class SimulationEngine:
         elif self.solver_type == 'pm':
             counts = self._step_pm(dt, damping, uniform, window)
         self.step_count += 1
+        if self.potential_type == 'lennard_jones':
+            self.crowding.poll()
 
         # Open boundary: particles that drifted off the mesh are gone. The fused PM pass has parked them already.
         if self._parks:

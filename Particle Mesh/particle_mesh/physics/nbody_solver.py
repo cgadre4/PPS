@@ -1,15 +1,29 @@
 import torch
 
 from particle_mesh.kernels import nbody_accel
+from particle_mesh.physics.potentials import attraction
 
 # Elements per (tile_rows x N) pairwise tensor. Memory is O(N * tile) instead of O(N^2) (AUDIT 3.5).
 TILE_ELEMENTS = 1 << 22
 _KINDS = {'gravity': 0, 'coulomb': 1, 'harmonic': 2, 'lennard_jones': 3}
 
 
+def own_tile_count(pos, sigma):
+    """
+    How many particles share a particle's own sigma x sigma tile, itself included, on average: sum(c^2) / sum(c) over the
+    tile counts c. Counts equal tile ids in a sorted list, which needs no array of tiles (sigma = 1 would take 67 million
+    of them) and, unlike torch.bincount and torch.unique, no wait for the GPU.
+    """
+    tile = torch.floor(pos / sigma).long()
+    ids = (tile[:, 1] * (1 << 32) + tile[:, 0]).sort().values
+    return (torch.searchsorted(ids, ids, right=True) - torch.searchsorted(ids, ids)).float().mean()
+
+
 class DirectNBodySolver:
-    def __init__(self, device, tile_elements=TILE_ELEMENTS, use_taichi=True):
+    def __init__(self, device, crowding=None, tile_elements=TILE_ELEMENTS, use_taichi=True):
+        """crowding: potentials.Crowding, which Lennard-Jones forces are divided by; None: the plain pair law."""
         self.device = device
+        self.crowding = crowding
         self.tile_elements = tile_elements
         # Fused Taichi kernel (AUDIT §8 F36) unless disabled; the tiled torch path is the fallback/reference
         self.use_taichi = use_taichi
@@ -24,9 +38,13 @@ class DirectNBodySolver:
             return torch.zeros(N, device=self.device), torch.zeros(N, device=self.device)
         if potential_type not in _KINDS:
             raise ValueError(f"Unknown potential type: {potential_type}")
-        if self.use_taichi:
-            return self._solve_taichi(pos, masses, potential_type, params)
-        return self._solve_torch(pos, masses, potential_type, params)
+        solve = self._solve_taichi if self.use_taichi else self._solve_torch
+        ax, ay = solve(pos, masses, potential_type, params)
+        if potential_type == 'lennard_jones' and self.crowding is not None:
+            sigma = params.get('sigma', 40.0)
+            crowding = self.crowding.update(own_tile_count(pos, sigma), sigma)
+            ax, ay = ax / crowding, ay / crowding
+        return ax, ay
 
     def _solve_taichi(self, pos, masses, potential_type, params):
         """One fused Taichi kernel (one thread per target, no N x N temporaries), launched via kernels.nbody_accel."""
@@ -41,8 +59,8 @@ class DirectNBodySolver:
     def _solve_torch(self, pos, masses, potential_type, params):
         """
         Pure PyTorch reference (any torch device): target particles in row tiles against all sources.
-        Self-interaction needs no masking: its displacement is exactly 0 and every force is softened/clamped,
-        so the self term contributes factor * 0 = 0.
+        Self-interaction needs no masking: its displacement is exactly 0 and every force is finite there, so the self
+        term contributes factor * 0 = 0.
         """
         N = len(pos)
 
@@ -53,8 +71,6 @@ class DirectNBodySolver:
         inv_range = 1.0 / params.get('force_range', 8192.0)      # exponential force-range screening
         G = params.get('G', 1.0)
         spring_k = params.get('spring_k', 0.1)
-        epsilon = params.get('epsilon', 1000.0)
-        sigma = params.get('sigma', 40.0)
 
         ax = torch.empty(N, device=pos.device, dtype=pos.dtype)
         ay = torch.empty(N, device=pos.device, dtype=pos.dtype)
@@ -65,25 +81,23 @@ class DirectNBodySolver:
             dx = px[None, :] - px[i0:i1, None]
             dy = py[None, :] - py[i0:i1, None]
 
-            r_soft_sq = dx * dx + dy * dy + eps2
-            r = torch.sqrt(r_soft_sq)
-            factor = torch.exp(-r * inv_range)                    # screening
+            d_sq = dx * dx + dy * dy
 
-            if potential_type == 'gravity':
-                # a_i = sum_j G * m_j * diff_ij / (r_ij^2 + softening^2)   ->  |a| = G*m/r (2D law)
-                factor.div_(r_soft_sq).mul_(G * m[None, :])
-            elif potential_type == 'coulomb':
-                # Like charges repel: opposite sign to gravity, scaled by the target's own charge below
-                factor.div_(r_soft_sq).mul_(-G * m[None, :])
-            elif potential_type == 'harmonic':
-                # Springs with mean-field (1/N) scaling: a_i = (k/N) * sum_j m_j * diff_ij
-                factor.mul_((spring_k / N) * m[None, :])
-            else:  # lennard_jones
-                s6 = (sigma / r) ** 6
-                # Repulsive force F(r) = -dV/dr = 24 * eps / r * (2 (sigma/r)^12 - (sigma/r)^6), clamped against
-                # spikes. It pushes the target away from the source, i.e. along -diff.
-                force_mag = ((24.0 * epsilon) / r * (2.0 * s6 * s6 - s6)).clamp_(-500000.0, 500000.0)
-                factor.mul_(force_mag).div_(r).mul_(-m[None, :])
+            if potential_type == 'lennard_jones':
+                d = torch.sqrt(d_sq)
+                factor = attraction(potential_type, params, d).div_(d.clamp_(min=1e-12)).mul_(m[None, :])
+            else:
+                r_soft_sq = d_sq + eps2
+                factor = torch.exp(-torch.sqrt(r_soft_sq) * inv_range)                    # screening
+                if potential_type == 'gravity':
+                    # a_i = sum_j G * m_j * diff_ij / (r_ij^2 + softening^2)   ->  |a| = G*m/r (2D law)
+                    factor.div_(r_soft_sq).mul_(G * m[None, :])
+                elif potential_type == 'coulomb':
+                    # Like charges repel: opposite sign to gravity, scaled by the target's own charge below
+                    factor.div_(r_soft_sq).mul_(-G * m[None, :])
+                else:
+                    # Springs with mean-field (1/N) scaling: a_i = (k/N) * sum_j m_j * diff_ij
+                    factor.mul_((spring_k / N) * m[None, :])
 
             ax[i0:i1] = (factor * dx).sum(1)
             ay[i0:i1] = (factor * dy).sum(1)

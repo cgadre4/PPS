@@ -182,12 +182,13 @@ class SimulationGUI:
             self.engine.spring_k = gui.slider_float("Spring K", self.engine.spring_k, self.config["sliders"]["spring_k"][0], self.config["sliders"]["spring_k"][1])
                 
         elif self.engine.potential_type == 'lennard_jones':
-            old_eps = self.engine.epsilon
             old_sig = self.engine.sigma
             self.engine.epsilon = gui.slider_float("LJ Epsilon", self.engine.epsilon, self.config["sliders"]["epsilon"][0], self.config["sliders"]["epsilon"][1])
             self.engine.sigma = gui.slider_float("LJ Sigma", self.engine.sigma, self.config["sliders"]["sigma"][0], self.config["sliders"]["sigma"][1])
-            if old_eps != self.engine.epsilon or old_sig != self.engine.sigma:
+            if old_sig != self.engine.sigma:
                 self.engine.request_kernel_rebuild()
+            if self.engine.crowding.value >= 2:
+                gui.text(f"Dense scene: force divided by {self.engine.crowding.value}")
                 
         # --- Uniform Gravity Field ---
         gui.text("")
