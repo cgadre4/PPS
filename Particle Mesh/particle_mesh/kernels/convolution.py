@@ -11,7 +11,7 @@ from typing import Protocol
 import torch
 
 from particle_mesh.kernels import taichi_fft
-from particle_mesh.kernels.taichi_launch import compile_kernel, launch
+from particle_mesh.kernels.taichi_launch import compile_kernel, is_compiled, launch
 from particle_mesh.runtime.device import taichi_shares_memory
 
 
@@ -93,6 +93,8 @@ class TaichiConvolution:
 
     def warm_up(self):
         """Compile column_conv."""
+        if is_compiled(taichi_fft.column_conv):
+            return
         print("[Kernels] Preparing the FFT kernel (about 20 s the first time on this machine)", flush=True)
         columns = self._columns.view(torch.int64)
         compile_kernel(taichi_fft.column_conv, (columns, torch.zeros((1, 1, 1), device=columns.device), columns,

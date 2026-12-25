@@ -3,6 +3,7 @@ import pytest
 import torch
 
 from particle_mesh.geometry import GridSpec
+from particle_mesh.kernels import taichi_launch
 from particle_mesh.kernels.convolution import TaichiConvolution, TorchConvolution, make_convolution
 from particle_mesh.kernels.grid_ops import neg_gradient
 from particle_mesh.physics.potentials import PotentialsManager, unit_params
@@ -96,10 +97,15 @@ def test_taichi_convolution_matches_torch(potential):
 
 @pytest.mark.machine
 @needs_taichi_fft
-def test_warm_up_only_compiles(capsys):
+def test_warm_up_only_compiles(capsys, monkeypatch):
+    """And it says so, because that can take a while, but only if there is something to compile."""
+    monkeypatch.setattr(taichi_launch, "_COMPILED", set())
     conv = TaichiConvolution(DEVICE)
     conv.warm_up()
     assert "FFT kernel" in capsys.readouterr().out
+    conv.warm_up()
+    TaichiConvolution(DEVICE).warm_up()
+    assert not capsys.readouterr().out
     assert conv._kernel is None and not conv._columns.any()
 
 

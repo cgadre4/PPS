@@ -43,6 +43,9 @@ class TorchBackend:
     fused = False
 
     def __init__(self):
+        self.release_buffers()
+
+    def release_buffers(self):
         self._buffers = KT.Buffers()
         self._stencil = None        # (positions, their version, other arguments, CICStencil) of the last deposit
 
@@ -92,6 +95,9 @@ class TaichiBackend:
         """block_local: deposit through shared memory (taichi_impl.BLOCK; CUDA only). None: wherever it runs."""
         self._block_local = block_local
         self._dummies = {}
+
+    def release_buffers(self):
+        pass                        # it keeps none
 
     def _uses_block_local(self, tile):
         if self._block_local is not None:

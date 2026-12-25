@@ -19,10 +19,9 @@ MAX_TILES = 1 << 16         # sort keys are int16
 class ParticleStore:
     def __init__(self, capacity, grid, device, kernels):
         """grid: the mesh (geometry.GridSpec). kernels: the particle backend (kernels.make_backend)."""
-        self.grid = grid
         self.device = device
         self.kernels = kernels
-        self.size = (grid.world_w, grid.world_h)
+        self.regrid(grid)
 
         self.pos = torch.zeros((capacity, 2), device=device)
         self.vel = torch.zeros((capacity, 2), device=device)
@@ -33,6 +32,11 @@ class ParticleStore:
         self._escaped_seen = AsyncCounter(self.escaped)
         self._id = object()
 
+    def regrid(self, grid):
+        """Put the particles on another mesh of the same world. None of them moves; only the tiles they are sorted by
+        change, so sort soon."""
+        self.grid = grid
+        self.size = (grid.world_w, grid.world_h)
         # Particles are sorted by tiles of tile x tile cells: the finest whose count fits an int16 key (8 cells on
         # 2048^2, 32 on 8192^2). int16 argsort is ~1.7x faster than float cell keys (AUDIT §8 F13) and ~2x faster than
         # int32 (AUDIT §9 B3).

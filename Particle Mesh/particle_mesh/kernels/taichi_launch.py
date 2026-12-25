@@ -10,10 +10,15 @@ import torch
 _COMPILED = set()
 
 
+def is_compiled(kernel, templates=()):
+    """Whether compile_kernel has nothing left to do for this specialisation."""
+    return (kernel, templates) in _COMPILED
+
+
 def compile_kernel(kernel, arrays, scalars=(), templates=()):
     """Compile this specialisation of a kernel, if it has not been yet, by launching it for zero elements on one-element
     arrays. Signature and arguments as in launch()."""
-    if (kernel, templates) not in _COMPILED:
+    if not is_compiled(kernel, templates):
         tiny = [torch.zeros((1,) * a.dim(), dtype=a.dtype, device=a.device) for a in arrays]
         kernel(*tiny, 0, *scalars, *templates)
         _COMPILED.add((kernel, templates))

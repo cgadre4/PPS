@@ -62,6 +62,9 @@ class ParticleKernels(Protocol):
         view_state.ViewWindow) is given. Any other returns None, leaves escapes where they are and density untouched.
         """
 
+    def release_buffers(self):
+        """Free the scratch memory that is as large as the mesh, because the mesh is about to change."""
+
     def splat_view(self, pos, n, window):
         """Integer particle counts per render cell, (window.width, window.height): x-major, GGUI's [x, y] layout."""
 

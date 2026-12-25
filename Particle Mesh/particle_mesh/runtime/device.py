@@ -66,6 +66,12 @@ def record_event(device):
     return event
 
 
+def empty_cache(device):
+    """Give the device memory that torch keeps for reuse back to the driver, so that it can be cut up differently."""
+    if device.type != 'cpu':
+        getattr(torch, device.type).empty_cache()
+
+
 def host_buffer(shape, dtype):
     """Uninitialised host tensor, pinned if the torch accelerator supports it (faster readback, and the only kind it
     fills without blocking)."""

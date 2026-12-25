@@ -53,13 +53,15 @@ class ForceArrows:
         self._shape = torch.stack((from_x.view(-1), from_y.view(-1)))
 
     def _sample_points(self, engine, window):
-        """(solver.corners of the feet, (count, 1) mask of the feet on the mesh), cached while the camera is still."""
-        if self._samples_key != window:
+        """(solver.corners of the feet, (count, 1) mask of the feet on the mesh), cached while the camera and the mesh
+        stay the same."""
+        key = window, engine.grid_version
+        if self._samples_key != key:
             world = (self._feet + 0.5) / window.scale       # the centre of the foot's render cell
             world[:, 0] += window.cam_x
             world[:, 1] += window.cam_y
             self._samples = engine.pm_solver.corners(world), engine.particles.inside(world)[:, None]
-            self._samples_key = window
+            self._samples_key = key
         return self._samples
 
     def vertices(self, engine, window, color_map, min_log, max_log):

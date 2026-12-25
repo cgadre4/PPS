@@ -10,7 +10,7 @@ from particle_mesh.physics import spawner
 from particle_mesh.kernels import Push, make_backend
 from particle_mesh.kernels.convolution import make_convolution
 from particle_mesh.physics.particles import ParticleStore
-from particle_mesh.runtime.device import get_torch_device
+from particle_mesh.runtime.device import empty_cache, get_torch_device
 from particle_mesh.view_state import VIEW_FIELDS, ViewState
 
 # Slider-driven kernel rebuilds wait until the value has been still this long (seconds)
@@ -21,6 +21,10 @@ PARKED_CLEANUP_INTERVAL = 50
 SOLVERS = ('pm', 'nbody')
 POTENTIALS = ('gravity', 'lennard_jones', 'harmonic', 'coulomb')
 PRESSURE_MODELS = ('none', 'isothermal', 'polytropic')
+
+
+class MeshError(RuntimeError):
+    """The physics mesh could not be changed. The engine goes on with the one it had."""
 
 
 def _forward_to_view(name):
@@ -45,7 +49,10 @@ class SimulationEngine:
             raise ValueError(f"Unknown solver {settings.solver!r}: use {' or '.join(map(repr, SOLVERS))}")
         self.settings = settings
         self.device = device or get_torch_device()
-        self.grid = settings.grid
+        self.base_grid = settings.base_grid     # the mesh at multiplier 1
+        self.grid = settings.grid               # the mesh in use: see set_physics_multiplier
+        self._physics_multiplier = settings.physics_multiplier
+        self.grid_version = 0                   # counts the changes of the mesh, for caches that depend on it
 
         # Solver & Mode Settings
         self.solver_type = settings.solver
@@ -104,14 +111,19 @@ class SimulationEngine:
         # Applied inside step() from that step's own field, so spawning needs no second solve (AUDIT §8 F04).
         self._pending_orbits = []
 
-        # Initialize helper managers and solvers
-        self.pot_manager = PotentialsManager(self.grid, self.device)
         # What Lennard-Jones divides its force by. Survives kernel rebuilds and mesh changes; starts again when the
         # potential is selected, sigma changes or the scene is empty
         self.crowding = Crowding(self.device)
         # Direct N-body: fused Taichi kernel by default, tiled torch path if NBODY_KERNEL is "torch"
         self.nbody_solver = DirectNBodySolver(
             self.device, self.crowding, use_taichi=settings.nbody_kernel != "torch")
+        self._make_mesh()
+
+    # ------------------------------------------------------------------ the mesh
+
+    def _make_mesh(self):
+        """Make everything that depends on self.grid, except the kernel (precompute_kernel)."""
+        self.pot_manager = PotentialsManager(self.grid, self.device)
         # None in N-body mode, where its grids (2 GB at 8192^2) would only take up memory
         self.pm_solver = self._make_pm_solver() if self.solver_type == 'pm' else None
 
@@ -124,6 +136,57 @@ class SimulationEngine:
             self.grid, self.device, self.pot_manager, self.kernels, self.crowding,
             cic_deconvolve=self.settings.cic_deconvolve,
             convolution=make_convolution(self.grid, self.device, fft_kernel))
+
+    @property
+    def physics_multiplier(self):
+        """How many times as large as configured the mesh's cells are."""
+        return self._physics_multiplier
+
+    def set_physics_multiplier(self, multiplier):
+        """
+        Make the cells of the physics mesh `multiplier` times as large as configured (one of base_grid.multipliers(),
+        else ValueError). The world and the particles stay as they are. It acts at once: building a kernel takes a few
+        hundredths of a second, compiling the FFT kernel of the 8192^2 mesh for the first time a second or more. If the
+        new mesh cannot be made, for lack of memory, the old one is restored and MeshError raised.
+        """
+        if multiplier not in self.base_grid.multipliers():
+            raise ValueError(f"physics multiplier {multiplier!r}: use one of {self.base_grid.multipliers()}")
+        old = self._physics_multiplier
+        if multiplier == old:
+            return
+        self._flush_pending_orbits()            # while the mesh they were spawned on is still there
+        problem = self._try_mesh(multiplier)
+        if problem is not None:
+            # Not in an except block: the traceback would keep the tensors of the half-made solver alive meanwhile
+            self._release_mesh()
+            empty_cache(self.device)
+            self._use_mesh(old)
+            grid = self.base_grid.coarsened(multiplier)
+            raise MeshError(f"no {grid.width} x {grid.height} mesh: {problem}")
+
+    def _try_mesh(self, multiplier):
+        """_use_mesh, but returns what went wrong, or None. Of the exception only the message is kept."""
+        try:
+            self._use_mesh(multiplier)
+        except Exception as error:      # whatever it is, the engine must not be left without a solver
+            return "not enough memory" if isinstance(error, torch.OutOfMemoryError) else f"{type(error).__name__}: {error}"
+
+    def _release_mesh(self):
+        self.pm_solver = self.pot_manager = None
+        self.kernels.release_buffers()
+
+    def _use_mesh(self, multiplier):
+        """Replace the mesh, the solver and the kernel. The old ones go first, so that the two never take up memory
+        at the same time (several GB each at 8192^2)."""
+        self._release_mesh()
+        self._physics_multiplier = multiplier
+        self.grid = self.base_grid.coarsened(multiplier)
+        self.grid_version += 1
+        self.particles.regrid(self.grid)
+        self._last_sort = -math.inf             # their tiles are different ones now
+        self._make_mesh()
+        self.warm_up()
+        self.precompute_kernel()
 
     @property
     def universe_w(self):
