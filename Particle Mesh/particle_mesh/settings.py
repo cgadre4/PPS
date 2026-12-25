@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, fields, replace
 from types import MappingProxyType
 from typing import NamedTuple
 
-from particle_mesh.geometry import GridSpec, ViewSpec
+from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS, GridSpec, ViewSpec
 
 # config.json lives next to main.py, one level above this package
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.json')
@@ -123,6 +123,11 @@ def _lower(value):
     return value.lower() if isinstance(value, str) else value
 
 
+def _whole(value):
+    """2.0 -> 2: choices are compared by type as well."""
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
 # Shipped [min, max, default] for every slider, used when config.json lacks one
 _SLIDER_DEFAULTS = {
     "gravity": (0.01, 100.0, 0.64),
@@ -182,10 +187,13 @@ class Settings:
     max_particles: int = option(4000000, "simulation", "MAX_PARTICLES", low=1)
     nbody_max_particles: int = option(25000, "simulation", "NBODY_MAX_PARTICLES", low=1)
     initial_particles: int = option(1000000, "simulation", "initial_particles", low=0)
+    # The mesh at multiplier 1. The multipliers make the cells of the mesh and of the picture larger (see grid and view);
+    # both can be changed while the app runs
     grid_w: int = option(2048, "simulation", "PHYSICS_GRID_W", low=16)
     grid_h: int = option(2048, "simulation", "PHYSICS_GRID_H", low=16)
     physics_cell_size: float = option(4.0, "simulation", "PHYSICS_CELL_SIZE", low=0.001)
-    render_cell_size: int = option(1, "simulation", "RENDER_CELL_SIZE", low=1)      # screen pixels
+    physics_multiplier: int = option(1, "simulation", "PHYSICS_CELL_MULTIPLIER", choices=PHYSICS_MULTIPLIERS, cast=_whole)
+    render_multiplier: int = option(1, "simulation", "RENDER_CELL_MULTIPLIER", choices=RENDER_MULTIPLIERS, cast=_whole)
     zoom_intensity_scale: float = option(0.01, "simulation", "ZOOM_INTENSITY_SCALE")
     min_log_density: float = option(0.0, "simulation", "MIN_LOG_DENSITY")
     max_log_density: float = option(3.0, "simulation", "MAX_LOG_DENSITY")
@@ -209,18 +217,28 @@ class Settings:
         if not problems and settings.initial_particles > settings.max_particles:
             problems.append(f"simulation.initial_particles: must be at most MAX_PARTICLES ({settings.max_particles}), "
                             f"not {settings.initial_particles}")
+        if not problems and settings.physics_multiplier not in settings.base_grid.multipliers():
+            problems.append(f"simulation.PHYSICS_CELL_MULTIPLIER: a {settings.grid_w} x {settings.grid_h} mesh cannot be "
+                            f"coarsened by {settings.physics_multiplier}")
         if problems:
             raise ConfigError(problems)
         return settings
 
     # ---- derived values
     @property
-    def grid(self) -> GridSpec:
+    def base_grid(self) -> GridSpec:
+        """The finest mesh: the one at multiplier 1."""
         return GridSpec(self.grid_w, self.grid_h, self.physics_cell_size)
 
     @property
+    def grid(self) -> GridSpec:
+        """The mesh to start with. It spans the same world as base_grid."""
+        return self.base_grid.coarsened(self.physics_multiplier)
+
+    @property
     def view(self) -> ViewSpec:
-        return ViewSpec(self.width, self.height, self.render_cell_size)
+        """The picture to start with. Its cells are as many screen pixels wide as the multiplier says."""
+        return ViewSpec(self.width, self.height, self.render_multiplier)
 
     @property
     def nbody_capacity(self) -> int:
@@ -242,8 +260,9 @@ _OPTIONS = {f.name: f.metadata["option"] for f in fields(Settings) if "option" i
 _SECTIONS = {"display": {}, "simulation": {}, "sliders": {name: name for name in _SLIDER_DEFAULTS}}
 for _name, _option in _OPTIONS.items():
     _SECTIONS[_option.section][_option.key] = _name         # section -> key -> Settings field (or slider)
-# Keys of older versions: a local config that still has one is told so
-_REMOVED = {("display", "FONT_SIZE"), ("simulation", "TORCH_COMPILE")}
+# Keys of older versions, and what a local config that still has one is told to do
+_REMOVED = {("display", "FONT_SIZE"): "delete the line", ("simulation", "TORCH_COMPILE"): "delete the line",
+            ("simulation", "RENDER_CELL_SIZE"): "use RENDER_CELL_MULTIPLIER"}
 
 
 def _suggestion(name, known):
@@ -270,7 +289,7 @@ def _read_sections(config, where="", others=()):
         for key, value in entries.items():
             try:
                 if (section, key) in _REMOVED:
-                    raise ValueError("removed; delete the line")
+                    raise ValueError(f"removed; {_REMOVED[section, key]}")
                 if key not in known:
                     raise ValueError(f"unknown key{_suggestion(key, known)}")
                 if section == "sliders":

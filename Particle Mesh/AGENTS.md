@@ -87,7 +87,7 @@ Taichi 1.7.4 has no XPU backend. On Vulkan it copies every non-CPU tensor argume
 - PM frames and the force arrows don't go through a Taichi field at all. They're copied once into persistent pinned host buffers and handed to GGUI as host-mapped memory (`render/frame_presenter.FramePresenter`).
 - The brush ring and the "show panel" arrow don't either. Their vertices sit in persistent NumPy buffers in GGUI's vertex layout, handed to the PyCanvas directly (`ggui_present.draw_host_lines`/`draw_host_triangles`). The public `canvas.lines`/`triangles` launch a Taichi copy kernel into a fresh NumPy buffer on every call, which waits for the Vulkan queue: ~1.3 ms of every windowed frame when the ring was still 64 dots (it is a 128-segment outline now).
 
-### Measured performance (Arc B390, torch backend, 2048² grid, 2880×1800 window, `RENDER_CELL_SIZE` 2)
+### Measured performance (Arc B390, torch backend, 2048² grid, 2880×1800 window, render cells of 2 pixels)
 
 | Particles | Step | Render + present | Total |
 |---|---|---|---|
@@ -139,8 +139,9 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
   - `FFT_KERNEL` (`"auto"`/`"torch"`/`"taichi"`): the field solve's column transform. `"auto"` takes the fused Taichi kernel where it runs (8192² mesh, torch and Taichi both on CUDA) unless `KERNEL_BACKEND` is `"torch"`; an explicit `"taichi"` that cannot run is an error.
   - `SORT_INTERVAL`: re-sort particles by grid tile every N PM steps; 0 disables.
   - `FIELD_INTERVAL`: opt-in multi-rate PM. Rebuild the field every N steps and reuse it in between; spawns and erases force a rebuild. Default 1.
-  - `NBODY_MAX_PARTICLES`, `NBODY_KERNEL` (`"auto"`/`"taichi"` = fused Taichi kernel, `"torch"` = tiled reference), grid size, `PHYSICS_CELL_SIZE`, `RENDER_CELL_SIZE`, particle limits, log-density colour range.
-  - The base values are sized for the B390: 2048² grid with `PHYSICS_CELL_SIZE: 4` (an 8192-wide universe), `RENDER_CELL_SIZE: 1` (the render grid is the full 2880×1800 window), 4M max particles, 1M at startup. The 2048² float32 grid is 16 MB, which fits the 16 MB last-level cache; 4096² makes CIC ~9× slower per particle, and in `open` mode its 8192² padded FFT puts the step at ~54 ms at 1M.
+  - `NBODY_MAX_PARTICLES`, `NBODY_KERNEL` (`"auto"`/`"taichi"` = fused Taichi kernel, `"torch"` = tiled reference), particle limits, log-density colour range.
+  - `PHYSICS_GRID_W/H`, `PHYSICS_CELL_SIZE`: the mesh at multiplier 1 (`settings.base_grid`). `PHYSICS_CELL_MULTIPLIER` (1, 2, 4 or 8; it has to divide the mesh) makes its cells that much larger over the same world, `settings.grid`. `RENDER_CELL_MULTIPLIER` (1, 2 or 4): the side of a render cell in screen pixels. Both are start values.
+  - The base values are sized for the B390: 2048² grid with `PHYSICS_CELL_SIZE: 4` (an 8192-wide universe), both multipliers 1 (the render grid is the full 2880×1800 window), 4M max particles, 1M at startup. The 2048² float32 grid is 16 MB, which fits the 16 MB last-level cache; 4096² makes CIC ~9× slower per particle, and in `open` mode its 8192² padded FFT puts the step at ~54 ms at 1M.
   - At cell size 4 the default LJ σ = 40 spans only 10 cells, so PM resolves the LJ core poorly (N-body is exact). Use σ ≳ 80 for PM Lennard-Jones.
 - `sliders`: every entry is `[min, max, default]`. `settings.slider(name)` returns it: `engine.py`, `view_state.py` and `ui/state.py` take the default (`[2]`), `ui/panel.py` the bounds. ImGui rounds to float32, so the panel writes a value only when its slider moved (`panel.slider`). A new tunable parameter should follow this convention and get a shipped fallback in `settings._SLIDER_DEFAULTS`.
 
@@ -284,10 +285,10 @@ The CPU does wait in a step that sorts (once per `SORT_INTERVAL`), when a brush 
 - PyTorch grids (`density_grid`, `phi_scaled`, pressure, viewport density) are `[row=y, col=x]`; flat index `j * W + i`. `density_grid` and `phi_scaled` are non-contiguous views (row stride `S`): use `.clone()` or `.contiguous()` before `.view()`. Taichi kernels refuse non-contiguous tensors, so they get the `(H, S)` base buffers.
 - Presented frames are `(view.width, view.height)` packed RGBA8 int32 (R in the low byte, alpha 255) in GGUI's `[x, y]` layout, with y = 0 at the bottom. `splat_view` returns counts already in that x-major layout. The potential view comes from `grid_sample` as `(view.height, view.width)` and is coloured through a transposed view.
 - World coordinates span `[0, PHYSICS_GRID_W * PHYSICS_CELL_SIZE)`. `render/camera.py` maps screen pixels to world via `cam_x/cam_y` (world-space bottom-left of the view) and `zoom`. Advanced PM views resample grids into the viewport with `grid_sample`, using normalised `[-1, 1]` coordinates from `render/viewport.build_view_grid()`.
-- The viewport is measured in **render cells** (`RENDER_CELL_SIZE` screen pixels each), not pixels: `settings.view` is a `ViewSpec` with `width` and `height` in cells, `screen_w` and `screen_h` in pixels, and `cell`.
+- The viewport is measured in **render cells** (`RENDER_CELL_MULTIPLIER` screen pixels each), not pixels: `settings.view` is a `ViewSpec` with `width` and `height` in cells, `screen_w` and `screen_h` in pixels, and `cell`.
   - Any code that maps a render-cell index to world coordinates must multiply by `view.cell` before dividing by `zoom`.
   - Anything drawn into the frame is sized in render cells.
-  - The shipped config now uses `RENDER_CELL_SIZE: 1`, which hides this bug class. When changing render code, also test with `RENDER_CELL_SIZE: 2` (`test_rendering.py` covers view alignment at the base profile's value).
+  - The shipped multiplier is 1, which hides this bug class. When changing render code, also test with 2 and 4.
 
 ### Rendering
 

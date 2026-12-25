@@ -78,7 +78,7 @@ def init_taichi(preferred=None):
 
 def print_status(engine):
     """Startup banner: Taichi arch, torch device/version and the particle-kernel backend in use."""
-    settings = engine.settings
+    settings, grid = engine.settings, engine.grid
     print("=" * 65)
     print("                    HARDWARE & COMPUTE STATUS                     ")
     print("=" * 65)
@@ -88,12 +88,12 @@ def print_status(engine):
     xpu_ok = hasattr(torch, "xpu") and torch.xpu.is_available()
     print(f"  Intel XPU Active: {xpu_ok}")
     print(f"  Particle Kernels: {engine.kernels.name}")
-    print(f"  Config Profile:   {settings.profile} (grid {settings.grid_w}x{settings.grid_h}, window "
+    print(f"  Config Profile:   {settings.profile} (mesh {grid.width}x{grid.height}, window "
           f"{settings.width}x{settings.height}, max {settings.max_particles:,} particles)")
     if not xpu_ok and engine.device.type == "cpu":
         print("  [NOTE] PyTorch is performing FFTs on CPU cores.")
-        print(f"         Grid size: {settings.grid_w}x{settings.grid_h} cells.")
-        print("         Consider reducing PHYSICS_GRID_W/H to 1024 or 2048 if CPU usage is too high.")
+        print(f"         Mesh: {grid.width}x{grid.height} cells.")
+        print("         Consider a larger PHYSICS_CELL_MULTIPLIER if CPU usage is too high.")
     hint = torch_build_hint(engine.device)
     if hint:
         print(f"  [WARNING] Running on CPU: {hint}")

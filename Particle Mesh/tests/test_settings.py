@@ -73,9 +73,11 @@ def test_settings_is_frozen():
 
 
 def test_derived_sizes():
-    settings = Settings(width=1000, height=600, render_cell_size=2, grid_w=128, grid_h=64, physics_cell_size=2.0,
-                        max_particles=300, nbody_max_particles=400)
-    assert settings.grid == GridSpec(128, 64, 2.0) and settings.view == ViewSpec(1000, 600, 2)
+    settings = Settings(width=1000, height=600, render_multiplier=2, grid_w=128, grid_h=64, physics_cell_size=2.0,
+                        physics_multiplier=4, max_particles=300, nbody_max_particles=400)
+    assert settings.base_grid == GridSpec(128, 64, 2.0) and settings.grid == GridSpec(32, 16, 8.0)
+    assert (settings.grid.world_w, settings.grid.world_h) == (256.0, 128.0)
+    assert settings.view == ViewSpec(1000, 600, 2)
     assert (settings.nbody_capacity, settings.circle_buffer_size) == (300, 400)
     assert Settings(nbody_max_particles=10 ** 6).circle_buffer_size == SM.MAX_CIRCLE_BUFFER
 
@@ -83,12 +85,23 @@ def test_derived_sizes():
 # ---- what a value may be
 
 @pytest.mark.parametrize("value,stored", [(1, 1), (1.0, 1), (2.0, 2)])
-def test_render_cell_size_is_an_int(value, stored):
-    """An older local config says 1.0 or 2.0."""
-    settings = Settings.from_config({"display": {"WIDTH": 800.0, "HEIGHT": 600}, "simulation": {"RENDER_CELL_SIZE": value}})
-    assert settings.render_cell_size == stored and type(settings.render_cell_size) is int
+def test_multipliers_are_ints(value, stored):
+    """Tensor sizes follow from them. A whole number with a decimal point will do."""
+    settings = Settings.from_config({"display": {"WIDTH": 800.0, "HEIGHT": 600}, "simulation": {
+        "RENDER_CELL_MULTIPLIER": value, "PHYSICS_CELL_MULTIPLIER": value}})
     assert (settings.view.width, settings.view.height) == (800 // stored, 600 // stored)
-    assert all(type(size) is int for size in (settings.width, settings.view.width, settings.view.height))
+    assert settings.grid == GridSpec(2048 // stored, 2048 // stored, 4.0 * stored)
+    assert all(type(size) is int for size in (settings.width, settings.view.width, settings.view.height,
+                                              settings.grid.width, settings.grid.height))
+
+
+def test_the_multiplier_must_divide_the_mesh():
+    """Only the chosen one: a mesh that others do not divide is fine."""
+    def config(multiplier):
+        return {"simulation": {"PHYSICS_GRID_W": 100, "PHYSICS_GRID_H": 200, "PHYSICS_CELL_MULTIPLIER": multiplier}}
+    settings = Settings.from_config(config(4))
+    assert settings.grid == GridSpec(25, 50, 16.0) and settings.base_grid.multipliers() == (1, 2, 4)
+    assert _problems(config(8)) == ["simulation.PHYSICS_CELL_MULTIPLIER: a 100 x 200 mesh cannot be coarsened by 8"]
 
 
 def test_ints_are_numbers_and_words_have_any_case():
@@ -99,8 +112,12 @@ def test_ints_are_numbers_and_words_have_any_case():
 
 
 @pytest.mark.parametrize("section,key,value,message", [
-    ("simulation", "RENDER_CELL_SIZE", 1.5, "must be a whole number, not 1.5"),
-    ("simulation", "RENDER_CELL_SIZE", 0, "must be at least 1, not 0"),
+    ("simulation", "SORT_INTERVAL", 1.5, "must be a whole number, not 1.5"),
+    ("simulation", "RENDER_CELL_SIZE", 2, "removed; use RENDER_CELL_MULTIPLIER"),
+    ("simulation", "RENDER_CELL_MULTIPLIER", 8, "must be one of 1, 2, 4, not 8"),
+    ("simulation", "RENDER_CELL_MULTIPLIER", 1.5, "must be one of 1, 2, 4, not 1.5"),
+    ("simulation", "PHYSICS_CELL_MULTIPLIER", 3, "must be one of 1, 2, 4, 8, not 3"),
+    ("simulation", "PHYSICS_CELL_MULTIPLIER", True, "must be one of 1, 2, 4, 8, not true"),
     ("simulation", "MAX_PARTICLES", "many", 'must be a number, not "many"'),
     ("simulation", "MAX_PARTICLES", True, "must be a number, not true"),
     ("simulation", "MAX_PARTICLES", None, "must be a number, not null"),

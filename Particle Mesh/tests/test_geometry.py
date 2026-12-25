@@ -3,7 +3,7 @@ import dataclasses
 
 import pytest
 
-from particle_mesh.geometry import GridSpec, ViewSpec
+from particle_mesh.geometry import PHYSICS_MULTIPLIERS, GridSpec, ViewSpec
 
 
 def test_grid_sizes():
@@ -26,6 +26,11 @@ def test_coarsening_keeps_the_world(multiplier):
 def test_a_mesh_that_does_not_divide_cannot_be_coarsened(width, height, multiplier):
     with pytest.raises(ValueError, match="cannot be coarsened"):
         GridSpec(width, height, 1.0).coarsened(multiplier)
+
+
+def test_the_multipliers_a_mesh_offers():
+    assert GridSpec(8192, 8192, 1.0).multipliers() == PHYSICS_MULTIPLIERS == (1, 2, 4, 8)
+    assert GridSpec(8192, 100, 1.0).multipliers() == (1, 2, 4) and GridSpec(63, 64, 1.0).multipliers() == (1,)
 
 
 def test_view_sizes():

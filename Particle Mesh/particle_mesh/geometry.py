@@ -3,6 +3,10 @@ The sizes of the physics mesh and of the picture. Bottom layer, standard library
 """
 from dataclasses import dataclass
 
+# How much larger than configured the cells can be made: those of the physics mesh and those of the picture
+PHYSICS_MULTIPLIERS = (1, 2, 4, 8)
+RENDER_MULTIPLIERS = (1, 2, 4)
+
 
 @dataclass(frozen=True)
 class GridSpec:
@@ -30,6 +34,10 @@ class GridSpec:
         if multiplier < 1 or self.width % multiplier or self.height % multiplier:
             raise ValueError(f"a {self.width} x {self.height} mesh cannot be coarsened by {multiplier}")
         return GridSpec(self.width // multiplier, self.height // multiplier, self.cell_size * multiplier)
+
+    def multipliers(self) -> tuple[int, ...]:
+        """Those of PHYSICS_MULTIPLIERS that this mesh can be coarsened by."""
+        return tuple(m for m in PHYSICS_MULTIPLIERS if self.width % m == self.height % m == 0)
 
 
 @dataclass(frozen=True)

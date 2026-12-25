@@ -1,5 +1,5 @@
 """Rendering checks: splat + colour map land in the presented frame, and the advanced views
-(grid_sample of solver grids) line up with the particle density view when RENDER_CELL_SIZE != 1."""
+(grid_sample of solver grids) line up with the particle density view."""
 import pytest
 import torch
 
