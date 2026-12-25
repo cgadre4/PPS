@@ -77,7 +77,7 @@ def test_engines_do_not_disturb_each_other(backend):
     alone = advance(start(FINE)) + advance(start(COARSE))
     start_positions = start(FINE).pos.clone(), start(COARSE).pos.clone()
     together = advance(start(FINE), start(COARSE))
-    for (n, pos, vel), (n2, pos2, vel2), before in zip(alone, together, start_positions):
+    for (n, pos, vel), (n2, pos2, vel2), before in zip(alone, together, start_positions, strict=True):
         assert n == n2 > 0
         # Only as equal as two runs on a GPU are: the order in which it adds floats differs
         assert (pos[:n] - pos2[:n]).abs().max() < 1e-2 and (vel[:n] - vel2[:n]).abs().max() < 1e-1

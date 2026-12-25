@@ -35,21 +35,21 @@ parser.add_argument("--visible", action="store_true")
 parser.add_argument("--quick", action="store_true")
 ARGS = parser.parse_args()
 
-from particle_mesh.runtime import bootstrap  # noqa: E402
-from particle_mesh.settings import load_settings  # noqa: E402
+from particle_mesh.runtime import bootstrap
+from particle_mesh.settings import load_settings
 
 bootstrap.configure_torch_env()
 bootstrap.init_taichi(load_settings().taichi_backend)
 
-import taichi as ti  # noqa: E402
-import torch  # noqa: E402
+import taichi as ti
+import torch
 
-from _offscreen import SCENE, OffscreenWindow  # noqa: E402
-from particle_mesh.app import build_app  # noqa: E402
-from particle_mesh.geometry import RENDER_MULTIPLIERS  # noqa: E402
-from particle_mesh.kernels.interface import PARKED  # noqa: E402
-from particle_mesh.physics import engine as E  # noqa: E402
-from support import lit_fraction, machine_settings  # noqa: E402
+from _offscreen import SCENE, OffscreenWindow
+from particle_mesh.app import build_app
+from particle_mesh.geometry import RENDER_MULTIPLIERS
+from particle_mesh.kernels.interface import PARKED
+from particle_mesh.physics import engine as E
+from support import lit_fraction, machine_settings
 
 LMB, RMB, MMB, CTRL, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SPACE
 UP, DOWN, LEFT, RIGHT = ti.ui.UP, ti.ui.DOWN, ti.ui.LEFT, ti.ui.RIGHT

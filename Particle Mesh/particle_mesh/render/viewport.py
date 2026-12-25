@@ -3,8 +3,12 @@ Viewport sampling: maps every render cell of the viewport onto the physics grid 
 """
 import torch
 
+from particle_mesh.geometry import ViewSpec
+from particle_mesh.render.camera import SimulationCamera
 
-def build_view_grid(view, camera, universe_w, universe_h, device):
+
+def build_view_grid(view: ViewSpec, camera: SimulationCamera, universe_w: float, universe_h: float,
+                    device: torch.device) -> torch.Tensor:
     """
     grid_sample coordinates that map every render cell of the picture (a geometry.ViewSpec) onto the physics grid.
     Returns a (1, view.height, view.width, 2) tensor of normalised [-1, 1] coordinates (for align_corners=False).
@@ -24,7 +28,7 @@ def build_view_grid(view, camera, universe_w, universe_h, device):
     return torch.stack((grid_x_norm, grid_y_norm), dim=-1).unsqueeze(0)
 
 
-def sample_view(grid, view_grid):
+def sample_view(grid: torch.Tensor, view_grid: torch.Tensor) -> torch.Tensor:
     """grid_sample one (H, W) physics grid onto the viewport -> (view.height, view.width)."""
     return torch.nn.functional.grid_sample(grid[None, None], view_grid, align_corners=False,
                                            padding_mode='zeros')[0, 0]

@@ -10,8 +10,9 @@ the times on an idle GPU, and A/B them back to back (tools/bench_frame.py --solv
 """
 import argparse
 
-import _common as C  # first: starts Taichi and torch the way the app does
 from torch.profiler import ProfilerActivity, profile
+
+import _common as C  # first: starts Taichi and torch the way the app does
 
 
 def _activities(device):

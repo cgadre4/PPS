@@ -37,7 +37,7 @@ def test_palettes(make_engine):
     eng = make_engine(0)
     p = CM.Palettes(THEMES, eng.device)
     assert p.names == list(THEMES) and len(p) == len(THEMES)
-    for name, m in zip(p.names, p.maps):
+    for name, m in zip(p.names, p.maps, strict=True):
         assert m.shape == (9, 3) and m.dtype == torch.float32 and m.device.type == eng.device.type
         assert torch.equal(m.cpu(), torch.tensor(THEMES[name], dtype=torch.float32))
     assert p.get(1) is p.maps[1]

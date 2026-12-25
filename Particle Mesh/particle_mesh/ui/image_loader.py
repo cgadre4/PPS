@@ -1,7 +1,9 @@
 import os
+
 import numpy as np
 
-def browse_custom_image():
+
+def browse_custom_image() -> tuple[str | None, str | None]:
     """
     Opens a file dialog to browse for a custom astro-image.
     Returns the absolute file path and the base filename, or (None, None).
@@ -26,7 +28,8 @@ def browse_custom_image():
         print(f"Error browsing image: {e}")
     return None, None
 
-def load_image_particles(file_path, cam_x, cam_y, zoom, spawn_density, width, height, universe_w, universe_h):
+def load_image_particles(file_path: str, cam_x: float, cam_y: float, zoom: float, spawn_density: float, width: int,
+                         height: int, universe_w: float, universe_h: float) -> np.ndarray | None:
     """
     Loads an image, resizes it to fit the window (width x height screen pixels, whatever the size of a render cell),
     and stochastically generates particle coordinates based on pixel grayscale intensity, at most spawn_density per

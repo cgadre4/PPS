@@ -17,6 +17,8 @@ import ctypes
 import sys
 from ctypes import POINTER, byref, c_char_p, c_float, c_int32, c_uint8, c_uint32, c_uint64, c_void_p
 
+import torch
+
 MIB = 1 << 20
 # How much of the heap's size is not taken. Measured on a 214 MiB heap, of which 201 could be had at most: with 192 held,
 # 4K and 1080p images are both fast, and slightly faster than with a full heap; with 184 a 1080p image fits in again and
@@ -112,7 +114,7 @@ def _check(result):
 class UploadHeapHold:
     """Occupies the small GPU-local, CPU-visible Vulkan heap so that GGUI stages its uploads in host memory."""
 
-    def __init__(self, vulkan):
+    def __init__(self, vulkan: ctypes.CDLL):
         """vulkan: the loader, with the functions of _FUNCTIONS. Holds nothing (held_bytes 0) if that is impossible."""
         self.held_bytes = 0
         self.heap_bytes = 0
@@ -173,7 +175,7 @@ class UploadHeapHold:
             else:
                 size //= 2
 
-    def close(self):
+    def close(self) -> None:
         """Give the memory back. May be called more than once."""
         while self._pieces:
             self._vk.vkFreeMemory(self._device, self._pieces.pop(), None)
@@ -187,7 +189,7 @@ class UploadHeapHold:
         atexit.unregister(self.close)
 
 
-def hold_upload_heap(choice, device):
+def hold_upload_heap(choice: str | bool, device: torch.device) -> UploadHeapHold | None:
     """
     Fill the heap before GGUI's window is created. choice (display.HOLD_UPLOAD_HEAP): "auto", or False for never.
     device: the torch device. Returns the hold, to be closed at the end, or None where there is nothing to gain or

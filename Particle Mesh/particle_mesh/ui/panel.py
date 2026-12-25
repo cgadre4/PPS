@@ -1,9 +1,18 @@
 import ctypes
 import glob
 import math
+from collections.abc import Callable
+
+import taichi as ti
 
 from particle_mesh.geometry import RENDER_MULTIPLIERS
+from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.colormap import Palettes
+from particle_mesh.render.mesh_renderer import MeshRenderer
+from particle_mesh.settings import Settings
 from particle_mesh.ui.image_loader import browse_custom_image, load_image_particles
+from particle_mesh.ui.state import Controls
 
 IMAGE_PATTERNS = ('*.png', '*.jpg', '*.jpeg', '*.tif', '*.tiff')
 # Zoom factor of the panel's Zoom In / Zoom Out buttons
@@ -12,7 +21,7 @@ PANEL_ZOOM_STEP = 1.5
 FPS_CAPS = (240.0,)
 
 
-def scan_images():
+def scan_images() -> list[str]:
     """Spawnable images in the working folder."""
     files = []
     for pattern in IMAGE_PATTERNS:
@@ -20,7 +29,7 @@ def scan_images():
     return sorted(set(files))
 
 
-def slider(gui, label, value, low, high):
+def slider(gui: ti.ui.Gui, label: str, value: float, low: float, high: float) -> float:
     """The slider's new value, or `value` itself if the user did not move it. ImGui works in float32, so an untouched
     slider hands back a rounded value, which must not find its way into the simulation."""
     new = gui.slider_float(label, value, low, high)
@@ -28,8 +37,9 @@ def slider(gui, label, value, low, high):
 
 
 class SimulationGUI:
-    def __init__(self, engine, camera, settings, palettes, controls, mesh_renderer, browse=browse_custom_image,
-                 load=load_image_particles, scan=scan_images):
+    def __init__(self, engine: SimulationEngine, camera: SimulationCamera, settings: Settings, palettes: Palettes,
+                 controls: Controls, mesh_renderer: MeshRenderer, browse: Callable = browse_custom_image,
+                 load: Callable = load_image_particles, scan: Callable[[], list[str]] = scan_images):
         """
         The ImGui control panel. It calls engine commands, writes engine parameters and the shared Controls
         (brush, spawn and time-scale values, requests for another resolution) in place. settings: the slider ranges and
@@ -124,7 +134,7 @@ class SimulationGUI:
         if np_coords is not None:
             self.engine.load_particles_from_array(np_coords)
 
-    def render(self, gui, fps_display):
+    def render(self, gui: ti.ui.Gui, fps_display: float) -> None:
         """Renders the ImGui panel. Its sliders write the engine's parameters and self.controls in place."""
         engine, controls = self.engine, self.controls
         pm = engine.solver_type == 'pm'

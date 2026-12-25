@@ -174,15 +174,15 @@ def twiddle16(re0, im0, tw: ti.template(), first, stride, inverse: ti.template()
             a, b = cmul(re[4 * h], im[4 * h], hr, c * hi)
             re[4 * h] = a
             im[4 * h] = b
-    for l in ti.static(range(1, 4)):
-        lr, li = unpack(tw[first + l * stride])
+    for low in ti.static(range(1, 4)):
+        lr, li = unpack(tw[first + low * stride])
         for h in ti.static(range(4)):
-            a, b = cmul(re[4 * h + l], im[4 * h + l], lr, c * li)
+            a, b = cmul(re[4 * h + low], im[4 * h + low], lr, c * li)
             if ti.static(h > 0):
                 hr, hi = unpack(tw[first + 4 * h * stride])
                 a, b = cmul(a, b, hr, c * hi)
-            re[4 * h + l] = a
-            im[4 * h + l] = b
+            re[4 * h + low] = a
+            im[4 * h + low] = b
     return re, im
 
 

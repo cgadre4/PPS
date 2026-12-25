@@ -6,8 +6,11 @@ from typing import NamedTuple
 
 import torch
 
+from particle_mesh.kernels.interface import Gas
 
-def neg_gradient(src, out_x, out_y, cell_size, prescaled=False):
+
+def neg_gradient(src: torch.Tensor, out_x: torch.Tensor, out_y: torch.Tensor, cell_size: float,
+                 prescaled: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
     """
     Writes -grad(src) into out_x / out_y (each (H, W); may be non-contiguous views, e.g. the interiors of a padded
     buffer). Central differences in the interior, one-sided at the edges (matching torch.gradient's edge_order=1:
@@ -45,7 +48,7 @@ def _row_block_sums(grid, size):
     return sums
 
 
-def block_sums(grid, size):
+def block_sums(grid: torch.Tensor, size: int) -> torch.Tensor:
     """
     Sums of an (H, W) grid, which may be a non-contiguous view, over blocks of size x size cells; the blocks at the far
     edges may be cut off. Returned transposed, (columns, rows) of blocks. One axis at a time, which keeps every thread's
@@ -68,7 +71,7 @@ class Corners(NamedTuple):
     weight_y: torch.Tensor          # double on the first and last cell, where it spans one cell instead of two
 
 
-def cic_corners(positions, cell_size, grid_w, grid_h):
+def cic_corners(positions: torch.Tensor, cell_size: float, grid_w: int, grid_h: int) -> Corners:
     """
     The Corners of (M, 2) positions, clamped at the mesh edge exactly like the deposit and gather of both kernel backends
     (within the outer half cell all the weight goes to the edge cell).
@@ -92,7 +95,7 @@ def _neighbours(grid, corners):
     return grid[j, corners.west], grid[j, corners.east], grid[corners.south, i], grid[corners.north, i]
 
 
-def sample_gradient(phi, corners):
+def sample_gradient(phi: torch.Tensor, corners: Corners) -> tuple[torch.Tensor, torch.Tensor]:
     """
     (x, y) components of -grad(phi) at the positions behind `corners`: what neg_gradient(..., prescaled=True) followed
     by a bilinear gather gives, without building the two gradient grids. phi is prescaled by 1 / (2 * cell_size).
@@ -101,7 +104,8 @@ def sample_gradient(phi, corners):
     return ((west - east) * corners.weight_x).sum(dim=0), ((south - north) * corners.weight_y).sum(dim=0)
 
 
-def pressure_acceleration(gas, cell_size, out_x, out_y):
+def pressure_acceleration(gas: Gas, cell_size: float, out_x: torch.Tensor,
+                          out_y: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """Writes the acceleration -grad(P) / rho of a kernels.interface.Gas into out_x / out_y (as for neg_gradient)."""
     rho = gas.density
     p = rho if gas.gamma == 1.0 else rho ** gas.gamma          # no pow pass when isothermal (AUDIT §8 F22)
@@ -111,7 +115,7 @@ def pressure_acceleration(gas, cell_size, out_x, out_y):
     return out_x.div_(divisor), out_y.div_(divisor)
 
 
-def sample_pressure(gas, corners, cell_size):
+def sample_pressure(gas: Gas, corners: Corners, cell_size: float) -> tuple[torch.Tensor, torch.Tensor]:
     """The (x, y) components of pressure_acceleration at the positions behind `corners`, without the grids."""
     west, east, south, north = _neighbours(gas.density, corners)
     if gas.gamma != 1.0:
@@ -121,7 +125,7 @@ def sample_pressure(gas, corners, cell_size):
             ((south - north) * corners.weight_y * scale).sum(dim=0))
 
 
-def gaussian_weights(sigma_cells, device):
+def gaussian_weights(sigma_cells: float, device: torch.device) -> torch.Tensor:
     """Normalised (2 r + 1,) weights of a Gaussian with standard deviation sigma_cells, cut at r = ceil(4 sigma).
     Computed on the device: an upload would wait for the GPU, in every frame in which the softening slider moves."""
     r = math.ceil(4.0 * sigma_cells)
@@ -130,7 +134,7 @@ def gaussian_weights(sigma_cells, device):
     return (w / w.sum()).to(torch.float32)
 
 
-def gaussian_smooth(grid, weights):
+def gaussian_smooth(grid: torch.Tensor, weights: torch.Tensor) -> torch.Tensor:
     """
     Separable smoothing of an (H, W) grid with symmetric 1D weights, as if the grid were surrounded by zeros (open
     boundary: nothing wraps or leaks across an edge). Non-negative weights keep a non-negative grid non-negative.

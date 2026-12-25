@@ -2,9 +2,9 @@
 import pytest
 import torch
 
-from particle_mesh.physics import engine as E
 from particle_mesh import kernels as K
 from particle_mesh.kernels.grid_ops import neg_gradient
+from particle_mesh.physics import engine as E
 from support import CS, WORLD_H, WORLD_W
 
 

@@ -21,7 +21,7 @@ def test_taichi_kernel_matches_torch(potential, force_range):
     params = dict(G=0.64, force_range=force_range, spring_k=0.1, epsilon=1000.0, sigma=20.0, softening_length=1.5)
     ref = DirectNBodySolver(dev, use_taichi=False).solve(pos, masses, potential, params)
     fused = DirectNBodySolver(dev, use_taichi=True).solve(pos, masses, potential, params)
-    for a, b in zip(ref, fused):
+    for a, b in zip(ref, fused, strict=True):
         assert a.device == b.device
         scale = float(a.abs().max()) + 1e-6
         assert float((a - b).abs().max()) <= 1e-4 * scale + 1e-4

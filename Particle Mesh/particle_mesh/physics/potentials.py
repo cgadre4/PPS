@@ -1,7 +1,9 @@
 import math
+from collections.abc import Callable
 
 import torch
 
+from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.interface import LJ_CORE
 from particle_mesh.runtime.device import AsyncCounter
 
@@ -11,7 +13,7 @@ _TABLE_SAMPLES_PER_CELL = 16
 _SAMPLE_CHUNK = 1 << 22
 
 
-def attraction(potential_type, params, d):
+def attraction(potential_type: str, params: dict, d: torch.Tensor) -> torch.Tensor:
     """
     Radial acceleration a(d) of a target towards a unit source at distance d (positive = pulled towards it): the
     direct N-body force law (nbody_solver, taichi_impl.nbody_accel_kernel), so the PM kernels built from it match
@@ -38,12 +40,12 @@ def attraction(potential_type, params, d):
     raise ValueError(f"Unknown potential type: {potential_type}")
 
 
-def unit_params(params):
+def unit_params(params: dict) -> dict:
     """params with G, spring_k and epsilon = 1: the shape of the force law, which the Fourier kernel is built from."""
     return {**params, 'G': 1.0, 'spring_k': 1.0, 'epsilon': 1.0}
 
 
-def strength(potential_type, params, count):
+def strength(potential_type: str, params: dict, count: int) -> float:
     """
     The scalar in front of the force law, applied to the gathered field: changing it needs no kernel rebuild. Harmonic
     springs use mean-field scaling (force per unit total mass, as in the N-body solver), hence 1 / count.
@@ -63,18 +65,18 @@ class Crowding:
     would let the force grow again and lose particles after all. Never waits for the GPU.
     """
 
-    def __init__(self, device):
+    def __init__(self, device: torch.device):
         self._sigma = None              # what _held was measured with
         self._held = torch.ones((), device=device)
         self._rounded = torch.ones(1, dtype=torch.int32, device=device)
         self._seen = AsyncCounter(self._rounded)
 
     @property
-    def value(self):
+    def value(self) -> int:
         """The held number, rounded, as of some recent poll(): what the panel shows."""
         return max(1, self._seen.value)
 
-    def update(self, own, sigma):
+    def update(self, own: torch.Tensor, sigma: float) -> torch.Tensor:
         """own: 0-dim tensor, the average number of particles in a particle's own tile, itself included; 0 if there are
         no particles, which starts again from 1. So does another sigma, because the tiles grow with it. Returns the held
         value, 0-dim."""
@@ -85,19 +87,19 @@ class Crowding:
         self._rounded.copy_(self._held.round())
         return self._held
 
-    def reset(self):
+    def reset(self) -> None:
         self._sigma = None
         self._held = torch.ones_like(self._held)
         self._rounded.fill_(1)
         self._seen.reset()
 
-    def poll(self):
+    def poll(self) -> None:
         """Call once per step: lets `value` follow the held one, without a sync."""
         self._seen.poll()
 
 
 class PotentialsManager:
-    def __init__(self, grid, device):
+    def __init__(self, grid: GridSpec, device: torch.device):
         """grid: the mesh (geometry.GridSpec)."""
         self.cell_size = grid.cell_size
         self.device = device
@@ -106,7 +108,7 @@ class PotentialsManager:
         # reaches equally far along both axes (Hockney & Eastwood's free-space convolution).
         self.isolated_size = grid.isolated_size
 
-    def padded_axes(self, fn):
+    def padded_axes(self, fn: Callable[[torch.Tensor], torch.Tensor]) -> torch.Tensor:
         """A separable factor on the padded (S, S//2 + 1) rfft2 layout: fn(frequency in cycles per cell) evaluated
         per axis (float64), then the outer product row (S, 1) x column (1, S//2 + 1) as a float32 grid."""
         s = self.isolated_size
@@ -114,7 +116,7 @@ class PotentialsManager:
         fx = fn(torch.fft.rfftfreq(s, device=self.device, dtype=torch.float64)).to(torch.float32)
         return fy[:, None] * fx[None, :]
 
-    def cic_deconvolution(self, max_gain=math.inf):
+    def cic_deconvolution(self, max_gain: float = math.inf) -> torch.Tensor:
         """
         1 / W(k)^2 in the padded kernel's rfft2 layout, W = sinc^2(f_x) sinc^2(f_y) the Fourier transform of the CIC
         assignment (f in cycles per cell; torch.sinc is sin(pi f) / (pi f); bin m of the padded grid is f = m / S).
@@ -165,7 +167,7 @@ class PotentialsManager:
             out[r0:r0 + rows] = v0.add_(table[i0 + 1].sub_(v0).mul_(frac))
         return out
 
-    def get_fourier_kernel(self, potential_type, params):
+    def get_fourier_kernel(self, potential_type: str, params: dict) -> torch.Tensor:
         """
         The 2D Fourier-space interaction kernel K_k for the selected potential, per unit source mass per cell: the
         real-space potential of the N-body force law (attraction()) sampled on the zero-padded square (S, S) grid
@@ -181,7 +183,7 @@ class PotentialsManager:
         s = self.isolated_size
         return self._sampled_kernel(potential_type, params, s, s)
 
-    def get_uniform_gravity_forces(self, magnitude, angle_deg):
+    def get_uniform_gravity_forces(self, magnitude: float, angle_deg: float) -> tuple[float, float]:
         """
         Computes uniform background gravity vector.
 

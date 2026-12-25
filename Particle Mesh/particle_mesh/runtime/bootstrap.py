@@ -12,7 +12,7 @@ import torch
 from particle_mesh.runtime.device import torch_build_hint
 
 
-def configure_torch_env():
+def configure_torch_env() -> None:
     """Expandable segments reduce VRAM fragmentation on CUDA. Only set it for CUDA builds: newer PyTorch applies
     the same setting to Intel XPU, where it measured ~15-20% slower. The allocator reads it at its first allocation,
     so calling this after `import torch` but before any tensor still takes effect."""
@@ -20,13 +20,14 @@ def configure_torch_env():
         os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 
-def is_initialized():
+def is_initialized() -> bool:
     return bool(ti.lang.impl.get_runtime().prog)
 
 
-def init_taichi(preferred=None):
+def init_taichi(preferred: str | None = None) -> object:
     """Initialise Taichi on the best available arch (CUDA when torch sees CUDA, else Vulkan -> OpenGL -> CUDA -> CPU).
-    preferred: the name of the one to try first (settings.taichi_backend). Returns the active arch; a no-op if Taichi is already initialised."""
+    preferred: the name of the one to try first (settings.taichi_backend). Returns the active arch; a no-op if Taichi is
+    already initialised."""
     if is_initialized():
         return ti.lang.impl.current_cfg().arch
     arch_map = {
@@ -76,7 +77,7 @@ def init_taichi(preferred=None):
     raise RuntimeError("[Taichi] Failed to initialize any backend")
 
 
-def print_status(engine):
+def print_status(engine) -> None:
     """Startup banner: Taichi arch, torch device/version and the particle-kernel backend in use."""
     settings, grid = engine.settings, engine.grid
     print("=" * 65)

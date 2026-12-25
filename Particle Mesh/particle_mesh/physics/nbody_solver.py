@@ -3,14 +3,14 @@ import math
 import torch
 
 from particle_mesh.kernels import nbody_accel
-from particle_mesh.physics.potentials import attraction
+from particle_mesh.physics.potentials import Crowding, attraction
 
 # Elements per (tile_rows x N) pairwise tensor. Memory is O(N * tile) instead of O(N^2) (AUDIT 3.5).
 TILE_ELEMENTS = 1 << 22
 _KINDS = {'gravity': 0, 'coulomb': 1, 'harmonic': 2, 'lennard_jones': 3}
 
 
-def own_tile_count(pos, sigma):
+def own_tile_count(pos: torch.Tensor, sigma: float) -> torch.Tensor:
     """
     How many particles share a particle's own sigma x sigma tile, itself included, on average: sum(c^2) / sum(c) over the
     tile counts c. Counts equal tile ids in a sorted list, which needs no array of tiles (sigma = 1 would take 67 million
@@ -22,7 +22,8 @@ def own_tile_count(pos, sigma):
 
 
 class DirectNBodySolver:
-    def __init__(self, device, crowding=None, tile_elements=TILE_ELEMENTS, use_taichi=True):
+    def __init__(self, device: torch.device, crowding: Crowding | None = None, tile_elements: int = TILE_ELEMENTS,
+                 use_taichi: bool = True):
         """crowding: potentials.Crowding, which Lennard-Jones forces are divided by; None: the plain pair law."""
         self.device = device
         self.crowding = crowding
@@ -30,7 +31,8 @@ class DirectNBodySolver:
         # Fused Taichi kernel (AUDIT §8 F36) unless disabled; the tiled torch path is the fallback/reference
         self.use_taichi = use_taichi
 
-    def solve(self, pos, masses, potential_type, params):
+    def solve(self, pos: torch.Tensor, masses: torch.Tensor, potential_type: str,
+              params: dict) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Computes exact O(N^2) pairwise accelerations (open boundary: plain displacements, no images).
         Returns (ax, ay), each (N,), on pos.device.

@@ -4,20 +4,26 @@ Particle-Mesh frames: the particle density or the potential, with optional force
 import dataclasses
 import math
 
+import taichi as ti
 import torch
 
 from particle_mesh.geometry import RENDER_MULTIPLIERS
+from particle_mesh.kernels.interface import ParticleKernels
+from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render.arrows import ForceArrows
+from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import colorize
 from particle_mesh.render.frame_presenter import FramePresenter
 from particle_mesh.render.viewport import build_view_grid, sample_view
+from particle_mesh.settings import Settings
+from particle_mesh.view_state import ViewState, ViewWindow
 
 # Largest count-indexed colour LUT (entries); beyond this the float colour path is used
 MAX_COUNT_LUT = 1 << 20
 
 
 class MeshRenderer:
-    def __init__(self, kernels, settings, overlap=False):
+    def __init__(self, kernels: ParticleKernels, settings: Settings, overlap: bool = False):
         """kernels: the particle backend (its splat_view draws the frames whose step did not). overlap: show each frame
         one frame late, so that the GPU computes the next one meanwhile (see FramePresenter)."""
         self.kernels = kernels
@@ -36,11 +42,11 @@ class MeshRenderer:
                                          line_width=self.settings.arrow_width)
 
     @property
-    def render_multiplier(self):
+    def render_multiplier(self) -> int:
         """How many screen pixels wide a render cell is."""
         return self.picture.cell
 
-    def set_render_multiplier(self, multiplier):
+    def set_render_multiplier(self, multiplier: int) -> None:
         """Make the render cells `multiplier` screen pixels wide (one of geometry.RENDER_MULTIPLIERS, else ValueError), from
         the next frame on. What the step before has already counted no longer fits: call it before engine.step."""
         if multiplier not in RENDER_MULTIPLIERS:
@@ -48,7 +54,7 @@ class MeshRenderer:
         if multiplier != self.render_multiplier:
             self._use_picture(dataclasses.replace(self.picture, cell=multiplier))
 
-    def window(self, camera):
+    def window(self, camera: SimulationCamera) -> ViewWindow:
         """The visible part of the world in this renderer's render cells. Pass it to engine.step, so that the step's own
         particle pass draws the particles."""
         return camera.window(self.picture.width, self.picture.height, self.picture.cell)
@@ -80,7 +86,8 @@ class MeshRenderer:
 
     # ------------------------------------------------------------------ frames
 
-    def render_pm(self, canvas, engine, camera, color_map, view=None, counts=None):
+    def render_pm(self, canvas: ti.ui.Canvas, engine: SimulationEngine, camera: SimulationCamera,
+                  color_map: torch.Tensor, view: ViewState | None = None, counts: torch.Tensor | None = None) -> None:
         """
         Draws a full PM-mode frame: the particle density (or the potential view) and the optional force arrows.
         view: a ViewState (default engine.view). counts: the particles per render cell, if engine.step(dt, window)
@@ -100,7 +107,7 @@ class MeshRenderer:
         self._presenter.submit(image, lines)
         self._presenter.present(canvas)
 
-    def reset(self):
+    def reset(self) -> None:
         """Call for a frame without a mesh picture (N-body, or no particles left), so that the next one does not start
         with an old picture."""
         self._presenter.reset()

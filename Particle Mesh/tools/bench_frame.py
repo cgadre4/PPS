@@ -30,10 +30,10 @@ import dataclasses
 import functools
 import time
 
-import _common as C  # first: starts Taichi and torch the way the app does
 import taichi as ti
 import torch
 
+import _common as C  # first: starts Taichi and torch the way the app does
 from _offscreen import OffscreenWindow
 from particle_mesh.app import build_app, overlaps_frames
 from particle_mesh.geometry import RENDER_MULTIPLIERS

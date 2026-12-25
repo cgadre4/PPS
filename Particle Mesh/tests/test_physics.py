@@ -7,7 +7,6 @@ import torch
 
 from support import TEST_SETTINGS, WORLD_H, WORLD_W, machine_settings
 
-
 UW, UH = WORLD_W, WORLD_H
 
 

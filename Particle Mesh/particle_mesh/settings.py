@@ -13,9 +13,10 @@ import importlib.metadata
 import json
 import math
 import os
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from types import MappingProxyType
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS, GridSpec, ViewSpec
 
@@ -30,7 +31,7 @@ MAX_CIRCLE_BUFFER = 290000
 class ConfigError(ValueError):
     """The configuration asks for something that cannot be. The message lists every problem."""
 
-    def __init__(self, problems):
+    def __init__(self, problems: Iterable[str]):
         self.problems = list(problems)
         count = len(self.problems)
         super().__init__(f"config.json has {count} problem{'s' if count > 1 else ''}:" +
@@ -39,7 +40,7 @@ class ConfigError(ValueError):
 
 # ---------------------------------------------------------------------- the machine's profile
 
-def profile_for_torch_version(version):
+def profile_for_torch_version(version: str) -> str | None:
     """Profile name from a torch wheel's local version tag (2.14.1+cu130 -> "cuda"); None for an untagged build."""
     tag = version.partition("+")[2].lower()
     if tag.startswith("cu"):
@@ -51,7 +52,7 @@ def profile_for_torch_version(version):
     return None
 
 
-def torch_build_profile():
+def torch_build_profile() -> str | None:
     """The installed torch build's profile, read from package metadata so torch itself isn't imported."""
     try:
         return profile_for_torch_version(importlib.metadata.version("torch"))
@@ -59,7 +60,7 @@ def torch_build_profile():
         return None
 
 
-def apply_profile(config, environ=os.environ):
+def apply_profile(config: dict, environ: Mapping[str, str] = os.environ) -> tuple[str, dict]:
     """(profile name, merged config). An explicit $PPS_PROFILE must exist in config["profiles"] (or be "base"); a
     detected profile without an entry falls back to the base config."""
     profiles = config.get("profiles", {})
@@ -86,13 +87,13 @@ class Option(NamedTuple):
     section: str
     key: str
     kind: type              # bool, int or float: that of the default. Not looked at if there are choices
-    choices: tuple = None
-    low: float = None       # inclusive, like high
-    high: float = None
-    cast: object = None     # applied to the value first
-    optional: bool = False  # null is a value, too
+    choices: tuple | None = None
+    low: float | None = None        # inclusive, like high
+    high: float | None = None
+    cast: Callable | None = None    # applied to the value first
+    optional: bool = False          # null is a value, too
 
-    def parse(self, value):
+    def parse(self, value: object) -> object:
         """The value as the field stores it, or a ValueError whose message continues "<key>: "."""
         if value is None and self.optional:
             return None
@@ -117,7 +118,8 @@ class Option(NamedTuple):
         return self.kind(value)
 
 
-def option(default, section, key, *, choices=None, low=None, high=None, cast=None, optional=None):
+def option(default: object, section: str, key: str, *, choices: tuple | None = None, low: float | None = None,
+           high: float | None = None, cast: Callable | None = None, optional: type | None = None) -> Any:
     """A Settings field that config.json's section.key sets. optional: the type of a value whose default is None."""
     return field(default=default, metadata={"option": Option(section, key, optional or type(default), choices, low, high,
                                                              cast, optional is not None)})
@@ -254,7 +256,7 @@ class Settings:
         """N-body mode is capped at nbody_max_particles, so the circle vertex buffers are sized to that."""
         return min(MAX_CIRCLE_BUFFER, self.nbody_max_particles)
 
-    def slider(self, name) -> tuple[float, float, float]:
+    def slider(self, name: str) -> tuple[float, float, float]:
         """(min, max, default) for a slider."""
         return self.sliders[name]
 
@@ -323,14 +325,14 @@ def _file_problems(config):
 
 
 def _read_file(path):
-    with open(path, 'r', encoding='utf-8') as f:
+    with open(path, encoding='utf-8') as f:
         try:
             return json.load(f)
         except json.JSONDecodeError as error:
             raise ConfigError([f"not valid JSON: {error}"]) from None
 
 
-def load_settings(path=CONFIG_PATH, environ=os.environ) -> Settings:
+def load_settings(path: str | os.PathLike = CONFIG_PATH, environ: Mapping[str, str] = os.environ) -> Settings:
     """This machine's settings: config.json with the profile that environ or the installed torch build picks."""
     config = _read_file(path)
     problems = _file_problems(config)

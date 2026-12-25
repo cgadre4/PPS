@@ -9,7 +9,8 @@ import torch
 THERMAL_SPEED = 1250.0
 
 
-def start_rectangle(count, centre_x, centre_y, width, height, device):
+def start_rectangle(count: int, centre_x: float, centre_y: float, width: float, height: float,
+                    device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
     """(positions, velocities) of the start scene: evenly over a rectangle, almost at rest."""
     pos = torch.empty((count, 2), device=device)
     pos[:, 0] = torch.rand(count, device=device) * width + (centre_x - width / 2.0)
@@ -17,7 +18,8 @@ def start_rectangle(count, centre_x, centre_y, width, height, device):
     return pos, (torch.rand((count, 2), device=device) - 0.5) * 10.0
 
 
-def disk(count, world_x, world_y, world_radius, uniform, device):
+def disk(count: int, world_x: float, world_y: float, world_radius: float, uniform: bool,
+         device: torch.device) -> torch.Tensor:
     """Positions in a disk: evenly over its area, or (uniform False) denser towards the centre."""
     if uniform:
         r = torch.sqrt(torch.rand(count, device=device)) * world_radius
@@ -30,12 +32,13 @@ def disk(count, world_x, world_y, world_radius, uniform, device):
     return pos
 
 
-def thermal_velocities(count, vel_mult, device):
+def thermal_velocities(count: int, vel_mult: float, device: torch.device) -> torch.Tensor:
     """Random velocities, the same spread in every direction."""
     return (torch.rand((count, 2), device=device) - 0.5) * THERMAL_SPEED * vel_mult
 
 
-def orbital_velocities(pos, ax, ay, world_x, world_y, vel_mult):
+def orbital_velocities(pos: torch.Tensor, ax: torch.Tensor, ay: torch.Tensor, world_x: float, world_y: float,
+                       vel_mult: float) -> torch.Tensor:
     """
     The circular speeds of a disk of particles centred on (world_x, world_y) in the field they actually feel
     (AUDIT 2.12): v = sqrt(r * a_inward), clockwise, times vel_mult. (ax, ay) is the field acceleration at those particles

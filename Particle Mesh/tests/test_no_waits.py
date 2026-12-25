@@ -3,11 +3,11 @@ the whole overlap. Work is queued on the GPU, then the call has to return while 
 import pytest
 import torch
 
+from particle_mesh import kernels as K
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.themes import THEMES
-from particle_mesh import kernels as K
 from support import DEVICE
 
 # With the machine's settings: the field solve of the 8192 mesh is not the one of the smaller meshes

@@ -3,6 +3,7 @@ Torch device selection and torch <-> Taichi interop helpers (no Taichi kernels h
 """
 import functools
 import shutil
+from collections.abc import Sequence
 
 import taichi as ti
 import torch
@@ -11,7 +12,7 @@ _CONSTS = {}
 
 
 @functools.cache
-def get_torch_device():
+def get_torch_device() -> torch.device:
     """CUDA if available, else Intel XPU, else CPU."""
     if torch.cuda.is_available():
         return torch.device("cuda")
@@ -23,7 +24,7 @@ def get_torch_device():
 SETUP_FIX = "run  uv run --no-project setup_env.py  in the repo root to install the torch build for this GPU"
 
 
-def torch_build_hint(device, has_nvidia=None):
+def torch_build_hint(device: torch.device, has_nvidia: bool | None = None) -> str | None:
     """Why torch fell back to `device` CPU and how to fix it, or None when it runs on a GPU. torch has one build per
     GPU vendor (pyproject `cuda`/`xpu`/`cpu` extras), so the installed build can belong to another machine."""
     if device.type != "cpu":
@@ -40,7 +41,7 @@ def torch_build_hint(device, has_nvidia=None):
     return f"torch {version} has no GPU support: if this machine has an NVIDIA or Intel Arc GPU, {SETUP_FIX}"
 
 
-def taichi_shares_memory(device):
+def taichi_shares_memory(device: torch.device) -> bool:
     """True when Taichi kernels can read/write tensors on `device` without host round-trips. Requires ti.init()."""
     arch = ti.lang.impl.current_cfg().arch
     if device.type == 'cuda':
@@ -50,13 +51,13 @@ def taichi_shares_memory(device):
     return False
 
 
-def to_taichi(tensor):
+def to_taichi(tensor: torch.Tensor) -> torch.Tensor:
     """Tensor to hand to field.from_torch(): as-is when Taichi shares its memory, else one explicit host copy
     (passing a device tensor would make Taichi copy it to the host AND back again after the kernel)."""
     return tensor if taichi_shares_memory(tensor.device) else tensor.cpu()
 
 
-def record_event(device):
+def record_event(device: torch.device) -> torch.Event | None:
     """An event on the device's current stream that completes when all work queued so far has (None on the CPU, where
     everything has already happened)."""
     if device.type == 'cpu':
@@ -66,13 +67,13 @@ def record_event(device):
     return event
 
 
-def empty_cache(device):
+def empty_cache(device: torch.device) -> None:
     """Give the device memory that torch keeps for reuse back to the driver, so that it can be cut up differently."""
     if device.type != 'cpu':
         getattr(torch, device.type).empty_cache()
 
 
-def host_buffer(shape, dtype):
+def host_buffer(shape: int | Sequence[int], dtype: torch.dtype) -> torch.Tensor:
     """Uninitialised host tensor, pinned if the torch accelerator supports it (faster readback, and the only kind it
     fills without blocking)."""
     try:
@@ -88,7 +89,7 @@ class AsyncCounter:
     cannot be pinned, every poll reads the tensor and waits for it instead.
     """
 
-    def __init__(self, source):
+    def __init__(self, source: torch.Tensor):
         self.value = 0
         self._source = source
         self._event = None          # completes with the readback in flight
@@ -100,7 +101,7 @@ class AsyncCounter:
         host = host_buffer(1, self._source.dtype)
         return host if host.is_pinned() else False
 
-    def poll(self):
+    def poll(self) -> int:
         if self._host is None:
             self._host = self._allocate()
         if self._host is False:
@@ -112,13 +113,13 @@ class AsyncCounter:
             self._event = record_event(self._source.device)
         return self.value
 
-    def reset(self):
+    def reset(self) -> None:
         """The source was reset on the device: forget the readback in flight."""
         self.value = 0
         self._event = None
 
 
-def const_tensor(values, device, dtype):
+def const_tensor(values: tuple, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
     """Small constant tensor, created once per (values, device, dtype). Creating it per call costs a host->device
     copy and an implicit queue sync on every step (AUDIT §8 F07)."""
     key = (values, str(device), dtype)

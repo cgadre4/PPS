@@ -125,7 +125,7 @@ def test_block_local_deposit_matches_the_global_one(tile, sort):
     pos[2000:2600] = PARKED
     store = _store(K.TaichiBackend(), DEVICE, pos, vel, mass, tile, sort)
     grids = [torch.full((H, 2 * W), 7.0, device=DEVICE) for _ in range(2)]
-    for grid, block_local in zip(grids, (False, True)):
+    for grid, block_local in zip(grids, (False, True), strict=True):
         K.TaichiBackend(block_local).deposit(store.pos, store.masses, N, grid, CS, W, tile)
     assert (grids[0] - grids[1]).abs().max() < 1e-4 and bool((grids[1][:, W:] == 7.0).all())
     live = pos[:, 0] >= 0
@@ -179,7 +179,7 @@ def test_escapes_are_parked_counted_and_ignored(block_local, device, draw):
     store = _store(backend, device, pos, vel, torch.ones(len(pos), dtype=torch.int8), sort=False)
     phi, density = torch.zeros(H, 2 * W, device=device), torch.zeros(H, 2 * W, device=device)
     window = ViewWindow(0.0, 0.0, 0.5, W, H) if draw else None
-    for step in range(3):
+    for _ in range(3):
         counts = backend.advance(store, phi, density, CS, Push(1.0), None, window)
         assert int(store.escaped) == 7                      # each one counted once
         assert float(density.sum()) == pytest.approx(2.0)

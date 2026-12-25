@@ -6,6 +6,7 @@ circles) -> overlays -> ImGui panel -> window.show() -> FPS throttle (run() only
 dt = (1 / FPS_TARGET) * 10**controls.log_time, however many frames per second there are.
 """
 import time
+from collections.abc import Callable
 
 import taichi as ti
 
@@ -19,7 +20,7 @@ from particle_mesh.render.themes import THEMES
 from particle_mesh.runtime import bootstrap
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.runtime.upload_heap import hold_upload_heap
-from particle_mesh.settings import load_settings
+from particle_mesh.settings import Settings, load_settings
 from particle_mesh.ui.input import InputController
 from particle_mesh.ui.panel import SimulationGUI
 from particle_mesh.ui.state import Controls, ResolutionRequest
@@ -28,10 +29,13 @@ from particle_mesh.ui.wheel import attach_wheel
 WINDOW_TITLE = "PyTorch + Taichi Flexible Physical Sandbox"
 BACKGROUND = (0.02, 0.02, 0.03)
 
+WindowFactory = Callable[..., ti.ui.Window]     # called like ti.ui.Window
+
 
 class App:
-    def __init__(self, window, engine, camera, palettes, controls, controller, panel, brush, circle_renderer,
-                 mesh_renderer, settings):
+    def __init__(self, window: ti.ui.Window, engine: SimulationEngine, camera: SimulationCamera, palettes: Palettes,
+                 controls: Controls, controller: InputController, panel: SimulationGUI, brush: BrushOverlay,
+                 circle_renderer: CircleRenderer, mesh_renderer: MeshRenderer, settings: Settings):
         self.window = window
         self.canvas = window.get_canvas()
         self.imgui = window.get_gui()
@@ -71,7 +75,7 @@ class App:
         if request.render is not None:
             self.mesh_renderer.set_render_multiplier(request.render)
 
-    def frame(self):
+    def frame(self) -> None:
         """One frame, without the FPS throttle."""
         self._change_resolution()
         engine, canvas, controls = self.engine, self.canvas, self.controls
@@ -120,7 +124,7 @@ class App:
 
         self.window.show()
 
-    def run(self):
+    def run(self) -> None:
         try:
             while self.window.running:
                 start = time.perf_counter()
@@ -132,14 +136,14 @@ class App:
         finally:
             self.close()
 
-    def close(self):
+    def close(self) -> None:
         """Give back what other programs could use. May be called more than once."""
         if self.upload_heap is not None:
             self.upload_heap.close()
             self.upload_heap = None
 
 
-def overlaps_frames(choice, engine):
+def overlaps_frames(choice: bool | str, engine: SimulationEngine) -> bool:
     """Whether to show each PM frame one frame late while the GPU computes the next (display.OVERLAP_FRAMES). "auto":
     where it was measured to pay off, on CUDA with the fused kernels, whose steps never wait for the GPU."""
     if choice == "auto":
@@ -149,11 +153,12 @@ def overlaps_frames(choice, engine):
     return choice
 
 
-def build_app(settings, window_factory=None, engine_factory=SimulationEngine):
+def build_app(settings: Settings, window_factory: WindowFactory | None = None,
+              engine_factory: Callable[[Settings], SimulationEngine] = SimulationEngine) -> App:
     """
     Wires the app together: everything it makes gets its sizes and start values from `settings`. Requires
     bootstrap.init_taichi() first (the engine reads the active arch, CircleRenderer creates Taichi fields).
-    window_factory: called like ti.ui.Window, the default. engine_factory(settings) makes the engine.
+    window_factory: ti.ui.Window by default. engine_factory(settings) makes the engine.
     """
     window_factory = window_factory or ti.ui.Window
     # Before the window, whose first uploads would otherwise go into that heap. Released by App.close, or at exit
@@ -187,7 +192,7 @@ def build_app(settings, window_factory=None, engine_factory=SimulationEngine):
     return app
 
 
-def main(settings=None, window_factory=None):
+def main(settings: Settings | None = None, window_factory: WindowFactory | None = None) -> App:
     """Run the app until its window closes. settings: default, this machine's (load_settings). Returns the App."""
     settings = settings or load_settings()
     bootstrap.configure_torch_env()

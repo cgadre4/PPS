@@ -5,8 +5,8 @@ import torch
 
 from particle_mesh.geometry import RENDER_MULTIPLIERS, ViewSpec
 from particle_mesh.render import mesh_renderer as MR
-from particle_mesh.render.viewport import build_view_grid
 from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.viewport import build_view_grid
 from support import TEST_SETTINGS, VIEW
 
 

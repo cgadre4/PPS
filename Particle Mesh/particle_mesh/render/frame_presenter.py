@@ -10,6 +10,7 @@ the CPU hands over the one before. That costs one frame of latency. Without over
 and no added latency.
 """
 import numpy as np
+import taichi as ti
 import torch
 
 from particle_mesh.render import ggui_present
@@ -42,7 +43,7 @@ class _Slot:
 
 
 class FramePresenter:
-    def __init__(self, view_w, view_h, overlap=False, line_width=0.001):
+    def __init__(self, view_w: int, view_h: int, overlap: bool = False, line_width: float = 0.001):
         """line_width: relative to the window height."""
         self.view_w = view_w
         self.view_h = view_h
@@ -52,7 +53,7 @@ class FramePresenter:
         self._submitted = 0             # frames since the last reset
         self._fallback = ggui_present.FallbackFields()
 
-    def submit(self, image, lines=None):
+    def submit(self, image: torch.Tensor, lines: torch.Tensor | None = None) -> None:
         """
         Queue a frame. image: (view_w, view_h) packed RGBA8 int32 on the sim device, GGUI [x, y] layout, y = 0 at the
         bottom. lines: None, or (n, VERTEX_STRIDE) float32 vertices on the sim device, two per line. Both may be dropped
@@ -63,7 +64,7 @@ class FramePresenter:
         self._slots[self._submitted % len(self._slots)].fill(image, lines, blocking=not self.overlap)
         self._submitted += 1
 
-    def present(self, canvas):
+    def present(self, canvas: ti.ui.Canvas) -> None:
         """Draw the newest frame or, when overlapping, the one before it (the first frame after a reset draws itself).
         Needs a submitted frame."""
         age = min(self._submitted, len(self._slots))
@@ -79,6 +80,6 @@ class FramePresenter:
             color = self._fallback.get("color", vertices[:, ggui_present.VERTEX_RGBA])
             canvas.lines(position, self.line_width, per_vertex_color=color)
 
-    def reset(self):
+    def reset(self) -> None:
         """Forget the queued frames, because nothing was drawn for a while: an outdated one must not flash up."""
         self._submitted = 0

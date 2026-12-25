@@ -28,19 +28,20 @@ class Buffers:
     def __init__(self):
         self._tensors = {}
 
-    def get(self, name, shape, device):
+    def get(self, name: str, shape: tuple[int, ...], device: torch.device) -> torch.Tensor:
         key = (name, tuple(shape), str(device))
         if key not in self._tensors:
             self._tensors[key] = torch.zeros(shape, device=device)
         return self._tensors[key]
 
-    def force_grids(self, grid_h, grid_w, device, name="forces"):
+    def force_grids(self, grid_h: int, grid_w: int, device: torch.device,
+                    name: str = "forces") -> tuple[torch.Tensor, torch.Tensor]:
         """(x, y) grids to write the accelerations of the field ("forces") or of the gas pressure ("accel") into:
         interiors of one (2, H+2, W+2) padded buffer, so the gather only has to refresh its thin halo, without a copy."""
         buf = self.get(name, (1, 2, grid_h + 2, grid_w + 2), device)
         return buf[0, 0, 1:-1, 1:-1], buf[0, 1, 1:-1, 1:-1]
 
-    def padded_pair(self, name, gx, gy):
+    def padded_pair(self, name: str, gx: torch.Tensor, gy: torch.Tensor) -> torch.Tensor:
         """(1, 2, H+2, W+2) padded buffer holding gx/gy with a refreshed halo. Zero-copy when gx/gy already are the
         interiors returned by force_grids()."""
         h, w = gx.shape
@@ -57,13 +58,13 @@ class CICStencil:
     shared by the deposit and the force gather of that step."""
     __slots__ = ("grid", "grid_w", "grid_h")
 
-    def __init__(self, grid, grid_w, grid_h):
+    def __init__(self, grid: torch.Tensor, grid_w: int, grid_h: int):
         self.grid = grid
         self.grid_w = grid_w
         self.grid_h = grid_h
 
 
-def cic_stencil(pos, num_active, cell_size, grid_w, grid_h):
+def cic_stencil(pos: torch.Tensor, num_active: int, cell_size: float, grid_w: int, grid_h: int) -> CICStencil:
     """Normalised sampler coordinates on the (H+2, W+2) padded grid: padded cell index xp = x / cell_size + 0.5,
     and grid_sample's align_corners=False convention u = (2 * xp + 1) / (W + 2) - 1. One fused multiply-add."""
     wp, hp = grid_w + 2, grid_h + 2
@@ -84,7 +85,7 @@ def _fold_halo(padded):
     return padded[1:h + 1, 1:w + 1]
 
 
-def deposit(buffers, stencil, mass, num_active, density):
+def deposit(buffers: Buffers, stencil: CICStencil, mass: torch.Tensor, num_active: int, density: torch.Tensor) -> None:
     """CIC-scatter particle masses onto `density[:, :W]`, overwriting it. density is (H, W) or a wider (H, >= W)
     buffer; columns >= W are left untouched."""
     h, w = stencil.grid_h, stencil.grid_w
@@ -110,8 +111,10 @@ def _gather(buf, stencil):
                                            align_corners=False)[0, :, 0, :]
 
 
-def gather_integrate(buffers, stencil, pos, vel, mass, num_active, force_x, force_y, dt, damping, use_charge,
-                     strength, accel_x=None, accel_y=None, uniform_accel=(0.0, 0.0)):
+def gather_integrate(buffers: Buffers, stencil: CICStencil, pos: torch.Tensor, vel: torch.Tensor, mass: torch.Tensor,
+                     num_active: int, force_x: torch.Tensor, force_y: torch.Tensor, dt: float, damping: float,
+                     use_charge: bool, strength: float, accel_x: torch.Tensor | None = None,
+                     accel_y: torch.Tensor | None = None, uniform_accel: tuple[float, float] = (0.0, 0.0)) -> None:
     """Interpolate forces at the particles, kick and drift (semi-implicit Euler), in place.
     force_x/force_y are scaled by `strength` and, with use_charge, by each particle's +/-1 charge; accel_x/accel_y
     (optional grids: gas pressure) and uniform_accel (uniform gravity) are added without those factors."""
@@ -129,7 +132,8 @@ def gather_integrate(buffers, stencil, pos, vel, mass, num_active, force_x, forc
     p.add_(v, alpha=dt)
 
 
-def splat_view(pos, num_active, cam_x, cam_y, scale, view_w, view_h):
+def splat_view(pos: torch.Tensor, num_active: int, cam_x: float, cam_y: float, scale: float, view_w: int,
+               view_h: int) -> torch.Tensor:
     """
     Count particles per viewport render cell. Returns integer counts, shape (view_w, view_h): x-major, i.e. GGUI's
     [x, y] image layout, so the renderer needs no transpose.
@@ -146,7 +150,7 @@ def splat_view(pos, num_active, cam_x, cam_y, scale, view_w, view_h):
     return counts.view(view_w + 2, view_h + 2)[1:-1, 1:-1]
 
 
-def sort_keys(pos, num_active, tile_size, tiles_x, tiles_y):
+def sort_keys(pos: torch.Tensor, num_active: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
     """Row-major tile index of each particle minus 32768, int16 (at most 65536 tiles). This backend never parks
     particles, so no key is reserved for them."""
     tiles = (pos[:num_active] * (1.0 / tile_size)).to(torch.int32).clamp_(min=0)

@@ -5,8 +5,12 @@ import math
 
 import torch
 
+from particle_mesh.geometry import ViewSpec
+from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render.colormap import gradient, log_norm
 from particle_mesh.render.ggui_present import VERTEX_POSITION, VERTEX_RGBA, VERTEX_STRIDE
+from particle_mesh.settings import Settings
+from particle_mesh.view_state import ViewWindow
 
 VERTICES_PER_ARROW = 6      # three lines: the shaft and the two wings of the head
 MIN_FORCE = 1e-5            # weaker ones have no direction worth drawing
@@ -19,7 +23,7 @@ class ForceArrows:
     defeat the overlapped frames.
     """
 
-    def __init__(self, view, settings):
+    def __init__(self, view: ViewSpec, settings: Settings):
         """view: the picture's size (geometry.ViewSpec). settings: the arrows' spacing and shape."""
         self.view = view
         # In render cells, but as far apart on the screen whatever their size. Also the length of the longest arrow
@@ -65,7 +69,8 @@ class ForceArrows:
             self._samples_key = key
         return self._samples
 
-    def vertices(self, engine, window, color_map, min_log, max_log):
+    def vertices(self, engine: SimulationEngine, window: ViewWindow, color_map: torch.Tensor, min_log: float,
+                 max_log: float) -> torch.Tensor | None:
         """
         (count * VERTICES_PER_ARROW, VERTEX_STRIDE) float32 line vertices in GGUI's layout, or None if the view is too
         small for an arrow. window: the visible part of the world (view_state.ViewWindow). The size of the acceleration

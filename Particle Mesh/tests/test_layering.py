@@ -59,6 +59,7 @@ def test_layering(module, path):
 
 def test_init_taichi_is_idempotent():
     import taichi as ti
+
     from particle_mesh.runtime import bootstrap
     assert bootstrap.is_initialized()
     arch = ti.lang.impl.current_cfg().arch

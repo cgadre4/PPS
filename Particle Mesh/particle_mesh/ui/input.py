@@ -7,9 +7,15 @@ arrows; brush size is Ctrl+right drag.
 import enum
 import math
 import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 import taichi as ti
+
+from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.colormap import Palettes
+from particle_mesh.ui.state import Controls
 
 # Every key/button the app reads
 DEFAULT_KEYS = (ti.ui.CTRL, 'p', 'f', 'r', 'm', ti.ui.SPACE, ti.ui.RIGHT, ti.ui.LEFT, ti.ui.UP, ti.ui.DOWN,
@@ -30,20 +36,20 @@ ARROW_MIN_Y = 0.95
 class KeyEdges:
     """Per-frame key/button state with rising-edge detection (replaces hand-rolled prev_* flags)."""
 
-    def __init__(self, window, keys):
+    def __init__(self, window: ti.ui.Window, keys: Iterable[str]):
         self.window = window
         self.keys = tuple(keys)
         self.now = dict.fromkeys(self.keys, False)
         self.before = dict(self.now)
 
-    def update(self):
+    def update(self) -> None:
         self.before = self.now
         self.now = {k: bool(self.window.is_pressed(k)) for k in self.keys}
 
-    def held(self, key):
+    def held(self, key: str) -> bool:
         return self.now[key]
 
-    def pressed(self, key):
+    def pressed(self, key: str) -> bool:
         """True only on the frame the key goes down."""
         return self.now[key] and not self.before[key]
 
@@ -69,7 +75,7 @@ class GestureTracker:
         self._button = None                     # which of (lmb, rmb, mmb) started it, as an index
         self._before = (False, False, False)    # the buttons in the previous frame
 
-    def update(self, lmb, rmb, mmb, ctrl, space, over_ui):
+    def update(self, lmb: bool, rmb: bool, mmb: bool, ctrl: bool, space: bool, over_ui: bool) -> bool:
         """One frame of input. Returns True on the frame a gesture starts. ctrl, space and over_ui only count on that
         frame. A button pressed while another gesture runs starts nothing, not even once that one has ended."""
         now, before = (lmb, rmb, mmb), self._before
@@ -78,7 +84,7 @@ class GestureTracker:
             if now[self._button]:
                 return False
             self.owner = self._button = None
-        for button, (down, was_down) in enumerate(zip(now, before)):
+        for button, (down, was_down) in enumerate(zip(now, before, strict=True)):
             if down and not was_down:
                 self._button = button
                 self.owner = Gesture.UI if over_ui else self._scene_gesture(button, ctrl, space)
@@ -98,7 +104,8 @@ class GestureTracker:
 @dataclass
 class FrameIntent:
     """What the user asked for this frame, after camera and panel handling."""
-    ring_norm: tuple        # where the brush ring is drawn: the cursor, or the resize drag's start while resizing
+    # Where the brush ring is drawn: the cursor, or the resize drag's start while resizing
+    ring_norm: tuple[float, float]
     world_x: float
     world_y: float
     world_radius: float
@@ -110,7 +117,9 @@ class FrameIntent:
 
 
 class InputController:
-    def __init__(self, window, camera, width, height, brush_limits, keys=None, wheel=None, clock=time.perf_counter):
+    def __init__(self, window: ti.ui.Window, camera: SimulationCamera, width: int, height: int,
+                 brush_limits: tuple[float, float], keys: KeyEdges | None = None,
+                 wheel: Callable[[], float] | None = None, clock: Callable[[], float] = time.perf_counter):
         """brush_limits: (min, max) brush radius in screen pixels. wheel: callable returning the wheel notches since
         its last call (ui.wheel.WheelHook.take), or None. clock: seconds, for the frame-rate independent key zoom."""
         self.window = window
@@ -134,7 +143,7 @@ class InputController:
         self._last_time = now
         return min(max(dt, 0.0), MAX_KEY_DT)
 
-    def process(self, engine, palettes, controls, ui_w):
+    def process(self, engine: SimulationEngine, palettes: Palettes, controls: Controls, ui_w: float) -> FrameIntent:
         """Reads this frame's input, applies view/panel changes, and returns the brush action as a FrameIntent."""
         keys, camera, window = self.keys, self.camera, self.window
         width, height = self.width, self.height

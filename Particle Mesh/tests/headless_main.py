@@ -19,11 +19,11 @@ os.chdir(PM_DIR)
 MODE = sys.argv[1] if len(sys.argv) > 1 else "pm"
 FRAMES = 8
 
-import taichi as ti  # noqa: E402
+import taichi as ti
 
-from _offscreen import OffscreenWindow  # noqa: E402
-from particle_mesh.app import main  # noqa: E402
-from support import TEST_SETTINGS, lit_fraction, machine_settings  # noqa: E402
+from _offscreen import OffscreenWindow
+from particle_mesh.app import main
+from support import TEST_SETTINGS, lit_fraction, machine_settings
 
 
 class ScriptedWindow(OffscreenWindow):

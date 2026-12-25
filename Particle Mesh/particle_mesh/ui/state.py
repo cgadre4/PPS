@@ -3,6 +3,8 @@ User-controlled values shared by the input handler, the panel and the frame loop
 """
 from dataclasses import dataclass, field
 
+from particle_mesh.settings import Settings
+
 
 @dataclass
 class ResolutionRequest:
@@ -14,7 +16,7 @@ class ResolutionRequest:
     problem: str = ""               # why the last one could not be granted
 
     @property
-    def pending(self):
+    def pending(self) -> bool:
         return self.physics is not None or self.render is not None
 
 
@@ -29,7 +31,7 @@ class Controls:
     resolution: ResolutionRequest = field(default_factory=ResolutionRequest)
 
     @classmethod
-    def from_settings(cls, settings):
+    def from_settings(cls, settings: Settings) -> "Controls":
         s = settings.slider
         return cls(radius=s("brush_radius")[2], spawn_vel=s("spawn_velocity")[2],
                    spawn_density=s("spawn_density")[2], log_time=s("time_scale_log")[2],

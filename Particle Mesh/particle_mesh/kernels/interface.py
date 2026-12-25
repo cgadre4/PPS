@@ -9,6 +9,11 @@ them for good.
 """
 from typing import NamedTuple, Protocol
 
+import torch
+
+from particle_mesh.geometry import GridSpec
+from particle_mesh.view_state import ViewWindow
+
 PARKED = -1.0e6         # both coordinates of a particle that left the mesh and waits for the next compaction
 ALIVE_MIN = -5.0e5      # x >= ALIVE_MIN: a live particle (false for NaN too)
 PARKED_KEY = 32767      # sort key of parked particles: the largest int16, shared with no live particle
@@ -22,16 +27,27 @@ class Push(NamedTuple):
     damping: float = 1.0            # exp(-friction * dt), applied to the velocity after the kick
     use_charge: bool = False        # Coulomb: the field force also scales with the particle's own charge
     strength: float = 1.0           # scales the field force only (the solver fills it in: potentials.strength)
-    uniform: tuple = (0.0, 0.0)     # uniform acceleration
+    uniform: tuple[float, float] = (0.0, 0.0)       # uniform acceleration
 
 
 class Gas(NamedTuple):
     """Gas pressure P = strength * rho^gamma, whose acceleration is -grad(P) / rho. It depends on neither the particles'
     charge nor the field strength."""
-    density: object                 # rho: contiguous (H, W) smoothed number density per unit area, >= 0
+    density: torch.Tensor           # rho: contiguous (H, W) smoothed number density per unit area, >= 0
     strength: float
     gamma: float = 1.0              # 1: isothermal, which only depends on the density's profile, not on its amplitude
     floor: float = 0.0              # the rho divided by is at least this, which keeps nearly empty cells finite
+
+
+class Particles(Protocol):
+    """What the kernels use of a physics.particles.ParticleStore, which this layer cannot import."""
+    pos: torch.Tensor           # (capacity, 2), like vel
+    vel: torch.Tensor
+    masses: torch.Tensor
+    num_active: int             # slots in use
+    escaped: torch.Tensor       # one int32: how many of them are parked
+    grid: GridSpec
+    tile: int                   # they are sorted by tiles of this many cells
 
 
 class ParticleKernels(Protocol):
@@ -39,22 +55,24 @@ class ParticleKernels(Protocol):
     name: str
     fused: bool     # advance() parks escapes, leaves the moved particles' density in `density` and draws `window`
 
-    def deposit(self, pos, mass, n, density, cell_size, grid_w, tile=None):
+    def deposit(self, pos: torch.Tensor, mass: torch.Tensor, n: int, density: torch.Tensor, cell_size: float,
+                grid_w: int, tile: int | None = None) -> None:
         """Overwrite density[:, :grid_w] with the clamped CIC deposit. density is (H, W) or a wider (H, >= W) buffer
         whose other columns (the solver's FFT padding) are left alone. The Taichi backend needs it contiguous.
         tile: the particles are more or less sorted by tiles of this many cells (ParticleStore.tile), which a backend
         may use to go faster."""
 
-    def park_disk(self, particles, x, y, radius):
+    def park_disk(self, particles: Particles, x: float, y: float, radius: float) -> None:
         """Fused backends only: park the live particles within radius of (x, y), and count them in particles.escaped."""
 
-    def smooth(self, density, grid_w, weights):
+    def smooth(self, density: torch.Tensor, grid_w: int, weights: torch.Tensor) -> torch.Tensor:
         """density[:, :grid_w] smoothed along both axes with symmetric 1D weights (an odd number of them), as if zeros
         surrounded the mesh. density is laid out as for deposit(). Returns a new contiguous (H, grid_w) grid."""
 
-    def advance(self, particles, phi_pad, density, cell_size, push, gas=None, window=None):
+    def advance(self, particles: Particles, phi_pad: torch.Tensor, density: torch.Tensor, cell_size: float, push: Push,
+                gas: Gas | None = None, window: ViewWindow | None = None) -> torch.Tensor | None:
         """
-        Gather -grad(phi) at the particles (a physics.particles.ParticleStore), kick and drift them in place.
+        Gather -grad(phi) at the particles, kick and drift them in place.
         phi_pad: contiguous (H, S) potential, prescaled by 1 / (2 cell_size), of which the columns < W count.
         gas: an optional Gas, whose pressure is added.
         A fused backend also parks the particles that leave the mesh, counts them in particles.escaped, overwrites
@@ -62,12 +80,12 @@ class ParticleKernels(Protocol):
         view_state.ViewWindow) is given. Any other returns None, leaves escapes where they are and density untouched.
         """
 
-    def release_buffers(self):
+    def release_buffers(self) -> None:
         """Free the scratch memory that is as large as the mesh, because the mesh is about to change."""
 
-    def splat_view(self, pos, n, window):
+    def splat_view(self, pos: torch.Tensor, n: int, window: ViewWindow) -> torch.Tensor:
         """Integer particle counts per render cell, (window.width, window.height): x-major, GGUI's [x, y] layout."""
 
-    def sort_keys(self, pos, n, tile_size, tiles_x, tiles_y):
+    def sort_keys(self, pos: torch.Tensor, n: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
         """int16 sort keys, ascending with the row-major index of the particle's tile, for at most 65536 tiles of side
         tile_size (world units). Parked particles get PARKED_KEY, which no live particle has."""

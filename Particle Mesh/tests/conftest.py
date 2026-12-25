@@ -16,11 +16,11 @@ PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PM_DIR)
 os.chdir(PM_DIR)
 
-from particle_mesh.runtime import bootstrap  # noqa: E402
+from particle_mesh.runtime import bootstrap
 
 bootstrap.configure_torch_env()
 
-import support  # noqa: E402
+import support
 
 bootstrap.init_taichi(support.machine_settings().taichi_backend)
 

@@ -11,18 +11,19 @@ PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PM_DIR)
 os.chdir(PM_DIR)
 
-from particle_mesh.runtime import bootstrap  # noqa: E402
-from particle_mesh.settings import load_settings  # noqa: E402
+from particle_mesh.runtime import bootstrap
+from particle_mesh.settings import load_settings
 
 SETTINGS = load_settings()      # this machine's
 bootstrap.configure_torch_env()
 bootstrap.init_taichi(SETTINGS.taichi_backend)
 
-import torch  # noqa: E402
-from particle_mesh.geometry import PHYSICS_MULTIPLIERS  # noqa: E402
-from particle_mesh.physics import engine as E  # noqa: E402
-from particle_mesh.physics.pm_solver import Pressure  # noqa: E402
-from particle_mesh.runtime.device import get_torch_device  # noqa: E402
+import torch
+
+from particle_mesh.geometry import PHYSICS_MULTIPLIERS
+from particle_mesh.physics import engine as E
+from particle_mesh.physics.pm_solver import Pressure
+from particle_mesh.runtime.device import get_torch_device
 
 
 def add_scene_arguments(parser):

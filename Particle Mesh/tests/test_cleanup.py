@@ -34,7 +34,7 @@ def test_nbody_tiling_matches_single_tile(potential):
     params = dict(G=0.64, force_range=300.0, spring_k=0.1, epsilon=1000.0, sigma=20.0, softening_length=1.5)
     whole = DirectNBodySolver(dev, tile_elements=N * N, use_taichi=False).solve(pos, masses, potential, params)
     tiled = DirectNBodySolver(dev, tile_elements=N * 37, use_taichi=False).solve(pos, masses, potential, params)
-    for a, b in zip(whole, tiled):
+    for a, b in zip(whole, tiled, strict=True):
         assert torch.allclose(a, b, rtol=1e-4, atol=1e-3)
 
 
