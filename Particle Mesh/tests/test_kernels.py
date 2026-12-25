@@ -30,7 +30,10 @@ def _run(backend, device):
     dens = torch.zeros(H, W, device=device)
     stencil = backend.prepare(pos, N, CS, W, H)
     backend.deposit(stencil, pos, m, N, dens, CS)
-    backend.gather_integrate(stencil, pos, vel, m, N, fx.to(device), fy.to(device), CS, 0.37, 0.9, True)
+    # Charge and strength scale the field; the extra (pressure) acceleration and uniform gravity take neither
+    accel_x, accel_y = fy.to(device) * 0.5, fx.to(device) * 0.5
+    backend.gather_integrate(stencil, pos, vel, m, N, fx.to(device), fy.to(device), CS, 0.37, 0.9, True, 1.6,
+                             accel_x, accel_y, (0.3, -0.2))
     view = backend.splat_view(pos, N, 3.0, -2.0, 1.7, 80, 60, 2.0)
     assert view.shape == (80, 60)                               # (view_w, view_h), x-major
     return dens.cpu(), pos.cpu(), vel.cpu(), view.cpu().long(), mass

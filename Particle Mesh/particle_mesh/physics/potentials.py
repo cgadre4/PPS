@@ -1,7 +1,7 @@
 import torch
 import math
 
-from particle_mesh.physics.grid_ops import neg_gradient
+from particle_mesh.kernels.grid_ops import neg_gradient
 
 
 LJ_FORCE_CLAMP = 500000.0
@@ -36,6 +36,24 @@ def attraction(potential_type, params, d):
     raise ValueError(f"Unknown potential type: {potential_type}")
 
 
+def unit_params(params):
+    """params with G = 1 and spring_k = 1: the shape of the force law, which the Fourier kernel is built from."""
+    return {**params, 'G': 1.0, 'spring_k': 1.0}
+
+
+def strength(potential_type, params, count):
+    """
+    The scalar in front of the force law, applied to the gathered field: changing it needs no kernel rebuild. Harmonic
+    springs use mean-field scaling (force per unit total mass, as in the N-body solver), hence 1 / count. The
+    Lennard-Jones epsilon stays in the kernel, because the force clamp makes the law nonlinear in it.
+    """
+    if potential_type in ('gravity', 'coulomb'):
+        return params.get('G', 1.0)
+    if potential_type == 'harmonic':
+        return params.get('spring_k', 0.1) / max(count, 1)
+    return 1.0
+
+
 class PotentialsManager:
     def __init__(self, grid_w, grid_h, cell_size, device):
         self.grid_w = grid_w
@@ -61,7 +79,7 @@ class PotentialsManager:
         assignment (f in cycles per cell; torch.sinc is sin(pi f) / (pi f); bin m of the padded grid is f = m / S).
         The deposit and the gather each smooth the field by W, so dividing the kernel by W^2 undoes both (Hockney &
         Eastwood; Gadget's PM does the same). Gain 1 at k = 0, (pi/2)^4 ~ 6.1 at the Nyquist frequency of one
-        axis, ~37 at the corner; clamped to max_gain. Not cached: it is only needed while K_eff is rebuilt.
+        axis, ~37 at the corner; clamped to max_gain. Not cached: it is only needed while the kernel is rebuilt.
         """
         return self.padded_axes(lambda f: torch.sinc(f).pow(-4)).clamp_(max=max_gain)
 
@@ -139,10 +157,10 @@ class PotentialsManager:
             return out_x, out_y
 
         p = density if gamma == 1.0 else density ** gamma          # no pow pass when isothermal (AUDIT §8 F22)
-        # Central differences of P / K, slices (no roll copies); the 1 / (2 dx) rides on the 1 / rho scale below
+        # Central differences of P / K, slices (no roll copies); K / (2 dx) rides on the division by rho below
         neg_gradient(p, out_x, out_y, self.cell_size, prescaled=True)
-        scale = density.clamp(min=density_floor).reciprocal_().mul_(pressure_strength * 0.5 / self.cell_size)
-        return out_x.mul_(scale), out_y.mul_(scale)
+        divisor = density.clamp(min=density_floor).mul_(2.0 * self.cell_size / pressure_strength)
+        return out_x.div_(divisor), out_y.div_(divisor)
 
     def get_uniform_gravity_forces(self, magnitude, angle_deg):
         """

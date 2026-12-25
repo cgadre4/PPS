@@ -47,7 +47,7 @@ def gather_integrate_kernel(
     force_x: ti.types.ndarray(), force_y: ti.types.ndarray(),
     accel_x: ti.types.ndarray(), accel_y: ti.types.ndarray(),
     num_active: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, dt: ti.f32, damping: ti.f32,
-    use_charge: ti.i32, has_accel: ti.i32,
+    use_charge: ti.i32, strength: ti.f32, has_accel: ti.i32,
     uniform_x: ti.f32, uniform_y: ti.f32
 ):
     for p in range(num_active):
@@ -59,13 +59,14 @@ def gather_integrate_kernel(
         fx = force_x[j0, i0] * w00 + force_x[j0, i1] * w10 + force_x[j1, i0] * w01 + force_x[j1, i1] * w11
         fy = force_y[j0, i0] * w00 + force_y[j0, i1] * w10 + force_y[j1, i0] * w01 + force_y[j1, i1] * w11
 
-        # Coulomb: the field is a charge potential, so the force scales with the particle's own charge (+/-1)
-        q = 1.0
+        # The grids hold the field per unit strength. Coulomb: it is a charge potential, so the force also scales
+        # with the particle's own charge (+/-1)
+        q = strength
         if use_charge != 0:
-            q = ti.cast(mass[p], ti.f32)
+            q *= ti.cast(mass[p], ti.f32)
         fx *= q
         fy *= q
-        # Charge-independent extra acceleration (gas pressure in Coulomb mode)
+        # Extra acceleration that depends on neither (gas pressure)
         if has_accel != 0:
             fx += accel_x[j0, i0] * w00 + accel_x[j0, i1] * w10 + accel_x[j1, i0] * w01 + accel_x[j1, i1] * w11
             fy += accel_y[j0, i0] * w00 + accel_y[j0, i1] * w10 + accel_y[j1, i0] * w01 + accel_y[j1, i1] * w11

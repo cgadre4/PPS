@@ -1,7 +1,21 @@
-import torch
-import math
+"""
+Particle-Mesh field solve and step: deposit -> free-space convolution (kernels.convolution) -> forces -> gather, kick,
+drift.
 
-from particle_mesh.physics.grid_ops import neg_gradient
+The convolution works with the unit-strength force law (G = 1, spring_k = 1). Everything that merely scales the field
+(potentials.strength: G, the Coulomb constant, spring_k / N) multiplies the gathered force instead, so changing it
+takes effect on the next step without rebuilding a kernel.
+"""
+import math
+from typing import NamedTuple
+
+import torch
+
+from particle_mesh.kernels.convolution import make_convolution
+from particle_mesh.kernels.grid_ops import (
+    cic_corners, gaussian_smooth, gaussian_weights, neg_gradient, sample_gradient, sample_grid,
+)
+from particle_mesh.physics.potentials import strength, unit_params
 
 # CIC deconvolution gain cap. The full 1 / W(k)^2 reaches ~37 at the spectrum's corner; on a coarse mesh (4 world
 # units per cell) that amplified aliasing into 8-12% force direction errors at 5-10 cells. Capped at 4x, the far
@@ -11,234 +25,181 @@ CIC_DECONV_MAX_GAIN = 4.0
 # boosted high frequencies ring that core out past sigma; on the 2048^2 / cell-4 mesh the attractive tail at
 # 1.2-1.5 sigma turned repulsive and the force at 2 sigma came out ~10x too strong.
 CIC_DECONV_POTENTIALS = ('gravity', 'coulomb', 'harmonic')
+# Gas pressure: the density used in the denominator is at least this many particles per cell
+PRESSURE_DENSITY_FLOOR = 0.05
+
+
+class Pressure(NamedTuple):
+    """Gas pressure settings: P = strength * rho^gamma (gamma is 1 for the isothermal model)."""
+    model: str = 'none'
+    strength: float = 0.0
+    gamma: float = 1.0
+
+    @property
+    def active(self):
+        return self.model != 'none' and self.strength > 1e-5
 
 
 class ParticleMeshSolver:
-    def __init__(self, grid_w, grid_h, cell_size, device, potentials_manager, kernels, cic_deconvolve=False):
+    def __init__(self, grid_w, grid_h, cell_size, device, potentials_manager, kernels, cic_deconvolve=False,
+                 convolution=None):
         self.grid_w = grid_w
         self.grid_h = grid_h
         self.cell_size = cell_size
         self.device = device
         self.pot_manager = potentials_manager
         self.kernels = kernels  # particle deposit/gather backend (kernels.make_backend)
-        # Divide the cached kernel by the (capped) CIC window squared (deposit + gather smoothing); see
-        # PotentialsManager.cic_deconvolution. Part of the K_eff cache key, so toggling it applies on the next solve.
+        self.convolution = convolution or make_convolution(grid_w, grid_h, device)
+        # Divide the kernel by the (capped) CIC window squared (deposit + gather smoothing); see
+        # PotentialsManager.cic_deconvolution. Toggling it applies on the next solve.
         self.cic_deconvolve = cic_deconvolve
 
         # Every solve is isolated (open boundary): zero-padded square FFT of side S (potentials.PotentialsManager)
         self.isolated_size = s = potentials_manager.isolated_size
 
-        # Grid allocations. The deposit lands in a persistent row-padded (H, S) buffer whose columns >= W are always
-        # zero, and density_grid is its (H, W) view: the row FFT then needs no padding pass (AUDIT §11). fx/fy come
-        # from the backend: for the torch backend they are the interiors of a padded buffer the fused CIC gather
-        # reads directly; for Taichi they are plain contiguous grids.
-        self._row_pad = torch.zeros((self.grid_h, s), device=self.device)
-        self.density_grid = self._row_pad[:, :self.grid_w]
-        # Column-padded (S, S//2 + 1) spectrum buffer whose rows >= H are always zero (allocated on the first solve)
-        self._col_pad = None
-        # The solve produces phi / phi_unit (phi_scaled): the central-difference 1 / (2 dx) is folded into the cached
-        # kernel, so the force pass needs no scaling of its own (AUDIT §9 B1). phi (property) is the true potential.
-        self.phi_unit = 2.0 * cell_size
-        self.phi_scaled = torch.zeros((self.grid_h, self.grid_w), device=self.device)
-        self.fx, self.fy = kernels.force_buffers(self.grid_h, self.grid_w, self.device)
-        self._px = torch.zeros((self.grid_h, self.grid_w), device=self.device)       # pressure acceleration
-        self._py = torch.zeros((self.grid_h, self.grid_w), device=self.device)
-        self._number_pad = None    # Coulomb: |mass| deposit, row-padded like _row_pad (allocated on first use)
-        self._number = None        # its (H, W) view
-        self._pressure_accel = None    # (px, py) gathered without the charge factor (Coulomb + pressure)
-        # Padded spectrum of the last deposited density: kept only while the same step's pressure smoothing needs
-        # it, otherwise the kernel multiply runs in place on it and it is released
-        self._rho_k_padded = None
-        self.field_valid = False
+        # The deposit lands in a persistent row-padded (H, S) buffer whose columns >= W are always zero, and
+        # density_grid is its (H, W) view: the row FFT then needs no padding pass (AUDIT §11).
+        self._row_pad = torch.zeros((grid_h, s), device=device)
+        self.density_grid = self._row_pad[:, :grid_w]
 
-        self.K_k = None
-        self.active_potential_type = None
-        self._kernel_version = 0   # bumped on every rebuild; part of the K_eff cache key (id() can be reused)
-        # K_k * 1/N (* CIC deconvolution), in padded rfft2 layout; rebuilt only when the kernel or N (harmonic) changes
-        self._K_eff = None
-        self._K_eff_key = None
-        # Gaussian / N used to smooth the number density for pressure; rebuilt when the smoothing length changes
-        self._smooth = None
-        self._smooth_key = None
+        # The solve produces phi / (phi_unit * strength): the central-difference 1 / (2 dx) is folded into the kernel
+        # (AUDIT §9 B1) and the strength is applied to the gathered force. phi (property) is the true potential.
+        self.phi_unit = 2.0 * cell_size
+        self.strength = 1.0
+        self.phi_pad = torch.zeros((grid_h, s), device=device)      # last convolution output; columns >= W unused
+        self.phi_scaled = self.phi_pad[:, :grid_w]
+        self.field_valid = False
+        # -grad(phi_scaled): field per unit strength. The buffers come from the backend: for torch they are the
+        # interiors of a padded buffer its gather reads directly, for Taichi plain contiguous grids.
+        self._fx, self._fy = kernels.force_buffers(grid_h, grid_w, device)
+
+        # What the convolution's kernel was built for: (potential, deconvolved). kernel_version counts the builds.
+        self._kernel_key = None
+        self.kernel_version = 0
+
+        # Gas pressure, allocated on first use
+        self._px = self._py = None         # pressure acceleration grids
+        self._number = None                # Coulomb: |charge| deposit (density_grid holds the charge there)
+        self._smooth_sigma = self._smooth_weights = None
+        self._pressure_accel = None        # (px, py) while pressure is on; kept for steps that skip the field solve
 
     @property
     def phi(self):
         """The potential of the last solve (a new tensor; the renderer samples phi_scaled and rescales the view)."""
-        return self.phi_scaled * self.phi_unit
+        return self.phi_scaled * (self.phi_unit * self.strength)
 
-    def update_kernel(self, potential_type, params):
-        """Retrieves the updated (zero-padded, free-space) Fourier kernel from potentials.py."""
-        self.active_potential_type = potential_type
-        self.K_k = self.pot_manager.get_fourier_kernel(potential_type, params)
-        self._kernel_version += 1
+    # ------------------------------------------------------------------ kernel
 
-    def _padded_rfft(self, row_buf):
-        """rfft2 of an (H, W) grid zero-padded to S x S, given as its row-padded (H, S) buffer (columns >= W zero):
-        a row rfft over only the H non-zero rows, copied into the persistent column buffer (rows >= H stay zero),
-        then a column fft. The same layout as rfft2 at size (S, S), and bit-for-bit what
-        fft(rfft(grid, n=S, dim=1), n=S, dim=0) gives: the FFTs see the same contiguous zero-padded inputs, but
-        torch no longer allocates, zero-fills and copies them (constant_pad_nd) every call (AUDIT §11)."""
-        s = self.isolated_size
-        if self._col_pad is None:
-            self._col_pad = torch.zeros((s, s // 2 + 1), dtype=torch.complex64, device=self.device)
-        self._col_pad[:self.grid_h].copy_(torch.fft.rfft(row_buf, dim=1))
-        return torch.fft.fft(self._col_pad, dim=0)
+    def _deconvolves(self, kind):
+        return self.cic_deconvolve and kind in CIC_DECONV_POTENTIALS
 
-    def _padded_irfft(self, spectrum):
-        """The (H, W) mesh part of the inverse of a padded (S, S//2 + 1) spectrum, unnormalised (norm='forward';
-        the 1/N rides in the cached kernels): columns first, then only the H rows inside the mesh."""
-        rows = torch.fft.ifft(spectrum, dim=0, norm='forward')[:self.grid_h]
-        return torch.fft.irfft(rows, n=self.isolated_size, dim=1, norm='forward')[:, :self.grid_w]
+    def effective_kernel(self, kind, params):
+        """The (S, S // 2 + 1) kernel the convolution multiplies with: the unit-strength force law, times the inverse
+        FFT's 1 / S^2 and the central difference's 1 / (2 dx), times the CIC deconvolution where it applies."""
+        kernel = self.pot_manager.get_fourier_kernel(kind, unit_params(params))
+        kernel.mul_(1.0 / (self.isolated_size ** 2) / self.phi_unit)
+        if self._deconvolves(kind):
+            kernel.mul_(self.pot_manager.cic_deconvolution(CIC_DECONV_MAX_GAIN))
+        return kernel
 
-    def _compute_field(self, stencil, pos, masses, num_active, potential_type, params, keep_spectrum=False):
+    def update_kernel(self, kind, params):
+        """Rebuild the convolution kernel. Needed when a parameter of the force law's shape changes (force range,
+        softening, epsilon, sigma); a new potential or cic_deconvolve value is picked up by the next solve."""
+        self.convolution.set_kernel(self.effective_kernel(kind, params))
+        self._kernel_key = (kind, self._deconvolves(kind))
+        self.kernel_version += 1
+        self.field_valid = False
+
+    def _kernel_is_current(self, kind):
+        return self._kernel_key == (kind, self._deconvolves(kind))
+
+    # ------------------------------------------------------------------ field
+
+    def _stencil(self, pos, num_active):
+        return self.kernels.prepare(pos, num_active, self.cell_size, self.grid_w, self.grid_h)
+
+    def solve_field(self, pos, masses, num_active, kind, params, stencil=None):
         """
-        Deposit -> FFT -> kernel -> inverse FFT -> central differences, on the grid zero-padded to an S x S square
-        (open boundary: no periodic images). Updates self.density_grid, self.phi, self.fx, self.fy (the force per
-        unit mass/charge). keep_spectrum: keep the density's padded spectrum in self._rho_k_padded (the pressure
-        smoothing of the same step reuses it); otherwise the kernel multiply runs in place on it.
+        Deposit the particles and solve for the field on the open mesh. Updates density_grid, phi_scaled, strength
+        and the force grids. stencil: the backend's CIC stencil for these positions, if the caller already has it.
         """
-        if self.K_k is None or self.active_potential_type != potential_type:
-            self.update_kernel(potential_type, params)
-
-        # Release the previous spectrum before the new FFT allocates its own
-        self._rho_k_padded = None
-
-        # Scatter masses into the row-padded buffer (the backend overwrites density_grid, its (H, W) view)
+        if not self._kernel_is_current(kind):
+            self.update_kernel(kind, params)
+        self.strength = strength(kind, params, num_active)
+        if stencil is None:
+            stencil = self._stencil(pos, num_active)
         self.kernels.deposit(stencil, pos, masses, num_active, self._row_pad, self.cell_size)
-        rho_k = self._padded_rfft(self._row_pad)
-
-        # Kernel times the inverse-FFT 1/N and the central-difference 1/(2 dx) (cached product). Harmonic springs
-        # use mean-field scaling, force per unit total mass as in the N-body solver: that 1/N rides in the cached
-        # kernel too (rebuilt when N changes), not a per-step pass.
-        s = self.isolated_size
-        harmonic_n = num_active if potential_type == 'harmonic' else None
-        deconvolve = self.cic_deconvolve and potential_type in CIC_DECONV_POTENTIALS
-        key = (self._kernel_version, harmonic_n, deconvolve)
-        if self._K_eff_key != key:
-            scale = 1.0 / (s * s) / self.phi_unit
-            if harmonic_n is not None:
-                scale /= harmonic_n
-            self._K_eff = self.K_k * scale
-            if deconvolve:
-                self._K_eff.mul_(self.pot_manager.cic_deconvolution(CIC_DECONV_MAX_GAIN))
-            self._K_eff_key = key
-
-        if keep_spectrum:
-            self._rho_k_padded = rho_k
-            product = rho_k * self._K_eff
-        else:
-            product = rho_k.mul_(self._K_eff)      # same values, without a second 1 GB spectrum at 8192^2
-        self.phi_scaled = self._padded_irfft(product)
-        del rho_k, product
-
-        # Forces F = -grad(phi), central differences written straight into the force buffers (already scaled)
-        neg_gradient(self.phi_scaled, self.fx, self.fy, self.cell_size, prescaled=True)
+        # Release the previous potential before the convolution allocates the next one (0.5 GB at 8192^2)
+        self.field_valid = False
+        self.phi_pad = self.phi_scaled = None
+        self.phi_pad = self.convolution.solve(self._row_pad)
+        self.phi_scaled = self.phi_pad[:, :self.grid_w]
+        neg_gradient(self.phi_scaled, self._fx, self._fy, self.cell_size, prescaled=True)
         self.field_valid = True
 
-    def _apply_pressure(self, stencil, pos, masses, num_active, potential_type, params, pressure_model,
-                        pressure_strength, gamma):
+    def sample_forces(self, positions, include_pressure=False):
         """
-        Gas pressure: a = -grad(P)/rho on a smoothed NUMBER density (AUDIT 2.9). Added into fx/fy, except in
-        Coulomb mode, where it is kept separate (self._pressure_accel) and gathered without the charge factor.
-        The Gaussian smoothing runs on the zero-padded spectrum, so mass near one edge never leaks onto the other.
+        (ax, ay) of the field at the given (M, 2) positions, strength included: exactly what the particle gather of
+        either backend gives there, mesh edges included. For a unit charge in Coulomb mode. include_pressure adds the
+        gas pressure acceleration of the last step.
         """
-        gamma_val = gamma if pressure_model == 'polytropic' else 1.0
-        if potential_type == 'coulomb':
-            # density_grid holds charge here; pressure acts on particles, so deposit |mass| separately (into its
-            # own row-padded buffer, like the density)
-            if self._number_pad is None:
-                self._number_pad = torch.zeros_like(self._row_pad)
-                self._number = self._number_pad[:, :self.grid_w]
-            self.kernels.deposit(stencil, pos, masses[:num_active].abs(), num_active, self._number_pad,
-                                 self.cell_size)
-            number_k = self._padded_rfft(self._number_pad)
-        else:
-            number_k = self._rho_k_padded
-        smooth_len = max(params.get('softening_length', 1.5), self.cell_size)
-        if self._smooth_key != smooth_len:
-            s = self.isolated_size
-            # exp(-k^2 sigma^2 / 2) with k = 2 pi f / cell_size, separable per axis; times the inverse-FFT 1/N
-            c = -0.5 * (2.0 * math.pi * smooth_len / self.cell_size) ** 2
-            self._smooth = self.pot_manager.padded_axes(lambda f: torch.exp(c * f * f)).mul_(1.0 / (s * s))
-            self._smooth_key = smooth_len
-        area = self.cell_size ** 2
-        # number_k is used once (the kept density spectrum, or Coulomb's own transform): smooth it in place, so this
-        # step's peak memory is no higher than without pressure's kept spectrum
-        self._rho_k_padded = None
-        rho_smooth = self._padded_irfft(number_k.mul_(self._smooth))
-        del number_k
-        rho_smooth.clamp_(min=0.0).div_(area)
-        self.pot_manager.compute_pressure_forces(
-            rho_smooth, pressure_strength, gamma_val, 0.05 / area, self._px, self._py
-        )
-        if potential_type == 'coulomb':
-            self._pressure_accel = (self._px, self._py)   # charge-independent
-        else:
-            self._pressure_accel = None
-            self.fx.add_(self._px)
-            self.fy.add_(self._py)
+        corners = cic_corners(positions, self.cell_size, self.grid_w, self.grid_h)
+        ax, ay = (a.mul_(self.strength) for a in sample_gradient(self.phi_scaled, corners))
+        if include_pressure and self._pressure_accel is not None:
+            px, py = self._pressure_accel
+            ax.add_(sample_grid(px, corners))
+            ay.add_(sample_grid(py, corners))
+        return ax, ay
 
-    def sample_forces(self, positions):
+    def _pressure_acceleration(self, stencil, pos, masses, num_active, kind, params, pressure):
         """
-        Field acceleration at the given (M, 2) positions: bilinear interpolation of fx/fy, i.e. exactly the CIC gather
-        of either kernel backend, including within half a cell of the mesh edge (edge-replicated: clamped CIC).
+        Gas pressure acceleration grids (px, py): a = -grad(P) / rho on a Gaussian-smoothed number density (AUDIT
+        2.9). They do not depend on charge or strength, so they are gathered separately from the field. The smoothing
+        runs in real space with zeros around the mesh, so mass near one edge never leaks onto the other.
         """
-        padded = torch.nn.functional.pad(torch.stack((self.fx, self.fy))[None], (1, 1, 1, 1), mode='replicate')
-        # Same coordinates as the torch backend's CIC stencil on the one-cell padded grid
-        wp, hp = self.grid_w + 2, self.grid_h + 2
-        a = torch.tensor([2.0 / (self.cell_size * wp), 2.0 / (self.cell_size * hp)], device=positions.device,
-                         dtype=positions.dtype)
-        b = torch.tensor([2.0 / wp - 1.0, 2.0 / hp - 1.0], device=positions.device, dtype=positions.dtype)
-        coords = torch.addcmul(b, positions, a).view(1, 1, -1, 2)
-        acc = torch.nn.functional.grid_sample(padded, coords, mode='bilinear', padding_mode='border',
-                                              align_corners=False)[0, :, 0]
-        return acc[0], acc[1]
+        if self._px is None:
+            self._px, self._py = (torch.zeros((self.grid_h, self.grid_w), device=self.device) for _ in range(2))
+        number = self.density_grid
+        if kind == 'coulomb':
+            # density_grid holds charge here; pressure acts on particles, so deposit |charge| separately
+            if self._number is None:
+                self._number = torch.zeros((self.grid_h, self.grid_w), device=self.device)
+            self.kernels.deposit(stencil, pos, masses[:num_active].abs(), num_active, self._number, self.cell_size)
+            number = self._number
+        sigma = max(params.get('softening_length', 1.5), self.cell_size) / self.cell_size
+        if self._smooth_sigma != sigma:
+            # Applied once per axis, so 1 / cell_size here turns counts per cell into a density per unit area
+            self._smooth_weights = gaussian_weights(sigma, self.device).div_(self.cell_size)
+            self._smooth_sigma = sigma
+        density = gaussian_smooth(number, self._smooth_weights)
+        gamma = pressure.gamma if pressure.model == 'polytropic' else 1.0
+        return self.pot_manager.compute_pressure_forces(
+            density, pressure.strength, gamma, PRESSURE_DENSITY_FLOOR / self.cell_size ** 2, self._px, self._py)
 
-    def accelerations_at(self, pos, masses, num_active, start, end, potential_type, params):
-        """
-        Field acceleration (no pressure, no integration) felt by particles start:end, from all num_active
-        particles, via a field-only solve. Overwrites the solver's field state (the next solve() recomputes it).
-        The normal spawn path avoids this second solve (engine applies orbit speeds inside step(); AUDIT §8 F04);
-        this remains for the case where particles must be erased before the next step.
-        """
-        stencil = self.kernels.prepare(pos, num_active, self.cell_size, self.grid_w, self.grid_h)
-        self._compute_field(stencil, pos, masses, num_active, potential_type, params)
-        return self.sample_forces(pos[start:end])
+    # ------------------------------------------------------------------ step
 
-    def solve(self, pos, vel, masses, num_active, potential_type, params, dt, friction, pressure_model, pressure_strength, gamma,
-              uniform_accel=(0.0, 0.0), recompute_field=True, before_gather=None):
+    def step(self, pos, vel, masses, num_active, kind, params, dt, friction, pressure=Pressure(),
+             uniform_accel=(0.0, 0.0), recompute_field=True, before_gather=None):
         """
-        Runs Particle-Mesh solver:
-        1. Deposits mass to grid (CIC) and solves the Poisson equation with FFTs (skipped when recompute_field is
-           False and a field for this potential exists: opt-in multi-rate updates, AUDIT §8 F32).
-        2. Calls before_gather(solver), if given, with the fresh field-only forces (used for spawn orbit speeds).
-        3. Adds gas pressure, gathers forces back to the particles and integrates them.
+        One Particle-Mesh step:
+        1. Solve for the field, unless recompute_field is False and a field for this potential exists (opt-in
+           multi-rate updates, AUDIT §8 F32).
+        2. Call before_gather(solver), if given, once the fresh field is known (used for spawn orbit speeds).
+        3. Add gas pressure, gather the accelerations at the particles, kick and drift.
         """
-        if num_active == 0:
-            return
-
         # The deposit and the gather both use this step's positions, so the CIC stencil is built once
-        stencil = self.kernels.prepare(pos, num_active, self.cell_size, self.grid_w, self.grid_h)
-
-        pressure_on = pressure_model != 'none' and pressure_strength > 1e-5
-        if recompute_field or not self.field_valid or potential_type != self.active_potential_type:
-            self._compute_field(stencil, pos, masses, num_active, potential_type, params,
-                                keep_spectrum=pressure_on and potential_type != 'coulomb')
+        stencil = self._stencil(pos, num_active)
+        if recompute_field or not self.field_valid or not self._kernel_is_current(kind):
+            self.solve_field(pos, masses, num_active, kind, params, stencil)
             if before_gather is not None:
                 before_gather(self)
-            if pressure_on:
-                self._apply_pressure(stencil, pos, masses, num_active, potential_type, params, pressure_model,
-                                     pressure_strength, gamma)
-            else:
-                self._pressure_accel = None
-        accel_x, accel_y = self._pressure_accel if (pressure_on and self._pressure_accel is not None) else (None, None)
+            self._pressure_accel = (self._pressure_acceleration(stencil, pos, masses, num_active, kind, params,
+                                                                pressure) if pressure.active else None)
+        else:
+            self.strength = strength(kind, params, num_active)
+        accel_x, accel_y = self._pressure_accel if pressure.active and self._pressure_accel else (None, None)
 
         # Exponential friction decay: stays in (0, 1] for any friction * dt, unlike (1 - friction * dt)
         damping = math.exp(-friction * dt)
-
-        # Force gathering, kick (incl. uniform gravity), drift
-        self.kernels.gather_integrate(
-            stencil, pos, vel, masses, num_active,
-            self.fx, self.fy, self.cell_size, dt, damping,
-            potential_type == 'coulomb', accel_x, accel_y, uniform_accel
-        )
+        self.kernels.gather_integrate(stencil, pos, vel, masses, num_active, self._fx, self._fy, self.cell_size, dt,
+                                      damping, kind == 'coulomb', self.strength, accel_x, accel_y, uniform_accel)

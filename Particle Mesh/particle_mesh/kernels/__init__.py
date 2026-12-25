@@ -7,8 +7,9 @@ Both backends expose the same methods, used by the PM solver, the engine and the
                                                          density is (H, W) or a wider (H, >= W) buffer whose
                                                          columns >= W are left untouched (the solver's FFT padding)
     force_buffers(grid_h, grid_w, device)                -> (fx, fy) tensors the field solver writes into
-    gather_integrate(stencil, pos, vel, mass, n, fx, fy, cell_size, dt, damping, use_charge,
+    gather_integrate(stencil, pos, vel, mass, n, fx, fy, cell_size, dt, damping, use_charge, strength=1.0,
                      accel_x=None, accel_y=None, uniform_accel=(0, 0))
+                                                         strength (and the charge) scale fx/fy only
     splat_view(pos, n, cam_x, cam_y, zoom, view_w, view_h, render_cell_size) -> integer counts (view_w, view_h),
                                                                                 x-major (GGUI [x, y] layout)
 
@@ -32,7 +33,7 @@ class ParticleKernels(Protocol):
     def prepare(self, pos, n, cell_size, grid_w, grid_h): ...
     def deposit(self, stencil, pos, mass, n, density, cell_size): ...
     def force_buffers(self, grid_h, grid_w, device): ...
-    def gather_integrate(self, stencil, pos, vel, mass, n, fx, fy, cell_size, dt, damping, use_charge,
+    def gather_integrate(self, stencil, pos, vel, mass, n, fx, fy, cell_size, dt, damping, use_charge, strength=1.0,
                          accel_x=None, accel_y=None, uniform_accel=(0.0, 0.0)): ...
     def splat_view(self, pos, n, cam_x, cam_y, zoom, view_w, view_h, render_cell_size): ...
 
@@ -97,9 +98,10 @@ class TorchBackend:
     def force_buffers(self, grid_h, grid_w, device):
         return KT.force_buffers(grid_h, grid_w, device)
 
-    def gather_integrate(self, stencil, pos, vel, mass, n, fx, fy, cell_size, dt, damping, use_charge,
+    def gather_integrate(self, stencil, pos, vel, mass, n, fx, fy, cell_size, dt, damping, use_charge, strength=1.0,
                          accel_x=None, accel_y=None, uniform_accel=(0.0, 0.0)):
-        self._gather(stencil, pos, vel, mass, n, fx, fy, dt, damping, use_charge, accel_x, accel_y, uniform_accel)
+        self._gather(stencil, pos, vel, mass, n, fx, fy, dt, damping, use_charge, strength, accel_x, accel_y,
+                     uniform_accel)
 
     def splat_view(self, pos, n, cam_x, cam_y, zoom, view_w, view_h, render_cell_size):
         return self._splat(pos, n, cam_x, cam_y, zoom, view_w, view_h, render_cell_size)
@@ -122,7 +124,7 @@ class TaichiBackend:
         # Taichi kernels need contiguous ndarrays
         return (torch.zeros((grid_h, grid_w), device=device), torch.zeros((grid_h, grid_w), device=device))
 
-    def gather_integrate(self, stencil, pos, vel, mass, n, fx, fy, cell_size, dt, damping, use_charge,
+    def gather_integrate(self, stencil, pos, vel, mass, n, fx, fy, cell_size, dt, damping, use_charge, strength=1.0,
                          accel_x=None, accel_y=None, uniform_accel=(0.0, 0.0)):
         grid_w, grid_h = stencil
         has_accel = accel_x is not None
@@ -130,7 +132,7 @@ class TaichiBackend:
             # Taichi needs real arrays for every ndarray argument; a 1x1 dummy is never read (has_accel = 0)
             accel_x = accel_y = fx[:1, :1]
         KTI.gather_integrate_kernel(pos, vel, mass, fx, fy, accel_x, accel_y, n, grid_w, grid_h, float(cell_size),
-                                    float(dt), float(damping), int(use_charge), int(has_accel),
+                                    float(dt), float(damping), int(use_charge), float(strength), int(has_accel),
                                     float(uniform_accel[0]), float(uniform_accel[1]))
 
     def splat_view(self, pos, n, cam_x, cam_y, zoom, view_w, view_h, render_cell_size):

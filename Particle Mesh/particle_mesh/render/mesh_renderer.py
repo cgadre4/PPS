@@ -92,8 +92,9 @@ class MeshRenderer:
         solver = engine.pm_solver
 
         if view.show_potential:
-            # The solver keeps phi / phi_unit; rescale on the (small) viewport rather than the whole grid
-            image = _sample(solver.phi_scaled, self._view_grid_for(camera, engine)).abs_().mul_(solver.phi_unit)
+            # The solver keeps phi per unit strength; rescale on the (small) viewport rather than the whole grid
+            image = _sample(solver.phi_scaled, self._view_grid_for(camera, engine)).abs_()
+            image.mul_(solver.phi_unit * solver.strength)
             self.render_grid(canvas, image, color_map, view.pot_min_log, view.pot_max_log, 1.0)
         else:
             self.render(canvas, engine.pos, engine.num_active, camera.cam_x, camera.cam_y, camera.zoom, color_map,
@@ -101,7 +102,7 @@ class MeshRenderer:
 
         if view.show_field:
             self.render_vectors(
-                canvas, solver.fx, solver.fy, camera, engine.universe_w, engine.universe_h, color_map,
+                canvas, solver, camera, engine.universe_w, engine.universe_h, color_map,
                 view.field_min_log, view.field_max_log, *self.arrow_style
             )
 
@@ -126,26 +127,26 @@ class MeshRenderer:
         """image: (VIEW_W, VIEW_H) packed RGBA8 int32 on the sim device (see HostFramePresenter.present)."""
         self._presenter.present(canvas, image)
 
-    def render_vectors(self, canvas, fx_grid, fy_grid, camera, universe_w, universe_h, color_map_tensor, min_log, max_log,
+    def render_vectors(self, canvas, solver, camera, universe_w, universe_h, color_map_tensor, min_log, max_log,
                        length_scale, head_size, head_angle, width):
         """
-        Grid of force arrows (shaft + two head wings), drawn as lines. The force grids are sampled only at the
-        arrow centres (AUDIT §8 F20), not resampled over the whole viewport.
+        Grid of force arrows (shaft + two head wings), drawn as lines: field plus gas pressure, sampled only at the
+        arrow centres (AUDIT §8 F20) and zero outside the mesh.
         """
         if TOTAL_ARROWS <= 0:
             return
-        device = fx_grid.device
+        device = solver.device
         spacing = PIXELS_PER_ARROW
         cx = torch.arange(NUM_ARROWS_X, device=device) * spacing + spacing // 2
         cy = torch.arange(NUM_ARROWS_Y, device=device) * spacing + spacing // 2
         px, py = torch.meshgrid(cx, cy, indexing='ij')           # (nx, ny), arrow index = i * ny + j
 
-        # World position of each arrow's render-cell centre -> normalised grid_sample coordinates
+        # World position of each arrow's render-cell centre
         world_x = (px.to(torch.float32) + 0.5) * RENDER_CELL_SIZE / camera.zoom + camera.cam_x
         world_y = (py.to(torch.float32) + 0.5) * RENDER_CELL_SIZE / camera.zoom + camera.cam_y
-        coords = torch.stack((world_x / universe_w * 2.0 - 1.0, world_y / universe_h * 2.0 - 1.0), dim=-1)[None]
-        f_x = torch.nn.functional.grid_sample(fx_grid[None, None], coords, align_corners=False, padding_mode='zeros')[0, 0]
-        f_y = torch.nn.functional.grid_sample(fy_grid[None, None], coords, align_corners=False, padding_mode='zeros')[0, 0]
+        inside = (world_x >= 0) & (world_x < universe_w) & (world_y >= 0) & (world_y < universe_h)
+        centres = torch.stack((world_x, world_y), dim=-1).view(-1, 2)
+        f_x, f_y = (f.view_as(world_x) * inside for f in solver.sample_forces(centres, include_pressure=True))
 
         f_mag = torch.sqrt(f_x * f_x + f_y * f_y)
         colors = _gradient(_log_norm(f_mag, min_log, max_log), color_map_tensor) / 255.0

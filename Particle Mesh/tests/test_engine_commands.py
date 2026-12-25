@@ -24,9 +24,9 @@ def test_set_potential_coulomb_randomises_charges(make_engine):
 
 def test_set_potential_rebuilds_kernel(make_engine):
     eng = make_engine(100)
-    before = eng.pm_solver.K_k
+    before = eng.pm_solver.kernel_version
     eng.set_potential("harmonic")
-    assert eng.pm_solver.K_k is not before
+    assert eng.pm_solver.kernel_version == before + 1
     assert eng._field_dirty and eng._kernel_dirty_since is None
 
 

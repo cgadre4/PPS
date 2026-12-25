@@ -175,15 +175,11 @@ class SimulationGUI:
             new_G = 10 ** self.log_G_val
             if new_G != self.engine.G:
                 self.engine.G = new_G
-                self.engine.request_kernel_rebuild()
             val_label = "Active ke" if self.engine.potential_type == 'coulomb' else "Active G"
             gui.text(f"{val_label}: {self.engine.G:.4f}")
             
         elif self.engine.potential_type == 'harmonic':
-            old_k = self.engine.spring_k
             self.engine.spring_k = gui.slider_float("Spring K", self.engine.spring_k, self.config["sliders"]["spring_k"][0], self.config["sliders"]["spring_k"][1])
-            if old_k != self.engine.spring_k:
-                self.engine.request_kernel_rebuild()
                 
         elif self.engine.potential_type == 'lennard_jones':
             old_eps = self.engine.epsilon

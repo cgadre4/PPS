@@ -33,6 +33,7 @@ bootstrap.init_taichi()
 import taichi as ti  # noqa: E402
 import torch  # noqa: E402
 from particle_mesh.physics import engine as E  # noqa: E402
+from particle_mesh.physics.pm_solver import Pressure  # noqa: E402
 from particle_mesh.render import mesh_renderer as MR  # noqa: E402
 from particle_mesh.render.camera import SimulationCamera  # noqa: E402
 from particle_mesh.render.themes import THEMES  # noqa: E402
@@ -53,19 +54,6 @@ def _engine(n, solver="pm", potential="gravity", force_range=None, pressure="non
     eng.set_pressure_model(pressure)
     eng.set_potential(potential)          # also builds the kernel
     return eng
-
-
-def _field_solver(solver):
-    """solver._compute_field with keep_spectrum when this checkout's solver has it (master's does not), so the
-    same tool can A/B a master worktree against a branch."""
-    import inspect
-    takes_keep = "keep_spectrum" in inspect.signature(solver._compute_field).parameters
-
-    def call(*args, keep_spectrum=False):
-        if takes_keep:
-            return solver._compute_field(*args, keep_spectrum=keep_spectrum)
-        return solver._compute_field(*args)
-    return call
 
 
 def _events(device):
@@ -101,16 +89,13 @@ def bench_solve(n, calls=50, warmup=10, potential="gravity", force_range=None, p
     eng = _engine(n, "pm", potential, force_range, pressure)
     s = eng.pm_solver
     params = eng._physics_params()
-    pressure_on = pressure != "none" and eng.pressure_strength > 1e-5
-    keep = pressure_on and potential != "coulomb"
-    stencil = s.kernels.prepare(eng.pos, eng.num_active, s.cell_size, s.grid_w, s.grid_h)
-    compute_field = _field_solver(s)
+    pressure = Pressure(pressure, eng.pressure_strength, eng.gamma)
 
     def solve():
-        compute_field(stencil, eng.pos, eng.masses, eng.num_active, potential, params, keep_spectrum=keep)
-        if pressure_on:
-            s._apply_pressure(stencil, eng.pos, eng.masses, eng.num_active, potential, params, pressure,
-                              eng.pressure_strength, eng.gamma)
+        s.solve_field(eng.pos, eng.masses, eng.num_active, potential, params)
+        if pressure.active:
+            s._pressure_acceleration(s._stencil(eng.pos, eng.num_active), eng.pos, eng.masses, eng.num_active,
+                                     potential, params, pressure)
 
     for _ in range(warmup):
         solve()

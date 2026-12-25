@@ -4,7 +4,7 @@ import math
 from particle_mesh.settings import CONFIG, SETTINGS  # noqa: F401  (CONFIG re-exported)
 from particle_mesh.physics.potentials import PotentialsManager
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
-from particle_mesh.physics.pm_solver import ParticleMeshSolver
+from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
 from particle_mesh.kernels import make_backend
 from particle_mesh.runtime.device import const_tensor, get_torch_device
 from particle_mesh.view_state import VIEW_FIELDS, ViewState
@@ -168,8 +168,9 @@ class SimulationEngine:
     def request_kernel_rebuild(self):
         """
         Debounced kernel rebuild for slider drags (AUDIT 3.6): the rebuild happens in step() once the parameter
-        has been unchanged for KERNEL_REBUILD_DELAY seconds, instead of every frame while dragging (a harmonic/LJ
-        rebuild is a full-grid FFT).
+        has been unchanged for KERNEL_REBUILD_DELAY seconds, instead of every frame while dragging (a rebuild is a
+        full-grid FFT). Only for parameters that shape the force law: force range, softening, epsilon, sigma. G, the
+        Coulomb constant and spring_k just scale the field (potentials.strength) and act on the next step.
         """
         self._kernel_dirty_since = time.perf_counter()
 
@@ -272,15 +273,14 @@ class SimulationEngine:
         if not self._pending_orbits:
             return
         if self._kernel_dirty_since is not None:
-            self.precompute_kernel()   # apply a pending slider change so speeds match the current G
+            self.precompute_kernel()   # apply a pending slider change so the speeds match it
         n = self.num_active
         params = self._physics_params()
         if self.solver_type == 'nbody':
             ax, ay = self.nbody_solver.solve(self.pos[:n], self.masses[:n], 'gravity', params)
             self._apply_pending_orbits(lambda s, e: (ax[s:e], ay[s:e]))
         else:
-            s0, e0 = self._pending_orbits[0][:2]
-            self.pm_solver.accelerations_at(self.pos, self.masses, n, s0, e0, 'gravity', params)
+            self.pm_solver.solve_field(self.pos, self.masses, n, 'gravity', params)
             self._apply_pending_orbits(lambda s, e: self.pm_solver.sample_forces(self.pos[s:e]))
 
     def _set_orbital_velocities(self, start, end, world_x, world_y, vel_mult, ax, ay):
@@ -420,7 +420,7 @@ class SimulationEngine:
             hook = None
             if self._pending_orbits:
                 hook = lambda solver: self._apply_pending_orbits(lambda s, e: solver.sample_forces(self.pos[s:e]))
-            self.pm_solver.solve(
+            self.pm_solver.step(
                 self.pos,
                 self.vel,
                 self.masses,
@@ -429,9 +429,7 @@ class SimulationEngine:
                 params,
                 dt,
                 self.friction,
-                self.pressure_model,
-                self.pressure_strength,
-                self.gamma,
+                pressure=Pressure(self.pressure_model, self.pressure_strength, self.gamma),
                 uniform_accel=uniform,
                 recompute_field=recompute,
                 before_gather=hook

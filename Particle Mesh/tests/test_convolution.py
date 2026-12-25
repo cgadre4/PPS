@@ -1,0 +1,74 @@
+"""The field solve's free-space convolution (kernels.convolution) against a float64 zero-padded reference."""
+import pytest
+import torch
+
+from particle_mesh.kernels.convolution import TorchConvolution, make_convolution
+from particle_mesh.kernels.grid_ops import neg_gradient
+from particle_mesh.physics import engine as E
+from particle_mesh.physics.potentials import PotentialsManager, unit_params
+
+PARAMS = unit_params({'epsilon': 1000.0, 'sigma': 5.0, 'softening_length': 1.5})
+POTENTIALS = ('gravity', 'coulomb', 'harmonic', 'lennard_jones')
+# rms force error allowed, relative to the rms force. This is float32 rounding in phi, whose range grows with the mesh:
+# measured 4e-6 (gravity) to 1.0e-5 (harmonic) at 64 cells and 1.9e-5 to 3.5e-5 at 256, the same on CPU and CUDA and
+# the same as rfft2 / irfft2 in float32.
+MAX_ERROR = {64: 1.5e-5, 256: 5e-5}
+DEVICES = sorted({'cpu', E.DEVICE.type})
+
+
+def _kernel(w, h, device, potential):
+    """The potential's kernel with the inverse FFT's 1 / S^2 folded in, as the solver hands it over."""
+    manager = PotentialsManager(w, h, 1.0, device)
+    return manager.get_fourier_kernel(potential, PARAMS).mul_(1.0 / manager.isolated_size ** 2)
+
+
+def _density(w, h, device):
+    """A clumpy random density in the row-padded (H, S) layout."""
+    g = torch.Generator().manual_seed(1)
+    rho = torch.zeros(h, 2 * max(w, h))
+    rho[:, :w] = torch.rand(h, w, generator=g) ** 6
+    return rho.to(device)
+
+
+def _reference(row_pad, kernel, w, h):
+    s = row_pad.shape[1]
+    spectrum = torch.fft.rfft2(row_pad.double(), s=(s, s))
+    return torch.fft.irfft2(spectrum * kernel.double(), s=(s, s), norm='forward')[:h, :w]
+
+
+def _force_error(phi, ref):
+    """rms force error relative to the rms force."""
+    gx, gy, rx, ry = (torch.empty_like(ref) for _ in range(4))
+    neg_gradient(phi.to(ref.dtype), gx, gy, 1.0)
+    neg_gradient(ref, rx, ry, 1.0)
+    return float(torch.hypot(gx - rx, gy - ry).norm() / torch.hypot(rx, ry).norm())
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("potential", POTENTIALS)
+@pytest.mark.parametrize("w,h", [(64, 64), (64, 48), (48, 64), (256, 256)])
+def test_torch_convolution_matches_float64(w, h, potential, device):
+    kernel, row_pad = _kernel(w, h, torch.device(device), potential), _density(w, h, device)
+    conv = TorchConvolution(w, h)
+    conv.set_kernel(kernel)
+    ref = _reference(row_pad, kernel, w, h)
+    before = row_pad.clone()
+    first = conv.solve(row_pad)
+    assert first.shape == row_pad.shape and first.is_contiguous()
+    assert _force_error(first[:, :w], ref) <= MAX_ERROR[max(w, h)]
+    assert torch.equal(row_pad, before)                                 # the density is left alone
+    second = conv.solve(row_pad)                                        # and the buffers stay clean between calls
+    assert torch.equal(second[:, :w], first[:, :w]) and second.data_ptr() != first.data_ptr()
+    assert not conv._columns[:, h:].any()
+
+
+@pytest.mark.parametrize("potential", POTENTIALS)
+def test_kernels_are_even_in_ky(potential):
+    """TaichiConvolution stores only the rows ky <= S / 2 and mirrors them."""
+    kernel = _kernel(256, 256, torch.device('cpu'), potential)
+    assert (kernel[1:] - kernel[1:].flip(0)).abs().max() <= 1e-6 * kernel.abs().max()
+
+
+def test_auto_choice():
+    """Small meshes always use the torch path, whatever the device."""
+    assert make_convolution(64, 64, E.DEVICE).name == 'torch'

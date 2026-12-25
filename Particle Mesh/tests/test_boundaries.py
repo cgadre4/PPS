@@ -7,7 +7,9 @@ import torch
 
 from particle_mesh import kernels as K
 from particle_mesh.physics import engine as E
-from particle_mesh.physics.potentials import attraction
+from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights, neg_gradient
+from particle_mesh.physics.pm_solver import ParticleMeshSolver
+from particle_mesh.physics.potentials import PotentialsManager, attraction
 
 CS = E.PHYSICS_CELL_SIZE
 CY = E.UNIVERSE_H / 2.0 + CS / 2
@@ -102,8 +104,8 @@ def test_no_attraction_through_the_edge(make_engine, solver):
 
 
 def test_pressure_smoothing_does_not_wrap(make_engine):
-    """Gas pressure smooths the density on the zero-padded spectrum: a clump at the left edge exerts no pressure
-    at the right edge (an unpadded FFT smoothing leaked it across)."""
+    """Gas pressure smooths the density with zeros around the mesh: a clump at the left edge exerts no pressure at
+    the right edge (an unpadded FFT smoothing leaked it across)."""
     eng = make_engine(0)
     n = 20000
     g = torch.Generator(device=eng.device).manual_seed(3)
@@ -161,10 +163,9 @@ def test_harmonic_springs_stay_attractive(make_engine):
 
 def test_isolated_kernel_is_square(make_engine):
     eng = make_engine(0)
-    eng.precompute_kernel()
     s = 2 * max(E.GRID_W, E.GRID_H)
-    assert eng.pm_solver.K_k.shape == (s, s // 2 + 1)
-    assert eng.pm_solver.phi.shape == (E.GRID_H, E.GRID_W) or eng.pm_solver.field_valid is False
+    assert eng.pm_solver.effective_kernel('gravity', eng._physics_params()).shape == (s, s // 2 + 1)
+    assert eng.pm_solver.phi.shape == (E.GRID_H, E.GRID_W)
 
 
 def test_force_range_at_max_means_no_screening(make_engine):
@@ -189,83 +190,53 @@ def test_screened_pm_matches_nbody(make_engine, potential, sep_cells, force_rang
     assert a_pm == pytest.approx(expected, rel=0.05)
 
 
-def test_sample_forces_matches_the_cic_gather_at_the_edge(make_engine):
-    """Spawn orbit speeds sample the field like the gather does: clamped (edge-replicated) at the mesh edge."""
-    eng = make_engine(0)
-    solver = eng.pm_solver
-    w = solver.grid_w
-    cols = torch.arange(w, device=eng.device)
-    solver.fx.copy_((cols == w - 1).float().expand(solver.grid_h, w))   # fx = 1 in the last column only, fy = 0
-    solver.fy.zero_()
-    x = torch.tensor([[0.1 * CS, CY], [(w - 0.2) * CS, CY], [5.5 * CS, CY]], device=eng.device)
+@pytest.mark.parametrize("backend", ["torch", "taichi"])
+def test_sample_forces_matches_the_cic_gather(backend):
+    """Spawn orbit speeds and arrows sample the field exactly like the particle gather of both backends, including
+    within half a cell of every mesh edge (clamped CIC, one-sided differences)."""
+    kernels = K.TorchBackend() if backend == "torch" else K.TaichiBackend()
+    w, h, cs, cpu = 64, 48, 2.0, torch.device('cpu')
+    solver = ParticleMeshSolver(w, h, cs, cpu, PotentialsManager(w, h, cs, cpu), kernels)
+    g = torch.Generator().manual_seed(4)
+    solver.phi_scaled = torch.randn(h, w, generator=g)
+    solver.strength = 0.7
+    edges = torch.tensor([[0.1, 20.0], [0.9, 20.2], [w * cs - 0.1, 31.0], [w * cs - 0.9, 30.0], [50.0, 0.1],
+                          [50.3, h * cs - 0.1], [0.2, 0.3], [w * cs - 0.2, h * cs - 0.3], [w * cs - 0.2, 0.3]])
+    x = torch.cat((edges, torch.rand(2000, 2, generator=g) * torch.tensor([w * cs, h * cs])))
+    n = len(x)
+    fx, fy = kernels.force_buffers(h, w, cpu)
+    neg_gradient(solver.phi_scaled, fx, fy, cs, prescaled=True)
+    vel = torch.zeros(n, 2)
+    kernels.gather_integrate(kernels.prepare(x, n, cs, w, h), x.clone(), vel, torch.ones(n, dtype=torch.int8), n, fx, fy,
+                             cs, 1.0, 1.0, False, solver.strength)
     ax, ay = solver.sample_forces(x)
-    # 0.1 cell from the left edge: all weight on cell 0; 0.2 cell from the right edge: all on cell w-1
-    assert ax.tolist() == pytest.approx([0.0, 1.0, 0.0], abs=1e-3)
-    assert ay.abs().max().item() == 0.0
+    assert (torch.stack((ax, ay), 1) - vel).abs().max() <= 1e-4     # the backends' own parity (test_kernels)
+    assert float(vel[:len(edges)].abs().min()) > 0.0                    # the edge points do feel a force
 
 
-def _n_padded_phi(solver, density, k_eff):
-    """The field solve as it was before the persistent padding buffers (AUDIT §11): torch pads with n= every call."""
-    sz = solver.isolated_size
-    rho_k = torch.fft.fft(torch.fft.rfft(density, n=sz, dim=1), n=sz, dim=0)
-    rows = torch.fft.ifft(rho_k * k_eff, dim=0, norm='forward')[:solver.grid_h]
-    return torch.fft.irfft(rows, n=sz, dim=1, norm='forward')[:, :solver.grid_w]
-
-
-@pytest.mark.parametrize("w,h", [(64, 64), (64, 48)])
-def test_padded_rfft_is_bit_identical_to_n_padding(make_engine, w, h):
-    """The persistent zero-padded buffers hand the FFTs exactly the inputs torch's n= padding built: same bits."""
-    from particle_mesh.physics.pm_solver import ParticleMeshSolver
-    from particle_mesh.physics.potentials import PotentialsManager
-    eng = make_engine(0)
-    for dev in {torch.device('cpu'), eng.device}:
-        solver = ParticleMeshSolver(w, h, 1.0, dev, PotentialsManager(w, h, 1.0, dev), eng.kernels)
-        g = torch.Generator(device=dev).manual_seed(1)
-        solver.density_grid.copy_(torch.rand(h, w, device=dev, generator=g))
-        sz = solver.isolated_size
-        ref = torch.fft.fft(torch.fft.rfft(solver.density_grid.clone(), n=sz, dim=1), n=sz, dim=0)
-        assert torch.equal(solver._padded_rfft(solver._row_pad), ref)
-        assert torch.equal(solver._padded_rfft(solver._row_pad), ref)        # the buffers stay clean between calls
-
-
-@pytest.mark.parametrize("keep_spectrum", [False, True])
-@pytest.mark.parametrize("deconvolve", [False, True])
-@pytest.mark.parametrize("potential", ["gravity", "coulomb", "harmonic", "lennard_jones"])
-def test_field_is_bit_identical_to_the_n_padded_solve(make_engine, potential, deconvolve, keep_spectrum):
-    """Same density in, same phi out (bitwise), with the in-place or the out-of-place kernel multiply. Compared
-    in-process on the deposited density: atomic deposits are not bitwise reproducible between runs."""
-    eng = make_engine(20000)
-    s = eng.pm_solver
-    s.cic_deconvolve = deconvolve
-    eng.set_potential(potential)
-    stencil = s.kernels.prepare(eng.pos, eng.num_active, s.cell_size, s.grid_w, s.grid_h)
-    s._compute_field(stencil, eng.pos, eng.masses, eng.num_active, potential, eng._physics_params(),
-                     keep_spectrum=keep_spectrum)
-    assert torch.equal(s.phi_scaled, _n_padded_phi(s, s.density_grid.clone(), s._K_eff))
-    assert (s._rho_k_padded is not None) == keep_spectrum
-
-
-def test_pressure_smooths_the_unmultiplied_spectrum(make_engine):
-    """Non-Coulomb pressure reuses the density spectrum the field solve kept: it must not have the kernel in it."""
-    eng = make_engine(20000)
-    s = eng.pm_solver
-    params = eng._physics_params()
-    stencil = s.kernels.prepare(eng.pos, eng.num_active, s.cell_size, s.grid_w, s.grid_h)
-    s._compute_field(stencil, eng.pos, eng.masses, eng.num_active, 'gravity', params, keep_spectrum=True)
-    density = s.density_grid.clone()
-    s._apply_pressure(stencil, eng.pos, eng.masses, eng.num_active, 'gravity', params, 'isothermal', 1.0, 1.0)
-    assert s._rho_k_padded is None                                       # released once used
-    sz, area = s.isolated_size, s.cell_size ** 2
-    rho_k = torch.fft.fft(torch.fft.rfft(density, n=sz, dim=1), n=sz, dim=0)
-    smooth = s._padded_irfft(rho_k * s._smooth).clamp_(min=0.0).div_(area)
-    px, py = torch.zeros_like(s._px), torch.zeros_like(s._py)
-    s.pot_manager.compute_pressure_forces(smooth, 1.0, 1.0, 0.05 / area, px, py)
-    assert torch.equal(px, s._px) and torch.equal(py, s._py)
+@pytest.mark.parametrize("sigma", [1.0, 1.5, 4.0, 10.0])
+def test_gaussian_smoothing_is_a_free_space_gaussian(sigma):
+    """The pressure's real-space smoothing against the exact zero-padded convolution in float64, with mass on the
+    edges and corners: nothing wraps, nothing goes negative."""
+    n, s = 96, 256
+    g = torch.Generator().manual_seed(6)
+    grid = torch.rand(n, n, generator=g) ** 8
+    grid[0, 0] = grid[n // 2, n - 1] = grid[n - 1, 3] = 5.0
+    # Transform of the untruncated sampled Gaussian. Above 1.4 cells it equals exp(-k^2 sigma^2 / 2) to 1e-4; at 1
+    # cell the band limit of that formula alone would ring at 2e-3 of the peak.
+    x = torch.fft.fftfreq(s, 1.0 / s, dtype=torch.float64)
+    line = torch.exp(-0.5 * (x / sigma) ** 2)
+    window = torch.fft.fft(line / line.sum()).real
+    ref = torch.fft.ifft2(torch.fft.fft2(grid.double(), s=(s, s)) * window[:, None] * window[None, :]).real[:n, :n]
+    for device in {torch.device('cpu'), E.DEVICE}:
+        out = gaussian_smooth(grid.to(device), gaussian_weights(sigma, device)).cpu()
+        assert (out - ref).abs().max() <= 1e-4 * ref.max()
+        assert float(out.min()) >= 0.0
 
 
 def test_fft_padding_stays_zero(make_engine):
-    """The padding of the persistent buffers is never written: after field solves, pressure (incl. Coulomb's own
-    |mass| transform) and potential switches it is still exactly zero, and no spectrum is held between steps."""
+    """The padding of the persistent buffers is never written: after field solves, pressure and potential switches it
+    is still exactly zero."""
     eng = make_engine(20000)
     s = eng.pm_solver
     eng.set_pressure_model('isothermal')
@@ -275,11 +246,7 @@ def test_fft_padding_stays_zero(make_engine):
         for _ in range(2):
             eng.step(1e-3)
         assert not s._row_pad[:, s.grid_w:].any()
-        assert not s._col_pad[s.grid_h:].any()
-        if s._number_pad is not None:
-            assert not s._number_pad[:, s.grid_w:].any()
-        assert s._rho_k_padded is None
-    assert s._number_pad is not None                                    # the Coulomb pressure path ran
-    eng.set_pressure_model('none')
-    eng.step(1e-3)
-    assert s._rho_k_padded is None and s.density_grid.data_ptr() == s._row_pad.data_ptr()
+        if s.convolution.name == 'torch':
+            assert not s.convolution._columns[:, s.grid_h:].any()
+    assert s._number is not None                                        # the Coulomb pressure path ran
+    assert s.density_grid.data_ptr() == s._row_pad.data_ptr()

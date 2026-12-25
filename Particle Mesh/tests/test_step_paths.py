@@ -4,7 +4,7 @@ import torch
 
 from particle_mesh.physics import engine as E
 from particle_mesh import kernels as K
-from particle_mesh.physics.grid_ops import neg_gradient
+from particle_mesh.kernels.grid_ops import neg_gradient
 
 
 def test_neg_gradient_matches_reference():
@@ -50,8 +50,8 @@ def test_field_interval_skips_solves(make_engine, monkeypatch):
     eng.field_interval = 2
     eng.precompute_kernel()
     calls = []
-    real = eng.pm_solver._compute_field
-    monkeypatch.setattr(eng.pm_solver, "_compute_field", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    real = eng.pm_solver.solve_field
+    monkeypatch.setattr(eng.pm_solver, "solve_field", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
     for _ in range(6):
         eng.step(1e-3)
     assert len(calls) == 3              # steps 0 (dirty and due), 2 and 4; steps 1, 3, 5 reuse the field
@@ -104,26 +104,66 @@ def test_neg_gradient_prescaled_skips_the_scale():
 
 
 def test_phi_is_the_true_potential(make_engine):
-    """The solver keeps phi / (2 dx); phi (property) undoes that, and the forces are -grad(phi)."""
+    """The solver keeps phi / (2 dx * strength); phi (property) undoes that, and the forces are -grad(phi)."""
     eng = make_engine(5000)
-    eng.precompute_kernel()
+    eng.G = 0.5                                         # a power of two: rescaling phi is then exact
     eng.step(1e-6)
     s = eng.pm_solver
-    assert torch.allclose(s.phi, s.phi_scaled * (2.0 * E.PHYSICS_CELL_SIZE))
+    assert s.strength == 0.5
+    assert torch.allclose(s.phi, s.phi_scaled * (2.0 * E.PHYSICS_CELL_SIZE * eng.G))
     fx, fy = torch.empty_like(s.phi), torch.empty_like(s.phi)
     neg_gradient(s.phi, fx, fy, E.PHYSICS_CELL_SIZE)
-    scale = float(s.fx.abs().max())
-    assert (fx[2:-2, 2:-2] - s.fx[2:-2, 2:-2]).abs().max().item() <= 1e-5 * scale + 1e-12
+    # At cell centres sample_forces reads one grid value: every 7th cell, edges included
+    j, i = torch.meshgrid(torch.arange(0, s.grid_h, 7, device=eng.device),
+                          torch.arange(0, s.grid_w, 7, device=eng.device), indexing='ij')
+    ax, ay = s.sample_forces((torch.stack((i, j), -1).view(-1, 2) + 0.5) * E.PHYSICS_CELL_SIZE)
+    scale = float(fx.abs().max())
+    assert (fx[j, i].flatten() - ax).abs().max().item() <= 1e-5 * scale + 1e-12
+    assert (fy[j, i].flatten() - ay).abs().max().item() <= 1e-5 * scale + 1e-12
 
 
-def test_harmonic_mean_field_scale_follows_n(make_engine):
-    """AUDIT §9 B2: the harmonic 1/N lives in the cached kernel, so it must be rebuilt when N changes."""
-    eng = make_engine(1000)
+def _pair_velocity(eng, centre, **params):
+    """x-velocity given to particle 0 by one step next to particle 1, a quarter mesh to the right, after setting
+    params. That far, so that float32 rounding in the harmonic potential (~r^2) is well below the force."""
+    x, y = centre
+    for name, value in params.items():
+        setattr(eng, name, value)
+    eng.pos[:2] = torch.tensor([[x, y], [x + E.UNIVERSE_W / 4, y]])
+    eng.vel[:2] = 0.0
+    eng.step(1e-3)
+    return eng.vel[0, 0].item()
+
+
+@pytest.mark.parametrize("potential,name", [("gravity", "G"), ("coulomb", "G"), ("harmonic", "spring_k")])
+@pytest.mark.parametrize("field_interval", [1, 2])
+def test_strength_acts_on_the_next_step_without_a_rebuild(make_engine, centre, potential, name, field_interval):
+    """G, the Coulomb constant and spring_k scale the gathered force: no kernel rebuild, no debounce, and they act
+    even on a step that reuses the field (FIELD_INTERVAL 2)."""
+    eng = make_engine(2)
+    eng.friction = 0.0
+    eng.field_interval = field_interval
+    eng.set_potential(potential)
+    eng.masses[:2] = 1
+    v1 = _pair_velocity(eng, centre, **{name: 1.0})
+    version = eng.pm_solver.kernel_version
+    v2 = _pair_velocity(eng, centre, **{name: 2.5})
+    assert eng.pm_solver.kernel_version == version
+    assert v1 != 0.0 and v2 == pytest.approx(2.5 * v1, rel=1e-5)
+
+
+def test_harmonic_mean_field_scale_follows_n(make_engine, centre):
+    """The harmonic 1/N is part of the strength: it follows the particle count without a kernel rebuild."""
+    eng = make_engine(2)
+    eng.friction = 0.0
     eng.set_potential('harmonic')
-    eng.step(1e-6)
-    k1 = eng.pm_solver._K_eff
-    eng.add_galaxy(E.UNIVERSE_W / 2, E.UNIVERSE_H / 2, 50.0, count=1000, vel_mult=0.0)
-    eng.step(1e-6)
-    k2 = eng.pm_solver._K_eff
-    assert eng.pm_solver._K_eff_key[1] == 2000
-    assert torch.allclose(k2 * 2.0, k1, rtol=1e-5, atol=0.0)       # twice the particles, half the spring per pair
+    v2 = _pair_velocity(eng, centre)
+    version = eng.pm_solver.kernel_version
+    # Two more particles on top of particle 0: the pull on it is unchanged, but shared among 4 instead of 2
+    eng.num_active = 4
+    eng.pos[2:4] = torch.tensor(centre)
+    eng.vel[2:4] = 0.0
+    eng.masses[2:4] = 1
+    v4 = _pair_velocity(eng, centre)
+    assert eng.pm_solver.kernel_version == version
+    assert eng.pm_solver.strength == pytest.approx(eng.spring_k / 4)
+    assert v4 == pytest.approx(0.5 * v2, rel=1e-2)

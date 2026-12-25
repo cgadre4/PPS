@@ -109,19 +109,19 @@ def _gather(buf, stencil):
                                            align_corners=False)[0, :, 0, :]
 
 
-def gather_integrate(stencil, pos, vel, mass, num_active, force_x, force_y, dt, damping, use_charge,
+def gather_integrate(stencil, pos, vel, mass, num_active, force_x, force_y, dt, damping, use_charge, strength,
                      accel_x=None, accel_y=None, uniform_accel=(0.0, 0.0)):
     """Interpolate forces at the particles, kick and drift (semi-implicit Euler), in place.
-    use_charge scales force_x/force_y by each particle's +/-1 charge; accel_x/accel_y (optional grids, e.g. gas
-    pressure in Coulomb mode) and uniform_accel (uniform gravity) are added without that factor."""
+    force_x/force_y are scaled by `strength` and, with use_charge, by each particle's +/-1 charge; accel_x/accel_y
+    (optional grids: gas pressure) and uniform_accel (uniform gravity) are added without those factors."""
     p = pos[:num_active]
     v = vel[:num_active]
     acc = _gather(_padded_pair("forces", force_x, force_y), stencil)
     if use_charge:
         acc = acc * mass[:num_active].to(acc.dtype)
+    v.add_(acc.t(), alpha=dt * strength)
     if accel_x is not None:
-        acc = acc + _gather(_padded_pair("accel", accel_x, accel_y), stencil)
-    v.add_(acc.t(), alpha=dt)
+        v.add_(_gather(_padded_pair("accel", accel_x, accel_y), stencil).t(), alpha=dt)
     if uniform_accel[0] != 0.0 or uniform_accel[1] != 0.0:
         v.add_(_const((uniform_accel[0] * dt, uniform_accel[1] * dt), v.device, v.dtype))
     v.mul_(damping)
