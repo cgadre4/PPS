@@ -33,7 +33,7 @@ def test_the_app_is_as_big_as_its_settings(solver):
     engine, renderer, camera = app.engine, app.mesh_renderer, app.camera
     capacity = 5000 if solver == "pm" else 300
     assert app.window.res == (app.width, app.height) == (camera.width, camera.height) == (640, 360)
-    assert app.target_frame_time == 0.02
+    assert app.frame_dt == 0.02 and app.controls.fps_cap == 50.0
     assert engine.grid == GridSpec(512, 512, 4.0)
     assert (engine.universe_w, engine.universe_h) == (2048, 2048) == engine.particles.size
     assert len(engine.pos) == len(engine.masses) == engine.capacity() == capacity
@@ -44,6 +44,15 @@ def test_the_app_is_as_big_as_its_settings(solver):
     assert renderer.picture == ViewSpec(640, 360)
     assert (renderer._presenter.view_w, renderer._presenter.view_h) == (640, 360)
     assert app.circle_renderer.capacity == 300 and app.circle_renderer.render_pos_field.shape == (300,)
+
+
+def test_the_app_starts_with_the_configured_cell_sizes():
+    app = build_app(dataclasses.replace(SMALL, physics_multiplier=2, render_multiplier=4, fps_cap=0.0),
+                    window_factory=FakeWindow)
+    assert app.engine.physics_multiplier == 2 and app.engine.grid == GridSpec(256, 256, 8.0)
+    assert app.mesh_renderer.picture == ViewSpec(640, 360, 4) and app.mesh_renderer._presenter.view_w == 160
+    assert app.window.res == (640, 360) and app.controls.fps_cap == 0.0
+    app.engine.step(1e-3, app.mesh_renderer.window(app.camera))
 
 
 # Two meshes over worlds of different sizes, and other start counts: whatever they shared would show

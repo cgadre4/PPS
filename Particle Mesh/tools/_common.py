@@ -19,17 +19,26 @@ bootstrap.configure_torch_env()
 bootstrap.init_taichi(SETTINGS.taichi_backend)
 
 import torch  # noqa: E402
+from particle_mesh.geometry import PHYSICS_MULTIPLIERS  # noqa: E402
 from particle_mesh.physics import engine as E  # noqa: E402
 from particle_mesh.physics.pm_solver import Pressure  # noqa: E402
 from particle_mesh.runtime.device import get_torch_device  # noqa: E402
 
 
 def add_scene_arguments(parser):
-    """The options that build_engine takes."""
+    """The options that scene_settings and build_engine take."""
     parser.add_argument("--potential", choices=E.POTENTIALS, default="gravity")
     parser.add_argument("--range", type=float, default=None, dest="force_range",
                         help="force range (default: the slider default, i.e. no screening)")
     parser.add_argument("--pressure", choices=E.PRESSURE_MODELS, default="none", help="gas pressure model")
+    parser.add_argument("--physics-multiplier", type=int, choices=PHYSICS_MULTIPLIERS, help="cells of the physics mesh "
+                        "this many times as large as configured (default: PHYSICS_CELL_MULTIPLIER)")
+
+
+def scene_settings(args, **values):
+    """This machine's settings, with those of args and with `values`; None leaves a value as it is."""
+    values["physics_multiplier"] = args.physics_multiplier
+    return dataclasses.replace(SETTINGS, **{name: value for name, value in values.items() if value is not None})
 
 
 def particle_count(text, settings):
@@ -49,7 +58,7 @@ def build_engine(n, args, settings):
 
 def describe(args, settings):
     grid = settings.grid
-    return (f"device={get_torch_device()} grid={grid.width}x{grid.height} isolated={grid.isolated_size} "
+    return (f"device={get_torch_device()} grid={grid.width}x{grid.height} cell={grid.cell_size:g} "
             f"potential={args.potential} pressure={args.pressure} range={args.force_range or 'default'}")
 
 

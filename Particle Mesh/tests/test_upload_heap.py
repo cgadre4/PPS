@@ -155,7 +155,7 @@ def test_the_app_releases_it_however_it_ends(hold_with, crash):
     vulkan = FakeVulkan()
     app = App.__new__(App)
     app.upload_heap = hold_with(vulkan)
-    app.target_frame_time = 0.0
+    app.controls = SimpleNamespace(fps_cap=0.0)
     app.window = SimpleNamespace(running=True)
 
     def frame():

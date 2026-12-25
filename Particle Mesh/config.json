@@ -3,6 +3,7 @@
     "WIDTH": 2880,
     "HEIGHT": 1800,
     "FPS_TARGET": 120.0,
+    "FPS_CAP": null,
     "OVERLAP_FRAMES": "auto",
     "HOLD_UPLOAD_HEAP": "auto",
     "pixels_per_arrow": 32,

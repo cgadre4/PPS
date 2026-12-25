@@ -61,8 +61,9 @@ def test_fallbacks_are_the_shipped_values():
 def test_values_have_the_declared_type():
     settings = load_settings()
     for name, option in OPTIONS.items():
-        if option.choices is None:
-            assert type(getattr(settings, name)) is option.kind, name
+        value = getattr(settings, name)
+        if option.choices is None and not (option.optional and value is None):
+            assert type(value) is option.kind, name
 
 
 def test_settings_is_frozen():
@@ -111,7 +112,16 @@ def test_ints_are_numbers_and_words_have_any_case():
     assert (settings.overlap_frames, settings.solver, settings.taichi_backend) == ("auto", "nbody", "vulkan")
 
 
+@pytest.mark.parametrize("value,stored", [(None, None), (0, 0.0), (240, 240.0)])
+def test_the_fps_cap_may_be_null(value, stored):
+    cap = Settings.from_config({"display": {"FPS_CAP": value}}).fps_cap
+    assert cap == stored and type(cap) is type(stored)
+
+
 @pytest.mark.parametrize("section,key,value,message", [
+    ("display", "FPS_CAP", "off", 'must be a number or null, not "off"'),
+    ("display", "FPS_CAP", -1, "must be at least 0, not -1"),
+    ("display", "FPS_TARGET", None, "must be a number, not null"),
     ("simulation", "SORT_INTERVAL", 1.5, "must be a whole number, not 1.5"),
     ("simulation", "RENDER_CELL_SIZE", 2, "removed; use RENDER_CELL_MULTIPLIER"),
     ("simulation", "RENDER_CELL_MULTIPLIER", 8, "must be one of 1, 2, 4, not 8"),

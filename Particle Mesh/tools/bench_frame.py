@@ -3,10 +3,12 @@ Frame-time benchmark on an offscreen window: medians and percentiles over the fr
 
     uv run python tools/bench_frame.py [counts...] [--present] [--zoom Z] [--field] [--frames N] [--warmup N]
                                        [--solver pm|nbody] [--potential P] [--range R] [--pressure M]
+                                       [--physics-multiplier M] [--render-multiplier M]
                                        [--overlap auto|on|off] [--upload-heap auto|off] [--solve-only] [--app]
     e.g.  uv run python tools/bench_frame.py 1e6 16e6 --present
           uv run python tools/bench_frame.py 1e6 --solve-only         (PM field solve only)
           uv run python tools/bench_frame.py 1e6 --pressure isothermal
+          uv run python tools/bench_frame.py 1e6 --present --physics-multiplier 2 --render-multiplier 2
           uv run python tools/bench_frame.py 1e6 --zoom 4             (zoomed-in camera: most particles off screen)
           uv run python tools/bench_frame.py 1e4 2e4 --solver nbody   (direct N-body step + circles)
 
@@ -34,6 +36,7 @@ import torch
 
 from _offscreen import OffscreenWindow
 from particle_mesh.app import build_app, overlaps_frames
+from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.circle_renderer import CircleRenderer
 from particle_mesh.render.mesh_renderer import MeshRenderer
@@ -162,6 +165,8 @@ def main_():
     parser.add_argument("--field", action="store_true", help="also draw the force arrows")
     parser.add_argument("--frames", type=int, default=100, help="frames (or field solves) to time")
     parser.add_argument("--warmup", type=int, default=60, help="frames before the timing starts")
+    parser.add_argument("--render-multiplier", type=int, choices=RENDER_MULTIPLIERS,
+                        help="render cells this many screen pixels wide (default: RENDER_CELL_MULTIPLIER)")
     parser.add_argument("--solver", choices=("pm", "nbody"), default="pm", help="solver to time (default pm)")
     parser.add_argument("--overlap", choices=tuple(OVERLAP), default="auto", help="overlapped frames (default: as the app)")
     parser.add_argument("--upload-heap", choices=tuple(UPLOAD_HEAP), default="auto",
@@ -172,7 +177,7 @@ def main_():
                              "GGUI's work is never presented, which stalls the shared GPU on the B390")
     C.add_scene_arguments(parser)
     args = parser.parse_args()
-    settings = dataclasses.replace(C.SETTINGS, solver=args.solver)
+    settings = C.scene_settings(args, solver=args.solver, render_multiplier=args.render_multiplier)
     print(f"{C.describe(args, settings)} view={settings.view.width}x{settings.view.height} zoom={args.zoom} "
           f"field={args.field} solver={args.solver}")
 

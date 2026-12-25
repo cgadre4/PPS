@@ -17,6 +17,7 @@ from support import TEST_SETTINGS
 
 W, H = 1000, 500
 LIMITS = TEST_SETTINGS.slider("brush_radius")[:2]
+PICTURE = SimpleNamespace(picture=TEST_SETTINGS.view)       # all the panel wants of the mesh renderer
 
 
 class FakeWindow:
@@ -397,7 +398,7 @@ def test_panel_writes_controls_in_place(make_engine):
     eng = make_engine(0)
     controls = Controls.from_settings(TEST_SETTINGS)
     gui = SimulationGUI(eng, SimulationCamera(W, H, eng.universe_w, eng.universe_h), TEST_SETTINGS,
-                        Palettes(THEMES, eng.device), controls, scan=lambda: [])
+                        Palettes(THEMES, eng.device), controls, PICTURE, scan=lambda: [])
     imgui = FakeImGui({"Brush Radius": 123.0, "Spawn Velocity (x orbit)": -1.0, "Density (stars/px^2)": 0.5,
                        "Time Scale (Log)": 1.5})
     assert gui.render(imgui, 60.0) is None
@@ -409,7 +410,7 @@ def _panel(make_engine):
     eng = make_engine(0)
     cam = SimulationCamera(W, H, eng.universe_w, eng.universe_h)
     gui = SimulationGUI(eng, cam, TEST_SETTINGS, Palettes(THEMES, eng.device), Controls.from_settings(TEST_SETTINGS),
-                        scan=lambda: [])
+                        PICTURE, scan=lambda: [])
     return gui, cam
 
 

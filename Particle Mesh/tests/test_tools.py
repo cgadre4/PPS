@@ -23,11 +23,14 @@ def _run(script, *args):
     ("--solve-only", "--potential", "coulomb", "--pressure", "polytropic"),
     ("--field", "--present", "--pressure", "isothermal"),
     ("--solver", "nbody", "--upload-heap", "off"),
-], ids=["solve only", "frames", "nbody"])
+    ("--physics-multiplier", "2", "--render-multiplier", "4"),
+], ids=["solve only", "frames", "nbody", "multipliers"])
 def test_bench_frame(args):
     out = _run("bench_frame.py", "2e3", "--frames", "3", "--warmup", "2", *args)
     assert "2,000  kernels=" in out
     assert ("upload heap: not held" in out) or "--upload-heap" not in args
+    if "--physics-multiplier" in args:
+        assert "grid=1024x1024 cell=8 " in out and "view=720x450 " in out
     medians = [float(ms) for ms in re.findall(r"([\d.]+) ms \(p90", out)]
     assert len(medians) == (1 if "--solve-only" in args else 3) and all(ms > 0 for ms in medians)
 

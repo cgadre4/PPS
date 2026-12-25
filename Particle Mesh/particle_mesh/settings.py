@@ -90,9 +90,12 @@ class Option(NamedTuple):
     low: float = None       # inclusive, like high
     high: float = None
     cast: object = None     # applied to the value first
+    optional: bool = False  # null is a value, too
 
     def parse(self, value):
         """The value as the field stores it, or a ValueError whose message continues "<key>: "."""
+        if value is None and self.optional:
+            return None
         if self.cast is not None:
             value = self.cast(value)
         if self.choices is not None:
@@ -104,7 +107,7 @@ class Option(NamedTuple):
                 return value
             raise ValueError(f"must be true or false, not {json.dumps(value)}")
         if not _is_number(value):
-            raise ValueError(f"must be a number, not {json.dumps(value)}")
+            raise ValueError(f"must be a number{' or null' * self.optional}, not {json.dumps(value)}")
         if self.kind is int and value != int(value):
             raise ValueError(f"must be a whole number, not {json.dumps(value)}")
         if self.low is not None and value < self.low:
@@ -114,9 +117,10 @@ class Option(NamedTuple):
         return self.kind(value)
 
 
-def option(default, section, key, *, choices=None, low=None, high=None, cast=None):
-    """A Settings field that config.json's section.key sets."""
-    return field(default=default, metadata={"option": Option(section, key, type(default), choices, low, high, cast)})
+def option(default, section, key, *, choices=None, low=None, high=None, cast=None, optional=None):
+    """A Settings field that config.json's section.key sets. optional: the type of a value whose default is None."""
+    return field(default=default, metadata={"option": Option(section, key, optional or type(default), choices, low, high,
+                                                             cast, optional is not None)})
 
 
 def _lower(value):
@@ -173,7 +177,8 @@ class Settings:
     """Everything the app is started with. For other sizes or start values use dataclasses.replace."""
     width: int = option(2880, "display", "WIDTH", low=320)
     height: int = option(1800, "display", "HEIGHT", low=200)
-    fps_target: float = option(120.0, "display", "FPS_TARGET", low=1)
+    fps_target: float = option(120.0, "display", "FPS_TARGET", low=1)               # a frame simulates 1 / FPS_TARGET s
+    fps_cap: float | None = option(None, "display", "FPS_CAP", low=0, optional=float)   # 0: none; None: FPS_TARGET
     ui_width: float = option(0.15, "display", "ui_width", low=0, high=1)            # of the window's width
     pixels_per_arrow: int = option(32, "display", "pixels_per_arrow", low=1)
     arrow_width: float = option(0.0002, "display", "arrow_width", low=0)            # of the window's height

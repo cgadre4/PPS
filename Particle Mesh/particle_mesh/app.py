@@ -1,14 +1,15 @@
 """
 Composition root: builds the window, engine, renderers and UI, and runs the frame loop.
 
-Frame: input -> brush spawn/erase -> engine.step(dt) -> render (PM mesh or N-body circles) -> overlays -> ImGui
-panel -> window.show() -> FPS throttle (run() only). dt = (1 / FPS_TARGET) * 10**controls.log_time.
+Frame: another resolution, if asked for -> input -> brush spawn/erase -> engine.step(dt) -> render (PM mesh or N-body
+circles) -> overlays -> ImGui panel -> window.show() -> FPS throttle (run() only).
+dt = (1 / FPS_TARGET) * 10**controls.log_time, however many frames per second there are.
 """
 import time
 
 import taichi as ti
 
-from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.physics.engine import MeshError, SimulationEngine
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.circle_renderer import CircleRenderer
 from particle_mesh.render.colormap import Palettes
@@ -21,7 +22,7 @@ from particle_mesh.runtime.upload_heap import hold_upload_heap
 from particle_mesh.settings import load_settings
 from particle_mesh.ui.input import InputController
 from particle_mesh.ui.panel import SimulationGUI
-from particle_mesh.ui.state import Controls
+from particle_mesh.ui.state import Controls, ResolutionRequest
 from particle_mesh.ui.wheel import attach_wheel
 
 WINDOW_TITLE = "PyTorch + Taichi Flexible Physical Sandbox"
@@ -46,19 +47,38 @@ class App:
         self.upload_heap = None         # runtime.upload_heap.UploadHeapHold, set by build_app
         self.width = settings.width
         self.height = settings.height
-        self.target_frame_time = 1.0 / settings.fps_target
+        self.frame_dt = 1.0 / settings.fps_target       # simulated seconds per frame at time scale 1
         # FPS readout, refreshed every 0.5 s
         self.fps_display = 0.0
         self._fps_frames = 0
         self._fps_since = time.time()
 
+    def _change_resolution(self):
+        """Grant what the panel's resolution buttons asked for. The frame after the click only says that it is coming."""
+        request = self.controls.resolution
+        if not request.pending:
+            return
+        if not request.announced:
+            request.announced = True
+            return
+        self.controls.resolution = done = ResolutionRequest()
+        if request.physics is not None:
+            try:
+                self.engine.set_physics_multiplier(request.physics)
+            except MeshError as error:
+                print(f"[Mesh] {error}")
+                done.problem = f"Not changed: {error}"
+        if request.render is not None:
+            self.mesh_renderer.set_render_multiplier(request.render)
+
     def frame(self):
         """One frame, without the FPS throttle."""
+        self._change_resolution()
         engine, canvas, controls = self.engine, self.canvas, self.controls
         pm = engine.solver_type == 'pm'
 
         # Calculate active time delta based on time scale log slider
-        dt = self.target_frame_time * (10 ** controls.log_time)
+        dt = self.frame_dt * (10 ** controls.log_time)
 
         # FPS calculation
         self._fps_frames += 1
@@ -103,12 +123,12 @@ class App:
     def run(self):
         try:
             while self.window.running:
-                loop_start = time.time()
+                start = time.perf_counter()
                 self.frame()
-                # Throttle FPS
-                loop_elapsed = time.time() - loop_start
-                if loop_elapsed < self.target_frame_time:
-                    time.sleep(self.target_frame_time - loop_elapsed)
+                if self.controls.fps_cap > 0:
+                    left = 1.0 / self.controls.fps_cap - (time.perf_counter() - start)
+                    if left > 0:
+                        time.sleep(left)
         finally:
             self.close()
 
@@ -157,7 +177,7 @@ def build_app(settings, window_factory=None, engine_factory=SimulationEngine):
     mesh_renderer = MeshRenderer(engine.kernels, settings, overlap=overlaps_frames(settings.overlap_frames, engine))
     # Brush, spawn, time-scale and panel state shared by input handling and the panel
     controls = Controls.from_settings(settings)
-    panel = SimulationGUI(engine, camera, settings, palettes, controls)
+    panel = SimulationGUI(engine, camera, settings, palettes, controls, mesh_renderer)
     controller = InputController(window, camera, settings.width, settings.height, settings.slider("brush_radius")[:2],
                                  wheel=wheel.take if wheel is not None else None)
     app = App(window, engine, camera, palettes, controls, controller, panel, brush, circle_renderer, mesh_renderer,

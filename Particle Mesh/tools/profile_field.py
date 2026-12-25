@@ -2,13 +2,13 @@
 Profiler view of the PM field solve: which device kernels one solve launches and how long each takes.
 
     uv run python tools/profile_field.py [count] [--calls N] [--potential P] [--range R] [--pressure M]
+                                         [--physics-multiplier M]
     e.g.  uv run python tools/profile_field.py 1e6
 
 Heaviest kernels first, as time and launches per solve; Taichi's kernels are listed too, under their own names. Only trust
 the times on an idle GPU, and A/B them back to back (tools/bench_frame.py --solve-only) before acting on them.
 """
 import argparse
-import dataclasses
 
 import _common as C  # first: starts Taichi and torch the way the app does
 from torch.profiler import ProfilerActivity, profile
@@ -45,7 +45,7 @@ def main_():
     C.add_scene_arguments(parser)
     args = parser.parse_args()
 
-    settings = dataclasses.replace(C.SETTINGS, solver="pm")
+    settings = C.scene_settings(args, solver="pm")
     n = C.particle_count(args.count, settings)
     eng = C.build_engine(n, args, settings)
     print(f"{C.describe(args, settings)} particles={n:,d} convolution={eng.pm_solver.convolution.name}")

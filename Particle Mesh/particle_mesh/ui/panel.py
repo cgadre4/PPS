@@ -2,11 +2,14 @@ import ctypes
 import glob
 import math
 
+from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.ui.image_loader import browse_custom_image, load_image_particles
 
 IMAGE_PATTERNS = ('*.png', '*.jpg', '*.jpeg', '*.tif', '*.tiff')
 # Zoom factor of the panel's Zoom In / Zoom Out buttons
 PANEL_ZOOM_STEP = 1.5
+# Frame rate caps the panel offers besides FPS_TARGET, the configured one and none
+FPS_CAPS = (240.0,)
 
 
 def scan_images():
@@ -25,14 +28,16 @@ def slider(gui, label, value, low, high):
 
 
 class SimulationGUI:
-    def __init__(self, engine, camera, settings, palettes, controls, browse=browse_custom_image,
+    def __init__(self, engine, camera, settings, palettes, controls, mesh_renderer, browse=browse_custom_image,
                  load=load_image_particles, scan=scan_images):
         """
         The ImGui control panel. It calls engine commands, writes engine parameters and the shared Controls
-        (brush, spawn and time-scale values) in place. settings: the slider ranges and the panel's size. browse / load /
-        scan are the image picker, image loader and folder scan (injectable for tests).
+        (brush, spawn and time-scale values, requests for another resolution) in place. settings: the slider ranges and
+        the panel's size. mesh_renderer: whose resolution it shows. browse / load / scan are the image picker, image
+        loader and folder scan (injectable for tests).
         """
         self.engine = engine
+        self.mesh_renderer = mesh_renderer
         self.palettes = palettes  # colour themes (render.colormap.Palettes)
         self.controls = controls  # ui.state.Controls
         self.camera = camera
@@ -41,6 +46,7 @@ class SimulationGUI:
         self._load = load
         self._scan = scan
         self.ui_w = settings.ui_width       # panel width, fraction of the window
+        self.fps_caps = [*sorted({settings.fps_target, controls.fps_cap, *FPS_CAPS} - {0.0}), 0.0]
 
         # Image spawner variables. The folder is scanned once (and on "Rescan"), not every frame.
         self.custom_image_path = None
@@ -75,6 +81,30 @@ class SimulationGUI:
         if gui.button("Zoom Out"):
             cam.zoom_around_mouse(*self._scene_centre(), 1.0 / PANEL_ZOOM_STEP)
 
+    def _fps_controls(self, gui, fps):
+        controls, target = self.controls, self.settings.fps_target
+        gui.text(f"FPS: {fps:.1f} ({f'at most {controls.fps_cap:g}' if controls.fps_cap else 'no cap'})")
+        for cap in self.fps_caps:
+            if gui.button(f"FPS cap: {cap:g}" if cap else "FPS cap: off"):
+                controls.fps_cap = cap
+        gui.text(f"Every frame is 1/{target:g} s: time runs faster above {target:g} FPS")
+
+    def _resolution_controls(self, gui):
+        """The buttons only ask. The app grants it after the next frame, which says so here (ui.state.ResolutionRequest)."""
+        engine, view, request = self.engine, self.mesh_renderer.picture, self.controls.resolution
+        grid = engine.grid
+        gui.text("")
+        gui.text("--- RESOLUTION ---")
+        gui.text(f"Physics mesh {grid.width} x {grid.height}, cell {grid.cell_size:g} (x{engine.physics_multiplier})")
+        gui.text(f"Render {view.width} x {view.height} (x{view.cell})")
+        gui.text("Preparing the mesh..." if request.pending else request.problem)     # always a line: nothing jumps
+        for multiplier in engine.base_grid.multipliers():
+            if gui.button(f"Physics x{multiplier}"):
+                request.physics = multiplier
+        for multiplier in RENDER_MULTIPLIERS:
+            if gui.button(f"Render x{multiplier}"):
+                request.render = multiplier
+
     def _strength_slider(self, gui, label):
         """G (or the Coulomb constant), on a logarithmic scale."""
         low, high, _ = self.settings.slider("gravity")
@@ -103,8 +133,12 @@ class SimulationGUI:
         # --- System Stats ---
         gui.text("--- SYSTEM STATS ---")
         gui.text(f"Solver: {engine.solver_type.upper()}")
-        gui.text(f"FPS: {fps_display:.1f} / {self.settings.fps_target:.0f}")
         gui.text(f"Total Stars: {engine.live_count} / {engine.capacity()}")
+        self._fps_controls(gui, fps_display)
+
+        # The picture of N-body mode is made of dots, not of render cells
+        if pm:
+            self._resolution_controls(gui)
 
         gui.text("")
         gui.text("--- ACTIVE POTENTIAL ---")

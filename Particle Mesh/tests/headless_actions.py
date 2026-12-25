@@ -46,6 +46,7 @@ import torch  # noqa: E402
 
 from _offscreen import SCENE, OffscreenWindow  # noqa: E402
 from particle_mesh.app import build_app  # noqa: E402
+from particle_mesh.geometry import RENDER_MULTIPLIERS  # noqa: E402
 from particle_mesh.kernels.interface import PARKED  # noqa: E402
 from particle_mesh.physics import engine as E  # noqa: E402
 from support import lit_fraction, machine_settings  # noqa: E402
@@ -422,6 +423,64 @@ if PM:
                 step(f"{button}: {lab} {end}", FRAMES, sliders={lab: end}, held={LMB}, cursor=SCENE)
     step("gas pressure P default", 1, sliders={"Gas Pressure P": 1.0, "Poly Index (Gamma)": 1.0})
     step("Gas: Cold Dust (None)", FRAMES, press={"Gas: Cold Dust (None)"})
+
+# --- frame rate caps (the script does not throttle, so this only presses the buttons)
+for cap in APP.panel.fps_caps:
+    step(f"FPS cap {cap:g}", 1, press={f"FPS cap: {cap:g}" if cap else "FPS cap: off"})
+    if APP.controls.fps_cap != cap:
+        FAILURES.append(f"FPS cap {cap:g}: the cap is {APP.controls.fps_cap}")
+
+
+# --- every cell size of the mesh and of the picture, with everything going on (PM)
+def resolution(physics, render):
+    """Press the buttons; the frame after them shows the notice, and the next one is drawn in the new resolution."""
+    step(f"physics x{physics}, render x{render}", 3, press={f"Physics x{physics}", f"Render x{render}"})
+    now = ENG.physics_multiplier, APP.mesh_renderer.render_multiplier
+    if now != (physics, render):
+        FAILURES.append(f"physics x{physics}, render x{render}: the multipliers are {now}")
+
+
+if PM:
+    PHYSICS_MULTIPLIERS = ENG.base_grid.multipliers()
+    for physics in PHYSICS_MULTIPLIERS:
+        for render in RENDER_MULTIPLIERS:
+            resolution(physics, render)
+            at = f"x{physics}/x{render}"
+            step(f"{at}: spawn", FRAMES, held={LMB}, cursor=SCENE)
+            step(f"{at}: erase", FRAMES, held={RMB}, cursor=SCENE)
+            for key in ('p', 'f'):                                  # both views on, then off
+                step(f"{at}: {key} on", FRAMES, held={key})
+                release()
+            step(f"{at}: views, wheel in", FRAMES, cursor=SCENE, call=lambda: WHEEL.add(5))
+            frame_ok(f"{at}: views")
+            for key in ('p', 'f'):
+                step(f"{at}: {key} off", 1, held={key})
+                release()
+            step(f"{at}: zoom out", FRAMES, held={DOWN})
+            step(f"{at}: reset", 1, held={'r'})
+            release()
+            frame_ok(at)
+    for kind, button in POTENTIAL_BUTTONS.items():
+        step(f"{kind} with another mesh", 1, press={button})
+        for physics in reversed(PHYSICS_MULTIPLIERS):
+            resolution(physics, 1)
+            step(f"{kind} x{physics}: spawn", FRAMES, held={LMB}, cursor=SCENE)
+            step(f"{kind} x{physics}: another range", 1, sliders={"Force Range": "min"})
+            wait_rebuild(f"{kind} x{physics}: another range (rebuilt)")
+            step(f"{kind} x{physics}: full range", 1, sliders={"Force Range": "max"})
+            wait_rebuild(f"{kind} x{physics}: full range (rebuilt)")
+    step("gas with another mesh", 1, press={"Gas: Isothermal (Linear)"})
+    for physics in PHYSICS_MULTIPLIERS:
+        resolution(physics, 1)
+        step(f"gas x{physics}: spawn", FRAMES, held={LMB}, cursor=SCENE)
+    step("Gas: Cold Dust (None)", 1, press={"Gas: Cold Dust (None)"})
+    step("a mesh with the panel hidden", 1, press={"Physics x1", "Render x1"})
+    step("hide panel (M)", 3, held={'m'})
+    release()
+    step("show panel (M)", 1, held={'m'})
+    if (ENG.physics_multiplier, APP.mesh_renderer.render_multiplier) != (1, 1):
+        FAILURES.append("the multipliers did not go back to 1 with the panel hidden")
+    release()
 
 # --- worst case together: strongest gravity, longest time step, no friction, smallest softening and range
 step("worst case", 1, press={"Force: Gravity"}, sliders={
