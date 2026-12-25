@@ -332,7 +332,7 @@ Everything still open after PRs #1–#6, in the order it's being done. Option B 
 | 3 | Spawned galaxies drift (+20% radius by 2 s) because the screening formula is an approximation | 2.12 | Done (PR #7) |
 | 4 | Six hand-rolled `prev_*` key edge-trigger flags in `main.py` | §4 | Done (PR #7) |
 | 5 | Taichi fields allocated at import, forcing `ti.init()` before imports | §4 | Done (PR #7) |
-| 6 | **Option B: fused Triton / `torch.compile` particle kernels** (item 11's remaining part) | 5.4, 3.2 | Deferred: needs Visual Studio 2022 Build Tools |
+| 6 | **Option B: fused Triton / `torch.compile` particle kernels** (item 11's remaining part) | 5.4, 3.2 | Dropped (December 2026): the foundation stays PyTorch + Taichi, and §12 (G5) fuses the passes in Taichi |
 
 ---
 
@@ -473,3 +473,74 @@ Next-round candidates, from these numbers:
 - **Even/odd split of the column FFT: dropped.** Both lengths take a single cuFFT launch, so the split saves no pass and adds twiddle and combine traffic.
 
 Rejected by the panel, with reasons: complex32 FFTs (the DC term overflows fp16; no XPU half FFT), CUDA graphs (launch gaps <0.1 ms; Taichi kernels can't be captured), `torch.compile` and cuFFT callbacks (Triton / a compiled extension), `out=` FFT variants (compute into a temporary, then copy), inverse-output pruning and 2×2 quadrant splits on their own (the twiddle/combine passes cost more than they save), DCT/DST, Vico–Greengard and James methods (no R2R transforms in torch; no byte saving or Laplacian-only), occupied-box padding (scene-dependent frame time), a fused gradient kernel (~0.2 ms, below the A/B noise floor), and multi-rate field updates by default (already opt-in, `FIELD_INTERVAL`). The two-grid long/short-range split (~4.5–6.5 ms more) changes forces by ~0.1% and adds 250–350 lines, so it was not proposed under "keep the simulator mostly as is".
+
+## 12. Fused frame core (2026-12-24)
+
+Branch `perf/fast-frame-core`, compared with `master` b2c3449. Aim: fewer passes over the grids and particles, no GPU sync per step, and the GPU busy while the CPU presents.
+
+| ID | Change | Where | Measured (8192², RTX 5090) | Status |
+|---|---|---|---|---|
+| G1 | Force strength (G, Coulomb constant, spring k / N) split from the kernel's shape: it multiplies the gathered force, so it acts on the next step without a rebuild or debounce. | `potentials.strength`, `unit_params` | — | Done |
+| G2 | Column FFTs over a transposed, contiguous buffer, so the kernel multiply walks both operands in memory order. The path for every device and mesh size. | `convolution.TorchConvolution` | field solve at 1M 10.8 → 9.4 ms | Done |
+| G3 | The whole column half (zero-pad, FFT, kernel, inverse FFT, crop) in one Taichi kernel, 16 KB of shared memory per column; the padded columns are never stored. CUDA and 8192² only. | `taichi_fft.column_conv`, `TaichiConvolution` | field solve at 1M 10.5 → 7.0 ms, deposit included (3.6 ms of it `column_conv`); compiles for ~20 s once per machine, ~1 s per start | Done |
+| G4 | Pressure smoothing in real space (separable, zeros around the mesh) instead of a padded FFT. | `grid_ops.gaussian_smooth` | 2.3 / 2.9 / 4.5 ms at σ = 1.5 / 4 / 10 cells (`conv2d`: 2.4 / 4.6 / 9.6) | Done |
+| G5 | One particle pass: gather from phi without force grids, kick, drift, park escapes, deposit for the next solve, splat the view. Block-local deposit in shared memory on CUDA. | `taichi_impl.advance_local_kernel`, `advance_kernel` | the pass alone: 1.03 ms at 16M, 3.42 ms at 100M (before, as four passes: 2.4 and 12.0) | Done |
+| G6 | Escapes are parked and dropped at the next sort, instead of a test, a sync and a compaction in every step. The solver keeps the last pass's density only while a key over torch's write counters matches. | `particles.ParticleStore`, `pm_solver._density_state` | — | Done |
+| G7 | Taichi 1.7.4 keeps the tensors of each kernel's first call alive for the whole process. Kernels are now compiled on one-element arrays first. | `kernels/taichi_launch.py` | 1.1 GB | Done |
+| G8 | Overlapped presentation: the CPU hands frame k−1 to GGUI while the GPU computes frame k. One frame of latency. On with CUDA and the fused kernels (`OVERLAP_FRAMES`). | `render/frame_presenter.py`, `app.py` | whole frame at 1M, serial vs overlapped, 3 pairs: 23.1 / 24.8 / 24.9 → 17.6 / 18.9 / 18.7 ms | Done |
+| G9 | Force arrows sample the potential at their feet only, and go to GGUI as host vertices with their frame, without Taichi fields. | `render/arrows.py`, `grid_ops.sample_gradient` | building the vertices: 1.2 → 0.65 ms of CPU after batching the four CIC corners | Done |
+| G10 | The colour table cache was keyed by memory address, so a new theme tensor could inherit a freed one's colours. It never happened in the app, which keeps its themes; a test ran into it. | `colormap._color_lut` | `test_color_table_is_not_reused_for_another_theme` | Done |
+| T2 | `bench_frame.py`: median, p90 and p99 of step, present and the whole overlapped frame, `--present`; `tools/_common.py`. | tools | — | Done |
+
+### Final A/B
+
+RTX 5090, 8192² mesh, 3840×2160 view, offscreen, 100 frames after 60 steps, the same script on both sides. Gravity: medians of 3 alternating pairs. Pressure, N-body and the laptop profile: 2 pairs. 900 steps: one. p99 is the slowest of the 100 frames. The desktop and other programs were open, but idle.
+
+- **Step** is `engine.step` plus the splat of the view, with the GPU synchronised after each.
+- **Frame** is the step, the image and GGUI's hand-off, plus a stand-in for `window.show()`: reading GGUI's depth buffer, which makes it draw. `show()` itself needs a visible window and was **not measured**.
+
+| Case | Step, `master` | Step, branch | p99 | Frame, `master` | Frame, branch |
+|---|---|---|---|---|---|
+| 1M | 10.91 ms | 6.35 ms | 13.4 → 7.1 ms | 28.4 ms | 17.7 ms |
+| 16M | 12.51 ms | 7.05 ms | 15.2 → 8.8 ms | 30.1 ms | 17.9 ms |
+| 100M | 23.29 ms | 13.33 ms | 41.2 → 23.3 ms | 40.7 ms | 20.6 ms |
+| 100M, after 900 steps | 26.75 ms | 17.11 ms | 41.1 → 26.4 ms | 45.3 ms | 22.9 ms |
+| 1M, isothermal pressure | 21.2 ms | 11.4 ms | 23.7 → 12.4 ms | 38.4 ms | 18.6 ms |
+| 1M, Coulomb + isothermal | 24.8 ms | 11.7 ms | 26.3 → 12.7 ms | 42.5 ms | 19.0 ms |
+| N-body, 25k | 1.76 ms | 1.75 ms | 2.4 → 4.1 ms (one slow step; a longer check run found one on `master` too) | 4.4 ms | 4.3 ms |
+| 2048² laptop profile, torch kernels, 1M (on the 5090, not the Arc) | 0.92 ms | 0.81 ms | 1.3 → 1.2 ms | 12.4 ms | 12.2 ms |
+
+Memory: 7.70 → 5.55 GB allocated after 60 steps; peak 10.92 → 6.08 GB at 1M and 16M, 10.92 → 8.57 GB at 100M, 12.53 → 6.89 GB at 1M with isothermal pressure.
+
+Accuracy: force error against a float64 solve at 8192² 3.1e-4 rms with the Taichi kernel and 3.2e-4 with torch. The two agree to 4–6e-7 of phi for all four potentials. Trajectories after 40 steps differ from `master` by a median of at most 6e-3 cells, with Lennard-Jones excepted: it is chaotic, and `master` differs from itself there too.
+
+### Targets that were missed
+
+| Target | Result |
+|---|---|
+| Frame ≤ 16.5 ms at 1M, ≤ 17.0 ms at 16M | 17.7 and 17.9 ms. The targets came from a prototype measured in an earlier session (14.7 and 15.0 ms). Rerun in this session, the 1M prototype took 17.4–17.8 ms and `master` 28.5–28.8 (25.4 before), so GGUI's hand-off was slower on that day, not the branch. |
+| Isothermal pressure ≤ 4.5 ms per step | 5.0 ms. About 2.7 ms is the smoothing, most of the rest full-grid passes in `compute_pressure_forces`. In the overlapped frame at 1M it costs under 1 ms, because the GPU has time to spare. |
+| Allocated ≤ 5.5 GB | 5.55 GB |
+
+Arrows add 1.1–1.7 ms to the frame at 1M (3 pairs, median 1.3; target ≤ 1.5). On `master` they added 0.8–0.9 ms by the same measure, not the 4–5 ms assumed before. `master`'s frame is serial, so the two are not directly comparable, but the arrows did not get cheaper: what is left is launching ~50 small torch operations and GGUI's own line drawing.
+
+### What limits the frame now
+
+GGUI's hand-off of the 4K image: `set_image` plus the draw took ~16 ms of CPU on their own in this session (1.0 ms for an empty frame), against 6.35 ms for the step. Its cost jumps between a 3.2 and a 3.7 MB image, so a render cell size of 2 (1080p) does not help, but 4 does. Not tested: the Intel Arc (nothing here ran on it; its path is the torch one, with serial presentation), and a visible window.
+
+### Rejected
+
+| Idea | Why |
+|---|---|
+| Giving GGUI the image on the GPU | Taichi 1.7.4 on the CUDA arch reads a CUDA allocation as one of GGUI's own Vulkan device: access violation (also P3 in §10). `set_image_texture` needs program and GGUI on the same device. |
+| Presenting from a second thread | `set_image` holds the GIL. |
+| Row FFTs in a Taichi kernel | 1.83 ms against 1.72 for torch's. |
+| `K_eff` in the strided spectrum's layout, `irfft2` for the inverse (candidates of §11) | Superseded by G2 and G3. |
+| 512 threads and radix 8 in `column_conv` | 6.2 ms against 3.8: fewer registers per thread. One sparse twiddle table: 3 ms slower. |
+| One Taichi kernel permuting position, velocity and mass at the sort | 3.7 ms against 3.9 for three `index_select`s at 100M: no real gain. |
+| torch sort keys below a few million particles | They save 0.35 ms at 1M, but only once in 50 steps: not worth a second code path. |
+| `use_charge` as a template argument of the particle pass | No measurable gain (1.02–1.03 ms against 1.03 at 16M). |
+| Sorting more often in violent scenes | Estimated ~1 ms on average at 100M, for more frequent hitches. |
+| Centring the deposit patch on its block's mean position | No reliable gain with a stale sort. |
+
+Next, if the hand-off ever stops being the limit: gradient and division of the gas pressure in one kernel or in the particle gather; a sort spread over several steps (the slowest steps at 100M are the ones that sort).
