@@ -5,6 +5,7 @@ This is the only module that calls ti.init / ti.reset. init_taichi() is idempote
 SimulationEngine (kernels.make_backend reads the active arch) or a CircleRenderer (it creates Taichi fields) is built.
 """
 import os
+from typing import Any
 
 import taichi as ti
 import torch
@@ -77,8 +78,9 @@ def init_taichi(preferred: str | None = None) -> object:
     raise RuntimeError("[Taichi] Failed to initialize any backend")
 
 
-def print_status(engine) -> None:
-    """Startup banner: Taichi arch, torch device/version and the particle-kernel backend in use."""
+def print_status(engine: Any) -> None:
+    """Startup banner: Taichi arch, torch device/version and the particle-kernel backend in use. engine: a
+    physics.engine.SimulationEngine, which this layer cannot import."""
     settings, grid = engine.settings, engine.grid
     print("=" * 65)
     print("                    HARDWARE & COMPUTE STATUS                     ")

@@ -12,6 +12,8 @@ VERTEX_STRIDE = 12
 VERTEX_POSITION = slice(0, 2)       # x, y of a 2D vertex
 VERTEX_RGBA = slice(8, 12)
 
+Color = tuple[float, float, float]
+
 
 def _py_canvas(canvas, method):
     """The PyCanvas behind a ti.ui.Canvas if it has `method`, else None."""
@@ -19,12 +21,12 @@ def _py_canvas(canvas, method):
     return py_canvas if py_canvas is not None and hasattr(py_canvas, method) else None
 
 
-def host_vertex_buffer(n):
+def host_vertex_buffer(n: int) -> np.ndarray:
     """Persistent zeroed host vertex buffer for n vertices in GGUI's layout."""
     return np.zeros((n, VERTEX_STRIDE), dtype=np.float32)
 
 
-def draw_host_image(canvas, image):
+def draw_host_image(canvas: ti.ui.Canvas, image: np.ndarray) -> None:
     """
     Fill the canvas with an image: a (w, h) uint32 array of packed RGBA8 in GGUI's [x, y] layout, y = 0 at the bottom.
 
@@ -39,7 +41,8 @@ def draw_host_image(canvas, image):
         canvas.set_image(np.ascontiguousarray(image.view(np.uint8).reshape(*image.shape, 4)[..., :3]))
 
 
-def draw_host_lines(canvas, vbo, width, color=(0.0, 0.0, 0.0), per_vertex_color=False):
+def draw_host_lines(canvas: ti.ui.Canvas, vbo: np.ndarray, width: float, color: Color = (0.0, 0.0, 0.0),
+                    per_vertex_color: bool = False) -> bool:
     """
     Line segments (consecutive vertex pairs of a host_vertex_buffer), in one colour or in each vertex's own; width is
     relative to the window height. The vertices go to PyCanvas.lines as host-mapped memory: what Canvas.lines does after
@@ -53,7 +56,7 @@ def draw_host_lines(canvas, vbo, width, color=(0.0, 0.0, 0.0), per_vertex_color=
     return True
 
 
-def draw_host_triangles(canvas, vbo, color):
+def draw_host_triangles(canvas: ti.ui.Canvas, vbo: np.ndarray, color: Color) -> bool:
     """One-colour triangles (consecutive vertex triples of a host_vertex_buffer); see draw_host_lines."""
     py_canvas = _py_canvas(canvas, "triangles")
     if py_canvas is None:
@@ -69,7 +72,7 @@ class FallbackFields:
     def __init__(self):
         self._fields = {}
 
-    def get(self, name, values):
+    def get(self, name: str, values: np.ndarray) -> ti.MatrixField:
         """The field called `name`, filled with the (n, m) float32 array `values`."""
         field = self._fields.get(name)
         if field is None:

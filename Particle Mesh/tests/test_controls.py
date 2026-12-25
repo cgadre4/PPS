@@ -115,9 +115,9 @@ def test_pm_only_toggles_ignored_in_nbody(rig):
 def test_m_toggles_panel_and_arrow_click_reopens(rig):
     rig.frame(held={'m'})
     assert not rig.controls.ui_open
-    intent = rig.frame(held=(), cursor=(0.02, 0.97))
-    assert intent.hovering_ui                                   # the arrow is a UI element while the panel is hidden
-    rig.frame(held={ti.ui.LMB}, cursor=(0.02, 0.97))
+    rig.frame(held=(), cursor=(0.02, 0.97))
+    assert not rig.controls.ui_open
+    assert not rig.frame(held={ti.ui.LMB}, cursor=(0.02, 0.97)).spawn   # the arrow is a UI element while it is there
     assert rig.controls.ui_open
 
 
@@ -135,7 +135,7 @@ def test_pan_drag(rig, pan_keys):
     intent = rig.frame(held=pan_keys, cursor=(0.6, 0.4))
     ref.pan((0.6 - 0.5) * W, (0.4 - 0.5) * H)
     assert (rig.camera.cam_x, rig.camera.cam_y) == pytest.approx((ref.cam_x, ref.cam_y))
-    assert intent.modifying_view and not intent.spawn
+    assert not intent.spawn
 
 
 def test_ctrl_lmb_zoom_about_drag_start(rig):
@@ -147,7 +147,7 @@ def test_ctrl_lmb_zoom_about_drag_start(rig):
     ref.zoom_around_mouse(0.3 * W, 0.5 * H, math.exp((0.7 - 0.6) * 5.0))
     assert rig.camera.zoom == pytest.approx(ref.zoom)
     assert (rig.camera.cam_x, rig.camera.cam_y) == pytest.approx((ref.cam_x, ref.cam_y))
-    assert intent.modifying_view and not intent.spawn                   # Ctrl+LMB never spawns
+    assert not intent.spawn                                             # Ctrl+LMB never spawns
 
 
 def test_ctrl_rmb_resizes_brush_with_clamp(rig):
@@ -225,7 +225,7 @@ def test_releasing_ctrl_first_continues_the_drag(rig, button, read):
     rig.frame(held={CTRL, button}, cursor=(0.5, 0.52))
     before = read(rig)
     intent = rig.frame(held={button}, cursor=(0.5, 0.54))
-    assert not intent.spawn and not intent.erase and intent.modifying_view
+    assert not intent.spawn and not intent.erase
     assert read(rig) == pytest.approx(before * math.exp(0.02 * 5.0))
 
 

@@ -1,4 +1,5 @@
-"""torch_build_hint: the startup warning when the installed torch build can't use this machine's GPU."""
+"""runtime.device: torch_build_hint, the startup warning when the installed torch build can't use this machine's GPU, and
+AsyncCounter, with pinned host memory and without."""
 import pytest
 import torch
 

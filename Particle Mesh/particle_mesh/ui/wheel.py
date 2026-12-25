@@ -21,7 +21,7 @@ _SUBCLASS_ID = 0x5050      # any id unique to this hook on the window
 class WheelHook:
     """Counts wheel notches on one window (positive = away from the user). take() returns and clears them."""
 
-    def __init__(self, hwnd):
+    def __init__(self, hwnd: int):
         from ctypes import wintypes
         self.hwnd = hwnd
         self._notches = 0.0
@@ -50,29 +50,29 @@ class WheelHook:
             self.detach()
         return self._default(hwnd, msg, wparam, lparam)
 
-    def attach(self):
+    def attach(self) -> bool:
         self._attached = bool(self._set(self.hwnd, self._proc, _SUBCLASS_ID, 0))
         if self._attached:
             # Remove the subclass before interpreter teardown, in case the window outlives Python's callback
             atexit.register(self.detach)
         return self._attached
 
-    def detach(self):
+    def detach(self) -> None:
         if self._attached:
             self._attached = False
             self._remove(self.hwnd, self._proc, _SUBCLASS_ID)
 
     @property
-    def attached(self):
+    def attached(self) -> bool:
         return self._attached
 
-    def take(self):
+    def take(self) -> float:
         """Wheel notches since the last call (fractional for high-resolution wheels and touchpads)."""
         notches, self._notches = self._notches, 0.0
         return notches
 
 
-def find_window(title):
+def find_window(title: str) -> int | None:
     """HWND of this process's top-level window with the given title, or None."""
     from ctypes import wintypes
     user32 = ctypes.WinDLL("user32")
@@ -98,7 +98,7 @@ def find_window(title):
     return found[0] if found else None
 
 
-def attach_wheel(title):
+def attach_wheel(title: str) -> WheelHook | None:
     """A WheelHook on this process's window with that title, or None (not Windows, no such window, or the
     subclass failed)."""
     if sys.platform != "win32":

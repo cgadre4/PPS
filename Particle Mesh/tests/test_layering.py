@@ -2,7 +2,8 @@
 Architecture rules for the particle_mesh package, checked statically (AST) so a violation fails fast:
 - a module imports only from its own layer or lower ones (LAYERS);
 - only particle_mesh.kernels imports the Taichi kernel modules (taichi_*);
-- ti.init / ti.reset appear only in particle_mesh.runtime.bootstrap.
+- ti.init / ti.reset appear only in particle_mesh.runtime.bootstrap;
+- public functions and methods have type hints, those that Taichi compiles excepted.
 """
 import ast
 import os
@@ -55,6 +56,26 @@ def test_layering(module, path):
             if isinstance(node, ast.Attribute) and node.attr in ("init", "reset") \
                     and isinstance(node.value, ast.Name) and node.value.id == "ti":
                 pytest.fail(f"{module} calls ti.{node.attr} (only runtime.bootstrap may)")
+
+
+def _public_functions(body):
+    for node in body:
+        if isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
+            yield from _public_functions(node.body)
+        elif isinstance(node, ast.FunctionDef) and (node.name == "__init__" or not node.name.startswith("_")):
+            if not any(ast.unparse(decorator).startswith("ti.") for decorator in node.decorator_list):
+                yield node
+
+
+@pytest.mark.parametrize("module,path", MODULES, ids=[m for m, _ in MODULES])
+def test_public_functions_have_type_hints(module, path):
+    missing = []
+    for function in _public_functions(ast.parse(open(path, encoding="utf-8").read()).body):
+        arguments = function.args.posonlyargs + function.args.args + function.args.kwonlyargs
+        if any(a.annotation is None and a.arg not in ("self", "cls") for a in arguments) \
+                or (function.returns is None and function.name != "__init__"):
+            missing.append(f"{function.name} (line {function.lineno})")
+    assert not missing, f"{module}: {', '.join(missing)}"
 
 
 def test_init_taichi_is_idempotent():

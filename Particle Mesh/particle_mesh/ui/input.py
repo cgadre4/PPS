@@ -64,9 +64,6 @@ class Gesture(enum.Enum):
     ERASE = enum.auto()
 
 
-VIEW_GESTURES = (Gesture.PAN, Gesture.ZOOM, Gesture.BRUSH_SIZE)
-
-
 class GestureTracker:
     """Whoever gets the press keeps the gesture until that button is released. Pure logic: no window, no camera."""
 
@@ -109,8 +106,6 @@ class FrameIntent:
     world_x: float
     world_y: float
     world_radius: float
-    hovering_ui: bool       # the cursor is over the panel, or over the "show panel" arrow while that is hidden
-    modifying_view: bool    # a pan, zoom or brush size drag runs, or Ctrl or Space is held, so that a press starts one
     spawn: bool
     erase: bool
     spawn_count: int
@@ -222,8 +217,7 @@ class InputController:
 
         return FrameIntent(
             ring_norm=self.brush_anchor if gesture is Gesture.BRUSH_SIZE else mouse_norm,
-            world_x=world_x, world_y=world_y, world_radius=world_radius, hovering_ui=over_ui,
-            modifying_view=ctrl_pressed or space_pressed or gesture in VIEW_GESTURES,
+            world_x=world_x, world_y=world_y, world_radius=world_radius,
             # A brush drag that crosses the panel pauses there: the user cannot see what it does
             spawn=gesture is Gesture.SPAWN and not over_ui, erase=gesture is Gesture.ERASE and not over_ui,
             spawn_count=max(1, int(math.pi * (controls.radius ** 2) * controls.spawn_density)),
