@@ -66,7 +66,7 @@ class Crowding:
     """
 
     def __init__(self, device: torch.device):
-        self._sigma = None              # what _held was measured with
+        self._tile = None               # side of the tiles _held was measured with
         self._held = torch.ones((), device=device)
         self._rounded = torch.ones(1, dtype=torch.int32, device=device)
         self._seen = AsyncCounter(self._rounded)
@@ -76,19 +76,19 @@ class Crowding:
         """The held number, rounded, as of some recent poll(): what the panel shows."""
         return max(1, self._seen.value)
 
-    def update(self, own: torch.Tensor, sigma: float) -> torch.Tensor:
+    def update(self, own: torch.Tensor, tile: float) -> torch.Tensor:
         """own: 0-dim tensor, the average number of particles in a particle's own tile, itself included; 0 if there are
-        no particles, which starts again from 1. So does another sigma, because the tiles grow with it. Returns the held
-        value, 0-dim."""
-        if sigma != self._sigma:
-            self._sigma = sigma
+        no particles, which starts again from 1. tile: the side of the tiles, sigma or what the mesh allows. Another one
+        starts again as well: counts of larger tiles say nothing about these. Returns the held value, 0-dim."""
+        if tile != self._tile:
+            self._tile = tile
             self._held = torch.ones_like(self._held)
         self._held = torch.maximum(self._held, own - 1.0).masked_fill_(own == 0, 1.0)
         self._rounded.copy_(self._held.round())
         return self._held
 
     def reset(self) -> None:
-        self._sigma = None
+        self._tile = None
         self._held = torch.ones_like(self._held)
         self._rounded.fill_(1)
         self._seen.reset()

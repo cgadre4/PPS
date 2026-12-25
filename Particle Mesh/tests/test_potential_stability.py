@@ -99,18 +99,18 @@ def test_a_lone_pair_feels_the_plain_law(make_engine, solver):
 def test_the_held_value_only_rises_until_something_starts_it_again():
     c = Crowding(DEVICE)
 
-    def update(own, sigma=40.0):
-        return float(c.update(torch.tensor(own, device=DEVICE), sigma))
+    def update(own, tile=40.0):
+        return float(c.update(torch.tensor(own, device=DEVICE), tile))
     assert [update(own) for own in (1.0, 11.0, 5.0, 21.0, 2.0)] == [1.0, 10.0, 10.0, 20.0, 20.0]
-    assert update(5.0, sigma=80.0) == 4.0           # other tiles
-    assert update(0.0, sigma=80.0) == 1.0           # an empty scene
-    assert update(9.0, sigma=80.0) == 8.0
+    assert update(5.0, tile=80.0) == 4.0            # other tiles
+    assert update(0.0, tile=80.0) == 1.0            # an empty scene
+    assert update(9.0, tile=80.0) == 8.0
     c.poll()
     _sync()
     c.poll()
     assert c.value == 8
     c.reset()
-    assert c.value == 1 and update(3.0, sigma=80.0) == 2.0
+    assert c.value == 1 and update(3.0, tile=80.0) == 2.0
 
 
 def _sync():
@@ -138,9 +138,11 @@ def test_what_resets_the_crowding(make_engine, solver, count):
     assert _held(eng) < 0.5 * dense
 
 
-@pytest.mark.parametrize("solver,start,count", [("pm", 200000, 100000), ("nbody", 6000, 5000)])
-def test_painting_after_erasing_everything(make_engine, solver, start, count):
-    """The parked particles of an erased scene leave num_active > 0 over an empty mesh: 0 / 0 must not get in."""
+@pytest.mark.parametrize("solver,start,count,sort", [
+    ("pm", 200000, 100000, False), ("pm", 200000, 100000, True), ("nbody", 6000, 5000, False)])
+def test_painting_after_erasing_everything(make_engine, solver, start, count, sort):
+    """The parked particles of an erased scene leave num_active > 0 over an empty mesh: 0 / 0 must not get in. sort: the
+    step after the erase is one that sorts, so it drops them all and solves for no field."""
     def paint(eng):
         torch.manual_seed(5)
         eng.add_galaxy(CX, CY, BRUSH_RADIUS, count=count, vel_mult=1.0)
@@ -158,7 +160,9 @@ def test_painting_after_erasing_everything(make_engine, solver, start, count):
     eng.set_potential("lennard_jones")
     eng.step(DT)
     eng.remove_particles(CX, CY, 2.0 * WORLD_W)
+    eng.sort_interval = int(sort)
     eng.step(DT)
+    eng.sort_interval = 0
     assert _held(eng) == 1.0
     assert paint(eng) == pytest.approx(expected, rel=0.02)
 

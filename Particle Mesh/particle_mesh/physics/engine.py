@@ -113,8 +113,8 @@ class SimulationEngine:
         # Applied inside step() from that step's own field, so spawning needs no second solve (AUDIT §8 F04).
         self._pending_orbits = []
 
-        # What Lennard-Jones divides its force by. Survives kernel rebuilds and mesh changes; starts again when the
-        # potential is selected, sigma changes or the scene is empty
+        # What Lennard-Jones divides its force by. Survives kernel rebuilds and, unless its tiles change, mesh changes;
+        # starts again when the potential is selected, sigma changes or the scene is empty
         self.crowding = Crowding(self.device)
         # Direct N-body: fused Taichi kernel by default, tiled torch path if NBODY_KERNEL is "torch"
         self.nbody_solver = DirectNBodySolver(
@@ -458,7 +458,8 @@ class SimulationEngine:
 
     def _step_pm(self, dt, damping, uniform, window):
         self._tidy_particles()
-        if self.num_active == 0:
+        if self.num_active == 0:        # all of them had been erased or had left the mesh
+            self.crowding.reset()
             return None
         recompute = (self._field_dirty or self.field_interval <= 1 or self.step_count % self.field_interval == 0)
         hook = None

@@ -170,6 +170,25 @@ def test_the_crowding_is_kept(make_engine):
     assert float(eng.crowding._held) == held > 10.0
 
 
+@BACKENDS
+def test_a_visit_to_a_coarse_mesh_does_not_weaken_lennard_jones(make_engine, backend):
+    """A tile is at least one cell, so with a small sigma the tiles of a coarse mesh are far larger and fuller."""
+    eng = make_engine(200000, kernel_backend=backend)
+    eng.sigma = 6.0
+    eng.set_potential("lennard_jones")
+
+    def step():
+        eng.step(1e-6)
+        return float(eng.crowding._held), torch.stack(eng._field_at(0, eng.num_active))
+    held, force = step()
+    eng.set_physics_multiplier(8)
+    assert step()[0] > 10.0 * held
+    eng.set_physics_multiplier(1)
+    held_again, force_again = step()
+    assert held_again == pytest.approx(held, rel=0.01)
+    assert float((force_again - force).norm()) <= 0.01 * float(force.norm())
+
+
 # ---------------------------------------------------------------------- memory
 
 @needs_gpu_memory

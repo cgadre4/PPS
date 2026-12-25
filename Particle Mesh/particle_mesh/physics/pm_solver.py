@@ -167,15 +167,17 @@ class ParticleMeshSolver:
         self.phi_pad = self.convolution.solve(self._row_pad)
         self.phi_scaled = self.phi_pad[:, :self.grid.width]
         if kind == 'lennard_jones' and self.crowding is not None:
-            # With the sigma of the kernel in use: while its slider moves, the engine's is ahead of it
-            self.phi_scaled.div_(self.crowding.update(self._own_tile_count(self.kernel_sigma), self.kernel_sigma))
+            # With the sigma of the kernel in use: while its slider moves, the engine's is ahead of it. A tile is a whole
+            # number of cells, so on a coarse mesh it can be much larger than sigma
+            cells = max(1, round(self.kernel_sigma / self.grid.cell_size))
+            self.phi_scaled.div_(self.crowding.update(self._own_tile_count(cells), cells * self.grid.cell_size))
         self.field_valid = True
 
-    def _own_tile_count(self, sigma):
-        """How many particles share a particle's own sigma-sized tile, itself included, on average: sum(c^2) / sum(c)
+    def _own_tile_count(self, cells):
+        """How many particles share a particle's own tile of cells x cells, itself included, on average: sum(c^2) / sum(c)
         over the tile counts c, and 0 on an empty mesh. The masses are all 1 in Lennard-Jones mode, so the density counts
         particles."""
-        counts = block_sums(self.density_grid, max(1, round(sigma / self.grid.cell_size)))
+        counts = block_sums(self.density_grid, cells)
         return (counts * counts).sum() / counts.sum().clamp(min=1.0)
 
     def corners(self, positions: torch.Tensor) -> Corners:
