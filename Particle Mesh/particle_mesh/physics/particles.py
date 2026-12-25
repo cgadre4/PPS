@@ -2,12 +2,13 @@
 The particles: their preallocated arrays, sorting, and everything that adds or removes some.
 
 The live ones fill the first num_active slots, in no particular order. With a fused kernel backend, particles that left
-the mesh stay among them as parked slots (kernels.interface) until the next sort or compaction. The arrays are swapped
-with spare ones by every sort and compaction, so never keep a reference to them across a step.
+the mesh or were erased stay among them as parked slots (kernels.interface) until the next sort or compaction. The arrays
+are swapped with spare ones by every sort and compaction, so never keep a reference to them across a step.
 """
 import math
 
 import torch
+from torch.autograd.graph import increment_version
 
 from particle_mesh.kernels.interface import ALIVE_MIN, PARKED_KEY
 from particle_mesh.runtime.device import AsyncCounter, const_tensor
@@ -51,7 +52,7 @@ class ParticleStore:
         """
         Changes whenever the particles' positions, masses or number may have changed through PyTorch: a tensor's
         _version counts in-place writes, also through views and out=. Writes by Taichi kernels do not count, so
-        whoever launches one that moves particles has to take the key again afterwards.
+        whoever launches one that moves particles has to call increment_version, or take the key again afterwards.
         """
         return (self._id, self.pos.data_ptr(), self.pos._version, self.masses.data_ptr(), self.masses._version,
                 self.num_active)
@@ -73,11 +74,12 @@ class ParticleStore:
 
     # ------------------------------------------------------------------ adding
 
-    def free_slots(self, capacity):
-        """How many particles fit below `capacity`. Drops parked particles first if there is no room (one sync)."""
-        if self.num_active >= capacity:
+    def free_slots(self, capacity, wanted):
+        """How many of `wanted` more particles fit below `capacity`. Drops the parked ones first (one sync) if those are
+        in the way."""
+        if self.num_active + wanted > capacity:
             self.drop_parked()
-        return max(0, capacity - self.num_active)
+        return max(0, min(wanted, capacity - self.num_active))
 
     def append(self, pos, vel, masses):
         """Add particles at the end; the caller has clipped them to free_slots(). Returns their (start, end) range."""
@@ -112,6 +114,12 @@ class ParticleStore:
         """Delete the particles whose mask (bool, (num_active,)) is false, and the parked ones. The rest stay in order.
         One sync. Returns whether anything was removed."""
         return self._compact(mask & self._live() if self.kernels.fused else mask)
+
+    def park_disk(self, x, y, radius):
+        """Delete the particles within radius of (x, y) without a sync and without moving the others: they are parked, as
+        a fused pass does with escapes. Only for particles that such a pass advances."""
+        self.kernels.park_disk(self, x, y, radius)
+        increment_version(self.pos)         # key() cannot see what a Taichi kernel writes
 
     def _compact(self, mask):
         """keep(), for a mask that is already false for every parked slot."""

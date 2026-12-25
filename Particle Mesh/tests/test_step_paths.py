@@ -242,10 +242,10 @@ CHANGES = {
                                     e.remove_particles(CX, CY, 100.0)),
     "erase": lambda e: e.remove_particles(CX, CY, 300.0),
     "erase and refill to the same count": lambda e: (
-        e.remove_particles(CX, CY, 300.0),
+        e.remove_particles(CX, CY, 300.0), e.settle(),
         e.load_particles_from_array((torch.rand(20000 - e.num_active, 2) * 50 + 1000).numpy())),
     "load an image": lambda e: e.load_particles_from_array((torch.rand(500, 2) * 100 + 900).numpy()),
-    "shrink": lambda e: setattr(e, "num_active", 5000),
+    "shrink": lambda e: (e.settle(), setattr(e, "num_active", 5000)),
     "random charges": lambda e: e.set_potential("coulomb"),
     "sort": lambda e: e.particles.sort(),
     "settle": lambda e: e.settle(),
@@ -291,18 +291,19 @@ def test_written_positions_change_the_next_force(make_engine, centre):
 
 
 def test_sort_is_due_not_scheduled(make_engine, monkeypatch):
-    """A sort that comes due while spawned disks wait for their orbit speeds happens at the next opportunity, not a whole
-    interval later."""
+    """A sort that comes due while spawned disks wait for their orbit speeds happens right after the step that sets them:
+    painting without a pause must not put it off, and the sort must not invalidate the density."""
     eng = make_engine(1000)
     eng.sort_interval = 4
     eng.precompute_kernel()
     sorts, real = [], eng.particles.sort
     monkeypatch.setattr(eng.particles, "sort", lambda: (sorts.append(eng.step_count), real())[1])
     for i in range(12):
-        if i == 4:
+        if i >= 3:
             eng.add_galaxy(CX, CY, 50.0, count=100, vel_mult=1.0)
         eng.step(1e-3)
-    assert sorts == [0, 5, 9]
+        assert eng.pm_solver.density_is_current(eng.particles) == eng.kernels.fused
+    assert sorts == [0, 4, 8]
 
 
 def test_step_returns_the_splat_of_the_moved_particles(make_engine):
@@ -316,6 +317,51 @@ def test_step_returns_the_splat_of_the_moved_particles(make_engine):
         assert eng.step(1e-2) is None
     else:
         assert counts is None
+
+
+def test_rows_cannot_be_filled_while_particles_are_parked(make_engine):
+    """Growing num_active after writing rows by hand must not lose them to a compaction."""
+    eng = make_engine(100)
+    eng.precompute_kernel()
+    eng.pos[7], eng.vel[7] = torch.tensor([1.0, CY]), torch.tensor([-2000.0, 0.0])
+    eng.step(1e-2)
+    if eng.kernels.fused:
+        with pytest.raises(RuntimeError, match="settle"):
+            eng.num_active = 110
+    eng.settle()
+    eng.pos[99:110] = CX
+    eng.num_active = 110
+    assert bool((eng.pos[99:110] == CX).all())
+
+
+def test_a_nearly_full_engine_reuses_the_slots_of_particles_that_left(make_engine, monkeypatch):
+    """An image or a brush stroke that does not fit next to the parked particles gets their slots."""
+    eng = make_engine(1000)
+    eng.precompute_kernel()
+    monkeypatch.setattr(eng, "capacity", lambda: 1010)
+    eng.pos[:400], eng.vel[:400] = torch.tensor([1.0, CY]), torch.tensor([-2000.0, 0.0])
+    eng.step(1e-2)
+    eng.load_particles_from_array((torch.rand(300, 2) * 100 + 900).numpy())
+    eng.settle()
+    assert eng.num_active == 900
+    eng.add_galaxy(CX, CY, 100.0, count=300, vel_mult=1.0)
+    assert eng.num_active == 1010
+
+
+def test_erased_particles_are_gone_at_once(make_engine):
+    """From the physics, the picture and (within a few steps) the count, also when they are only parked."""
+    from particle_mesh.view_state import ViewWindow
+    eng = make_engine(20000)
+    eng.precompute_kernel()
+    eng.step(1e-3)
+    inside = int(((eng.pos[:20000] - torch.tensor([CX, CY], device=eng.device)).norm(dim=1) <= 300.0).sum())
+    eng.remove_particles(CX, CY, 300.0)
+    assert 0 < inside < 20000
+    assert float(_fresh_density(eng).sum()) == pytest.approx(20000 - inside, abs=1e-1)
+    window = ViewWindow(0.0, 0.0, 0.25, int(eng.universe_w / 4), int(eng.universe_h / 4))
+    assert int(eng.kernels.splat_view(eng.pos, eng.num_active, window).sum()) == 20000 - inside
+    eng.settle()
+    assert eng.num_active == eng.live_count == 20000 - inside
 
 
 def test_live_count_and_settle(make_engine):

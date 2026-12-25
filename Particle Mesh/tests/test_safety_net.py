@@ -38,6 +38,7 @@ def test_remove_particles_keeps_survivors_in_order(make_engine):
     expected_pos = torch.cat((eng.pos[:per], eng.pos[2 * per:3 * per])).clone()
     expected_vel = torch.cat((eng.vel[:per], eng.vel[2 * per:3 * per])).clone()
     eng.remove_particles(cx, cy, 60.0)
+    eng.settle()                                    # fused kernels park the erased ones first
     assert eng.num_active == 2 * per
     assert torch.equal(eng.pos[:2 * per], expected_pos)
     assert torch.equal(eng.vel[:2 * per], expected_vel)

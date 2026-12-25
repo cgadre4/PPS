@@ -17,8 +17,10 @@ from particle_mesh.kernels.interface import ALIVE_MIN, PARKED, PARKED_KEY
 
 ndarray = ti.types.ndarray
 
-# advance_local_kernel: particles per thread block, and the side of the patch of cells a block sums into in shared
-# memory: the sort tile (at most 32 cells) of the block's middle particle plus a margin of 8 cells or more
+# Block-local deposit, for CUDA and particles sorted by tiles of at most MAX_LOCAL_TILE cells: BLOCK consecutive
+# particles sum their deposit into a patch of SIDE x SIDE cells in shared memory, in fixed point, and add every touched
+# cell to the grid once. The patch is the sort tile of the block's middle particle plus a margin of 8 cells or more.
+# Particles outside it use global atomics, so a stale sort costs time, never accuracy.
 BLOCK = 512
 SIDE = 48
 MAX_LOCAL_TILE = 32
@@ -128,6 +130,55 @@ def _to_fixed(v):
 
 
 @ti.func
+def _patch_origin(pos: ti.template(), p, n, inv_cell, tile):
+    # Cell (0, 0) of the patch of thread p's block. Call it before any thread of the block moves its particle.
+    middle = ti.min(p - (p & (BLOCK - 1)) + BLOCK // 2, n - 1)
+    margin = (SIDE - tile) // 2
+    ox = ti.cast(ti.max(pos[middle, 0] * inv_cell, 0.0), ti.i32) // tile * tile - margin
+    oy = ti.cast(ti.max(pos[middle, 1] * inv_cell, 0.0), ti.i32) // tile * tile - margin
+    return ox, oy
+
+
+@ti.func
+def _patch_share(thread):
+    # How many of the patch's cells this thread clears and flushes: thread, thread + BLOCK, ...
+    return (SIDE * SIDE + BLOCK - 1 - thread) // BLOCK
+
+
+@ti.func
+def _clear_patch(patch: ti.template(), p):
+    thread = p & (BLOCK - 1)
+    for k in range(_patch_share(thread)):
+        patch[k * BLOCK + thread] = 0
+
+
+@ti.func
+def _add_to_patch(patch: ti.template(), density: ti.template(), ox, oy, m, i0, j0, i1, j1, wx, wy):
+    u = i0 - ox
+    v = j0 - oy
+    if 0 <= u < SIDE - 1 and 0 <= v < SIDE - 1:
+        cell = v * SIDE + u
+        du = i1 - i0                                # 0 at the clamped far edge
+        dv = (j1 - j0) * SIDE
+        ti.atomic_add(patch[cell], _to_fixed(m * (1.0 - wx) * (1.0 - wy)))
+        ti.atomic_add(patch[cell + du], _to_fixed(m * wx * (1.0 - wy)))
+        ti.atomic_add(patch[cell + dv], _to_fixed(m * (1.0 - wx) * wy))
+        ti.atomic_add(patch[cell + du + dv], _to_fixed(m * wx * wy))
+    else:
+        _add_to_grid(density, m, i0, j0, i1, j1, wx, wy)
+
+
+@ti.func
+def _flush_patch(patch: ti.template(), density: ti.template(), ox, oy, p):
+    thread = p & (BLOCK - 1)
+    for k in range(_patch_share(thread)):
+        cell = k * BLOCK + thread
+        total = patch[cell]
+        if total != 0:                              # only cells of the mesh were ever touched
+            ti.atomic_add(density[oy + cell // SIDE, ox + cell % SIDE], total * (1.0 / FIXED_ONE))
+
+
+@ti.func
 def _splat(counts: ti.template(), x, y, cam_x, cam_y, scale, view_w, view_h):
     # counts is (view_w, view_h) int32, x-major (GGUI [x, y] layout), like the torch backend's
     gx = ti.floor((x - cam_x) * scale)
@@ -210,24 +261,13 @@ def advance_local_kernel(
     cam_x: ti.f32, cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32, tile: ti.i32,
     gas_model: ti.template(), with_splat: ti.template()
 ):
-    """
-    advance_kernel for CUDA and particles sorted by tiles of `tile` <= MAX_LOCAL_TILE cells: BLOCK consecutive particles
-    sum their deposit into a SIDE x SIDE patch of cells in shared memory, in fixed point, and add every touched cell to
-    the grid once. Particles outside the patch use global atomics, so a stale sort costs time, never accuracy.
-    """
+    """advance_kernel with the block-local deposit (see BLOCK)."""
     inv_cell = 1.0 / cell_size
     ti.loop_config(block_dim=BLOCK)
     for p in range((n + BLOCK - 1) // BLOCK * BLOCK):           # whole blocks: every thread reaches every barrier
         patch = ti.simt.block.SharedArray((SIDE * SIDE,), ti.i32)
-        thread = p & (BLOCK - 1)
-        share = (SIDE * SIDE + BLOCK - 1 - thread) // BLOCK     # patch cells this thread clears and flushes
-        for k in range(share):
-            patch[k * BLOCK + thread] = 0
-        # Patch origin; read before the barrier, so before any thread of the block moves its particle
-        middle = ti.min(p - thread + BLOCK // 2, n - 1)
-        margin = (SIDE - tile) // 2
-        ox = ti.cast(ti.max(pos[middle, 0] * inv_cell, 0.0), ti.i32) // tile * tile - margin
-        oy = ti.cast(ti.max(pos[middle, 1] * inv_cell, 0.0), ti.i32) // tile * tile - margin
+        _clear_patch(patch, p)
+        ox, oy = _patch_origin(pos, p, n, inv_cell, tile)
         ti.simt.block.sync()
         if p < n:
             x, y, m, alive = _push_particle(
@@ -235,26 +275,11 @@ def advance_local_kernel(
                 dt, damping, strength, use_charge, uniform_x, uniform_y, gas_scale, gas_gamma, gas_floor, gas_model)
             if alive != 0:
                 i0, j0, i1, j1, wx, wy = _cic_corners(x, y, inv_cell, grid_w, grid_h)
-                u = i0 - ox
-                v = j0 - oy
-                if 0 <= u < SIDE - 1 and 0 <= v < SIDE - 1:
-                    cell = v * SIDE + u
-                    du = i1 - i0                                # 0 at the clamped far edge
-                    dv = (j1 - j0) * SIDE
-                    ti.atomic_add(patch[cell], _to_fixed(m * (1.0 - wx) * (1.0 - wy)))
-                    ti.atomic_add(patch[cell + du], _to_fixed(m * wx * (1.0 - wy)))
-                    ti.atomic_add(patch[cell + dv], _to_fixed(m * (1.0 - wx) * wy))
-                    ti.atomic_add(patch[cell + du + dv], _to_fixed(m * wx * wy))
-                else:
-                    _add_to_grid(density, m, i0, j0, i1, j1, wx, wy)
+                _add_to_patch(patch, density, ox, oy, m, i0, j0, i1, j1, wx, wy)
                 if ti.static(with_splat):
                     _splat(counts, x, y, cam_x, cam_y, scale, view_w, view_h)
         ti.simt.block.sync()
-        for k in range(share):
-            cell = k * BLOCK + thread
-            total = patch[cell]
-            if total != 0:                                      # only cells of the mesh were ever touched
-                ti.atomic_add(density[oy + cell // SIDE, ox + cell % SIDE], total * (1.0 / FIXED_ONE))
+        _flush_patch(patch, density, ox, oy, p)
         ti.simt.block.sync()
 
 
@@ -267,6 +292,42 @@ def deposit_kernel(
         if pos[p, 0] >= ALIVE_MIN:
             i0, j0, i1, j1, wx, wy = _cic_corners(pos[p, 0], pos[p, 1], inv_cell, grid_w, grid_h)
             _add_to_grid(density, ti.cast(mass[p], ti.f32), i0, j0, i1, j1, wx, wy)
+
+
+@ti.kernel
+def deposit_local_kernel(
+    pos: ndarray(), mass: ndarray(), density: ndarray(), n: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32,
+    tile: ti.i32
+):
+    """deposit_kernel with the block-local deposit (see BLOCK)."""
+    inv_cell = 1.0 / cell_size
+    ti.loop_config(block_dim=BLOCK)
+    for p in range((n + BLOCK - 1) // BLOCK * BLOCK):           # whole blocks: every thread reaches every barrier
+        patch = ti.simt.block.SharedArray((SIDE * SIDE,), ti.i32)
+        _clear_patch(patch, p)
+        ox, oy = _patch_origin(pos, p, n, inv_cell, tile)
+        ti.simt.block.sync()
+        if p < n:
+            if pos[p, 0] >= ALIVE_MIN:
+                i0, j0, i1, j1, wx, wy = _cic_corners(pos[p, 0], pos[p, 1], inv_cell, grid_w, grid_h)
+                _add_to_patch(patch, density, ox, oy, ti.cast(mass[p], ti.f32), i0, j0, i1, j1, wx, wy)
+        ti.simt.block.sync()
+        _flush_patch(patch, density, ox, oy, p)
+        ti.simt.block.sync()
+
+
+@ti.kernel
+def park_disk_kernel(
+    pos: ndarray(), vel: ndarray(), escaped: ndarray(), n: ti.i32, x: ti.f32, y: ti.f32, radius: ti.f32
+):
+    for p in range(n):
+        dx = pos[p, 0] - x
+        dy = pos[p, 1] - y
+        if pos[p, 0] >= ALIVE_MIN and dx * dx + dy * dy <= radius * radius:
+            ti.atomic_add(escaped[0], 1)
+            for k in range(2):
+                pos[p, k] = PARKED
+                vel[p, k] = 0.0
 
 
 @ti.kernel

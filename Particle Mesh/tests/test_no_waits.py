@@ -104,6 +104,10 @@ class Scene:
             self.eng.set_potential("coulomb")
         self.paint()
 
+    def erase(self):
+        self.eng.remove_particles(CX, CY, 100.0)
+        self.step()
+
     def drag_softening_with_pressure(self):
         self.eng.set_pressure_model("isothermal")
         self.eng.softening_length += 0.01
@@ -111,7 +115,8 @@ class Scene:
 
 
 @pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "change_theme_and_draw", "zoom_with_arrows",
-                                    "zoom_the_potential", "paint", "paint_charges", "drag_softening_with_pressure"])
+                                    "zoom_the_potential", "paint", "paint_charges", "erase",
+                                    "drag_softening_with_pressure"])
 def test_frames_never_wait_for_the_gpu(make_engine, queue_work, action):
     assert not waits(getattr(Scene(make_engine(20000)), action), queue_work)
 

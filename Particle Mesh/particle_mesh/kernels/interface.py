@@ -37,9 +37,14 @@ class ParticleKernels(Protocol):
     name: str
     fused: bool     # advance() parks escapes, leaves the moved particles' density in `density` and draws `window`
 
-    def deposit(self, pos, mass, n, density, cell_size, grid_w):
+    def deposit(self, pos, mass, n, density, cell_size, grid_w, tile=None):
         """Overwrite density[:, :grid_w] with the clamped CIC deposit. density is (H, W) or a wider (H, >= W) buffer
-        whose other columns (the solver's FFT padding) are left alone. The Taichi backend needs it contiguous."""
+        whose other columns (the solver's FFT padding) are left alone. The Taichi backend needs it contiguous.
+        tile: the particles are more or less sorted by tiles of this many cells (ParticleStore.tile), which a backend
+        may use to go faster."""
+
+    def park_disk(self, particles, x, y, radius):
+        """Fused backends only: park the live particles within radius of (x, y), and count them in particles.escaped."""
 
     def smooth(self, density, grid_w, weights):
         """density[:, :grid_w] smoothed along both axes with symmetric 1D weights (an odd number of them), as if zeros

@@ -162,8 +162,10 @@ class SimulationEngine:
 
     @num_active.setter
     def num_active(self, n):
-        """For tests and tools that fill the arrays by hand: particles 0..n are in use from now on."""
-        self.settle()
+        """For tests and tools that fill the arrays by hand: particles 0..n are in use from now on. Not while there are
+        parked particles: dropping them reorders the arrays, so settle() has to come before the rows are written."""
+        if int(self.particles.escaped) > 0:
+            raise RuntimeError("some particles have left the mesh: call settle() before filling the arrays")
         self.particles.num_active = n
 
     @property
@@ -176,6 +178,11 @@ class SimulationEngine:
         every row of pos[:num_active] is on the mesh. Waits for the GPU: for tests, tools and exact counts."""
         self._flush_pending_orbits()        # dropping particles would invalidate their index ranges
         self.particles.drop_parked()
+
+    @property
+    def _parks(self):
+        """Whether the steps park the particles that leave the mesh, so that parked ones are allowed in the arrays."""
+        return self.solver_type == 'pm' and self.kernels.fused
 
     def _tidy_particles(self):
         """Sort when it is due, or at least drop the particles that have left the mesh. Never while spawned disks still
@@ -296,14 +303,14 @@ class SimulationEngine:
         self.vel[start:end, 0] = dy / r * speed
         self.vel[start:end, 1] = -dx / r * speed
 
-    def _free_slots(self):
-        """How many particles may be added. At capacity this first drops the ones that have left the mesh."""
-        if self.num_active >= self.capacity():
+    def _free_slots(self, wanted):
+        """How many of `wanted` particles may be added. If not all, this first drops the ones that have left the mesh."""
+        if self.num_active + wanted > self.capacity():
             self._flush_pending_orbits()    # dropping particles would invalidate their index ranges
-        return self.particles.free_slots(self.capacity())
+        return self.particles.free_slots(self.capacity(), wanted)
 
     def add_galaxy(self, world_x, world_y, world_radius, count=5000, vel_mult=0.0):
-        count = min(int(count), self._free_slots())
+        count = self._free_slots(int(count))
         if count <= 0:
             return
 
@@ -338,14 +345,19 @@ class SimulationEngine:
             self._pending_orbits.append((start, end, world_x, world_y, vel_mult))
 
     def remove_particles(self, world_x, world_y, world_radius):
+        """Erase the particles in a disk. With fused PM steps they are parked, which never waits for the GPU; num_active
+        then still counts them until the next sort (live_count does not)."""
         if self.num_active == 0:
             return
-        self._flush_pending_orbits()   # compaction below would invalidate their index ranges
+        self._flush_pending_orbits()   # a compaction would invalidate their index ranges, and parked ones have no speed
+        if self._parks:
+            self.particles.park_disk(world_x, world_y, world_radius)
+            self._field_dirty = True
+            return
         p = self.pos[:self.num_active]
         dx = p[:, 0] - float(world_x)
         dy = p[:, 1] - float(world_y)
-        keep = dx.mul_(dx).add_(dy.mul_(dy)) > float(world_radius) ** 2
-        if self.particles.keep(keep):
+        if self.particles.keep(dx.mul_(dx).add_(dy.mul_(dy)) > float(world_radius) ** 2):
             self._field_dirty = True
 
     def load_particles_from_array(self, np_coords):
@@ -354,7 +366,7 @@ class SimulationEngine:
         """
         if np_coords is None or len(np_coords) == 0:
             return
-        coords = torch.from_numpy(np_coords[:self._free_slots()]).to(self.device)
+        coords = torch.from_numpy(np_coords[:self._free_slots(len(np_coords))]).to(self.device)
         coords = coords[self.particles.inside(coords)]
         if len(coords) == 0:
             return
@@ -387,7 +399,7 @@ class SimulationEngine:
         self.step_count += 1
 
         # Open boundary: particles that drifted off the mesh are gone. The fused PM pass has parked them already.
-        if self.solver_type == 'pm' and self.kernels.fused:
+        if self._parks:
             self.particles.tick()
         elif self.particles.drop_outside():
             self._field_dirty = True
@@ -421,6 +433,8 @@ class SimulationEngine:
             window=window
         )
         self._field_dirty = False
+        if hook is not None:
+            self._tidy_particles()      # the pending speeds held it up: while painting, that is in every step
         return counts
 
 

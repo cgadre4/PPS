@@ -113,6 +113,24 @@ def test_fused_pass_matches_the_torch_backend(block_local, device, tile, gas, us
     assert torch.equal(store.masses[:N].cpu(), ref.masses[:N])
 
 
+@pytest.mark.skipif(not ON_CUDA, reason="needs CUDA")
+@pytest.mark.parametrize("tile", [8, 32])
+@pytest.mark.parametrize("sort", [True, False], ids=["sorted", "unsorted"])
+def test_block_local_deposit_matches_the_global_one(tile, sort):
+    """With particles at and beyond every edge, parked ones, and both signs of charge, into a row-padded buffer."""
+    pos, vel, mass, _, _ = _state()
+    pos[1000:1010] = torch.tensor([UW + 0.4, -0.3])
+    pos[2000:2600] = PARKED
+    store = _store(K.TaichiBackend(), E.DEVICE, pos, vel, mass, tile, sort)
+    grids = [torch.full((H, 2 * W), 7.0, device=E.DEVICE) for _ in range(2)]
+    for grid, block_local in zip(grids, (False, True)):
+        K.TaichiBackend(block_local).deposit(store.pos, store.masses, N, grid, CS, W, tile)
+    assert (grids[0] - grids[1]).abs().max() < 1e-4 and bool((grids[1][:, W:] == 7.0).all())
+    live = pos[:, 0] >= 0
+    live[1000:1010] = True
+    assert float(grids[1][:, :W].double().sum()) == pytest.approx(float(mass[live].sum()), abs=1e-2)
+
+
 @pytest.mark.parametrize("block_local,device", FUSED)
 def test_force_is_not_halved_at_any_edge(block_local, device):
     """phi = -x - y has the same force everywhere, up to the last half cell of every edge."""

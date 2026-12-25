@@ -82,7 +82,7 @@ class TorchBackend:
         self._stencil = (pos, pos._version, args, stencil)
         return stencil
 
-    def deposit(self, pos, mass, n, density, cell_size, grid_w):
+    def deposit(self, pos, mass, n, density, cell_size, grid_w, tile=None):
         KT.deposit(self._stencil_for(pos, n, cell_size, grid_w, density.shape[0]), mass, n, density)
 
     def smooth(self, density, grid_w, weights):
@@ -112,7 +112,7 @@ class TaichiBackend:
     fused = True
 
     def __init__(self, block_local=None):
-        """block_local: deposit through shared memory (advance_local_kernel; CUDA only). None: wherever it runs."""
+        """block_local: deposit through shared memory (taichi_impl.BLOCK; CUDA only). None: wherever it runs."""
         self._block_local = block_local
         self._dummies = {}
 
@@ -121,11 +121,19 @@ class TaichiBackend:
             return self._block_local
         return ti.lang.impl.current_cfg().arch == ti.cuda and tile <= KTI.MAX_LOCAL_TILE
 
-    def deposit(self, pos, mass, n, density, cell_size, grid_w):
+    def deposit(self, pos, mass, n, density, cell_size, grid_w, tile=None):
         # density may be wider than the mesh (contiguous (H, >= W) buffer; Taichi needs contiguous ndarrays): the
         # kernel only indexes columns < grid_w, so only those are cleared and the padding columns stay zero
         density[:, :grid_w].zero_()
-        launch(KTI.deposit_kernel, (pos, mass, density), n, (grid_w, density.shape[0], float(cell_size)))
+        kernel, scalars = KTI.deposit_kernel, (grid_w, density.shape[0], float(cell_size))
+        if tile is not None and self._uses_block_local(tile):
+            kernel = KTI.deposit_local_kernel
+            scalars += (tile,)
+        launch(kernel, (pos, mass, density), n, scalars)
+
+    def park_disk(self, particles, x, y, radius):
+        launch(KTI.park_disk_kernel, (particles.pos, particles.vel, particles.escaped), particles.num_active,
+               (float(x), float(y), float(radius)))
 
     def smooth(self, density, grid_w, weights):
         rows, radius = density.shape[0], len(weights) // 2

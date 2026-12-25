@@ -140,7 +140,7 @@ class ParticleMeshSolver:
         self.strength = strength(kind, params, particles.live_count)
         if not self.density_is_current(particles):
             self.kernels.deposit(particles.pos, particles.masses, particles.num_active, self._row_pad, self.cell_size,
-                                 self.grid_w)
+                                 self.grid_w, particles.tile)
             self.stamp_density(particles)
         # Release the previous potential before the convolution allocates the next one (0.5 GB at 8192^2)
         self.field_valid = False
@@ -179,7 +179,7 @@ class ParticleMeshSolver:
                 self._number = torch.zeros((self.grid_h, self.grid_w), device=self.device)
             n = particles.num_active
             self.kernels.deposit(particles.pos, particles.masses[:n].abs(), n, self._number, self.cell_size,
-                                 self.grid_w)
+                                 self.grid_w, particles.tile)
             number = self._number
         sigma = max(params.get('softening_length', 1.5), self.cell_size) / self.cell_size
         if self._smooth_sigma != sigma:

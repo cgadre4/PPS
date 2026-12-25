@@ -118,18 +118,46 @@ def test_drop_outside():
 
 def test_append_and_free_slots():
     store = _store(10, capacity=20)
-    assert store.free_slots(20) == 10 and store.free_slots(15) == 5 and store.free_slots(5) == 0
+    assert store.free_slots(20, 99) == 10 and store.free_slots(15, 6) == 5 and store.free_slots(5, 1) == 0
+    assert store.free_slots(20, 3) == 3 and store.free_slots(20, 0) == 0
     p = torch.full((4, 2), 3.0, device=E.DEVICE)
     assert store.append(p, p + 1, torch.ones(4, dtype=torch.int8, device=E.DEVICE)) == (10, 14)
     assert store.num_active == 14 and bool((store.pos[10:14] == 3.0).all()) and bool((store.vel[10:14] == 4.0).all())
 
 
 @needs_parking
-def test_a_full_store_makes_room_by_dropping_the_parked():
+def test_parked_particles_make_room():
     store = _store(20, capacity=20)
-    assert store.free_slots(20) == 0
+    assert store.free_slots(20, 1) == 0
     _park(store, torch.arange(6, device=E.DEVICE))
-    assert store.free_slots(20) == 6 and store.num_active == 14
+    assert store.free_slots(20, 9) == 6 and store.num_active == 14
+    # Also when the arrays are not quite full but the request does not fit; not when it does
+    store = _store(18, capacity=20)
+    _park(store, torch.arange(6, device=E.DEVICE))
+    assert store.free_slots(20, 2) == 2 and store.num_active == 18
+    assert store.free_slots(20, 7) == 7 and store.num_active == 12
+
+
+@needs_parking
+def test_park_disk():
+    store = _store(3000)
+    _park(store, torch.tensor([3, 4], device=E.DEVICE))
+    x, y, radius = 3000.0, 5000.0, 1500.0
+    distance = (store.pos[:3000].double() - torch.tensor([x, y], device=E.DEVICE)).norm(dim=1)
+    distance[3:5] = float('inf')
+    assert (distance - radius).abs().min() > 1e-2               # nobody is within rounding of the edge
+    stays = distance > radius
+    stays[3:5] = False
+    expected, key, gone = _rows(store, stays), store.key(), int((~stays).sum())
+    store.park_disk(x, y, radius)
+    assert gone > 100 and store.num_active == 3000 and int(store.escaped) == gone
+    assert bool((store.pos[:3000][~stays] == PARKED).all()) and not store.vel[:3000][~stays].any()
+    assert store.key() != key                                   # or the next solve would use the old density
+    store.park_disk(x, y, radius)                               # nobody is counted twice
+    store.park_disk(PARKED, PARKED, 1.0)
+    assert int(store.escaped) == gone
+    store.drop_parked()
+    assert torch.equal(_rows(store), expected)
 
 
 def test_key_changes_with_every_torch_write_and_only_then():
