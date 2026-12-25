@@ -1,9 +1,10 @@
 """
-Keyboard and mouse handling: edge-detected keys, camera pan/zoom, brush resize, panel toggling, and the brush
-action (spawn / erase) for this frame. Zoom is the mouse wheel (towards the cursor; Taichi 1.7 GGUI has no wheel
-events, so ui/wheel.py reads them from the Windows message loop), Ctrl+left drag, or the up/down arrows; brush size
-is Ctrl+right drag.
+Keyboard and mouse handling: edge-detected keys, mouse gestures (GestureTracker), camera pan/zoom, brush resize, panel
+toggling, and the brush action (spawn / erase) for this frame. Zoom is the mouse wheel (towards the cursor; Taichi 1.7
+GGUI has no wheel events, so ui/wheel.py reads them from the Windows message loop), Ctrl+left drag, or the up/down
+arrows; brush size is Ctrl+right drag.
 """
+import enum
 import math
 import time
 from dataclasses import dataclass
@@ -47,18 +48,62 @@ class KeyEdges:
         return self.now[key] and not self.before[key]
 
 
+class Gesture(enum.Enum):
+    """What a mouse button that is held down does."""
+    UI = enum.auto()            # the press was over the panel or the "show panel" arrow
+    PAN = enum.auto()
+    ZOOM = enum.auto()
+    BRUSH_SIZE = enum.auto()
+    SPAWN = enum.auto()
+    ERASE = enum.auto()
+
+
+VIEW_GESTURES = (Gesture.PAN, Gesture.ZOOM, Gesture.BRUSH_SIZE)
+
+
+class GestureTracker:
+    """Whoever gets the press keeps the gesture until that button is released. Pure logic: no window, no camera."""
+
+    def __init__(self):
+        self.owner = None                       # the running Gesture, or None
+        self._button = None                     # which of (lmb, rmb, mmb) started it, as an index
+        self._before = (False, False, False)    # the buttons in the previous frame
+
+    def update(self, lmb, rmb, mmb, ctrl, space, over_ui):
+        """One frame of input. Returns True on the frame a gesture starts. ctrl, space and over_ui only count on that
+        frame. A button pressed while another gesture runs starts nothing, not even once that one has ended."""
+        now, before = (lmb, rmb, mmb), self._before
+        self._before = now
+        if self.owner is not None:
+            if now[self._button]:
+                return False
+            self.owner = self._button = None
+        for button, (down, was_down) in enumerate(zip(now, before)):
+            if down and not was_down:
+                self._button = button
+                self.owner = Gesture.UI if over_ui else self._scene_gesture(button, ctrl, space)
+                return True
+        return False
+
+    @staticmethod
+    def _scene_gesture(button, ctrl, space):
+        left, middle = button == 0, button == 2
+        if middle or (left and space):
+            return Gesture.PAN
+        if ctrl:
+            return Gesture.ZOOM if left else Gesture.BRUSH_SIZE
+        return Gesture.SPAWN if left else Gesture.ERASE
+
+
 @dataclass
 class FrameIntent:
     """What the user asked for this frame, after camera and panel handling."""
-    mouse_norm: tuple
     ring_norm: tuple        # where the brush ring is drawn: the cursor, or the resize drag's start while resizing
     world_x: float
     world_y: float
     world_radius: float
-    lmb: bool
-    rmb: bool
-    hovering_ui: bool
-    modifying_view: bool    # Ctrl, Space or a pan drag is active: the mouse steers the view, not the brush
+    hovering_ui: bool       # the cursor is over the panel, or over the "show panel" arrow while that is hidden
+    modifying_view: bool    # a pan, zoom or brush size drag runs, or Ctrl or Space is held, so that a press starts one
     spawn: bool
     erase: bool
     spawn_count: int
@@ -74,10 +119,7 @@ class InputController:
         self.width = width
         self.height = height
         self.brush_limits = brush_limits
-        # Drag tracking states
-        self.prev_pan_active = False
-        self.prev_zoom_drag = False
-        self.prev_brush_drag = False
+        self.gesture = GestureTracker()
         self.zoom_anchor = (0.5, 0.5)     # normalised cursor position where the zoom drag started
         self.brush_anchor = (0.5, 0.5)    # normalised cursor position where the brush resize drag started
         self.prev_mouse_norm = (0.0, 0.0)
@@ -101,6 +143,15 @@ class InputController:
         keys.update()
         ctrl_pressed = keys.held(ti.ui.CTRL)
         space_pressed = keys.held(ti.ui.SPACE)
+        mouse_norm = window.get_cursor_pos()
+
+        # Who gets the mouse, judged by the panel as the user last saw it: before this frame shows or hides it
+        panel_was_open = controls.ui_open
+        on_arrow = mouse_norm[0] <= ARROW_MAX_X and mouse_norm[1] >= ARROW_MIN_Y
+        over_ui = mouse_norm[0] <= ui_w if panel_was_open else on_arrow
+        started = self.gesture.update(keys.held(ti.ui.LMB), keys.held(ti.ui.RMB), keys.held(ti.ui.MMB), ctrl_pressed,
+                                      space_pressed, over_ui)
+        gesture = self.gesture.owner
 
         # Keyboard Toggles (Edge-Triggered)
         if keys.pressed(ti.ui.RIGHT):
@@ -115,9 +166,10 @@ class InputController:
             camera.reset()
         if keys.pressed('m'):
             controls.ui_open = not controls.ui_open
+        if started and over_ui and not panel_was_open and keys.pressed(ti.ui.LMB):
+            controls.ui_open = True         # a click on the "show panel" arrow
 
         # Key events
-        mouse_norm = window.get_cursor_pos()
         for e in window.get_events():
             if e.key == ti.ui.ESCAPE:
                 window.running = False
@@ -129,62 +181,41 @@ class InputController:
             camera.zoom_around_mouse(mouse_norm[0] * width, mouse_norm[1] * height,
                                      math.exp(key_zoom * KEY_ZOOM_RATE * dt))
 
-        # Mouse Click/Drag events
-        lmb_pressed = keys.held(ti.ui.LMB)
-        rmb_pressed = keys.held(ti.ui.RMB)
-        mmb_pressed = keys.held(ti.ui.MMB)
-
-        # Panning: Space+LMB or MMB drag
-        pan_active = (lmb_pressed and space_pressed) or mmb_pressed
-        if pan_active and self.prev_pan_active:
-            dx = (mouse_norm[0] - self.prev_mouse_norm[0]) * width
-            dy = (mouse_norm[1] - self.prev_mouse_norm[1]) * height
-            camera.pan(dx, dy)
-        self.prev_pan_active = pan_active
-
-        # Zoom drag (Ctrl+LMB): drag up zooms in, anchored at the point where the drag started
-        zoom_drag = lmb_pressed and ctrl_pressed
-        if zoom_drag and not self.prev_zoom_drag:
-            self.zoom_anchor = mouse_norm
-        elif zoom_drag:
-            dy = mouse_norm[1] - self.prev_mouse_norm[1]
-            camera.zoom_around_mouse(self.zoom_anchor[0] * width, self.zoom_anchor[1] * height,
-                                     math.exp(dy * DRAG_RATE))
-        self.prev_zoom_drag = zoom_drag
-
-        # Brush resize (Ctrl+RMB drag): drag up grows the brush. The ring stays where the drag started, so its size
-        # can be judged against the scene instead of chasing the cursor
-        brush_drag = rmb_pressed and ctrl_pressed
-        if brush_drag and not self.prev_brush_drag:
-            self.brush_anchor = mouse_norm
-        elif brush_drag:
-            dy = mouse_norm[1] - self.prev_mouse_norm[1]
-            radius = controls.radius * math.exp(dy * DRAG_RATE)
-            controls.radius = max(self.brush_limits[0], min(self.brush_limits[1], radius))
-        self.prev_brush_drag = brush_drag
-
+        # Drags. The frame that starts one only latches where it did: there is no movement yet
+        dx, dy = mouse_norm[0] - self.prev_mouse_norm[0], mouse_norm[1] - self.prev_mouse_norm[1]
+        if gesture is Gesture.PAN and not started:
+            camera.pan(dx * width, dy * height)
+        elif gesture is Gesture.ZOOM:
+            # Drag up zooms in, anchored at the point where the drag started
+            if started:
+                self.zoom_anchor = mouse_norm
+            else:
+                camera.zoom_around_mouse(self.zoom_anchor[0] * width, self.zoom_anchor[1] * height,
+                                         math.exp(dy * DRAG_RATE))
+        elif gesture is Gesture.BRUSH_SIZE:
+            # Drag up grows the brush. The ring stays where the drag started, so that its size can be judged against the
+            # scene instead of chasing the cursor
+            if started:
+                self.brush_anchor = mouse_norm
+            else:
+                radius = controls.radius * math.exp(dy * DRAG_RATE)
+                controls.radius = max(self.brush_limits[0], min(self.brush_limits[1], radius))
         self.prev_mouse_norm = mouse_norm
-
-        # Protect the panel area (or the "show panel" arrow) from brush clicks
-        on_arrow = mouse_norm[0] <= ARROW_MAX_X and mouse_norm[1] >= ARROW_MIN_Y
-        hovering_ui = mouse_norm[0] <= ui_w if controls.ui_open else on_arrow
-        if keys.pressed(ti.ui.LMB) and not controls.ui_open and on_arrow:
-            controls.ui_open = True
 
         # Wheel zoom towards the cursor; over the panel the wheel belongs to ImGui (scrolling)
         notches = self.wheel() if self.wheel is not None else 0.0
-        if notches and not hovering_ui:
+        if notches and not over_ui:
             camera.zoom_around_mouse(mouse_norm[0] * width, mouse_norm[1] * height, WHEEL_ZOOM_STEP ** notches)
 
         # Translate cursor to simulation coordinates
         world_x, world_y = camera.screen_to_world(mouse_norm[0] * width, mouse_norm[1] * height)
         world_radius = controls.radius / camera.zoom
 
-        modifying_view = ctrl_pressed or space_pressed or pan_active
-        brush_free = not modifying_view and not hovering_ui
         return FrameIntent(
-            mouse_norm=mouse_norm, ring_norm=self.brush_anchor if brush_drag else mouse_norm, world_x=world_x, world_y=world_y, world_radius=world_radius,
-            lmb=lmb_pressed, rmb=rmb_pressed, hovering_ui=hovering_ui, modifying_view=modifying_view,
-            spawn=lmb_pressed and brush_free, erase=rmb_pressed and brush_free,
+            ring_norm=self.brush_anchor if gesture is Gesture.BRUSH_SIZE else mouse_norm,
+            world_x=world_x, world_y=world_y, world_radius=world_radius, hovering_ui=over_ui,
+            modifying_view=ctrl_pressed or space_pressed or gesture in VIEW_GESTURES,
+            # A brush drag that crosses the panel pauses there: the user cannot see what it does
+            spawn=gesture is Gesture.SPAWN and not over_ui, erase=gesture is Gesture.ERASE and not over_ui,
             spawn_count=max(1, int(math.pi * (controls.radius ** 2) * controls.spawn_density)),
         )

@@ -177,6 +177,7 @@ def test_z_no_longer_steers_the_view(rig):
 
 def test_spawn_and_erase_respect_panel(rig):
     assert not rig.frame(held={ti.ui.LMB}, cursor=(0.1, 0.5), ui_w=0.15).spawn      # over the panel
+    rig.frame()
     intent = rig.frame(held={ti.ui.LMB}, cursor=(0.5, 0.5), ui_w=0.15)
     assert intent.spawn and not intent.erase
     c = rig.controls
@@ -185,7 +186,87 @@ def test_spawn_and_erase_respect_panel(rig):
     assert (intent.world_x, intent.world_y) == pytest.approx(rig.camera.screen_to_world(0.5 * W, 0.5 * H))
     intent = rig.frame(held={ti.ui.RMB}, cursor=(0.5, 0.5))
     assert intent.erase and not intent.spawn
+    rig.frame()
     assert not rig.frame(held={ti.ui.RMB, ti.ui.CTRL}, cursor=(0.5, 0.5)).erase      # Ctrl steers the brush size
+
+
+# ---- a gesture belongs to whoever got the press
+
+LMB, RMB, MMB, CTRL, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SPACE
+PANEL, SCENE = (0.1, 0.5), (0.5, 0.5)
+
+
+@pytest.mark.parametrize("button,action", [(LMB, "spawn"), (RMB, "erase")])
+def test_slider_drag_past_the_panel_edge_does_not_paint(rig, button, action):
+    frames = [rig.frame(held={button}, cursor=(x, 0.5)) for x in (0.1, 0.14, 0.3, 0.5)]
+    assert not any(f.spawn or f.erase for f in frames)
+    rig.frame()
+    assert getattr(rig.frame(held={button}), action)
+
+
+def test_releasing_space_first_does_not_paint(rig):
+    rig.frame(held={SPACE, LMB}, cursor=SCENE)
+    rig.frame(held={SPACE, LMB}, cursor=(0.6, 0.5))
+    x = rig.camera.cam_x
+    assert not rig.frame(held={LMB}, cursor=(0.7, 0.5)).spawn
+    assert rig.camera.cam_x != x                                    # still panning
+    rig.frame()
+    assert rig.frame(held={LMB}).spawn
+
+
+@pytest.mark.parametrize("button,read", [(LMB, lambda r: r.camera.zoom), (RMB, lambda r: r.controls.radius)],
+                         ids=["zoom", "brush size"])
+def test_releasing_ctrl_first_continues_the_drag(rig, button, read):
+    rig.frame(held={CTRL, button}, cursor=SCENE)
+    rig.frame(held={CTRL, button}, cursor=(0.5, 0.52))
+    before = read(rig)
+    intent = rig.frame(held={button}, cursor=(0.5, 0.54))
+    assert not intent.spawn and not intent.erase and intent.modifying_view
+    assert read(rig) == pytest.approx(before * math.exp(0.02 * 5.0))
+
+
+@pytest.mark.parametrize("held", [{CTRL, LMB}, {CTRL, RMB}, {MMB}, {SPACE, LMB}],
+                         ids=["zoom", "brush size", "middle", "space"])
+def test_view_drags_that_start_on_the_panel_do_nothing(rig, held):
+    cam = rig.camera
+    before = (cam.cam_x, cam.cam_y, cam.zoom, rig.controls.radius)
+    for cursor in (PANEL, (0.12, 0.6), (0.5, 0.7), (0.8, 0.2)):
+        intent = rig.frame(held=held, cursor=cursor)
+        assert not intent.spawn and not intent.erase
+    assert (cam.cam_x, cam.cam_y, cam.zoom, rig.controls.radius) == before
+
+
+def test_arrow_click_dragged_away_opens_the_panel_and_nothing_else(rig):
+    rig.controls.ui_open = False
+    for x in (0.02, 0.1, 0.5):
+        assert not rig.frame(held={LMB}, cursor=(x, 0.97)).spawn
+        assert rig.controls.ui_open
+
+
+def test_a_brush_drag_pauses_over_the_panel(rig):
+    assert [rig.frame(held={LMB}, cursor=c).spawn for c in (SCENE, PANEL, SCENE)] == [True, False, True]
+
+
+def test_ctrl_during_an_erase_does_not_interrupt_it(rig):
+    r0 = rig.controls.radius
+    rig.frame(held={RMB}, cursor=SCENE)
+    assert rig.frame(held={RMB, CTRL}, cursor=(0.5, 0.6)).erase and rig.controls.radius == r0
+
+
+def test_other_buttons_need_a_press_of_their_own(rig):
+    rig.frame(held={LMB}, cursor=SCENE)
+    intent = rig.frame(held={LMB, RMB})
+    assert intent.spawn and not intent.erase
+    intent = rig.frame(held={RMB})                                  # held since before the spawn ended
+    assert not intent.spawn and not intent.erase
+    rig.frame()
+    assert rig.frame(held={RMB}).erase
+
+
+def test_one_gesture_ends_and_the_next_starts_in_the_same_frame(rig):
+    assert rig.frame(held={LMB}, cursor=SCENE).spawn
+    intent = rig.frame(held={RMB})
+    assert intent.erase and not intent.spawn
 
 
 def test_zoom_out_stops_at_the_mesh_size(rig):
