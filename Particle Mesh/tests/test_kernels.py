@@ -111,3 +111,10 @@ def test_backend_selection_never_hands_taichi_unshared_tensors():
         assert backend.name == "taichi"
     else:
         assert backend.name.startswith("torch")
+
+
+def test_unknown_backend_is_an_error():
+    """A typo must not silently turn the fused kernels off."""
+    assert K.make_backend(torch.device("cpu"), "Torch").name == "torch"
+    with pytest.raises(ValueError, match="KERNEL_BACKEND"):
+        K.make_backend(torch.device("cpu"), "tachi")

@@ -28,8 +28,7 @@ def make_engine():
     """Factory for a deterministic engine: no uniform gravity, no sorting unless a test enables it."""
     def _make(n=0, solver='pm'):
         torch.manual_seed(0)
-        eng = E.SimulationEngine(initial_particles=n)
-        eng.solver_type = solver
+        eng = E.SimulationEngine(initial_particles=n, solver=solver)
         eng.uniform_gravity_mag = 0.0
         eng.sort_interval = 0
         return eng

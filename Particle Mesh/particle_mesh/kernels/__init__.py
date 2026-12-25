@@ -193,6 +193,8 @@ class TaichiBackend:
 def make_backend(device, choice="auto", use_compile=False):
     """choice: "auto" | "torch" | "taichi" (from simulation.KERNEL_BACKEND)."""
     choice = (choice or "auto").lower()
+    if choice not in ("auto", "torch", "taichi"):
+        raise ValueError(f'Unknown KERNEL_BACKEND {choice!r}: use "auto", "torch" or "taichi"')
     if choice == "auto":
         choice = "taichi" if taichi_shares_memory(device) else "torch"
     if choice == "taichi":

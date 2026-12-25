@@ -18,6 +18,7 @@ bootstrap.init_taichi()
 import torch  # noqa: E402
 from particle_mesh.physics import engine as E  # noqa: E402
 from particle_mesh.physics.pm_solver import Pressure  # noqa: E402
+from particle_mesh.settings import SETTINGS  # noqa: E402
 
 
 def add_scene_arguments(parser):
@@ -30,8 +31,7 @@ def add_scene_arguments(parser):
 
 def particle_count(text, solver="pm"):
     """A count argument such as 1e6, capped at what the solver may hold."""
-    cap = min(E.MAX_PARTICLES, E.NBODY_MAX_PARTICLES) if solver == "nbody" else E.MAX_PARTICLES
-    return min(int(float(text)), cap)
+    return min(int(float(text)), SETTINGS.nbody_capacity if solver == "nbody" else SETTINGS.max_particles)
 
 
 def build_engine(n, args, solver="pm"):

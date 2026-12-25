@@ -29,3 +29,21 @@ def test_taichi_kernel_matches_torch(potential, force_range):
 def test_engine_uses_fused_kernel_by_default(make_engine):
     eng = make_engine(100, 'nbody')
     assert eng.nbody_solver.use_taichi
+
+
+def test_nbody_mode_builds_nothing_of_the_pm_solver(make_engine, centre):
+    """No field grids, no Fourier kernels, particle arrays of the N-body cap; and every command still works."""
+    eng = make_engine(100, 'nbody')
+    assert eng.pm_solver is None and len(eng.pos) == eng.capacity() == E.NBODY_MAX_PARTICLES
+    eng.warm_up()
+    for potential in E.POTENTIALS:
+        eng.set_potential(potential)
+        eng.request_kernel_rebuild()
+        eng._kernel_dirty_since -= 1.0                       # the slider has been still long enough
+        eng.add_galaxy(*centre, 200.0, count=500, vel_mult=1.0)
+        eng.step(1e-3)
+        assert eng._kernel_dirty_since is None
+    before = eng.num_active
+    eng.remove_particles(*centre, 50.0)
+    eng.settle()
+    assert 0 < eng.num_active < before and bool(torch.isfinite(eng.vel[:eng.num_active]).all())

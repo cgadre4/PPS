@@ -100,7 +100,7 @@ class SimulationEngine:
             SETTINGS.kernel_backend,
             SETTINGS.torch_compile
         )
-        self.particles = ParticleStore(MAX_PARTICLES, GRID_W, GRID_H, PHYSICS_CELL_SIZE, self.device, self.kernels)
+        self.particles = ParticleStore(self.capacity(), GRID_W, GRID_H, PHYSICS_CELL_SIZE, self.device, self.kernels)
 
         # Seed initial particles
         n = self.particles.num_active = initial_particles
@@ -129,11 +129,15 @@ class SimulationEngine:
         # Direct N-body: fused Taichi kernel by default, tiled torch path if NBODY_KERNEL is "torch"
         self.nbody_solver = DirectNBodySolver(
             self.device, use_taichi=SETTINGS.nbody_kernel != "torch")
+        # None in N-body mode, where its grids (2 GB at 8192^2) would only take up memory
+        self.pm_solver = self._make_pm_solver() if self.solver_type == 'pm' else None
+
+    def _make_pm_solver(self):
         # KERNEL_BACKEND "torch" asks for a run without Taichi kernels, so it also decides an "auto" FFT_KERNEL
         fft_kernel = SETTINGS.fft_kernel
         if fft_kernel == "auto" and self.kernels.name.startswith("torch"):
             fft_kernel = "torch"
-        self.pm_solver = ParticleMeshSolver(
+        return ParticleMeshSolver(
             GRID_W, GRID_H, PHYSICS_CELL_SIZE, self.device, self.pot_manager, self.kernels,
             cic_deconvolve=SETTINGS.cic_deconvolve,
             convolution=make_convolution(GRID_W, GRID_H, self.device, fft_kernel))
@@ -142,7 +146,7 @@ class SimulationEngine:
 
     @property
     def pos(self):
-        """(MAX_PARTICLES, 2) world positions; only [:num_active] is in use. Swapped by sorts: do not keep it."""
+        """(capacity, 2) world positions; only [:num_active] is in use. Swapped by sorts: do not keep it."""
         return self.particles.pos
 
     @property
@@ -215,12 +219,11 @@ class SimulationEngine:
         self._kernel_dirty_since = time.perf_counter()
 
     def precompute_kernel(self):
-        """
-        Triggers potentials precomputation inside solvers on parameter change.
-        """
+        """Rebuild the PM field kernel now, after a change to the force law's shape (N-body has none to rebuild)."""
         self._kernel_dirty_since = None
-        self._field_dirty = True
-        self.pm_solver.update_kernel(self.potential_type, self._physics_params())
+        if self.solver_type == 'pm':
+            self._field_dirty = True
+            self.pm_solver.update_kernel(self.potential_type, self._physics_params())
 
     # ------------------------------------------------------------------ commands (called by the GUI panel)
 
@@ -242,9 +245,7 @@ class SimulationEngine:
         """
         Maximum number of active particles for the current solver.
         """
-        if self.solver_type == 'nbody':
-            return min(MAX_PARTICLES, NBODY_MAX_PARTICLES)
-        return MAX_PARTICLES
+        return SETTINGS.nbody_capacity if self.solver_type == 'nbody' else MAX_PARTICLES
 
     def _new_masses(self, count):
         """
