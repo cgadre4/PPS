@@ -6,7 +6,7 @@ from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.convolution import TaichiConvolution, TorchConvolution, make_convolution
 from particle_mesh.kernels.grid_ops import neg_gradient
 from particle_mesh.physics.potentials import PotentialsManager, unit_params
-from support import DEVICE, make_engine
+from support import DEVICE, machine_settings, make_engine
 
 PARAMS = unit_params({'epsilon': 1000.0, 'sigma': 5.0, 'softening_length': 1.5})
 POTENTIALS = ('gravity', 'coulomb', 'harmonic', 'lennard_jones')
@@ -72,10 +72,11 @@ def test_kernels_are_even_in_ky(potential):
 
 N = 8192
 BIG, SMALL = GridSpec(N, N, 1.0), GridSpec(64, 64, 1.0)
-needs_taichi_fft = pytest.mark.skipif(not TaichiConvolution.supports(BIG, DEVICE),
-                                      reason="needs torch and Taichi on CUDA")
+needs_taichi_fft = pytest.mark.skipif(not TaichiConvolution.supports(machine_settings().grid, DEVICE),
+                                      reason="needs torch and Taichi on CUDA, and a profile with the 8192 mesh")
 
 
+@pytest.mark.machine
 @needs_taichi_fft
 @pytest.mark.parametrize("potential", POTENTIALS)
 def test_taichi_convolution_matches_torch(potential):
@@ -93,6 +94,7 @@ def test_taichi_convolution_matches_torch(potential):
     assert not row_pad[:, N:].any()
 
 
+@pytest.mark.machine
 @needs_taichi_fft
 def test_warm_up_only_compiles(capsys):
     conv = TaichiConvolution(DEVICE)
@@ -113,6 +115,7 @@ def test_choice():
             make_convolution(*args)
 
 
+@pytest.mark.machine
 def test_the_torch_backend_never_gets_the_taichi_fft():
     """KERNEL_BACKEND "torch" (for machines where Taichi cannot see torch's memory) covers the FFT too."""
-    assert make_engine(kernel_backend="torch").pm_solver.convolution.name == 'torch'
+    assert make_engine(settings=machine_settings(), kernel_backend="torch").pm_solver.convolution.name == 'torch'

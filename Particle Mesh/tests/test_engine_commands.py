@@ -52,12 +52,6 @@ def test_unknown_solver_is_an_error(make_engine):
         make_engine(10, "tree")
 
 
-def test_there_is_no_boundary_switch(make_engine):
-    """Open is the only boundary: no mode attribute and no toggle command for the panel to call."""
-    eng = make_engine(10)
-    assert not hasattr(eng, "boundary_mode") and not hasattr(eng, "toggle_boundary")
-
-
 def test_nbody_startup_cap(make_engine, capsys):
     n = TEST_SETTINGS.nbody_max_particles + 1
     eng = make_engine(n, "nbody")

@@ -1,9 +1,8 @@
 """
 Architecture rules for the particle_mesh package, checked statically (AST) so a violation fails fast:
-- only particle_mesh.kernels imports the Taichi kernel modules (taichi_*), and it never imports physics;
-- ti.init / ti.reset appear only in particle_mesh.runtime.bootstrap;
-- physics never imports render / ui / app, and render never imports ui / app;
-- package modules never import the transitional flat top-level names (config, engine, ...).
+- a module imports only from its own layer or lower ones (LAYERS);
+- only particle_mesh.kernels imports the Taichi kernel modules (taichi_*);
+- ti.init / ti.reset appear only in particle_mesh.runtime.bootstrap.
 """
 import ast
 import os
@@ -12,8 +11,8 @@ import pytest
 
 PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG_DIR = os.path.join(PM_DIR, "particle_mesh")
-FLAT_NAMES = {"config", "colors", "camera", "grid_ops", "potentials", "pm_solver", "nbody_solver", "engine",
-              "kernels", "kernels_torch", "kernels_taichi", "mesh_renderer", "circle_renderer", "gui", "image_loader"}
+# Lowest first. __main__ only starts the app
+LAYERS = ("geometry", "settings", "view_state", "runtime", "kernels", "physics", "render", "ui", "app", "__main__")
 
 
 def _package_modules():
@@ -28,39 +27,29 @@ def _package_modules():
 MODULES = sorted(_package_modules())
 
 
-def _imports(path):
-    tree = ast.parse(open(path, encoding="utf-8").read(), filename=path)
-    out = []
+def _imports(tree):
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            out += [a.name for a in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            out.append(node.module)
-            out += [f"{node.module}.{a.name}" for a in node.names]
-    return tree, out
+            yield from (a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, "relative import: the layers are told by the full name"
+            yield from (f"{node.module}.{a.name}" for a in node.names)
 
 
 def _layer(module):
+    """Position in LAYERS; the package itself, which holds nothing, is below everything."""
     parts = module.split(".")
-    return parts[1] if len(parts) > 1 else ""
+    return LAYERS.index(parts[1]) if len(parts) > 1 else -1
 
 
 @pytest.mark.parametrize("module,path", MODULES, ids=[m for m, _ in MODULES])
 def test_layering(module, path):
-    tree, imports = _imports(path)
-    layer = _layer(module)
-    for imp in imports:
-        if imp.startswith("particle_mesh.kernels.taichi_"):
-            assert module.startswith("particle_mesh.kernels"), f"{module} imports {imp}"
-        assert imp.split(".")[0] not in FLAT_NAMES, f"{module} imports flat module {imp}"
-        if imp.startswith("particle_mesh."):
-            target = _layer(imp)
-            if layer == "kernels":
-                assert target not in ("physics", "render", "ui", "app"), f"{module} imports {imp}"
-            if layer == "physics":
-                assert target not in ("render", "ui", "app"), f"{module} imports {imp}"
-            if layer == "render":
-                assert target not in ("ui", "app"), f"{module} imports {imp}"
+    tree = ast.parse(open(path, encoding="utf-8").read(), filename=path)
+    for name in _imports(tree):
+        if name.split(".")[0] == "particle_mesh":
+            assert _layer(name) <= _layer(module), f"{module} imports {name}, which is above it"
+        if name.startswith("particle_mesh.kernels.taichi_"):
+            assert module.startswith("particle_mesh.kernels"), f"{module} imports {name}"
     if module != "particle_mesh.runtime.bootstrap":
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and node.attr in ("init", "reset") \

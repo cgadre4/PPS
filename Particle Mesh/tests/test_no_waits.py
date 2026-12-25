@@ -8,12 +8,13 @@ from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.themes import THEMES
 from particle_mesh import kernels as K
-from support import DEVICE, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W
+from support import DEVICE
 
-pytestmark = pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
-                                reason="frames overlap on CUDA with the fused kernels only")
+# With the machine's settings: the field solve of the 8192 mesh is not the one of the smaller meshes
+pytestmark = [pytest.mark.machine,
+              pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
+                                 reason="frames overlap on CUDA with the fused kernels only")]
 LOAD_MS = 150.0
-CX, CY = WORLD_W / 2, WORLD_H / 2
 
 
 @pytest.fixture(scope="module")
@@ -58,10 +59,11 @@ class Scene:
     def __init__(self, eng):
         self.eng = eng
         eng.precompute_kernel()
-        self.camera = SimulationCamera(VIEW.screen_w, VIEW.screen_h, eng.universe_w, eng.universe_h)
-        self.renderer = MR.MeshRenderer(eng.kernels, TEST_SETTINGS, overlap=True)
+        self.camera = SimulationCamera(eng.settings.width, eng.settings.height, eng.universe_w, eng.universe_h)
+        self.renderer = MR.MeshRenderer(eng.kernels, eng.settings, overlap=True)
         self.palettes = Palettes(THEMES, eng.device)
         self.theme = 0
+        self.centre = eng.universe_w / 2, eng.universe_h / 2
         self.zoom_in = False
 
     def step(self):
@@ -75,7 +77,7 @@ class Scene:
 
     def zoom(self):
         self.zoom_in = not self.zoom_in
-        self.camera.zoom_around_mouse(VIEW.screen_w / 3, VIEW.screen_h / 3, 2.0 if self.zoom_in else 1.0 / 1.9)
+        self.camera.zoom_around_mouse(self.camera.width / 3, self.camera.height / 3, 2.0 if self.zoom_in else 1.0 / 1.9)
 
     def zoom_and_draw(self):
         self.zoom()
@@ -96,7 +98,7 @@ class Scene:
         self.renderer._potential_image(self.eng, self.camera, self.palettes.get(0), self.eng.view)
 
     def paint(self):
-        self.eng.add_galaxy(CX, CY, 200.0, count=2000, vel_mult=1.0)
+        self.eng.add_galaxy(*self.centre, 200.0, count=2000, vel_mult=1.0)
         self.step()
 
     def paint_charges(self):
@@ -105,7 +107,7 @@ class Scene:
         self.paint()
 
     def erase(self):
-        self.eng.remove_particles(CX, CY, 100.0)
+        self.eng.remove_particles(*self.centre, 100.0)
         self.step()
 
     def lennard_jones(self):
@@ -122,13 +124,13 @@ class Scene:
 @pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "change_theme_and_draw", "zoom_with_arrows",
                                     "zoom_the_potential", "paint", "paint_charges", "erase",
                                     "lennard_jones", "drag_softening_with_pressure"])
-def test_frames_never_wait_for_the_gpu(make_engine, queue_work, action):
-    assert not waits(getattr(Scene(make_engine(20000)), action), queue_work)
+def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
+    assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 
 
-def test_nbody_lennard_jones_solve_does_not_wait(make_engine, queue_work):
+def test_nbody_lennard_jones_solve_does_not_wait(make_machine_engine, queue_work):
     """The solve with its crowding, and the poll. Not the whole step: in N-body that counts the escapes, one sync."""
-    eng = make_engine(5000, "nbody")
+    eng = make_machine_engine(5000, "nbody")
     eng.set_potential("lennard_jones")
 
     def solve():

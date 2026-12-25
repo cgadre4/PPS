@@ -1,10 +1,11 @@
 """
 Runs app.main() for a few frames with an offscreen GGUI window (used by test_smoke.py in a subprocess).
 
-    python tests/headless_main.py <pm|nbody|potential>
+    python tests/headless_main.py <pm|nbody|potential> [--machine]
 
 Input is stubbed: the cursor sits right of the UI panel and LMB is held on frames 1-2 (spawns a galaxy); in
-'potential' mode 'f' (vector field) and 'p' (potential view) are pressed on frame 3. Prints one JSON line.
+'potential' mode 'f' (vector field) and 'p' (potential view) are pressed on frame 3. --machine: with this machine's
+settings instead of the tests'. Prints one JSON line.
 """
 import dataclasses
 import json
@@ -22,8 +23,7 @@ import taichi as ti  # noqa: E402
 
 from _offscreen import OffscreenWindow  # noqa: E402
 from particle_mesh.app import main  # noqa: E402
-from particle_mesh.settings import load_settings  # noqa: E402
-from support import lit_fraction  # noqa: E402
+from support import TEST_SETTINGS, lit_fraction, machine_settings  # noqa: E402
 
 
 class ScriptedWindow(OffscreenWindow):
@@ -39,7 +39,8 @@ class ScriptedWindow(OffscreenWindow):
             self.running = False
 
 
-settings = dataclasses.replace(load_settings(), solver="nbody" if MODE == "nbody" else "pm")
+settings = machine_settings() if "--machine" in sys.argv else TEST_SETTINGS
+settings = dataclasses.replace(settings, solver="nbody" if MODE == "nbody" else "pm")
 app = main(settings, window_factory=ScriptedWindow)
 eng = app.engine
 print(json.dumps({

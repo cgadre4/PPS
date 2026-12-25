@@ -43,7 +43,9 @@ uv run python main.py              # from this folder
     - `taichi` when Taichi shares memory with the torch device (torch CUDA + Taichi CUDA, or torch CPU + Taichi CPU);
     - `torch` otherwise. The development laptop (Intel Arc B390) uses torch XPU + Taichi Vulkan, so it gets `torch`.
     - Override with `simulation.KERNEL_BACKEND`.
-- **Tests:** `uv run pytest` from this folder (~55 s on the desktop, all headless). Run the suite before and after any change. `uv run pytest -m actions` adds the end-to-end action tests (~6 min, below).
+- **Tests:** `uv run pytest` from this folder (~45 s on the desktop, all headless). Run the suite before and after any change. `uv run pytest -m actions` adds the end-to-end action tests (~6 min, below).
+  - Tests take their settings, sizes and engines from `tests/support.py`. They run on the **base** profile (2048² mesh) whatever the machine. Those marked `machine` use the machine's own: the waits, the 8192² convolution, one force law, 100M particles, start-up, frames at the real window size. They are part of the default run; `PPS_PROFILE=xpu uv run pytest -m machine` (~12 s) repeats them with the laptop's settings.
+  - `test_injection.py`: the app and the engine are as big as the settings they are given, two engines of different sizes do not disturb each other, and only `app.py` loads the settings.
   - `test_kernels.py`: torch vs Taichi backend parity. `test_nbody.py`: fused Taichi N-body kernel vs the torch reference.
   - `test_physics.py`, `test_physics_units.py`, `test_step_paths.py`: audit-bug regressions, open-boundary behaviour, PM vs N-body unit parity, step-path variants.
   - `test_boundaries.py`: open-boundary deletion at every edge (nothing wraps), no periodic images in the field or the pressure smoothing, PM vs N-body agreement for every potential, screening on and off, the square isolated kernel, FFT padding that stays zero.
@@ -57,7 +59,7 @@ uv run python main.py              # from this folder
   - `test_engine_commands.py`, `test_view_state.py`, `test_controls.py`, `test_settings.py`: engine commands, ViewState forwarding and palettes, input handling with a scripted fake window and clock (wheel, frame-rate independent key zoom, panel zoom controls), settings vs `config.json`.
   - `test_upload_heap.py`: when the heap is held and when not, and that every failure releases what was created (fake Vulkan loader; one test with the real one).
   - `test_wheel.py` (Windows only): the WM_MOUSEWHEEL subclass hook on a plain ctypes-made window (notch counting, message chaining, detach on destroy).
-  - `test_layering.py`, `test_imports.py`, `test_cleanup.py`: package layering rules, import with no side effects, removed dead code.
+  - `test_layering.py`, `test_imports.py`, `test_cleanup.py`: package layering rules, import with no side effects, kernel layout and rebuild delay.
   - `test_tools.py`: `bench_frame.py` and `profile_field.py` still run (each in a subprocess), and the percentile they report.
   - `test_smoke.py`: the full app loop per mode, each in a subprocess via `tests/headless_main.py`.
   - `test_actions.py` (marker `actions`, a few minutes): every user action and the extremes of every slider through the real `App.frame`, in PM and N-body, via `tests/headless_actions.py` in a subprocess. It drives the real panel through a proxy of the ImGui object (scripted button presses and slider values; every widget still drawn), and after every frame checks: no crash, finite positions and velocities, count within capacity, every particle on the mesh or parked and counted, zoom within limits. It fails if any panel button (except the file-dialog Browse) or slider was never exercised. Not part of the default run (`pytest.ini` deselects the marker; ~6 min): run it with `uv run pytest -m actions`, at least after changes to input, the panel, the camera, rendering or the engine step.
@@ -128,7 +130,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
   - A detected profile with no entry means the base values. `PPS_PROFILE=base` forces the base values; an unknown `PPS_PROFILE` is a `ConfigError`.
   - `settings.profile` is the name applied (or `"base"`). The startup banner prints the profile, grid, window and particle cap.
   - The base sections are the B390 laptop's values (`xpu` is empty). `cuda` (the RTX 5090 desktop) sets a 3840×2160 window, an 8192² grid at `PHYSICS_CELL_SIZE: 1` (the same 8192-wide universe at 4× the resolution) and `MAX_PARTICLES` 100M.
-  - Tests and `tools/bench_frame.py` run with the machine's profile. Use `PPS_PROFILE=xpu` (or `base`) on the desktop to reproduce laptop-sized runs.
+  - The app and the tools run with the machine's profile. Use `PPS_PROFILE=xpu` (or `base`) on the desktop to reproduce laptop-sized runs.
 - `display`: window size, FPS cap, arrow-overlay styling, `ui_width` (panel width as a fraction of the window), `OVERLAP_FRAMES` (`"auto"`/`true`/`false`: show each PM frame one frame late while the GPU computes the next; `"auto"` means on CUDA with the fused kernels), `HOLD_UPLOAD_HEAP` (`"auto"`/`false`, below).
   - **Upload heap** (`runtime/upload_heap.py`): without Resizable BAR, an NVIDIA card has a 214 MiB Vulkan heap that is both device-local and CPU-visible. GGUI allocates a staging buffer there for every image, which costs ~9 ms of every 4K frame. `build_app` fills that heap (192 of 214 MiB) before it creates the window, so GGUI falls back to fast host memory. `"auto"` does it on CUDA + Windows where such a heap exists, `App.close()` (and `atexit`) releases it, and any Vulkan failure quietly means "without". **Side effect:** while the app runs, other programs find that heap full and use host memory too. Not verified in a visible window, on another driver or with Resizable BAR on. Numbers: `AUDIT.md` §13.
 - `simulation`:
@@ -169,11 +171,10 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 | `ui/state.py`, `ui/input.py`, `ui/panel.py`, `ui/image_loader.py`, `ui/wheel.py` | `Controls`; `KeyEdges`/`InputController`/`FrameIntent`; the ImGui panel; image spawning; mouse wheel (Win32 hook). |
 | `app.py` | Composition root: `build_app()`, `App.frame()`/`run()`, `main()`. |
 
-**Layering** (enforced by `tests/test_layering.py`): geometry/settings/view_state → runtime → kernels → physics → render → ui → app.
-- Only `particle_mesh.kernels` imports the Taichi kernel modules (`kernels/taichi_*`), and it never imports `physics`.
+**Layering** (enforced by `tests/test_layering.py`), lowest first: geometry → settings → view_state → runtime → kernels → physics → render → ui → app. A module imports only from its own layer or lower ones.
+- Only `particle_mesh.kernels` imports the Taichi kernel modules (`kernels/taichi_*`).
 - `ti.init`/`ti.reset` appear only in `runtime/bootstrap.py`.
-- `physics` never imports `render`, `ui` or `app`; `render` never imports `ui` or `app`.
-- Package modules never import the old flat top-level names (`engine`, `config`, ...); those shims are gone.
+- Only `app.py` calls `load_settings()`; everything below it is given its settings or sizes.
 
 ### Frame loop (`App.frame`)
 
@@ -285,7 +286,7 @@ The CPU does wait in a step that sorts (once per `SORT_INTERVAL`), when a brush 
 - The viewport is measured in **render cells** (`RENDER_CELL_SIZE` screen pixels each), not pixels: `settings.view` is a `ViewSpec` with `width` and `height` in cells, `screen_w` and `screen_h` in pixels, and `cell`.
   - Any code that maps a render-cell index to world coordinates must multiply by `view.cell` before dividing by `zoom`.
   - Anything drawn into the frame is sized in render cells.
-  - The shipped config now uses `RENDER_CELL_SIZE: 1`, which hides this bug class. When changing render code, also test with `RENDER_CELL_SIZE: 2` (`test_rendering.py` covers view alignment at the configured value).
+  - The shipped config now uses `RENDER_CELL_SIZE: 1`, which hides this bug class. When changing render code, also test with `RENDER_CELL_SIZE: 2` (`test_rendering.py` covers view alignment at the base profile's value).
 
 ### Rendering
 

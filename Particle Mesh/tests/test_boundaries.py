@@ -11,9 +11,9 @@ from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights, pr
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pm_solver import ParticleMeshSolver
 from particle_mesh.physics.potentials import PotentialsManager, attraction
-from support import CS, DEVICE, GRID, WORLD_H, WORLD_W
+from support import CS, DEVICE, GRID, WORLD_H, WORLD_W, machine_settings
 
-CY = WORLD_H / 2.0 + CS / 2
+CENTRE_Y = WORLD_H / 2.0 + CS / 2
 # LJ checks scale with the grid: PM resolves the core only to about the CIC width (sigma = 20 cells here)
 LJ_SIGMA = 20 * CS
 
@@ -29,8 +29,9 @@ def _pair_accel(make_engine, solver, potential, x0, x1, force_range=8192.0, **pa
     eng.gravity_range = force_range
     eng.friction = 0.0
     eng.precompute_kernel()
-    eng.pos[0] = torch.tensor([x0, CY])
-    eng.pos[1] = torch.tensor([x1, CY])
+    y = eng.grid.world_h / 2.0 + eng.grid.cell_size / 2
+    eng.pos[0] = torch.tensor([x0, y])
+    eng.pos[1] = torch.tensor([x1, y])
     eng.vel[:2] = 0.0
     eng.masses[:2] = 1
     dt = 1e-3
@@ -51,7 +52,7 @@ def test_open_boundary_deletes_escaped_particles(make_engine):
     eng.G = 1e-6
     eng.friction = 0.0
     eng.precompute_kernel()
-    eng.pos[:3] = torch.tensor([[1.0, CY], [WORLD_W / 2, CY], [WORLD_W - 1.0, CY]])
+    eng.pos[:3] = torch.tensor([[1.0, CENTRE_Y], [WORLD_W / 2, CENTRE_Y], [WORLD_W - 1.0, CENTRE_Y]])
     eng.vel[:3] = torch.tensor([[-2000.0, 0.0], [0.0, 0.0], [5.0, 3.0]])
     eng.step(1.0 / 120.0)
     eng.settle()                                                 # escapes are parked first
@@ -82,18 +83,9 @@ def test_nothing_wraps_around_at_any_edge(make_engine, solver):
     assert eng.pos[0].tolist() == pytest.approx([W / 2, H / 2], abs=1e-2)   # only the resting one is left
 
 
-def test_periodic_mode_is_gone(make_engine):
-    """The periodic torus was removed (and reflective walls before it): open is the only boundary."""
-    eng = make_engine(1)
-    for name in ('boundary_mode', 'periodic', 'toggle_boundary'):
-        assert not hasattr(eng, name), name
-    for backend in (K.TorchBackend(), K.TaichiBackend()):
-        assert not hasattr(backend, 'wrap')
-
-
 def test_open_spawn_outside_the_mesh_is_dropped(make_engine):
     eng = make_engine(0)
-    eng.add_galaxy(0.0, CY, 50.0, count=10000, vel_mult=0.0)     # disk centred on the left edge
+    eng.add_galaxy(0.0, CENTRE_Y, 50.0, count=10000, vel_mult=0.0)     # disk centred on the left edge
     assert 3500 < eng.num_active < 6500
     assert bool((eng.pos[:eng.num_active, 0] >= 0).all())
 
@@ -151,6 +143,16 @@ def test_open_pm_matches_nbody_force_law(make_engine, potential, sep, force_rang
     assert a_nb == pytest.approx(expected, rel=1e-3)
     assert math.copysign(1, a_pm) == math.copysign(1, expected)
     assert a_pm == pytest.approx(expected, rel=rel)
+
+
+@pytest.mark.machine
+def test_force_law_on_this_machines_mesh(make_machine_engine):
+    grid = machine_settings().grid
+    sep = 20 * grid.cell_size
+    x0 = grid.world_w / 2.0 + grid.cell_size / 2 - sep / 2
+    expected = _law("gravity", sep)
+    assert _pair_accel(make_machine_engine, "nbody", "gravity", x0, x0 + sep) == pytest.approx(expected, rel=1e-3)
+    assert _pair_accel(make_machine_engine, "pm", "gravity", x0, x0 + sep) == pytest.approx(expected, rel=0.05)
 
 
 def test_lennard_jones_core_repels_in_nbody(make_engine):

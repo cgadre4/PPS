@@ -48,7 +48,7 @@ from _offscreen import SCENE, OffscreenWindow  # noqa: E402
 from particle_mesh.app import build_app  # noqa: E402
 from particle_mesh.kernels.interface import PARKED  # noqa: E402
 from particle_mesh.physics import engine as E  # noqa: E402
-from support import TEST_SETTINGS, lit_fraction  # noqa: E402
+from support import lit_fraction, machine_settings  # noqa: E402
 
 LMB, RMB, MMB, CTRL, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SPACE
 UP, DOWN, LEFT, RIGHT = ti.ui.UP, ti.ui.DOWN, ti.ui.LEFT, ti.ui.RIGHT
@@ -89,7 +89,7 @@ class ScriptedGui:
 
 
 def build():
-    settings = dataclasses.replace(TEST_SETTINGS, solver=ARGS.solver)
+    settings = dataclasses.replace(machine_settings(), solver=ARGS.solver)
     if ARGS.particles is not None:
         settings = dataclasses.replace(settings, initial_particles=ARGS.particles)
     app = build_app(settings, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible))
@@ -388,7 +388,7 @@ OWN_SLIDERS = {"gravity": ["Gravity (Log)"], "coulomb": ["Coulomb Const (Log)"],
                "lennard_jones": ["LJ Epsilon", "LJ Sigma"]}
 SHARED = ["Force Range", "Friction (Gas Cooling)", "Force Softening Length", "Time Scale (Log)",
           "Gravity Mag", "Gravity Angle (Deg)", "Spawn Velocity (x orbit)", "Density (stars/px^2)"]
-REBUILD = int(math.ceil(E.KERNEL_REBUILD_DELAY * TEST_SETTINGS.fps_target)) + 2   # frames until a debounced rebuild runs
+REBUILD = int(math.ceil(E.KERNEL_REBUILD_DELAY * ENG.settings.fps_target)) + 2   # frames until a debounced rebuild runs
 
 
 def wait_rebuild(label):

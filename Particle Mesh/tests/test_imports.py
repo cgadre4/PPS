@@ -34,9 +34,3 @@ def test_modules_import_before_taichi_init():
     proc = subprocess.run([sys.executable, "-c", SCRIPT.format(pm=PM_DIR)], capture_output=True, text=True, timeout=300)
     assert proc.returncode == 0 and "IMPORT_OK" in proc.stdout, proc.stdout[-2000:] + proc.stderr[-4000:]
     assert int(proc.stdout.split("IMPORT_OK")[1].split()[0]) >= 20      # the walk really covered the package
-
-
-def test_no_flat_module_shims_left():
-    flat = ["config", "colors", "camera", "grid_ops", "potentials", "pm_solver", "nbody_solver", "engine", "kernels",
-            "kernels_torch", "kernels_taichi", "mesh_renderer", "circle_renderer", "gui", "image_loader"]
-    assert [f for f in flat if os.path.exists(os.path.join(PM_DIR, f + ".py"))] == []

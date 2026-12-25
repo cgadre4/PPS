@@ -1,16 +1,20 @@
 """
 What the tests are run with: the settings, the sizes that follow from them, and how an engine is made. No test takes a
 size from anywhere else. Needs particle_mesh on sys.path (conftest.py, or the headless scripts themselves).
+
+Tests run on the base profile, whatever the machine: a 2048 mesh is quick, and a failure here is one there. Those about
+the machine's own profile are marked `machine` and use machine_settings().
 """
 import dataclasses
+import functools
 
 import torch
 
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.runtime.device import get_torch_device
-from particle_mesh.settings import load_settings
+from particle_mesh.settings import PROFILE_ENV, load_settings
 
-TEST_SETTINGS = load_settings()
+TEST_SETTINGS = dataclasses.replace(load_settings(environ={PROFILE_ENV: "base"}), hold_upload_heap=False)
 DEVICE = get_torch_device()
 GRID = TEST_SETTINGS.grid
 CS = GRID.cell_size
@@ -18,11 +22,17 @@ WORLD_W, WORLD_H = int(GRID.world_w), int(GRID.world_h)
 VIEW = TEST_SETTINGS.view
 
 
-def make_engine(n=0, solver='pm', settings=TEST_SETTINGS, **overrides):
+@functools.cache
+def machine_settings():
+    """What the app starts with here: $PPS_PROFILE, or the profile of the installed torch build."""
+    return load_settings()
+
+
+def make_engine(n=0, solver='pm', settings=TEST_SETTINGS, device=None, **overrides):
     """A deterministic engine with n particles: no uniform gravity, no sorting unless a test turns it on. overrides:
     fields of the settings to replace."""
     torch.manual_seed(0)
-    eng = SimulationEngine(dataclasses.replace(settings, initial_particles=n, solver=solver, **overrides))
+    eng = SimulationEngine(dataclasses.replace(settings, initial_particles=n, solver=solver, **overrides), device)
     eng.uniform_gravity_mag = 0.0
     eng.sort_interval = 0
     return eng

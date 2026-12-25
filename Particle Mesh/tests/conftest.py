@@ -1,10 +1,12 @@
 """
 Shared test setup. Run from the Particle Mesh folder:  uv run pytest
+PPS_PROFILE=xpu uv run pytest -m machine  runs the tests of the machine's profile with the laptop's.
 
 Taichi is initialised exactly as the app does it (runtime.bootstrap: CUDA, else Vulkan, ...). Everything runs
 headless; tests that need a full app loop (test_smoke.py) start it in a subprocess because GGUI supports one window
 per process.
 """
+import functools
 import os
 import sys
 
@@ -20,13 +22,19 @@ bootstrap.configure_torch_env()
 
 import support  # noqa: E402
 
-bootstrap.init_taichi(support.TEST_SETTINGS.taichi_backend)
+bootstrap.init_taichi(support.machine_settings().taichi_backend)
 
 
 @pytest.fixture
 def make_engine():
     """support.make_engine: a factory for deterministic engines."""
     return support.make_engine
+
+
+@pytest.fixture
+def make_machine_engine():
+    """The same with this machine's settings. For tests marked `machine`."""
+    return functools.partial(support.make_engine, settings=support.machine_settings())
 
 
 @pytest.fixture(scope="session")

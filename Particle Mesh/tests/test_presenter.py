@@ -16,7 +16,7 @@ from particle_mesh.render.frame_presenter import FramePresenter
 from particle_mesh.render.themes import THEMES
 from particle_mesh.ui.state import Controls
 from particle_mesh.view_state import ViewWindow
-from support import TEST_SETTINGS, VIEW
+from support import TEST_SETTINGS
 
 W, H = 6, 4
 
@@ -220,16 +220,25 @@ def make_app(eng, canvas, overlap):
     """The real App, engine and renderer with stubbed input, panel and overlays."""
     intent = SimpleNamespace(spawn=False, erase=False, ring_norm=(0.5, 0.5))
     stub = SimpleNamespace(process=lambda *a: intent, draw_ring=lambda *a, **k: None, render=lambda *a: None, ui_w=0.15)
-    camera = SimulationCamera(VIEW.screen_w, VIEW.screen_h, eng.universe_w, eng.universe_h)
-    return A.App(StubWindow(canvas), eng, camera, Palettes(THEMES, eng.device), Controls.from_settings(TEST_SETTINGS),
-                 stub, stub, stub, None, MR.MeshRenderer(eng.kernels, TEST_SETTINGS, overlap=overlap), TEST_SETTINGS)
+    settings = eng.settings
+    camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
+    return A.App(StubWindow(canvas), eng, camera, Palettes(THEMES, eng.device), Controls.from_settings(settings),
+                 stub, stub, stub, None, MR.MeshRenderer(eng.kernels, settings, overlap=overlap), settings)
 
 
 @pytest.mark.parametrize("overlap", [False, True])
 def test_app_draws_the_particles_of_its_step(make_engine, monkeypatch, overlap):
+    check_frames(make_engine(20000), monkeypatch, overlap)
+
+
+@pytest.mark.machine
+def test_overlapped_frames_at_this_machines_window_size(make_machine_engine, monkeypatch):
+    check_frames(make_machine_engine(20000), monkeypatch, overlap=True)
+
+
+def check_frames(eng, monkeypatch, overlap):
     """With fused kernels the frame's image comes out of the step's particle pass, without a splat pass of its own, and
     equals a separate splat of the moved particles. Overlapped, it appears one frame later."""
-    eng = make_engine(20000)
     canvas = PublicCanvas()
     app = make_app(eng, canvas, overlap)
     reference, separate_splats = [], []
@@ -241,7 +250,8 @@ def test_app_draws_the_particles_of_its_step(make_engine, monkeypatch, overlap):
         r = app.mesh_renderer
         counts = splat(eng.pos, eng.num_active, r.window(app.camera))
         image = r._density_image(counts, app.camera, app.palettes.get(eng.color_theme)).cpu().numpy()
-        reference.append(np.ascontiguousarray(image).view(np.uint8).reshape(VIEW.width, VIEW.height, 4)[..., :3])
+        size = r.picture.width, r.picture.height
+        reference.append(np.ascontiguousarray(image).view(np.uint8).reshape(*size, 4)[..., :3])
     assert not separate_splats
     assert not np.array_equal(reference[0], reference[-1])
     order = [0, 0, 1, 2] if overlap else [0, 1, 2, 3]

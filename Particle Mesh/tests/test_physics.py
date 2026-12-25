@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import torch
 
-from support import TEST_SETTINGS, WORLD_H, WORLD_W
+from support import TEST_SETTINGS, WORLD_H, WORLD_W, machine_settings
 
 
 UW, UH = WORLD_W, WORLD_H
@@ -119,3 +119,19 @@ def test_sorting_preserves_physics(make_engine):
     ea = float(torch.sort(a.vel[:n].norm(dim=1))[0].sum())
     eb = float(torch.sort(b.vel[:n].norm(dim=1))[0].sum())
     assert ea == pytest.approx(eb, rel=1e-4)
+
+
+@pytest.mark.machine
+@pytest.mark.skipif(machine_settings().grid.width < 8192, reason="the profile has no 8192 mesh")
+def test_a_step_with_as_many_particles_as_fit(make_machine_engine):
+    """100M on the desktop: every array in use to its last row, and a sort, which needs all the spare ones."""
+    n = machine_settings().max_particles
+    eng = make_machine_engine(n)
+    eng.sort_interval = 1
+    eng.precompute_kernel()
+    last = eng.pos[n - 1].clone()
+    for _ in range(2):
+        eng.step(1e-3)
+    assert eng.num_active == n == int(eng.live_count) and not torch.equal(eng.pos[n - 1], last)
+    assert float(eng.pm_solver.density_grid.sum(dtype=torch.float64)) == pytest.approx(n, rel=1e-6)
+    assert bool(torch.isfinite(eng.vel[:n]).all())

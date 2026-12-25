@@ -8,12 +8,13 @@ import sys
 import pytest
 
 from conftest import PM_DIR
+from particle_mesh.settings import PROFILE_ENV
 from support import DEVICE
 
 
 def _run(script, *args):
     r = subprocess.run([sys.executable, os.path.join("tools", script), *args], cwd=PM_DIR, capture_output=True,
-                       text=True, timeout=300)
+                       text=True, timeout=300, env={**os.environ, PROFILE_ENV: "base"})
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
     return r.stdout
 

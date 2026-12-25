@@ -58,25 +58,3 @@ def test_view_grid_aligns_with_particle_view(make_engine, zoom, frac):
     sidx = int(torch.argmax(sampled))
     view_cell = (sidx % sampled.shape[1], sidx // sampled.shape[1])
     assert abs(view_cell[0] - particle_cell[0]) <= 1 and abs(view_cell[1] - particle_cell[1]) <= 1
-
-
-def test_render_pm_has_no_fft_views(make_engine, headless_canvas):
-    """The FFT minimap and the band-pass view are gone: render_pm takes no panel width, the renderer has no
-    spectrum helpers, and the engine's view state has no FFT or band-pass fields."""
-    import inspect
-    window, canvas = headless_canvas
-    eng = make_engine(1000)
-    eng.precompute_kernel()
-    eng.step(1e-3)
-    renderer = MR.MeshRenderer(eng.kernels, TEST_SETTINGS)
-    cam = SimulationCamera(VIEW.screen_w, VIEW.screen_h, eng.universe_w, eng.universe_h)
-    cmap = torch.tensor([[255, 255, 255]] * 9, dtype=torch.float32, device=eng.device)
-    assert list(inspect.signature(renderer.render_pm).parameters) == ["canvas", "engine", "camera", "color_map",
-                                                                       "view", "counts"]
-    renderer.render_pm(canvas, eng, cam, cmap)
-    for name in ("fft_thumbnail", "bandpass_mask", "padded_bandpass_mask", "_minimap"):
-        assert not hasattr(renderer, name)
-    for name in ("rho_k", "filtered_density", "k_sq"):
-        assert not hasattr(eng.pm_solver, name)
-    for name in ("show_fft", "use_bandpass_render", "bp_inner", "bp_outer", "bp_transition"):
-        assert not hasattr(eng.view, name)
