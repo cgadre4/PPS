@@ -599,4 +599,6 @@ Frame with the `show()` stand-in, 4K view, gravity; median of three alternating 
 
 The step itself did not change (6.32, 7.03 and 13.23 ms).
 
+**N-body gains nothing:** at 25k a frame takes 4.31-4.52 ms without the hold and 4.31-4.37 ms with it (three runs each). Compare N-body only with `--present`: when frames are never drawn, the hold made two of three runs slower (3.4-3.6 against 7.5-7.7 ms per frame). The app draws every frame.
+
 **Side effect:** while the app runs, other programs find that heap full and use host memory too. **Not tested:** a visible window, another driver, Resizable BAR on.
