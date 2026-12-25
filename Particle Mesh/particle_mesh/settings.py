@@ -70,10 +70,16 @@ def apply_profile(config: dict, environ: Mapping[str, str] = os.environ) -> tupl
     name = explicit or torch_build_profile()
     if name not in profiles:
         name = "base"
-    merged = {section: values for section, values in config.items() if section != "profiles"}
-    for section, overrides in profiles.get(name, {}).items():
-        merged[section] = {**merged.get(section, {}), **overrides}
-    return name, merged
+    return name, _merged(config, profiles.get(name, {}))
+
+
+def _merged(config, overrides):
+    """The sections of a config dict with a profile's over them, key by key; those that are no objects are left out."""
+    merged = {section: values for section, values in config.items() if section != "profiles" and isinstance(values, dict)}
+    for section, values in overrides.items():
+        if isinstance(values, dict):
+            merged[section] = {**merged.get(section, {}), **values}
+    return merged
 
 
 # ---------------------------------------------------------------------- checking values
@@ -220,16 +226,10 @@ class Settings:
     def from_config(cls, config: dict) -> "Settings":
         """The settings in a config dict whose profile, if any, has been merged. ConfigError if anything is wrong."""
         problems, values = _read_sections(config)
-        settings = cls(**values)
-        if not problems and settings.initial_particles > settings.max_particles:
-            problems.append(f"simulation.initial_particles: must be at most MAX_PARTICLES ({settings.max_particles}), "
-                            f"not {settings.initial_particles}")
-        if not problems and settings.physics_multiplier not in settings.base_grid.multipliers():
-            problems.append(f"simulation.PHYSICS_CELL_MULTIPLIER: a {settings.grid_w} x {settings.grid_h} mesh cannot be "
-                            f"coarsened by {settings.physics_multiplier}")
+        problems += _conflicts(_merged(config, {}))
         if problems:
             raise ConfigError(problems)
-        return settings
+        return cls(**values)
 
     # ---- derived values
     @property
@@ -308,17 +308,39 @@ def _read_sections(config, where="", others=()):
     return problems, {**values, "sliders": MappingProxyType(sliders)}
 
 
+def _conflicts(config):
+    """What is wrong between keys of a merged config that are fine on their own. A check is left out if one of its keys is
+    not: with the fallback in its place it would complain about a value that nobody wrote."""
+    values = _read_sections(config)[1]
+    settings = Settings(**values)
+
+    def readable(*names):
+        return all(name in values or _OPTIONS[name].key not in config.get(_OPTIONS[name].section, {}) for name in names)
+    problems = []
+    if readable("initial_particles", "max_particles") and settings.initial_particles > settings.max_particles:
+        problems.append(f"simulation.initial_particles: must be at most MAX_PARTICLES ({settings.max_particles}), "
+                        f"not {settings.initial_particles}")
+    if readable("grid_w", "grid_h", "physics_multiplier") \
+            and settings.physics_multiplier not in settings.base_grid.multipliers():
+        problems.append(f"simulation.PHYSICS_CELL_MULTIPLIER: a {settings.grid_w} x {settings.grid_h} mesh cannot be "
+                        f"coarsened by {settings.physics_multiplier}")
+    return problems
+
+
 def _file_problems(config):
     """Everything wrong with the file as written, including the profiles that this machine does not use."""
     if not isinstance(config, dict):
         return [f"must be an object with the sections {', '.join(_SECTIONS)}"]
-    problems, _ = _read_sections(config, others=("profiles",))
+    conflicts = _conflicts(_merged(config, {}))
+    problems = _read_sections(config, others=("profiles",))[0] + conflicts
     profiles = config.get("profiles", {})
     if not isinstance(profiles, dict):
         return problems + [f"profiles: must be an object, not {json.dumps(profiles)}"]
     for name, overrides in profiles.items():
         if isinstance(overrides, dict):
             problems += _read_sections(overrides, where=f"profiles.{name}.")[0]
+            problems += [f"profiles.{name}.{conflict}" for conflict in _conflicts(_merged(config, overrides))
+                         if conflict not in conflicts]          # else the base sections have it, not the profile
         else:
             problems.append(f"profiles.{name}: must be an object, not {json.dumps(overrides)}")
     return problems

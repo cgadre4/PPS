@@ -192,6 +192,34 @@ def test_all_problems_arrive_at_once(load):
     assert message.startswith("config.json has 7 problems:") and all(p in message for p in caught.value.problems)
 
 
+def test_conflicts_between_keys_are_found_in_every_profile(load):
+    """All of them, next to everything else, and each where it was made."""
+    config = copy.deepcopy(SHIPPED)
+    config["display"]["HIGHT"] = 100
+    config["profiles"]["cuda"]["simulation"].update(MAX_PARTICLES=1000, PHYSICS_GRID_W=8190, PHYSICS_CELL_MULTIPLIER=8)
+    with pytest.raises(ConfigError) as caught:
+        load(config, "xpu")
+    assert caught.value.problems == [
+        "display.HIGHT: unknown key; did you mean HEIGHT?",
+        "profiles.cuda.simulation.initial_particles: must be at most MAX_PARTICLES (1000), not 1000000",
+        "profiles.cuda.simulation.PHYSICS_CELL_MULTIPLIER: a 8190 x 8192 mesh cannot be coarsened by 8",
+    ]
+    # In the base sections it is reported once, not again for every profile that inherits it
+    config = copy.deepcopy(SHIPPED)
+    config["simulation"]["initial_particles"] = 200000000
+    with pytest.raises(ConfigError) as caught:
+        load(config)
+    assert caught.value.problems == [
+        "simulation.initial_particles: must be at most MAX_PARTICLES (4000000), not 200000000",
+        "profiles.cuda.simulation.initial_particles: must be at most MAX_PARTICLES (100000000), not 200000000"]
+
+
+def test_a_wrong_value_is_not_reported_as_a_conflict_too():
+    """The start count is compared with the limit in the file, not with a fallback for a limit that cannot be read."""
+    assert _problems({"simulation": {"MAX_PARTICLES": 1000, "initial_particles": "all"}}) == [
+        'simulation.initial_particles: must be a number, not "all"']
+
+
 @pytest.mark.parametrize("text,problem", [
     ('{"display": {', "not valid JSON: Expecting property name enclosed in double quotes"),
     ("[]", "must be an object with the sections display, simulation, sliders"),
