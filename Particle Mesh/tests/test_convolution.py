@@ -1,4 +1,6 @@
 """The field solve's free-space convolution (kernels.convolution) against a float64 zero-padded reference."""
+import math
+
 import pytest
 import torch
 
@@ -9,7 +11,7 @@ from particle_mesh.kernels.grid_ops import neg_gradient
 from particle_mesh.physics.potentials import PotentialsManager, unit_params
 from support import DEVICE, machine_settings, make_engine
 
-PARAMS = unit_params({'epsilon': 1000.0, 'sigma': 5.0, 'softening_length': 1.5})
+PARAMS = unit_params({'sigma': 5.0, 'softening_length': 1.5, 'force_range': math.inf})
 POTENTIALS = ('gravity', 'coulomb', 'harmonic', 'lennard_jones')
 # rms force error allowed, relative to the rms force. This is float32 rounding in phi, whose range grows with the mesh:
 # measured 4e-6 (gravity) to 1.0e-5 (harmonic) at 64 cells and 1.9e-5 to 3.5e-5 at 256, the same on CPU and CUDA and

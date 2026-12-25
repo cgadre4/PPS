@@ -52,7 +52,7 @@ def test_a_second_of_every_potential_keeps_the_particles(make_engine, scene, pot
 # ---- the force law
 
 def test_the_force_is_constant_inside_the_core_and_continuous():
-    p = {"epsilon": 1000.0, "sigma": 40.0, "softening_length": 0.0}
+    p = {"epsilon": 1000.0, "sigma": 40.0, "softening_length": 0.0, "force_range": math.inf}
     edge = LJ_CORE * p["sigma"]
     a = attraction("lennard_jones", p, torch.tensor([1e-3, 1.0, 0.5 * edge, edge, edge * (1 + 1e-9)],
                                                     dtype=torch.float64))

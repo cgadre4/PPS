@@ -20,22 +20,23 @@ def attraction(potential_type: str, params: dict, d: torch.Tensor) -> torch.Tens
     N-body by construction. Plummer softening r = sqrt(d^2 + eps^2) and exponential force-range screening.
     Coulomb is gravity with the opposite sign (the gather multiplies by the target's own charge). Lennard-Jones keeps
     its force constant within LJ_CORE sigma; it is linear in epsilon.
+    params: what engine._physics_params returns. There are no defaults, so that a forgotten one cannot go unnoticed.
     """
-    eps2 = params.get('softening_length', 1.5) ** 2
-    inv_range = 1.0 / params.get('force_range', math.inf)
+    eps2 = params['softening_length'] ** 2
+    inv_range = 1.0 / params['force_range']
     r2 = d * d + eps2
     r = torch.sqrt(r2)
     screen = torch.exp(-r * inv_range)
     if potential_type in ('gravity', 'coulomb'):
         sign = 1.0 if potential_type == 'gravity' else -1.0
-        return sign * params.get('G', 1.0) * screen * d / r2          # |a| = G * m / r: the 2D law
+        return sign * params['G'] * screen * d / r2          # |a| = G * m / r: the 2D law
     if potential_type == 'harmonic':
-        return params.get('spring_k', 0.1) * screen * d                # mean-field 1/N applied by the solver
+        return params['spring_k'] * screen * d                # mean-field 1/N applied by the solver
     if potential_type == 'lennard_jones':
-        sigma = params.get('sigma', 40.0)
+        sigma = params['sigma']
         rf = r.clamp(min=LJ_CORE * sigma)
         s6 = (sigma / rf) ** 6
-        repulsion = 24.0 * params.get('epsilon', 1000.0) / rf * (2.0 * s6 * s6 - s6)
+        repulsion = 24.0 * params['epsilon'] / rf * (2.0 * s6 * s6 - s6)
         return -repulsion * screen * d / r
     raise ValueError(f"Unknown potential type: {potential_type}")
 
@@ -51,10 +52,10 @@ def strength(potential_type: str, params: dict, count: int) -> float:
     springs use mean-field scaling (force per unit total mass, as in the N-body solver), hence 1 / count.
     """
     if potential_type in ('gravity', 'coulomb'):
-        return params.get('G', 1.0)
+        return params['G']
     if potential_type == 'harmonic':
-        return params.get('spring_k', 0.1) / max(count, 1)
-    return params.get('epsilon', 1000.0)
+        return params['spring_k'] / max(count, 1)
+    return params['epsilon']
 
 
 class Crowding:

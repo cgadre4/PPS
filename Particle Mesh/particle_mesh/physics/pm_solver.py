@@ -128,7 +128,7 @@ class ParticleMeshSolver:
         """Rebuild the convolution kernel. Needed when a parameter of the force law's shape changes (force range,
         softening, sigma); a new potential or cic_deconvolve value is picked up by the next solve."""
         self.convolution.set_kernel(self.effective_kernel(kind, params))
-        self.kernel_sigma = params.get('sigma', 40.0)
+        self.kernel_sigma = params['sigma']
         self._kernel_key = (kind, self._deconvolves(kind))
         self.kernel_version += 1
         self.field_valid = False
@@ -215,7 +215,7 @@ class ParticleMeshSolver:
             self.kernels.deposit(particles.pos, particles.masses[:n].abs(), n, self._number, self.grid.cell_size,
                                  self.grid.width, particles.tile)
             number = self._number
-        sigma = max(params.get('softening_length', 1.5), self.grid.cell_size) / self.grid.cell_size
+        sigma = max(params['softening_length'], self.grid.cell_size) / self.grid.cell_size
         if self._smooth_sigma != sigma:
             # Applied once per axis, so 1 / cell_size here turns counts per cell into a density per unit area
             self._smooth_weights = gaussian_weights(sigma, self.device).div_(self.grid.cell_size)

@@ -1,5 +1,3 @@
-import math
-
 import torch
 
 from particle_mesh.kernels import nbody_accel
@@ -45,7 +43,7 @@ class DirectNBodySolver:
         solve = self._solve_taichi if self.use_taichi else self._solve_torch
         ax, ay = solve(pos, masses, potential_type, params)
         if potential_type == 'lennard_jones' and self.crowding is not None:
-            sigma = params.get('sigma', 40.0)
+            sigma = params['sigma']
             crowding = self.crowding.update(own_tile_count(pos, sigma), sigma)
             ax, ay = ax / crowding, ay / crowding
         return ax, ay
@@ -55,9 +53,9 @@ class DirectNBodySolver:
         N = len(pos)
         return nbody_accel(
             pos, masses, _KINDS[potential_type],
-            float(params.get('G', 1.0)), float(params.get('spring_k', 0.1)) / N,
-            float(params.get('epsilon', 1000.0)), float(params.get('sigma', 40.0)),
-            float(params.get('softening_length', 1.5)) ** 2, 1.0 / float(params.get('force_range', math.inf))
+            float(params['G']), float(params['spring_k']) / N,
+            float(params['epsilon']), float(params['sigma']),
+            float(params['softening_length']) ** 2, 1.0 / float(params['force_range'])
         )
 
     def _solve_torch(self, pos, masses, potential_type, params):
@@ -71,10 +69,10 @@ class DirectNBodySolver:
         px = pos[:, 0]
         py = pos[:, 1]
         m = masses.to(pos.dtype)
-        eps2 = params.get('softening_length', 1.5) ** 2          # Plummer softening
-        inv_range = 1.0 / params.get('force_range', math.inf)      # exponential force-range screening
-        G = params.get('G', 1.0)
-        spring_k = params.get('spring_k', 0.1)
+        eps2 = params['softening_length'] ** 2          # Plummer softening
+        inv_range = 1.0 / params['force_range']      # exponential force-range screening
+        G = params['G']
+        spring_k = params['spring_k']
 
         ax = torch.empty(N, device=pos.device, dtype=pos.dtype)
         ay = torch.empty(N, device=pos.device, dtype=pos.dtype)

@@ -16,7 +16,7 @@ def test_kernels_are_half_spectrum_and_real_where_possible(make_engine):
     eng = make_engine()
     s = eng.pot_manager.isolated_size
     for force_range in (100.0, math.inf):
-        params = dict(G=1.0, force_range=force_range, spring_k=0.1, epsilon=1000.0, sigma=40.0)
+        params = dict(G=1.0, force_range=force_range, spring_k=0.1, epsilon=1000.0, sigma=40.0, softening_length=1.5)
         for potential in ('gravity', 'coulomb', 'harmonic', 'lennard_jones'):
             K = eng.pot_manager.get_fourier_kernel(potential, params)
             assert K.shape == (s, s // 2 + 1) and not K.is_complex() and K.dtype == torch.float32
