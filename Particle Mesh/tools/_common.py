@@ -2,6 +2,7 @@
 Shared by the tools in this folder: the start-up the app does (same Taichi, torch and kernel selection), engine set-up,
 GPU synchronisation, memory statistics and percentiles. Import it before anything from particle_mesh.
 """
+import math
 import os
 import sys
 
@@ -89,8 +90,8 @@ def timing_events(device):
 
 
 def percentile(values, q):
-    ordered = sorted(values)
-    return ordered[min(len(ordered) - 1, int(q * len(ordered)))]
+    """Nearest-rank percentile: of 100 values, 0.99 is the second largest."""
+    return sorted(values)[math.ceil(q * len(values)) - 1]
 
 
 def summary(milliseconds):
