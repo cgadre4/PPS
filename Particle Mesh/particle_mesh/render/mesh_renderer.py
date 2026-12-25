@@ -97,8 +97,8 @@ class MeshRenderer:
             image.mul_(solver.phi_unit * solver.strength)
             self.render_grid(canvas, image, color_map, view.pot_min_log, view.pot_max_log, 1.0)
         else:
-            self.render(canvas, engine.pos, engine.num_active, camera.cam_x, camera.cam_y, camera.zoom, color_map,
-                        self.min_log_density, self.max_log_density, self.zoom_intensity_scale)
+            self.render(canvas, engine.pos, engine.num_active, camera, color_map, self.min_log_density,
+                        self.max_log_density, self.zoom_intensity_scale)
 
         if view.show_field:
             self.render_vectors(
@@ -106,10 +106,10 @@ class MeshRenderer:
                 view.field_min_log, view.field_max_log, *self.arrow_style
             )
 
-    def render(self, canvas, pos_tensor, num_active, cam_x, cam_y, zoom, color_map_tensor, min_log, max_log, zoom_intensity_scale):
+    def render(self, canvas, pos_tensor, num_active, camera, color_map_tensor, min_log, max_log, zoom_intensity_scale):
         """Splats particles onto the viewport grid, maps counts through the colour map and presents it."""
-        counts = self.kernels.splat_view(pos_tensor, num_active, cam_x, cam_y, zoom, VIEW_W, VIEW_H, RENDER_CELL_SIZE)
-        scale = float(max(1.0, zoom) ** zoom_intensity_scale)
+        counts = self.kernels.splat_view(pos_tensor, num_active, camera.window(VIEW_W, VIEW_H, RENDER_CELL_SIZE))
+        scale = float(max(1.0, camera.zoom) ** zoom_intensity_scale)
         lut = self._counts_lut(color_map_tensor, min_log, max_log, scale)
         if lut is not None:
             # Count-indexed LUT: one clamp + one gather per cell (AUDIT §8 F09)

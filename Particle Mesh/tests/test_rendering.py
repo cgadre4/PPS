@@ -18,7 +18,9 @@ def test_splat_and_colormap_reach_the_frame(make_engine, headless_canvas):
     wy = cam_y + (gy + 0.5) * MR.RENDER_CELL_SIZE
     eng.pos[:500] = torch.tensor([wx, wy])
     eng.num_active = 500
-    renderer.render(canvas, eng.pos, eng.num_active, cam_x, cam_y, 1.0, red, 0.0, 3.0, 0.01)
+    cam = SimulationCamera(MR.WIDTH, MR.HEIGHT, eng.universe_w, eng.universe_h)
+    cam.cam_x, cam.cam_y, cam.zoom = cam_x, cam_y, 1.0
+    renderer.render(canvas, eng.pos, eng.num_active, cam, red, 0.0, 3.0, 0.01)
     img = window.get_image_buffer_as_numpy()                     # [x, y, rgba], y = 0 at the bottom
     assert img[gx, gy, 0] > 0.9 and img[gx, gy, 1] < 0.1        # clump drawn at its render cell
     assert float(img[1300, 100, :3].max()) == 0.0               # empty cells stay black
@@ -40,7 +42,7 @@ def test_view_grid_aligns_with_particle_view(make_engine, zoom, frac):
     mx, my = (i + 0.5) * cs, (j + 0.5) * cs
 
     pos = torch.tensor([[mx, my]], device=eng.device).repeat(500, 1)
-    counts = eng.kernels.splat_view(pos, 500, cam.cam_x, cam.cam_y, cam.zoom, MR.VIEW_W, MR.VIEW_H, rcs)
+    counts = eng.kernels.splat_view(pos, 500, cam.window(MR.VIEW_W, MR.VIEW_H, rcs))
     pidx = int(torch.argmax(counts))                           # counts are (VIEW_W, VIEW_H), x-major
     particle_cell = (pidx // MR.VIEW_H, pidx % MR.VIEW_H)
     expected = (int(((mx - cam.cam_x) * cam.zoom) // rcs), int(((my - cam.cam_y) * cam.zoom) // rcs))

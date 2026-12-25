@@ -75,10 +75,9 @@ def main_():
     pressure = Pressure(args.pressure, eng.pressure_strength, eng.gamma)
 
     def solve():
-        s.solve_field(eng.pos, eng.masses, eng.num_active, args.potential, params)
+        s.solve_field(eng.particles, args.potential, params)
         if pressure.active:
-            s._pressure_acceleration(s._stencil(eng.pos, eng.num_active), eng.pos, eng.masses, eng.num_active,
-                                     args.potential, params, pressure)
+            s._pressure_acceleration(eng.particles, args.potential, params, pressure)
 
     print(f"device={dev} grid={s.grid_w}x{s.grid_h} isolated={s.isolated_size} particles={n:,d} "
           f"potential={args.potential} pressure={args.pressure}")

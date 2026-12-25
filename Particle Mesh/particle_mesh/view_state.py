@@ -1,10 +1,22 @@
 """
-What the user has chosen to look at: view toggles, colour ranges and the colour theme.
+What the user has chosen to look at: view toggles, colour ranges and the colour theme (ViewState), and the part of the
+world on screen (ViewWindow).
 Pure Python (bottom layer), so the engine can hold one; the renderers and the panel read and write it.
 """
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from particle_mesh.settings import SETTINGS
+
+
+class ViewWindow(NamedTuple):
+    """The visible part of the world, as the particle kernels splat it: render cell (gx, gy) covers the world square of
+    side 1 / scale whose lower left corner is (cam_x + gx / scale, cam_y + gy / scale)."""
+    cam_x: float
+    cam_y: float
+    scale: float        # render cells per world unit
+    width: int          # in render cells
+    height: int
 
 
 @dataclass

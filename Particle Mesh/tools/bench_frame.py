@@ -82,8 +82,8 @@ def _peak_gb(device):
 
 def bench_solve(n, calls=50, warmup=10, potential="gravity", force_range=None, pressure="none"):
     """
-    PM field solve only (deposit -> FFTs -> kernel -> inverse -> gradient, plus pressure when on), timed per call
-    with device events. Returns (median, p10, p90) in ms, peak allocated GB during the timed calls, and the engine.
+    PM field solve only (FFTs -> kernel -> inverse, plus pressure when on; the density is already deposited), timed
+    per call with device events. Returns (median, p10, p90) in ms, peak allocated GB during the timed calls, and the engine.
     The A/B gate for FFT-path changes: it leaves out the particle gather and the render, so it is less noisy.
     """
     eng = _engine(n, "pm", potential, force_range, pressure)
@@ -92,10 +92,9 @@ def bench_solve(n, calls=50, warmup=10, potential="gravity", force_range=None, p
     pressure = Pressure(pressure, eng.pressure_strength, eng.gamma)
 
     def solve():
-        s.solve_field(eng.pos, eng.masses, eng.num_active, potential, params)
+        s.solve_field(eng.particles, potential, params)
         if pressure.active:
-            s._pressure_acceleration(s._stencil(eng.pos, eng.num_active), eng.pos, eng.masses, eng.num_active,
-                                     potential, params, pressure)
+            s._pressure_acceleration(eng.particles, potential, params, pressure)
 
     for _ in range(warmup):
         solve()

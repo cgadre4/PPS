@@ -1,5 +1,7 @@
 import math
 
+from particle_mesh.view_state import ViewWindow
+
 # Zoom-in limit: one world unit spans this many screen pixels
 MAX_ZOOM = 10000.0
 
@@ -21,6 +23,10 @@ class SimulationCamera:
         self.zoom = max(1.0, self.min_zoom)
         self.cam_x = (self.universe_w - self.width / self.zoom) / 2.0
         self.cam_y = (self.universe_h - self.height / self.zoom) / 2.0
+
+    def window(self, view_w, view_h, render_cell_size):
+        """The visible part of the world as view_w x view_h render cells of render_cell_size screen pixels."""
+        return ViewWindow(self.cam_x, self.cam_y, self.zoom / render_cell_size, view_w, view_h)
 
     def pan(self, dx_screen, dy_screen):
         # Convert screen delta to world delta based on zoom

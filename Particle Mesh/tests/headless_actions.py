@@ -42,6 +42,7 @@ import taichi as ti  # noqa: E402
 import torch  # noqa: E402
 
 from particle_mesh.app import build_app  # noqa: E402
+from particle_mesh.kernels.interface import PARKED  # noqa: E402
 from particle_mesh.physics import engine as E  # noqa: E402
 
 LMB, RMB, MMB, CTRL, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SPACE
@@ -193,9 +194,15 @@ def check(label):
             problems.append("non-finite positions")
         if not bool(torch.isfinite(eng.vel[:n]).all()):
             problems.append("non-finite velocities")
+        # Every row is on the mesh, or parked at exactly PARKED until the next sort and counted as such
         p = eng.pos[:n]
-        if bool(((p < 0) | (p[:, 0:1] >= eng.universe_w) | (p[:, 1:2] >= eng.universe_h)).any()):
+        parked = (p == PARKED).all(dim=1)
+        if not bool((eng.particles.inside(p) | parked).all()):
             problems.append("particle outside the mesh (open boundary)")
+        if int(parked.sum()) != int(eng.particles.escaped):
+            problems.append(f"{int(parked.sum())} parked particles, but {int(eng.particles.escaped)} counted")
+        if not n - int(parked.sum()) <= eng.live_count <= n:
+            problems.append(f"live_count {eng.live_count} outside [{n - int(parked.sum())}, {n}]")
     if not all(math.isfinite(v) for v in (CAM.cam_x, CAM.cam_y, CAM.zoom)):
         problems.append("non-finite camera")
     min_zoom = getattr(CAM, "min_zoom", 0.0)

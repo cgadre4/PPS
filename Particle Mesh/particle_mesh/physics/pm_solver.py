@@ -1,19 +1,22 @@
 """
-Particle-Mesh field solve and step: deposit -> free-space convolution (kernels.convolution) -> forces -> gather, kick,
-drift.
+Particle-Mesh field solve and step: density -> free-space convolution (kernels.convolution) -> potential -> one particle
+pass (gather, kick, drift).
+
+A fused kernel backend leaves the density of the moved particles behind, so the next solve needs no deposit. The solver
+remembers which state of the particles its density belongs to (ParticleStore.key) and deposits again whenever anything
+else has written to them.
 
 The convolution works with the unit-strength force law (G = 1, spring_k = 1). Everything that merely scales the field
 (potentials.strength: G, the Coulomb constant, spring_k / N) multiplies the gathered force instead, so changing it
 takes effect on the next step without rebuilding a kernel.
 """
-import math
 from typing import NamedTuple
 
 import torch
 
 from particle_mesh.kernels.convolution import make_convolution
 from particle_mesh.kernels.grid_ops import (
-    cic_corners, gaussian_smooth, gaussian_weights, neg_gradient, sample_gradient, sample_grid,
+    cic_corners, gaussian_smooth, gaussian_weights, sample_gradient, sample_grid,
 )
 from particle_mesh.physics.potentials import strength, unit_params
 
@@ -48,7 +51,7 @@ class ParticleMeshSolver:
         self.cell_size = cell_size
         self.device = device
         self.pot_manager = potentials_manager
-        self.kernels = kernels  # particle deposit/gather backend (kernels.make_backend)
+        self.kernels = kernels  # particle backend (kernels.make_backend)
         self.convolution = convolution or make_convolution(grid_w, grid_h, device)
         # Divide the kernel by the (capped) CIC window squared (deposit + gather smoothing); see
         # PotentialsManager.cic_deconvolution. Toggling it applies on the next solve.
@@ -61,6 +64,7 @@ class ParticleMeshSolver:
         # density_grid is its (H, W) view: the row FFT then needs no padding pass (AUDIT §11).
         self._row_pad = torch.zeros((grid_h, s), device=device)
         self.density_grid = self._row_pad[:, :grid_w]
+        self._density_key = None           # what density_grid is the deposit of: see _density_state
 
         # The solve produces phi / (phi_unit * strength): the central-difference 1 / (2 dx) is folded into the kernel
         # (AUDIT §9 B1) and the strength is applied to the gathered force. phi (property) is the true potential.
@@ -69,9 +73,6 @@ class ParticleMeshSolver:
         self.phi_pad = torch.zeros((grid_h, s), device=device)      # last convolution output; columns >= W unused
         self.phi_scaled = self.phi_pad[:, :grid_w]
         self.field_valid = False
-        # -grad(phi_scaled): field per unit strength. The buffers come from the backend: for torch they are the
-        # interiors of a padded buffer its gather reads directly, for Taichi plain contiguous grids.
-        self._fx, self._fy = kernels.force_buffers(grid_h, grid_w, device)
 
         # What the convolution's kernel was built for: (potential, deconvolved). kernel_version counts the builds.
         self._kernel_key = None
@@ -115,31 +116,39 @@ class ParticleMeshSolver:
 
     # ------------------------------------------------------------------ field
 
-    def _stencil(self, pos, num_active):
-        return self.kernels.prepare(pos, num_active, self.cell_size, self.grid_w, self.grid_h)
+    def _density_state(self, particles):
+        """Changes whenever PyTorch code writes to the particles or to the density itself."""
+        return particles.key(), self._row_pad._version
 
-    def solve_field(self, pos, masses, num_active, kind, params, stencil=None):
-        """
-        Deposit the particles and solve for the field on the open mesh. Updates density_grid, phi_scaled, strength
-        and the force grids. stencil: the backend's CIC stencil for these positions, if the caller already has it.
-        """
+    def density_is_current(self, particles):
+        """Whether density_grid holds exactly the deposit of these particles."""
+        return self._density_key == self._density_state(particles)
+
+    def stamp_density(self, particles):
+        """Declare density_grid the deposit of these particles as they are now: after a fused pass (Taichi's writes do
+        not change the state) or after merely reordering them."""
+        self._density_key = self._density_state(particles)
+
+    def solve_field(self, particles, kind, params):
+        """Solve for the field of the particles (physics.particles.ParticleStore) on the open mesh, depositing them
+        first unless the density is already theirs. Updates density_grid, phi_pad, phi_scaled and strength."""
         if not self._kernel_is_current(kind):
             self.update_kernel(kind, params)
-        self.strength = strength(kind, params, num_active)
-        if stencil is None:
-            stencil = self._stencil(pos, num_active)
-        self.kernels.deposit(stencil, pos, masses, num_active, self._row_pad, self.cell_size)
+        self.strength = strength(kind, params, particles.live_count)
+        if not self.density_is_current(particles):
+            self.kernels.deposit(particles.pos, particles.masses, particles.num_active, self._row_pad, self.cell_size,
+                                 self.grid_w)
+            self.stamp_density(particles)
         # Release the previous potential before the convolution allocates the next one (0.5 GB at 8192^2)
         self.field_valid = False
         self.phi_pad = self.phi_scaled = None
         self.phi_pad = self.convolution.solve(self._row_pad)
         self.phi_scaled = self.phi_pad[:, :self.grid_w]
-        neg_gradient(self.phi_scaled, self._fx, self._fy, self.cell_size, prescaled=True)
         self.field_valid = True
 
     def sample_forces(self, positions, include_pressure=False):
         """
-        (ax, ay) of the field at the given (M, 2) positions, strength included: exactly what the particle gather of
+        (ax, ay) of the field at the given (M, 2) positions, strength included: exactly what the particle pass of
         either backend gives there, mesh edges included. For a unit charge in Coulomb mode. include_pressure adds the
         gas pressure acceleration of the last step.
         """
@@ -151,11 +160,12 @@ class ParticleMeshSolver:
             ay.add_(sample_grid(py, corners))
         return ax, ay
 
-    def _pressure_acceleration(self, stencil, pos, masses, num_active, kind, params, pressure):
+    def _pressure_acceleration(self, particles, kind, params, pressure):
         """
         Gas pressure acceleration grids (px, py): a = -grad(P) / rho on a Gaussian-smoothed number density (AUDIT
         2.9). They do not depend on charge or strength, so they are gathered separately from the field. The smoothing
-        runs in real space with zeros around the mesh, so mass near one edge never leaks onto the other.
+        runs in real space with zeros around the mesh, so mass near one edge never leaks onto the other. Reads
+        density_grid, so it has to run before the particle pass overwrites that.
         """
         if self._px is None:
             self._px, self._py = (torch.zeros((self.grid_h, self.grid_w), device=self.device) for _ in range(2))
@@ -164,7 +174,9 @@ class ParticleMeshSolver:
             # density_grid holds charge here; pressure acts on particles, so deposit |charge| separately
             if self._number is None:
                 self._number = torch.zeros((self.grid_h, self.grid_w), device=self.device)
-            self.kernels.deposit(stencil, pos, masses[:num_active].abs(), num_active, self._number, self.cell_size)
+            n = particles.num_active
+            self.kernels.deposit(particles.pos, particles.masses[:n].abs(), n, self._number, self.cell_size,
+                                 self.grid_w)
             number = self._number
         sigma = max(params.get('softening_length', 1.5), self.cell_size) / self.cell_size
         if self._smooth_sigma != sigma:
@@ -178,28 +190,29 @@ class ParticleMeshSolver:
 
     # ------------------------------------------------------------------ step
 
-    def step(self, pos, vel, masses, num_active, kind, params, dt, friction, pressure=Pressure(),
-             uniform_accel=(0.0, 0.0), recompute_field=True, before_gather=None):
+    def step(self, particles, kind, params, push, pressure=Pressure(), recompute_field=True, before_gather=None,
+             window=None):
         """
-        One Particle-Mesh step:
+        One Particle-Mesh step of a ParticleStore. push: the kick and drift (kernels.Push; its strength is set here).
         1. Solve for the field, unless recompute_field is False and a field for this potential exists (opt-in
            multi-rate updates, AUDIT §8 F32).
         2. Call before_gather(solver), if given, once the fresh field is known (used for spawn orbit speeds).
         3. Add gas pressure, gather the accelerations at the particles, kick and drift.
+        Returns the moved particles' splat counts for window (a ViewWindow) if the backend is fused, else None.
         """
-        # The deposit and the gather both use this step's positions, so the CIC stencil is built once
-        stencil = self._stencil(pos, num_active)
         if recompute_field or not self.field_valid or not self._kernel_is_current(kind):
-            self.solve_field(pos, masses, num_active, kind, params, stencil)
+            self.solve_field(particles, kind, params)
             if before_gather is not None:
                 before_gather(self)
-            self._pressure_accel = (self._pressure_acceleration(stencil, pos, masses, num_active, kind, params,
-                                                                pressure) if pressure.active else None)
+            self._pressure_accel = (self._pressure_acceleration(particles, kind, params, pressure)
+                                    if pressure.active else None)
         else:
-            self.strength = strength(kind, params, num_active)
-        accel_x, accel_y = self._pressure_accel if pressure.active and self._pressure_accel else (None, None)
-
-        # Exponential friction decay: stays in (0, 1] for any friction * dt, unlike (1 - friction * dt)
-        damping = math.exp(-friction * dt)
-        self.kernels.gather_integrate(stencil, pos, vel, masses, num_active, self._fx, self._fy, self.cell_size, dt,
-                                      damping, kind == 'coulomb', self.strength, accel_x, accel_y, uniform_accel)
+            self.strength = strength(kind, params, particles.live_count)
+        accel = self._pressure_accel if pressure.active else None
+        counts = self.kernels.advance(particles, self.phi_pad, self._row_pad, self.cell_size,
+                                      push._replace(strength=self.strength), accel, window)
+        if self.kernels.fused:
+            self.stamp_density(particles)
+        else:
+            self._density_key = None        # the particles moved on without the density
+        return counts

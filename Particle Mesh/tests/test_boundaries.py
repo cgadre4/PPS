@@ -7,7 +7,8 @@ import torch
 
 from particle_mesh import kernels as K
 from particle_mesh.physics import engine as E
-from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights, neg_gradient
+from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights
+from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pm_solver import ParticleMeshSolver
 from particle_mesh.physics.potentials import PotentialsManager, attraction
 
@@ -34,6 +35,7 @@ def _pair_accel(make_engine, solver, potential, x0, x1, force_range=8192.0, **pa
     eng.masses[:2] = 1
     dt = 1e-3
     eng.step(dt)
+    eng.settle()
     assert eng.num_active == 2
     return eng.vel[0, 0].item() / dt
 
@@ -52,11 +54,13 @@ def test_open_boundary_deletes_escaped_particles(make_engine):
     eng.pos[:3] = torch.tensor([[1.0, CY], [E.UNIVERSE_W / 2, CY], [E.UNIVERSE_W - 1.0, CY]])
     eng.vel[:3] = torch.tensor([[-2000.0, 0.0], [0.0, 0.0], [5.0, 3.0]])
     eng.step(1.0 / 120.0)
+    eng.settle()                                                 # escapes are parked first
     assert eng.num_active == 2                                   # the first one left through x = 0
     assert eng.pos[0, 0].item() == pytest.approx(E.UNIVERSE_W / 2, abs=1e-2)
     assert eng.vel[1, 1].item() == pytest.approx(3.0, abs=1e-3)  # survivors keep their state, compacted in order
     for _ in range(60):
         eng.step(1.0 / 120.0)
+    eng.settle()
     assert eng.num_active == 1                                   # the third crossed x = universe_w
 
 
@@ -73,6 +77,7 @@ def test_nothing_wraps_around_at_any_edge(make_engine, solver):
     eng.vel[:5] = torch.tensor([[-v, 0.0], [v, 0.0], [0.0, -v], [0.0, v], [0.0, 0.0]])
     for _ in range(3):
         eng.step(1.0 / 60.0)
+    eng.settle()
     assert eng.num_active == 1
     assert eng.pos[0].tolist() == pytest.approx([W / 2, H / 2], abs=1e-2)   # only the resting one is left
 
@@ -194,21 +199,24 @@ def test_screened_pm_matches_nbody(make_engine, potential, sep_cells, force_rang
 def test_sample_forces_matches_the_cic_gather(backend):
     """Spawn orbit speeds and arrows sample the field exactly like the particle gather of both backends, including
     within half a cell of every mesh edge (clamped CIC, one-sided differences)."""
-    kernels = K.TorchBackend() if backend == "torch" else K.TaichiBackend()
+    kernels = K.TorchBackend() if backend == "torch" else K.TaichiBackend(block_local=False)
     w, h, cs, cpu = 64, 48, 2.0, torch.device('cpu')
     solver = ParticleMeshSolver(w, h, cs, cpu, PotentialsManager(w, h, cs, cpu), kernels)
     g = torch.Generator().manual_seed(4)
-    solver.phi_scaled = torch.randn(h, w, generator=g)
+    phi_pad = torch.zeros(h, 2 * w)
+    phi_pad[:, :w] = torch.randn(h, w, generator=g)
+    solver.phi_scaled = phi_pad[:, :w]
     solver.strength = 0.7
     edges = torch.tensor([[0.1, 20.0], [0.9, 20.2], [w * cs - 0.1, 31.0], [w * cs - 0.9, 30.0], [50.0, 0.1],
                           [50.3, h * cs - 0.1], [0.2, 0.3], [w * cs - 0.2, h * cs - 0.3], [w * cs - 0.2, 0.3]])
     x = torch.cat((edges, torch.rand(2000, 2, generator=g) * torch.tensor([w * cs, h * cs])))
     n = len(x)
-    fx, fy = kernels.force_buffers(h, w, cpu)
-    neg_gradient(solver.phi_scaled, fx, fy, cs, prescaled=True)
-    vel = torch.zeros(n, 2)
-    kernels.gather_integrate(kernels.prepare(x, n, cs, w, h), x.clone(), vel, torch.ones(n, dtype=torch.int8), n, fx, fy,
-                             cs, 1.0, 1.0, False, solver.strength)
+    store = ParticleStore(n, w, h, cs, cpu, kernels)
+    store.append(x, torch.zeros(n, 2), torch.ones(n, dtype=torch.int8))
+    dt = 2.0 ** -10                                                     # short enough that nobody leaves the mesh
+    kernels.advance(store, phi_pad, torch.zeros(h, 2 * w), cs, K.Push(dt, strength=solver.strength))
+    assert int(store.escaped) == 0
+    vel = store.vel / dt
     ax, ay = solver.sample_forces(x)
     assert (torch.stack((ax, ay), 1) - vel).abs().max() <= 1e-4     # the backends' own parity (test_kernels)
     assert float(vel[:len(edges)].abs().min()) > 0.0                    # the edge points do feel a force

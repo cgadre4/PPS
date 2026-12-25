@@ -36,6 +36,7 @@ def _accel(eng, points):
     eng.masses[:n] = 1
     dt = 1e-4
     eng.step(dt)
+    eng.settle()
     assert eng.num_active == n
     return eng.vel[0].cpu() / dt
 

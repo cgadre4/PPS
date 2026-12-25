@@ -1,41 +1,21 @@
 """
-Particle-kernel backend selection.
+Particle-kernel backend selection. Both backends implement kernels.interface.ParticleKernels, used by the PM solver, the
+particle store and the renderers.
 
-Both backends expose the same methods, used by the PM solver, the engine and the renderers:
-    prepare(pos, n, cell_size, grid_w, grid_h)          -> stencil shared by deposit + gather
-    deposit(stencil, pos, mass, n, density, cell_size)   overwrites density[:, :W] with the (clamped) CIC deposit;
-                                                         density is (H, W) or a wider (H, >= W) buffer whose
-                                                         columns >= W are left untouched (the solver's FFT padding)
-    force_buffers(grid_h, grid_w, device)                -> (fx, fy) tensors the field solver writes into
-    gather_integrate(stencil, pos, vel, mass, n, fx, fy, cell_size, dt, damping, use_charge, strength=1.0,
-                     accel_x=None, accel_y=None, uniform_accel=(0, 0))
-                                                         strength (and the charge) scale fx/fy only
-    splat_view(pos, n, cam_x, cam_y, zoom, view_w, view_h, render_cell_size) -> integer counts (view_w, view_h),
-                                                                                x-major (GGUI [x, y] layout)
-
-"taichi": Taichi kernels on shared memory (torch CUDA + Taichi CUDA, or torch CPU + Taichi CPU). Fastest there.
-"torch":  pure PyTorch on the torch device (fused grid_sample CIC). Used for Intel XPU, where Taichi (Vulkan)
-          cannot see torch memory.
+"taichi": Taichi kernels on shared memory (torch CUDA + Taichi CUDA, or torch CPU + Taichi CPU). Fastest there. Fused:
+          one pass over the particles does the whole step, the deposit for the next field solve and the frame's splat.
+"torch":  pure PyTorch on the torch device (fused grid_sample CIC), one pass per task. Used for Intel XPU, where Taichi
+          (Vulkan) cannot see torch memory.
 """
-from typing import Protocol
-
+import taichi as ti
 import torch
 
 from particle_mesh.kernels import torch_impl as KT
 from particle_mesh.kernels import taichi_impl as KTI
+from particle_mesh.kernels.grid_ops import neg_gradient
+from particle_mesh.kernels.interface import ParticleKernels, Push  # noqa: F401  (re-exported)
+from particle_mesh.kernels.taichi_launch import launch
 from particle_mesh.runtime.device import taichi_shares_memory, to_taichi  # noqa: F401  (re-exported)
-
-
-class ParticleKernels(Protocol):
-    """The interface both backends implement (documentation; the backends are duck-typed)."""
-    name: str
-
-    def prepare(self, pos, n, cell_size, grid_w, grid_h): ...
-    def deposit(self, stencil, pos, mass, n, density, cell_size): ...
-    def force_buffers(self, grid_h, grid_w, device): ...
-    def gather_integrate(self, stencil, pos, vel, mass, n, fx, fy, cell_size, dt, damping, use_charge, strength=1.0,
-                         accel_x=None, accel_y=None, uniform_accel=(0.0, 0.0)): ...
-    def splat_view(self, pos, n, cam_x, cam_y, zoom, view_w, view_h, render_cell_size): ...
 
 
 def nbody_accel(pos, masses, kind_id, strength, spring_k_over_n, epsilon, sigma, soft2, inv_range):
@@ -77,70 +57,104 @@ def _with_eager_fallback(fn, compiled):
 
 class TorchBackend:
     name = "torch"
+    fused = False
 
     def __init__(self, use_compile=False):
-        self._stencil = KT.cic_stencil
-        self._deposit = KT.deposit
+        self._build_stencil = KT.cic_stencil
         self._gather = KT.gather_integrate
         self._splat = KT.splat_view
         if use_compile:
-            self._stencil = _with_eager_fallback(KT.cic_stencil, torch.compile(KT.cic_stencil, dynamic=True))
+            self._build_stencil = _with_eager_fallback(KT.cic_stencil, torch.compile(KT.cic_stencil, dynamic=True))
             self._gather = _with_eager_fallback(KT.gather_integrate, torch.compile(KT.gather_integrate, dynamic=True))
             self._splat = _with_eager_fallback(KT.splat_view, torch.compile(KT.splat_view, dynamic=True))
             self.name = "torch+compile"
+        self._stencil = None        # (positions, their version, other arguments, CICStencil) of the last deposit
 
-    def prepare(self, pos, n, cell_size, grid_w, grid_h):
-        return self._stencil(pos, n, cell_size, grid_w, grid_h)
+    def _stencil_for(self, pos, n, cell_size, grid_w, grid_h):
+        """The CIC stencil of these positions. A step's deposits and its gather share one: it is kept until advance()
+        and reused as long as nobody wrote to the positions."""
+        args = (n, cell_size, grid_w, grid_h)
+        if self._stencil is not None:
+            known, version, known_args, stencil = self._stencil
+            if known is pos and version == pos._version and known_args == args:
+                return stencil
+        stencil = self._build_stencil(pos, *args)
+        self._stencil = (pos, pos._version, args, stencil)
+        return stencil
 
-    def deposit(self, stencil, pos, mass, n, density, cell_size):
-        self._deposit(stencil, mass, n, density)
+    def deposit(self, pos, mass, n, density, cell_size, grid_w):
+        KT.deposit(self._stencil_for(pos, n, cell_size, grid_w, density.shape[0]), mass, n, density)
 
-    def force_buffers(self, grid_h, grid_w, device):
-        return KT.force_buffers(grid_h, grid_w, device)
+    def advance(self, particles, phi_pad, density, cell_size, push, accel=None, window=None):
+        n, w, h = particles.num_active, particles.grid_w, particles.grid_h
+        fx, fy = KT.force_buffers(h, w, phi_pad.device)
+        neg_gradient(phi_pad[:, :w], fx, fy, cell_size, prescaled=True)
+        accel_x, accel_y = accel or (None, None)
+        self._gather(self._stencil_for(particles.pos, n, cell_size, w, h), particles.pos, particles.vel,
+                     particles.masses, n, fx, fy, push.dt, push.damping, push.use_charge, push.strength, accel_x,
+                     accel_y, push.uniform)
+        self._stencil = None
 
-    def gather_integrate(self, stencil, pos, vel, mass, n, fx, fy, cell_size, dt, damping, use_charge, strength=1.0,
-                         accel_x=None, accel_y=None, uniform_accel=(0.0, 0.0)):
-        self._gather(stencil, pos, vel, mass, n, fx, fy, dt, damping, use_charge, strength, accel_x, accel_y,
-                     uniform_accel)
+    def splat_view(self, pos, n, window):
+        return self._splat(pos, n, *window)
 
-    def splat_view(self, pos, n, cam_x, cam_y, zoom, view_w, view_h, render_cell_size):
-        return self._splat(pos, n, cam_x, cam_y, zoom, view_w, view_h, render_cell_size)
+    def sort_keys(self, pos, n, tile_size, tiles_x, tiles_y):
+        return KT.sort_keys(pos, n, tile_size, tiles_x, tiles_y)
 
 
 class TaichiBackend:
     name = "taichi"
+    fused = True
 
-    def prepare(self, pos, n, cell_size, grid_w, grid_h):
-        return (grid_w, grid_h)
+    def __init__(self, block_local=None):
+        """block_local: deposit through shared memory (advance_local_kernel; CUDA only). None: wherever it runs."""
+        self._block_local = block_local
 
-    def deposit(self, stencil, pos, mass, n, density, cell_size):
-        grid_w, grid_h = stencil
+    def _uses_block_local(self, tile):
+        if self._block_local is not None:
+            return self._block_local
+        return ti.lang.impl.current_cfg().arch == ti.cuda and tile <= KTI.MAX_LOCAL_TILE
+
+    def deposit(self, pos, mass, n, density, cell_size, grid_w):
         # density may be wider than the mesh (contiguous (H, >= W) buffer; Taichi needs contiguous ndarrays): the
         # kernel only indexes columns < grid_w, so only those are cleared and the padding columns stay zero
         density[:, :grid_w].zero_()
-        KTI.deposit_kernel(pos, mass, density, n, grid_w, grid_h, float(cell_size))
+        launch(KTI.deposit_kernel, (pos, mass, density), n, (grid_w, density.shape[0], float(cell_size)))
 
-    def force_buffers(self, grid_h, grid_w, device):
-        # Taichi kernels need contiguous ndarrays
-        return (torch.zeros((grid_h, grid_w), device=device), torch.zeros((grid_h, grid_w), device=device))
+    def advance(self, particles, phi_pad, density, cell_size, push, accel=None, window=None):
+        w, h = particles.grid_w, particles.grid_h
+        density[:, :w].zero_()
+        # Taichi needs a real array for every ndarray argument: tiny dummies stand in for the ones that the specialised
+        # kernel (template arguments with_accel and with_splat) never touches
+        accel_x, accel_y = accel or (phi_pad[:1, :1], phi_pad[:1, :1])
+        counts, view = particles.escaped.view(1, 1), (0.0, 0.0, 1.0, 1, 1)
+        if window is not None:
+            counts = torch.zeros((window.width, window.height), dtype=torch.int32, device=phi_pad.device)
+            view = window
+        cam_x, cam_y, scale, view_w, view_h = view
+        kernel = KTI.advance_kernel
+        scalars = (w, h, float(cell_size), float(push.dt), float(push.damping), float(push.strength),
+                   int(push.use_charge), float(push.uniform[0]), float(push.uniform[1]), float(cam_x), float(cam_y),
+                   float(scale), view_w, view_h)
+        if self._uses_block_local(particles.tile):
+            kernel = KTI.advance_local_kernel
+            scalars += (particles.tile,)
+        launch(kernel, (particles.pos, particles.vel, particles.masses, phi_pad, accel_x, accel_y, density,
+                        particles.escaped, counts), particles.num_active, scalars,
+               (accel is not None, window is not None))
+        return counts if window is not None else None
 
-    def gather_integrate(self, stencil, pos, vel, mass, n, fx, fy, cell_size, dt, damping, use_charge, strength=1.0,
-                         accel_x=None, accel_y=None, uniform_accel=(0.0, 0.0)):
-        grid_w, grid_h = stencil
-        has_accel = accel_x is not None
-        if not has_accel:
-            # Taichi needs real arrays for every ndarray argument; a 1x1 dummy is never read (has_accel = 0)
-            accel_x = accel_y = fx[:1, :1]
-        KTI.gather_integrate_kernel(pos, vel, mass, fx, fy, accel_x, accel_y, n, grid_w, grid_h, float(cell_size),
-                                    float(dt), float(damping), int(use_charge), float(strength), int(has_accel),
-                                    float(uniform_accel[0]), float(uniform_accel[1]))
-
-    def splat_view(self, pos, n, cam_x, cam_y, zoom, view_w, view_h, render_cell_size):
-        out = torch.zeros((view_w, view_h), device=pos.device, dtype=torch.int32)
+    def splat_view(self, pos, n, window):
+        counts = torch.zeros((window.width, window.height), device=pos.device, dtype=torch.int32)
         if n > 0:
-            KTI.splat_view_kernel(pos, out, n, float(cam_x), float(cam_y), float(zoom / render_cell_size),
-                                  view_w, view_h)
-        return out
+            launch(KTI.splat_view_kernel, (pos, counts), n, (float(window.cam_x), float(window.cam_y),
+                                                             float(window.scale), window.width, window.height))
+        return counts
+
+    def sort_keys(self, pos, n, tile_size, tiles_x, tiles_y):
+        keys = torch.empty(n, dtype=torch.int16, device=pos.device)
+        launch(KTI.sort_keys_kernel, (pos, keys), n, (1.0 / tile_size, tiles_x, tiles_y))
+        return keys
 
 
 def make_backend(device, choice="auto", use_compile=False):
