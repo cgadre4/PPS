@@ -1,5 +1,5 @@
 """
-Where new particles start and how fast. These functions only make tensors (on `device`); the engine adds the particles.
+Where new particles start and how fast. These functions only make or fill tensors; the engine adds the particles.
 """
 import math
 
@@ -9,13 +9,13 @@ import torch
 THERMAL_SPEED = 1250.0
 
 
-def start_rectangle(count: int, centre_x: float, centre_y: float, width: float, height: float,
-                    device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
-    """(positions, velocities) of the start scene: evenly over a rectangle, almost at rest."""
-    pos = torch.empty((count, 2), device=device)
-    pos[:, 0] = torch.rand(count, device=device) * width + (centre_x - width / 2.0)
-    pos[:, 1] = torch.rand(count, device=device) * height + (centre_y - height / 2.0)
-    return pos, (torch.rand((count, 2), device=device) - 0.5) * 10.0
+def start_rectangle(pos: torch.Tensor, vel: torch.Tensor, centre_x: float, centre_y: float, width: float,
+                    height: float) -> None:
+    """Fill the (n, 2) positions and velocities of the start scene: evenly over a rectangle, almost at rest. In place,
+    because this is the one spawn that can be as large as the particle arrays themselves (1.6 GB at 100M)."""
+    pos[:, 0].uniform_().mul_(width).add_(centre_x - width / 2.0)
+    pos[:, 1].uniform_().mul_(height).add_(centre_y - height / 2.0)
+    vel.uniform_().sub_(0.5).mul_(10.0)
 
 
 def disk(count: int, world_x: float, world_y: float, world_radius: float, uniform: bool,

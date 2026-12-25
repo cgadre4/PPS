@@ -96,9 +96,10 @@ class SimulationEngine:
         self.particles = ParticleStore(self.capacity(), self.grid, self.device, self.kernels)
 
         # Seed initial particles
-        pos, vel = spawner.start_rectangle(initial_particles, self.universe_w / 2.0, self.universe_h / 2.0,
-                                           settings.width, settings.height, self.device)
-        self.particles.append(pos, vel, self._new_masses(initial_particles))
+        spawner.start_rectangle(self.pos[:initial_particles], self.vel[:initial_particles], self.universe_w / 2.0,
+                                self.universe_h / 2.0, settings.width, settings.height)
+        self.masses[:initial_particles] = 1
+        self.particles.num_active = initial_particles
 
         # Re-sort particles by grid tile every N steps so CIC scatter/gather hit memory coherently (0 = off)
         self.sort_interval = settings.sort_interval
