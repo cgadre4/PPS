@@ -2,6 +2,7 @@
 Grid-level operations shared by the kernels, the field solver and the pressure model (pure PyTorch, any device).
 """
 import math
+from typing import NamedTuple
 
 import torch
 
@@ -34,11 +35,22 @@ def neg_gradient(src, out_x, out_y, cell_size, prescaled=False):
     return out_x, out_y
 
 
+class Corners(NamedTuple):
+    """The four cells around each of M positions, and what sampling a gradient there needs. All (4, M), indices int64."""
+    i: torch.Tensor
+    j: torch.Tensor
+    west: torch.Tensor              # the neighbouring columns and rows, clamped at the mesh edge
+    east: torch.Tensor
+    south: torch.Tensor
+    north: torch.Tensor
+    weight_x: torch.Tensor          # cloud-in-cell weight of each cell's difference west - east, and south - north;
+    weight_y: torch.Tensor          # double on the first and last cell, where it spans one cell instead of two
+
+
 def cic_corners(positions, cell_size, grid_w, grid_h):
     """
-    The four cells around each (M, 2) position and their cloud-in-cell weights: (i, j, weight), each (4, M), the indices
-    int64. Clamped at the mesh edge exactly like the deposit and gather of both kernel backends (within the outer half
-    cell all the weight goes to the edge cell).
+    The Corners of (M, 2) positions, clamped at the mesh edge exactly like the deposit and gather of both kernel backends
+    (within the outer half cell all the weight goes to the edge cell).
     """
     x = (positions[:, 0] / cell_size - 0.5).clamp_(0.0, grid_w - 1.0)
     y = (positions[:, 1] / cell_size - 0.5).clamp_(0.0, grid_h - 1.0)
@@ -46,22 +58,17 @@ def cic_corners(positions, cell_size, grid_w, grid_h):
     i1, j1 = (i0 + 1).clamp_(max=grid_w - 1), (j0 + 1).clamp_(max=grid_h - 1)
     wx1, wy1 = x - i0, y - j0
     wx0, wy0 = 1.0 - wx1, 1.0 - wy1
-    return (torch.stack((i0, i1, i0, i1)), torch.stack((j0, j0, j1, j1)),
-            torch.stack((wx0 * wy0, wx1 * wy0, wx0 * wy1, wx1 * wy1)))
+    i, j = torch.stack((i0, i1, i0, i1)), torch.stack((j0, j0, j1, j1))
+    weight = torch.stack((wx0 * wy0, wx1 * wy0, wx0 * wy1, wx1 * wy1))
+    west, east = (i - 1).clamp_(min=0), (i + 1).clamp_(max=grid_w - 1)
+    south, north = (j - 1).clamp_(min=0), (j + 1).clamp_(max=grid_h - 1)
+    return Corners(i, j, west, east, south, north, weight * (2.0 / (east - west)), weight * (2.0 / (north - south)))
 
 
-def _weighted_gradient(grid, i, j, weight, gamma=1.0):
-    """The weighted sum over the cells (i, j) of -grad(grid ** gamma), for a grid prescaled by 1 / (2 * cell_size)."""
-    h, w = grid.shape
-    west, east = (i - 1).clamp_(min=0), (i + 1).clamp_(max=w - 1)
-    south, north = (j - 1).clamp_(min=0), (j + 1).clamp_(max=h - 1)
-    left, right, below, above = grid[j, west], grid[j, east], grid[south, i], grid[north, i]
-    if gamma != 1.0:
-        left, right, below, above = (v ** gamma for v in (left, right, below, above))
-    # On the first and last cell the difference is one-sided, over one cell instead of two: counts double
-    grad_x = (left - right) * weight * (2.0 / (east - west))
-    grad_y = (below - above) * weight * (2.0 / (north - south))
-    return grad_x.sum(dim=0), grad_y.sum(dim=0)
+def _neighbours(grid, corners):
+    """The grid's values west, east, south and north of every corner cell."""
+    i, j = corners.i, corners.j
+    return grid[j, corners.west], grid[j, corners.east], grid[corners.south, i], grid[corners.north, i]
 
 
 def sample_gradient(phi, corners):
@@ -69,7 +76,8 @@ def sample_gradient(phi, corners):
     (x, y) components of -grad(phi) at the positions behind `corners`: what neg_gradient(..., prescaled=True) followed
     by a bilinear gather gives, without building the two gradient grids. phi is prescaled by 1 / (2 * cell_size).
     """
-    return _weighted_gradient(phi, *corners)
+    west, east, south, north = _neighbours(phi, corners)
+    return ((west - east) * corners.weight_x).sum(dim=0), ((south - north) * corners.weight_y).sum(dim=0)
 
 
 def pressure_acceleration(gas, cell_size, out_x, out_y):
@@ -84,9 +92,12 @@ def pressure_acceleration(gas, cell_size, out_x, out_y):
 
 def sample_pressure(gas, corners, cell_size):
     """The (x, y) components of pressure_acceleration at the positions behind `corners`, without the grids."""
-    i, j, weight = corners
-    scale = gas.strength / (2.0 * cell_size) / gas.density[j, i].clamp_(min=gas.floor)
-    return _weighted_gradient(gas.density, i, j, weight * scale, gas.gamma)
+    west, east, south, north = _neighbours(gas.density, corners)
+    if gas.gamma != 1.0:
+        west, east, south, north = (rho ** gas.gamma for rho in (west, east, south, north))
+    scale = gas.strength / (2.0 * cell_size) / gas.density[corners.j, corners.i].clamp_(min=gas.floor)
+    return (((west - east) * corners.weight_x * scale).sum(dim=0),
+            ((south - north) * corners.weight_y * scale).sum(dim=0))
 
 
 def gaussian_weights(sigma_cells, device):

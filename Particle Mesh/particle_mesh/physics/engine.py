@@ -272,6 +272,10 @@ class SimulationEngine:
             self._set_orbital_velocities(start, end, world_x, world_y, vel_mult, ax, ay)
         self._pending_orbits.clear()
 
+    def _field_at(self, start, end):
+        """The PM field's acceleration (ax, ay) at particles start:end."""
+        return self.pm_solver.sample_forces(self.pm_solver.corners(self.pos[start:end]))
+
     def _flush_pending_orbits(self):
         """Apply pending orbit speeds right now with a separate field evaluation. Only needed when particles are
         about to be reordered or erased before the next step (the normal path reuses the step's field)."""
@@ -286,7 +290,7 @@ class SimulationEngine:
             self._apply_pending_orbits(lambda s, e: (ax[s:e], ay[s:e]))
         else:
             self.pm_solver.solve_field(self.particles, 'gravity', params)
-            self._apply_pending_orbits(lambda s, e: self.pm_solver.sample_forces(self.pos[s:e]))
+            self._apply_pending_orbits(self._field_at)
 
     def _set_orbital_velocities(self, start, end, world_x, world_y, vel_mult, ax, ay):
         """
@@ -422,7 +426,7 @@ class SimulationEngine:
         recompute = (self._field_dirty or self.field_interval <= 1 or self.step_count % self.field_interval == 0)
         hook = None
         if self._pending_orbits:
-            hook = lambda solver: self._apply_pending_orbits(lambda s, e: solver.sample_forces(self.pos[s:e]))
+            hook = lambda solver: self._apply_pending_orbits(self._field_at)
         counts = self.pm_solver.step(
             self.particles,
             self.potential_type,

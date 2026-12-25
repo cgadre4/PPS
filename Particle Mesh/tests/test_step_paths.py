@@ -115,7 +115,7 @@ def test_phi_is_the_true_potential(make_engine):
     # At cell centres sample_forces reads one grid value: every 7th cell, edges included
     j, i = torch.meshgrid(torch.arange(0, s.grid_h, 7, device=eng.device),
                           torch.arange(0, s.grid_w, 7, device=eng.device), indexing='ij')
-    ax, ay = s.sample_forces((torch.stack((i, j), -1).view(-1, 2) + 0.5) * E.PHYSICS_CELL_SIZE)
+    ax, ay = s.sample_forces(s.corners((torch.stack((i, j), -1).view(-1, 2) + 0.5) * E.PHYSICS_CELL_SIZE))
     scale = float(fx.abs().max())
     assert (fx[j, i].flatten() - ax).abs().max().item() <= 1e-5 * scale + 1e-12
     assert (fy[j, i].flatten() - ay).abs().max().item() <= 1e-5 * scale + 1e-12

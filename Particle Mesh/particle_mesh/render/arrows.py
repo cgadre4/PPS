@@ -30,8 +30,8 @@ class ForceArrows:
         self._feet = None               # (count, 2): the render cells the arrows start in
         self._zero_length = None        # their vertices, (count, VERTICES_PER_ARROW, VERTEX_STRIDE), in black
         self._shape = None              # (2, 2 * VERTICES_PER_ARROW): shaft (x, y) -> offsets of the vertices
-        self._world = None              # (world positions of the feet, which of them are on the mesh)
-        self._world_key = None
+        self._samples = None            # where to sample the forces: see _sample_points
+        self._samples_key = None
 
     def _build_constants(self, device):
         half = self.spacing // 2
@@ -52,14 +52,15 @@ class ForceArrows:
         from_y = torch.stack((side, along), dim=1) / view
         self._shape = torch.stack((from_x.view(-1), from_y.view(-1)))
 
-    def _world_positions(self, engine, window):
-        """World positions of the feet and which of them are on the mesh, cached while the camera is still."""
-        if self._world_key != window:
+    def _sample_points(self, engine, window):
+        """(solver.corners of the feet, (count, 1) mask of the feet on the mesh), cached while the camera is still."""
+        if self._samples_key != window:
             world = (self._feet + 0.5) / window.scale       # the centre of the foot's render cell
             world[:, 0] += window.cam_x
             world[:, 1] += window.cam_y
-            self._world, self._world_key = (world, engine.particles.inside(world)), window
-        return self._world
+            self._samples = engine.pm_solver.corners(world), engine.particles.inside(world)[:, None]
+            self._samples_key = window
+        return self._samples
 
     def vertices(self, engine, window, color_map, min_log, max_log):
         """
@@ -71,8 +72,8 @@ class ForceArrows:
             return None
         if self._feet is None:
             self._build_constants(engine.device)
-        world, inside = self._world_positions(engine, window)
-        accel = torch.stack(engine.pm_solver.sample_forces(world, include_pressure=True), dim=1) * inside[:, None]
+        corners, inside = self._sample_points(engine, window)
+        accel = torch.stack(engine.pm_solver.sample_forces(corners, include_pressure=True), dim=1) * inside
         size = accel.norm(dim=1)
         low, high = 10.0 ** min_log, 10.0 ** max_log
         fraction = ((size - low) / max(1e-5, high - low)).clamp_(0.0, 1.0)

@@ -149,13 +149,16 @@ class ParticleMeshSolver:
         self.phi_scaled = self.phi_pad[:, :self.grid_w]
         self.field_valid = True
 
-    def sample_forces(self, positions, include_pressure=False):
+    def corners(self, positions):
+        """What sample_forces needs to know about (M, 2) positions. Keep it for points that are sampled every frame."""
+        return cic_corners(positions, self.cell_size, self.grid_w, self.grid_h)
+
+    def sample_forces(self, corners, include_pressure=False):
         """
-        (ax, ay) of the field at the given (M, 2) positions, strength included: exactly what the particle pass of
+        (ax, ay) of the field at the positions behind corners(), strength included: exactly what the particle pass of
         either backend gives there, mesh edges included. For a unit charge in Coulomb mode. include_pressure adds the
         gas pressure of the last step.
         """
-        corners = cic_corners(positions, self.cell_size, self.grid_w, self.grid_h)
         ax, ay = (a.mul_(self.strength) for a in sample_gradient(self.phi_scaled, corners))
         if include_pressure and self.gas is not None:
             px, py = sample_pressure(self.gas, corners, self.cell_size)

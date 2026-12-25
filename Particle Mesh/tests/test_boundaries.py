@@ -221,7 +221,7 @@ def test_sample_forces_matches_the_cic_gather(backend, gamma):
     kernels.advance(store, phi_pad, torch.zeros(h, 2 * w), cs, K.Push(dt, strength=solver.strength), solver.gas)
     assert int(store.escaped) == 0
     vel = store.vel / dt
-    ax, ay = solver.sample_forces(x, include_pressure=True)
+    ax, ay = solver.sample_forces(solver.corners(x), include_pressure=True)
     assert (torch.stack((ax, ay), 1) - vel).abs().max() <= 1e-4     # the backends' own parity (test_kernels)
     assert float(vel[:len(edges)].abs().min()) > 0.0                    # the edge points do feel a force
 
