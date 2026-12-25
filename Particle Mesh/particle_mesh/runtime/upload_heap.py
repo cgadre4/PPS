@@ -20,12 +20,10 @@ from ctypes import POINTER, byref, c_char_p, c_float, c_int32, c_uint8, c_uint32
 import torch
 
 MIB = 1 << 20
-# How much of the heap's size is not taken. Measured on a 214 MiB heap, of which 201 could be had at most: with 192 held,
-# 4K and 1080p images are both fast, and slightly faster than with a full heap; with 184 a 1080p image fits in again and
-# is slow (AUDIT §13).
-LEAVE_FREE = 22 * MIB
-PIECE = 8 * MIB                     # size of one allocation; halved down to SMALLEST_PIECE when one does not fit
-SMALLEST_PIECE = MIB
+# How much of what could be had is left. With 4 to 6 MiB, images of every size from 640x360 to 4K are fast. With 7, one
+# of 1280x720 fits in again and is slow; with 3 or less, small ones are (AUDIT §13).
+LEAVE_FREE = 5 * MIB
+PIECE, SMALL_PIECE = 8 * MIB, MIB   # sizes of the allocations: small ones at the end, to be given back one by one
 SMALL_HEAP = 1024 * MIB             # a CPU-visible heap of this size or more means Resizable BAR: nothing to do
 NVIDIA = 0x10DE                     # PCI vendor id
 
@@ -121,7 +119,7 @@ class UploadHeapHold:
         self._vk = vulkan
         self._instance = c_void_p()
         self._device = c_void_p()
-        self._pieces = []
+        self._pieces = []           # (memory, size)
         try:
             self._fill(self._open_device())
         except _Unavailable:
@@ -163,23 +161,39 @@ class UploadHeapHold:
         raise _Unavailable("no small device-local and host-visible heap")
 
     def _fill(self, memory_type):
-        """A failed allocation is not an error: other programs use the heap too, and that is how filling it up ends."""
-        size, limit = PIECE, self.heap_bytes - LEAVE_FREE
-        while size >= SMALLEST_PIECE:
-            memory = c_uint64()
-            request = _MemoryAllocateInfo(sType=_MEMORY_ALLOCATE_INFO, allocationSize=size, memoryTypeIndex=memory_type)
-            if self.held_bytes + size <= limit and self._vk.vkAllocateMemory(
-                    self._device, byref(request), None, byref(memory)) == 0:
-                self._pieces.append(memory.value)
-                self.held_bytes += size
-            else:
-                size //= 2
+        """Take everything there is, then give LEAVE_FREE back. Only that way is it known how much can still be had: other
+        programs and the driver use the heap too."""
+        while self._take(PIECE, memory_type):
+            pass
+        self._give_back()                       # becomes small pieces: at least as many as LEAVE_FREE needs
+        while self._take(SMALL_PIECE, memory_type):
+            pass
+        target = self.held_bytes - LEAVE_FREE
+        while self._pieces and self.held_bytes > target:
+            self._give_back()
+
+    def _take(self, size, memory_type):
+        """Allocate one more piece. False if it does not fit, which is not an error: that is how filling the heap ends."""
+        memory = c_uint64()
+        request = _MemoryAllocateInfo(sType=_MEMORY_ALLOCATE_INFO, allocationSize=size, memoryTypeIndex=memory_type)
+        if self.held_bytes + size > self.heap_bytes or self._vk.vkAllocateMemory(
+                self._device, byref(request), None, byref(memory)) != 0:
+            return False
+        self._pieces.append((memory.value, size))
+        self.held_bytes += size
+        return True
+
+    def _give_back(self):
+        """Free the piece allocated last, if there is one."""
+        if self._pieces:
+            memory, size = self._pieces.pop()
+            self._vk.vkFreeMemory(self._device, memory, None)
+            self.held_bytes -= size
 
     def close(self) -> None:
         """Give the memory back. May be called more than once."""
         while self._pieces:
-            self._vk.vkFreeMemory(self._device, self._pieces.pop(), None)
-        self.held_bytes = 0
+            self._give_back()
         if self._device:
             self._vk.vkDestroyDevice(self._device, None)
             self._device = c_void_p()

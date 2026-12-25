@@ -161,8 +161,9 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     window_factory: ti.ui.Window by default. engine_factory(settings) makes the engine.
     """
     window_factory = window_factory or ti.ui.Window
-    # Before the window, whose first uploads would otherwise go into that heap. Released by App.close, or at exit
-    upload_heap = hold_upload_heap(settings.hold_upload_heap, get_torch_device())
+    # Before the window, whose first uploads would otherwise go into that heap. Released by App.close, or at exit. The
+    # N-body circles do not get any faster by it, so there the heap is left to other programs
+    upload_heap = hold_upload_heap(settings.hold_upload_heap, get_torch_device()) if settings.solver == "pm" else None
     if upload_heap is not None:
         print(f"Upload heap: holding {upload_heap.held_bytes >> 20} MiB (display.HOLD_UPLOAD_HEAP)")
     window = window_factory(WINDOW_TITLE, (settings.width, settings.height), vsync=False, pos=(0, 0))

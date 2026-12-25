@@ -189,8 +189,8 @@ def main_():
 
     window = None
     if not args.solve_only:
-        # Before the window, as in build_app; released at exit
-        hold = hold_upload_heap(UPLOAD_HEAP[args.upload_heap], get_torch_device())
+        # Before the window and only for PM, as in build_app; released at exit
+        hold = hold_upload_heap(UPLOAD_HEAP[args.upload_heap], get_torch_device()) if args.solver == "pm" else None
         print(f"upload heap: {f'holding {hold.held_bytes >> 20} of {hold.heap_bytes >> 20} MiB' if hold else 'not held'}")
         window = ti.ui.Window("bench", (settings.width, settings.height), show_window=False)
     for count in args.counts:

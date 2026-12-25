@@ -578,18 +578,33 @@ Branch `feat/runtime-multipliers`, compared with `master` 3de455e (§12). It als
 
 #### How much to leave free
 
-Whole frame with the `show()` stand-in, 1M particles, 8192² mesh, offscreen, medians of 100 frames. Two runs for the first two columns, one for the third and for 14 and 23 MiB. At most 201 MiB could be allocated.
+GGUI's hand-off of one image plus the `show()` stand-in, without simulation: medians of 60 calls in a 3840×2160 window (offscreen), two runs. Of the 214 MiB, 201 could be allocated; the rest belongs to the driver and other programs. "Left" counts from what could be allocated.
 
-| Left free by the setting | Held | 4K image | 1920×1080 image | 960×540 image |
+| Left | Held | 640×360 | 960×540 | 1280×720 | 1440×900 | 1600×900 | 1920×1080 | 2560×1440 | 2880×1800 | 3840×2160 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 201 | 1.8 | 2.0 | 2.0 | 2.2 | 2.2 | 2.3 | 2.7 | 3.1 | 3.8 |
+| 2 | 199 | 4.1, 4.2 | 4.3, 3.6 | 2.1, 2.0 | 2.1 | 2.1, 2.2 | 2.3 | 2.7 | 3.1, 3.3 | 4.0 |
+| 3 | 198 | 6.1, 5.8 | 3.6, 3.5 | 2.1, 2.0 | 2.1, 2.2 | 2.2 | 2.3, 2.4 | 2.7, 2.8 | 3.1 | 4.2 |
+| 4 | 197 | 1.2, 1.1 | 1.4, 1.5 | 1.6 | 1.7, 1.6 | 1.7 | 1.8 | 2.2 | 2.6 | 3.6, 3.5 |
+| **5** (used) | 196 | 1.2 | 1.5, 1.4 | 1.6 | 1.6, 1.7 | 1.7 | 1.8 | 2.2 | 2.6, 2.5 | 3.5 |
+| 6 | 195 | 1.2 | 1.4 | 1.6 | 1.7, 1.6 | 1.7 | 1.8, 1.9 | 2.2 | 2.5, 2.6 | 3.5, 3.7 |
+| 7 | 194 | 1.2 | 1.4, 1.5 | **5.6, 14.7** | 1.6, 1.7 | 1.7 | 1.8 | 2.2, 2.3 | 2.6 | 3.6 |
+| 8 | 193 | 1.2 | 1.4 | **4.8, 6.2** | 1.7 | 1.7 | 1.8 | 2.2 | 2.6 | 3.5, 3.3 |
+| Not held | 0 | 1.2 | 1.4 | 17.2 | 15.1 | 13.1 | 30.8 | 9.6 | 19.0 | 20.7 |
+
+Milliseconds. Windows of 2560×1440 and 1920×1080 gave the same picture: 4 to 6 MiB are fast for every image, 7 and 8 are not at 1280×720, 2 and 3 are not for the two smallest.
+
+The first version left 22 MiB of the heap's *size*, so 9 MiB of what could be had (192 held), and was tried with three image sizes only. The review found that this made render x2 slower than x1 in 1440p and 1800p windows. So the hold now takes everything and gives 5 MiB back, whatever other programs have. Whole `App.frame` at 1M, physics x2 (median, two runs; the first version's numbers are the review's):
+
+| Window | Render x1 | Render x2, first version | Render x2 now | Render x4 |
 |---|---|---|---|---|
-| 0 (fill until it fails) | 201 MiB | 9.75, 9.75 ms | 8.40, 8.41 ms | 8.17 ms |
-| 14 MiB | 200 MiB | - | 8.42 ms | - |
-| **22 MiB** (used) | 192 MiB | 9.41, 9.44 ms | 8.10, 8.12 ms | 7.88 ms |
-| 23 MiB | 184 MiB | - | 13.38 ms | - |
-| 30 MiB | 184 MiB | 9.45, 9.31 ms | 16.05, 17.32 ms | 7.87 ms |
-| Not held | 0 | 19.89, 18.21 ms | 13.65, 14.49 ms | 7.86 ms |
+| 1920×1080 | 3.9, 4.0 ms | - | 3.6, 3.7 ms | 3.4, 3.5 ms |
+| 2560×1440 | 4.3 ms | 7.8, 10.8 ms | 3.9, 3.8 ms | 3.6 ms |
+| 2880×1800 | 4.5, 4.6 ms | 12.8, 9.5 ms | 4.0 ms | 3.7 ms |
+| 3200×1800 | 4.6 ms | 14.1, 8.0 ms | 4.1 ms | 3.7 ms |
+| 3840×2160 | 5.1, 5.2 ms | 4.4 ms | 4.3 ms | 4.1, 4.0 ms |
 
-The sweep allocated in 8 MiB pieces, so 23 MiB already meant 184 MiB held. The limit is somewhere between 192 held, which is fast, and 184, which is not at 1080p; nothing in between was tried. The shipped code halves the last pieces, so where memory can be had it leaves between 22 and 23 MiB on a heap of any size. The margin counts from the heap's size, of which 13 MiB were not to be had here. If other programs hold much less than that on another machine, a 1080p image could fit in again and be slow.
+If another program gives back some of the heap while the app runs, an image can fit in again and be slow.
 
 #### Result
 
@@ -603,7 +618,9 @@ Frame with the `show()` stand-in, 4K view, gravity; median of three alternating 
 
 The step itself did not change (6.32, 7.03 and 13.23 ms).
 
-**N-body gains nothing:** at 25k a frame takes 4.31-4.52 ms without the hold and 4.31-4.37 ms with it (three runs each). Compare N-body only with `--present`: when frames are never drawn, the hold made two of three runs slower (3.4-3.6 against 7.5-7.7 ms per frame). The app draws every frame.
+The table was measured with 192 MiB held; at this picture size it makes no difference.
+
+**N-body gains nothing:** at 25k a frame takes 4.31-4.52 ms without the hold and 4.31-4.37 ms with it (three runs each). So the app, and `bench_frame.py`, only take it in PM mode.
 
 **Side effect:** while the app runs, other programs find that heap full and use host memory too. **Not tested:** a visible window, another driver, Resizable BAR on.
 
@@ -666,7 +683,7 @@ Without the hold, the x1 frames take 21.25 ms on `master` and 21.48 on the branc
 | A crowding that follows the density down | The force grows again as the scene spreads: 43 to 87 % left after 960 steps in the prototype. |
 | `avg_pool2d` for the tile sums | 0.4 ms at σ = 40 cells, 8.4 ms at 200. One axis at a time (`grid_ops.block_sums`) takes 0.2 to 0.8. |
 | `torch.bincount` or `torch.unique` for the N-body tiles | They wait for the GPU. |
-| Leaving 30 MiB of the upload heap free | An uploaded 1080p picture fits in there again and is slow (table above). |
+| Leaving a fixed share of the upload heap's size free | What matters is how much can still be had, and that depends on the other programs (table above). |
 | Compiling the 8192² FFT kernel at every start, even at x2 | It would cost every start ~1 s to save one switch the same. |
 | Giving the cached memory back to the driver at every switch | Not needed: it does not grow. Only done on the way back after a failed switch. |
 
