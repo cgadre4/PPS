@@ -162,6 +162,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 | `kernels/grid_ops.py` | Finite differences, sampling forces and pressure at positions, Gaussian smoothing. Pure PyTorch. |
 | `kernels/taichi_launch.py` | `launch`: how every Taichi kernel on torch tensors is started. |
 | `physics/engine.py` | `SimulationEngine`: parameters, commands, `step`. |
+| `physics/spawner.py` | Positions and velocities of new particles: the start scene, brush disks, orbit speeds. |
 | `physics/particles.py` | `ParticleStore`: the particle arrays, sorting, adding and removing. |
 | `physics/pm_solver.py`, `potentials.py`, `nbody_solver.py` | PM field solve and step, force laws with their Fourier kernels, direct N-body. |
 | `render/mesh_renderer.py`, `arrows.py` | `MeshRenderer.render_pm`: PM density and potential views; `ForceArrows`. |

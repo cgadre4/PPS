@@ -6,14 +6,13 @@ import torch
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
+from particle_mesh.physics import spawner
 from particle_mesh.kernels import Push, make_backend
 from particle_mesh.kernels.convolution import make_convolution
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.view_state import VIEW_FIELDS, ViewState
 
-# Thermal spawn velocity spread for non-gravity potentials (at spawn_velocity = 1)
-THERMAL_SPEED = 1250.0
 # Slider-driven kernel rebuilds wait until the value has been still this long (seconds)
 KERNEL_REBUILD_DELAY = 0.15
 # Steps between clean-ups of particles that left the mesh, when no sort does it (SORT_INTERVAL 0)
@@ -88,12 +87,9 @@ class SimulationEngine:
         self.particles = ParticleStore(self.capacity(), self.grid, self.device, self.kernels)
 
         # Seed initial particles
-        n = self.particles.num_active = initial_particles
-        width, height = settings.width, settings.height
-        self.pos[:n, 0] = (torch.rand(n, device=self.device) * width) + (self.universe_w - width) / 2.0
-        self.pos[:n, 1] = (torch.rand(n, device=self.device) * height) + (self.universe_h - height) / 2.0
-        self.vel[:n] = (torch.rand((n, 2), device=self.device) - 0.5) * 10.0
-        self.masses[:n] = 1
+        pos, vel = spawner.start_rectangle(initial_particles, self.universe_w / 2.0, self.universe_h / 2.0,
+                                           settings.width, settings.height, self.device)
+        self.particles.append(pos, vel, self._new_masses(initial_particles))
 
         # Re-sort particles by grid tile every N steps so CIC scatter/gather hit memory coherently (0 = off)
         self.sort_interval = settings.sort_interval
@@ -265,8 +261,8 @@ class SimulationEngine:
     def _apply_pending_orbits(self, sample):
         """Give every pending spawned disk its orbit speeds; sample(start, end) returns the field (ax, ay) there."""
         for start, end, world_x, world_y, vel_mult in self._pending_orbits:
-            ax, ay = sample(start, end)
-            self._set_orbital_velocities(start, end, world_x, world_y, vel_mult, ax, ay)
+            self.vel[start:end] = spawner.orbital_velocities(self.pos[start:end], *sample(start, end),
+                                                             world_x, world_y, vel_mult)
         self._pending_orbits.clear()
 
     def _field_at(self, start, end):
@@ -289,22 +285,6 @@ class SimulationEngine:
             self.pm_solver.solve_field(self.particles, 'gravity', params)
             self._apply_pending_orbits(self._field_at)
 
-    def _set_orbital_velocities(self, start, end, world_x, world_y, vel_mult, ax, ay):
-        """
-        Gives particles start:end (a freshly spawned disk centred on world_x, world_y) the circular speed of the
-        field they actually feel (AUDIT 2.12): v = sqrt(r * a_inward), clockwise, times vel_mult. (ax, ay) is the
-        field acceleration at those particles from a real field evaluation (the step's PM solve or direct N-body),
-        including the new disk itself, existing particles, softening and force-range screening.
-        """
-        dx = self.pos[start:end, 0] - float(world_x)    # Python scalars: a tensor of them would wait for the GPU
-        dy = self.pos[start:end, 1] - float(world_y)
-        r = torch.hypot(dx, dy).clamp_(min=1e-6)
-        a_inward = -(ax * dx + ay * dy) / r
-        speed = torch.sqrt((a_inward * r).clamp_(min=0.0)) * vel_mult
-        # Clockwise tangent (sin(theta), -cos(theta)) = (dy, -dx) / r
-        self.vel[start:end, 0] = dy / r * speed
-        self.vel[start:end, 1] = -dx / r * speed
-
     def _free_slots(self, wanted):
         """How many of `wanted` particles may be added. If not all, this first drops the ones that have left the mesh."""
         if self.num_active + wanted > self.capacity():
@@ -312,26 +292,17 @@ class SimulationEngine:
         return self.particles.free_slots(self.capacity(), wanted)
 
     def add_galaxy(self, world_x, world_y, world_radius, count=5000, vel_mult=0.0):
+        """Spawn a disk of particles. vel_mult: with gravity a multiple of the circular orbit speed, which each particle
+        gets in the next step (see _pending_orbits); with the other potentials it scales random velocities."""
         count = self._free_slots(int(count))
         if count <= 0:
             return
 
-        if self.uniform_spawn:
-            r = torch.sqrt(torch.rand(count, device=self.device)) * world_radius
-        else:
-            r = torch.rand(count, device=self.device) * world_radius
-
-        theta = torch.rand(count, device=self.device) * 2 * math.pi
-
-        new_pos = torch.zeros((count, 2), device=self.device)
-        new_pos[:, 0] = world_x + r * torch.cos(theta)
-        new_pos[:, 1] = world_y + r * torch.sin(theta)
-
+        new_pos = spawner.disk(count, world_x, world_y, world_radius, self.uniform_spawn, self.device)
         if self.potential_type == 'gravity':
-            new_vel = torch.zeros((count, 2), device=self.device)  # set from the measured field below
+            new_vel = torch.zeros((count, 2), device=self.device)  # orbit speeds, once the field has been measured
         else:
-            # Thermal velocities; vel_mult = 1 (the slider default) gives the same spread as before
-            new_vel = (torch.rand((count, 2), device=self.device) - 0.5) * THERMAL_SPEED * vel_mult
+            new_vel = spawner.thermal_velocities(count, vel_mult, self.device)
         # Spawns outside the physics mesh would be deleted on the next step anyway. Counting them waits for the GPU, so
         # only look for them if the brush reaches over an edge.
         if not self.particles.contains_disk(world_x, world_y, world_radius):
