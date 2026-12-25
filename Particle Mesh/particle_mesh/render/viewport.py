@@ -13,8 +13,8 @@ def build_view_grid(camera, universe_w, universe_h, device):
     grid_sample coordinates that map every viewport render cell onto the physics grid.
     Returns a (1, VIEW_H, VIEW_W, 2) tensor of normalised [-1, 1] coordinates (for align_corners=False).
     """
-    grid_w = int(camera.width / RENDER_CELL_SIZE)
-    grid_h = int(camera.height / RENDER_CELL_SIZE)
+    grid_w = camera.width // RENDER_CELL_SIZE
+    grid_h = camera.height // RENDER_CELL_SIZE
 
     screen_y, screen_x = torch.meshgrid(
         torch.arange(grid_h, device=device, dtype=torch.float32),

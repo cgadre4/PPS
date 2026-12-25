@@ -3,7 +3,7 @@ Particle hot paths in pure PyTorch.
 
 Runs on any torch device (Intel XPU, CUDA, CPU) with no host copies, so it is the backend used whenever Taichi
 cannot share memory with the torch device (e.g. torch on XPU + Taichi on Vulkan). Every function is a plain
-tensor-in / tensor-out op so it can be wrapped with torch.compile or replaced by a Triton kernel later.
+tensor-in / tensor-out op.
 
 Cloud-in-cell (CIC) assignment and interpolation use PyTorch's fused bilinear sampler (AUDIT §8 F02):
   - gather  = torch.nn.functional.grid_sample (bilinear, align_corners=False), which on a cell-centred grid is

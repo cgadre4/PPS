@@ -1,24 +1,43 @@
 """
-Single place that loads config.json (resolved next to main.py, so the working directory doesn't matter).
+The configuration: config.json (next to main.py, so the working directory doesn't matter) as one checked, read-only object.
 
-SETTINGS is the typed, read-only view the package uses. CONFIG (the raw dict) stays available for the GUI panel and
-older callers. Every key has exactly one fallback here, equal to the shipped config.json value.
+load_settings() returns a Settings. Every key of the file is declared once, as a field of that class, with its fallback
+(the shipped value) and what it may hold. Anything wrong raises one ConfigError that lists every problem.
 
 Per-machine profiles: config.json's top-level "profiles" maps a profile name to section overrides, merged key by key
 over the base sections. The profile is $PPS_PROFILE when set ("base" = no overrides), else the installed torch
-build's ("cuda", "xpu" or "cpu"), which setup_env.py chose for this machine's GPU. BASE_CONFIG is the file as written;
-CONFIG is the merged result; PROFILE names the profile applied, or "base".
+build's ("cuda", "xpu" or "cpu"), which setup_env.py chose for this machine's GPU.
 """
+import difflib
 import importlib.metadata
 import json
+import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field, fields, replace
 from types import MappingProxyType
+from typing import NamedTuple
+
+from particle_mesh.geometry import GridSpec, ViewSpec
 
 # config.json lives next to main.py, one level above this package
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.json')
 PROFILE_ENV = "PPS_PROFILE"
 
+# Largest N-body vertex buffer GGUI is given, whatever NBODY_MAX_PARTICLES says
+MAX_CIRCLE_BUFFER = 290000
+
+
+class ConfigError(ValueError):
+    """The configuration asks for something that cannot be. The message lists every problem."""
+
+    def __init__(self, problems):
+        self.problems = list(problems)
+        count = len(self.problems)
+        super().__init__(f"config.json has {count} problem{'s' if count > 1 else ''}:" +
+                         "".join(f"\n  {problem}" for problem in self.problems))
+
+
+# ---------------------------------------------------------------------- the machine's profile
 
 def profile_for_torch_version(version):
     """Profile name from a torch wheel's local version tag (2.14.1+cu130 -> "cuda"); None for an untagged build."""
@@ -46,7 +65,7 @@ def apply_profile(config, environ=os.environ):
     profiles = config.get("profiles", {})
     explicit = environ.get(PROFILE_ENV, "").strip()
     if explicit and explicit != "base" and explicit not in profiles:
-        raise ValueError(f"{PROFILE_ENV}={explicit!r} is not in config.json profiles: {', '.join(profiles) or 'none'}")
+        raise ConfigError([f"{PROFILE_ENV}={explicit!r} is not among the profiles: {', '.join(profiles) or 'none'}"])
     name = explicit or torch_build_profile()
     if name not in profiles:
         name = "base"
@@ -56,18 +75,58 @@ def apply_profile(config, environ=os.environ):
     return name, merged
 
 
-with open(CONFIG_PATH, 'r') as f:
-    BASE_CONFIG = json.load(f)
+# ---------------------------------------------------------------------- checking values
 
-PROFILE, CONFIG = apply_profile(BASE_CONFIG)
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
-# Largest N-body vertex buffer GGUI is given, whatever NBODY_MAX_PARTICLES says
-MAX_CIRCLE_BUFFER = 290000
+
+class Option(NamedTuple):
+    """Where in config.json a Settings field comes from, and what it may be."""
+    section: str
+    key: str
+    kind: type              # bool, int or float: that of the default. Not looked at if there are choices
+    choices: tuple = None
+    low: float = None       # inclusive, like high
+    high: float = None
+    cast: object = None     # applied to the value first
+
+    def parse(self, value):
+        """The value as the field stores it, or a ValueError whose message continues "<key>: "."""
+        if self.cast is not None:
+            value = self.cast(value)
+        if self.choices is not None:
+            if any(type(value) is type(c) and value == c for c in self.choices):    # 1 == True, but 1 is no choice
+                return value
+            raise ValueError(f"must be one of {', '.join(map(json.dumps, self.choices))}, not {json.dumps(value)}")
+        if self.kind is bool:
+            if isinstance(value, bool):
+                return value
+            raise ValueError(f"must be true or false, not {json.dumps(value)}")
+        if not _is_number(value):
+            raise ValueError(f"must be a number, not {json.dumps(value)}")
+        if self.kind is int and value != int(value):
+            raise ValueError(f"must be a whole number, not {json.dumps(value)}")
+        if self.low is not None and value < self.low:
+            raise ValueError(f"must be at least {self.low}, not {json.dumps(value)}")
+        if self.high is not None and value > self.high:
+            raise ValueError(f"must be at most {self.high}, not {json.dumps(value)}")
+        return self.kind(value)
+
+
+def option(default, section, key, *, choices=None, low=None, high=None, cast=None):
+    """A Settings field that config.json's section.key sets."""
+    return field(default=default, metadata={"option": Option(section, key, type(default), choices, low, high, cast)})
+
+
+def _lower(value):
+    return value.lower() if isinstance(value, str) else value
+
 
 # Shipped [min, max, default] for every slider, used when config.json lacks one
 _SLIDER_DEFAULTS = {
     "gravity": (0.01, 100.0, 0.64),
-    "gravity_range": (1.0, 8192.0, 8192.0),     # max = no screening (engine.FORCE_RANGE_OFF)
+    "gravity_range": (1.0, 8192.0, 8192.0),     # max = no screening (the engine's force_range_off)
     "friction": (0.0, 5.0, 0.1),
     "pressure": (0.01, 10000.0, 1.0),
     "softening_length": (0.1, 10.0, 1.5),
@@ -86,119 +145,177 @@ _SLIDER_DEFAULTS = {
     "uniform_gravity_mag": (0.0, 10000.0, 0.0),
     "uniform_gravity_angle": (0.0, 360.0, 270.0),
 }
+# The slider with a logarithmic scale, and lengths that something is divided by
+_POSITIVE_SLIDERS = ("gravity", "gravity_range", "softening_length", "sigma", "brush_radius")
+
+
+def _parse_slider(name, value):
+    """(min, max, default), or a ValueError like Option.parse."""
+    if not (isinstance(value, (list, tuple)) and len(value) == 3 and all(map(_is_number, value))):
+        raise ValueError(f"must be [min, max, default], three numbers, not {json.dumps(value)}")
+    low, high, default = value
+    if not low < high:
+        raise ValueError(f"min must be below max, not {json.dumps(value)}")
+    if not low <= default <= high:
+        raise ValueError(f"the default must lie between min and max, not {json.dumps(value)}")
+    if name in _POSITIVE_SLIDERS and low <= 0:
+        raise ValueError(f"min must be above 0, not {json.dumps(value)}")
+    return tuple(value)
 
 
 @dataclass(frozen=True)
 class Settings:
-    # display
-    width: int = 2880
-    height: int = 1800
-    fps_target: float = 120.0
-    ui_width: float = 0.15
-    pixels_per_arrow: int = 32
-    arrow_width: float = 0.0002
-    arrow_length_scale: float = 1
-    arrow_head_size: float = 0.25
-    arrow_head_angle: float = 0.5
-    overlap_frames: bool | str = "auto"
-    hold_upload_heap: bool | str = "auto"
-    # simulation
-    solver: str = "pm"
-    max_particles: int = 4000000
-    nbody_max_particles: int = 25000
-    initial_particles: int = 1000000
-    grid_w: int = 2048
-    grid_h: int = 2048
-    physics_cell_size: float = 4.0
-    render_cell_size: float = 1.0
-    zoom_intensity_scale: float = 0.01
-    min_log_density: float = 0.0
-    max_log_density: float = 3.0
-    taichi_backend: str = None
-    kernel_backend: str = "auto"
-    torch_compile: bool = False
-    nbody_kernel: str = "auto"
-    sort_interval: int = 50
-    field_interval: int = 1
-    cic_deconvolve: bool = True
-    fft_kernel: str = "auto"
-    sliders: MappingProxyType = MappingProxyType(_SLIDER_DEFAULTS)
+    """Everything the app is started with. For other sizes or start values use dataclasses.replace."""
+    width: int = option(2880, "display", "WIDTH", low=320)
+    height: int = option(1800, "display", "HEIGHT", low=200)
+    fps_target: float = option(120.0, "display", "FPS_TARGET", low=1)
+    ui_width: float = option(0.15, "display", "ui_width", low=0, high=1)            # of the window's width
+    pixels_per_arrow: int = option(32, "display", "pixels_per_arrow", low=1)
+    arrow_width: float = option(0.0002, "display", "arrow_width", low=0)            # of the window's height
+    arrow_length_scale: float = option(1.0, "display", "arrow_length_scale", low=0)
+    arrow_head_size: float = option(0.25, "display", "arrow_head_size", low=0)      # of the shaft
+    arrow_head_angle: float = option(0.5, "display", "arrow_head_angle")            # radians
+    overlap_frames: bool | str = option("auto", "display", "OVERLAP_FRAMES", choices=("auto", True, False), cast=_lower)
+    hold_upload_heap: bool | str = option("auto", "display", "HOLD_UPLOAD_HEAP", choices=("auto", False), cast=_lower)
+
+    solver: str = option("pm", "simulation", "SOLVER", choices=("pm", "nbody"), cast=_lower)
+    max_particles: int = option(4000000, "simulation", "MAX_PARTICLES", low=1)
+    nbody_max_particles: int = option(25000, "simulation", "NBODY_MAX_PARTICLES", low=1)
+    initial_particles: int = option(1000000, "simulation", "initial_particles", low=0)
+    grid_w: int = option(2048, "simulation", "PHYSICS_GRID_W", low=16)
+    grid_h: int = option(2048, "simulation", "PHYSICS_GRID_H", low=16)
+    physics_cell_size: float = option(4.0, "simulation", "PHYSICS_CELL_SIZE", low=0.001)
+    render_cell_size: int = option(1, "simulation", "RENDER_CELL_SIZE", low=1)      # screen pixels
+    zoom_intensity_scale: float = option(0.01, "simulation", "ZOOM_INTENSITY_SCALE")
+    min_log_density: float = option(0.0, "simulation", "MIN_LOG_DENSITY")
+    max_log_density: float = option(3.0, "simulation", "MAX_LOG_DENSITY")
+    taichi_backend: str | None = option(None, "simulation", "TAICHI_BACKEND",
+                                        choices=(None, "cuda", "vulkan", "opengl", "cpu"), cast=_lower)
+    kernel_backend: str = option("auto", "simulation", "KERNEL_BACKEND", choices=("auto", "torch", "taichi"), cast=_lower)
+    nbody_kernel: str = option("auto", "simulation", "NBODY_KERNEL", choices=("auto", "torch", "taichi"), cast=_lower)
+    fft_kernel: str = option("auto", "simulation", "FFT_KERNEL", choices=("auto", "torch", "taichi"), cast=_lower)
+    sort_interval: int = option(50, "simulation", "SORT_INTERVAL", low=0)           # steps; 0: never
+    field_interval: int = option(1, "simulation", "FIELD_INTERVAL", low=1)          # steps
+    cic_deconvolve: bool = option(True, "simulation", "CIC_DECONVOLVE")
+
+    sliders: MappingProxyType = field(default_factory=lambda: MappingProxyType(_SLIDER_DEFAULTS))
+    profile: str = "base"           # the per-machine profile these came from
 
     @classmethod
-    def from_config(cls, config):
-        d = config.get("display", {})
-        s = config.get("simulation", {})
-        base = cls()
-        sliders = dict(_SLIDER_DEFAULTS)
-        sliders.update({k: tuple(v) for k, v in config.get("sliders", {}).items()})
-
-        def pick(section, key, field):
-            return section.get(key, getattr(base, field))
-
-        return cls(
-            width=pick(d, "WIDTH", "width"),
-            height=pick(d, "HEIGHT", "height"),
-            fps_target=pick(d, "FPS_TARGET", "fps_target"),
-            ui_width=pick(d, "ui_width", "ui_width"),
-            pixels_per_arrow=pick(d, "pixels_per_arrow", "pixels_per_arrow"),
-            arrow_width=pick(d, "arrow_width", "arrow_width"),
-            arrow_length_scale=pick(d, "arrow_length_scale", "arrow_length_scale"),
-            arrow_head_size=pick(d, "arrow_head_size", "arrow_head_size"),
-            arrow_head_angle=pick(d, "arrow_head_angle", "arrow_head_angle"),
-            overlap_frames=pick(d, "OVERLAP_FRAMES", "overlap_frames"),
-            hold_upload_heap=pick(d, "HOLD_UPLOAD_HEAP", "hold_upload_heap"),
-            solver=str(pick(s, "SOLVER", "solver")).lower(),
-            max_particles=pick(s, "MAX_PARTICLES", "max_particles"),
-            nbody_max_particles=pick(s, "NBODY_MAX_PARTICLES", "nbody_max_particles"),
-            initial_particles=pick(s, "initial_particles", "initial_particles"),
-            grid_w=pick(s, "PHYSICS_GRID_W", "grid_w"),
-            grid_h=pick(s, "PHYSICS_GRID_H", "grid_h"),
-            physics_cell_size=pick(s, "PHYSICS_CELL_SIZE", "physics_cell_size"),
-            render_cell_size=pick(s, "RENDER_CELL_SIZE", "render_cell_size"),
-            zoom_intensity_scale=pick(s, "ZOOM_INTENSITY_SCALE", "zoom_intensity_scale"),
-            min_log_density=pick(s, "MIN_LOG_DENSITY", "min_log_density"),
-            max_log_density=pick(s, "MAX_LOG_DENSITY", "max_log_density"),
-            taichi_backend=pick(s, "TAICHI_BACKEND", "taichi_backend"),
-            kernel_backend=pick(s, "KERNEL_BACKEND", "kernel_backend"),
-            torch_compile=pick(s, "TORCH_COMPILE", "torch_compile"),
-            nbody_kernel=str(pick(s, "NBODY_KERNEL", "nbody_kernel")).lower(),
-            sort_interval=pick(s, "SORT_INTERVAL", "sort_interval"),
-            field_interval=max(1, int(pick(s, "FIELD_INTERVAL", "field_interval"))),
-            cic_deconvolve=bool(pick(s, "CIC_DECONVOLVE", "cic_deconvolve")),
-            fft_kernel=str(pick(s, "FFT_KERNEL", "fft_kernel")).lower(),
-            sliders=MappingProxyType(sliders),
-        )
+    def from_config(cls, config: dict) -> "Settings":
+        """The settings in a config dict whose profile, if any, has been merged. ConfigError if anything is wrong."""
+        problems, values = _read_sections(config)
+        settings = cls(**values)
+        if not problems and settings.initial_particles > settings.max_particles:
+            problems.append(f"simulation.initial_particles: must be at most MAX_PARTICLES ({settings.max_particles}), "
+                            f"not {settings.initial_particles}")
+        if problems:
+            raise ConfigError(problems)
+        return settings
 
     # ---- derived values
     @property
-    def universe_w(self):
-        return int(self.grid_w * self.physics_cell_size)
+    def grid(self) -> GridSpec:
+        return GridSpec(self.grid_w, self.grid_h, self.physics_cell_size)
 
     @property
-    def universe_h(self):
-        return int(self.grid_h * self.physics_cell_size)
+    def view(self) -> ViewSpec:
+        return ViewSpec(self.width, self.height, self.render_cell_size)
 
     @property
-    def view_w(self):
-        """Viewport width in render cells."""
-        return int(self.width / self.render_cell_size)
-
-    @property
-    def view_h(self):
-        return int(self.height / self.render_cell_size)
-
-    @property
-    def nbody_capacity(self):
+    def nbody_capacity(self) -> int:
         return min(self.max_particles, self.nbody_max_particles)
 
     @property
-    def circle_buffer_size(self):
+    def circle_buffer_size(self) -> int:
         """N-body mode is capped at nbody_max_particles, so the circle vertex buffers are sized to that."""
         return min(MAX_CIRCLE_BUFFER, self.nbody_max_particles)
 
-    def slider(self, name):
+    def slider(self, name) -> tuple[float, float, float]:
         """(min, max, default) for a slider."""
         return self.sliders[name]
 
 
-SETTINGS = Settings.from_config(CONFIG)
+# ---------------------------------------------------------------------- reading the file
+
+_OPTIONS = {f.name: f.metadata["option"] for f in fields(Settings) if "option" in f.metadata}
+_SECTIONS = {"display": {}, "simulation": {}, "sliders": {name: name for name in _SLIDER_DEFAULTS}}
+for _name, _option in _OPTIONS.items():
+    _SECTIONS[_option.section][_option.key] = _name         # section -> key -> Settings field (or slider)
+# Keys of older versions: a local config that still has one is told so
+_REMOVED = {("display", "FONT_SIZE"), ("simulation", "TORCH_COMPILE")}
+
+
+def _suggestion(name, known):
+    """"; did you mean X?" if a known name looks like this one, whatever its case."""
+    by_lower = {k.lower(): k for k in known}
+    match = difflib.get_close_matches(name.lower(), by_lower, n=1)
+    return f"; did you mean {by_lower[match[0]]}?" if match else ""
+
+
+def _read_sections(config, where="", others=()):
+    """(problems, the Settings fields that are set) from a config dict. where: prefix for the messages. others: names
+    that may stand next to the sections."""
+    problems, values, sliders = [], {}, dict(_SLIDER_DEFAULTS)
+    for section, entries in config.items():
+        if section in others:
+            continue
+        if section not in _SECTIONS:
+            problems.append(f"{where}{section}: unknown section{_suggestion(section, (*_SECTIONS, *others))}")
+            continue
+        if not isinstance(entries, dict):
+            problems.append(f"{where}{section}: must be an object, not {json.dumps(entries)}")
+            continue
+        known = _SECTIONS[section]
+        for key, value in entries.items():
+            try:
+                if (section, key) in _REMOVED:
+                    raise ValueError("removed; delete the line")
+                if key not in known:
+                    raise ValueError(f"unknown key{_suggestion(key, known)}")
+                if section == "sliders":
+                    sliders[key] = _parse_slider(key, value)
+                else:
+                    values[known[key]] = _OPTIONS[known[key]].parse(value)
+            except ValueError as error:
+                problems.append(f"{where}{section}.{key}: {error}")
+    return problems, {**values, "sliders": MappingProxyType(sliders)}
+
+
+def _file_problems(config):
+    """Everything wrong with the file as written, including the profiles that this machine does not use."""
+    if not isinstance(config, dict):
+        return [f"must be an object with the sections {', '.join(_SECTIONS)}"]
+    problems, _ = _read_sections(config, others=("profiles",))
+    profiles = config.get("profiles", {})
+    if not isinstance(profiles, dict):
+        return problems + [f"profiles: must be an object, not {json.dumps(profiles)}"]
+    for name, overrides in profiles.items():
+        if isinstance(overrides, dict):
+            problems += _read_sections(overrides, where=f"profiles.{name}.")[0]
+        else:
+            problems.append(f"profiles.{name}: must be an object, not {json.dumps(overrides)}")
+    return problems
+
+
+def _read_file(path):
+    with open(path, 'r', encoding='utf-8') as f:
+        try:
+            return json.load(f)
+        except json.JSONDecodeError as error:
+            raise ConfigError([f"not valid JSON: {error}"]) from None
+
+
+def load_settings(path=CONFIG_PATH, environ=os.environ) -> Settings:
+    """This machine's settings: config.json with the profile that environ or the installed torch build picks."""
+    config = _read_file(path)
+    problems = _file_problems(config)
+    if problems:
+        raise ConfigError(problems)
+    name, merged = apply_profile(config, environ)
+    return replace(Settings.from_config(merged), profile=name)
+
+
+BASE_CONFIG = _read_file(CONFIG_PATH)       # the file as written
+SETTINGS = load_settings()
+PROFILE, CONFIG = apply_profile(BASE_CONFIG)

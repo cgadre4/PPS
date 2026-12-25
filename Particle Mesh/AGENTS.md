@@ -117,11 +117,12 @@ Where the time goes at 1M:
 - At 1M and 16M the frame is limited by GGUI taking over the 4K image (~16 ms of CPU per frame offscreen, for `set_image` and the draw), not by the simulation. These numbers are from before the upload heap was held, which took ~9 ms off (`AUDIT.md` §13).
 - N-body 25k: ~1.7 ms per step.
 
-Ideas for more speed, and those already tried and rejected, are at the end of `AUDIT.md` §12. Triton kernels and `torch.compile` are out: the user keeps the PyTorch + Taichi foundation. `TORCH_COMPILE` is still there as an off-by-default switch for the torch backend.
+Ideas for more speed, and those already tried and rejected, are at the end of `AUDIT.md` §12. Triton kernels and `torch.compile` are out: the user keeps the PyTorch + Taichi foundation.
 
 ## Configuration (`config.json`)
 
-- `particle_mesh/settings.py` is the only module that reads `config.json`. `SETTINGS` is the typed, frozen view (`Settings`) that the package uses, with one fallback per key equal to the shipped value and derived values (`universe_w/h`, `view_w/h` in render cells, `nbody_capacity`, `circle_buffer_size`). `CONFIG` is the raw dict, still passed to the panel. `tests/test_settings.py` keeps the two in step.
+- `particle_mesh/settings.py` is the only module that reads `config.json`. `load_settings()` returns a frozen `Settings`. Every key is declared once, as `option(default, section, key, ...)` on the field it sets, with the shipped value as its fallback and what it may hold; derived are `grid` (`geometry.GridSpec`), `view` (`geometry.ViewSpec`), `nbody_capacity` and `circle_buffer_size`. A new key is a new field, nothing else.
+- **Errors:** anything wrong in the file (unknown section or key, wrong type, out of range, unknown choice, malformed slider), in any profile, raises one `ConfigError` that lists every problem. Keys that were removed say so (`_REMOVED`).
 - **Per-machine profiles:** the top-level `profiles` object maps a profile name to section overrides (`display`, `simulation`, `sliders`), merged key by key over the base sections. Only the keys listed change.
   - The profile is `$PPS_PROFILE` if set, otherwise the installed torch build's local version tag (`+cu130` → `cuda`, `+xpu` → `xpu`, `+cpu` → `cpu`), read with `importlib.metadata` so `settings.py` never imports torch. `setup_env.py` already chose that build for the machine's GPU, so the tag identifies the machine.
   - A detected profile with no entry means the base values. `PPS_PROFILE=base` forces the base values; an unknown `PPS_PROFILE` raises at import.
@@ -132,7 +133,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
   - **Upload heap** (`runtime/upload_heap.py`): without Resizable BAR, an NVIDIA card has a 214 MiB Vulkan heap that is both device-local and CPU-visible. GGUI allocates a staging buffer there for every image, which costs ~9 ms of every 4K frame. `build_app` fills that heap (192 of 214 MiB) before it creates the window, so GGUI falls back to fast host memory. `"auto"` does it on CUDA + Windows where such a heap exists, `App.close()` (and `atexit`) releases it, and any Vulkan failure quietly means "without". **Side effect:** while the app runs, other programs find that heap full and use host memory too. Not verified in a visible window, on another driver or with Resizable BAR on. Numbers: `AUDIT.md` §13.
 - `simulation`:
   - `SOLVER` (`"pm"` or `"nbody"`; chosen at startup only, there is no runtime switch).
-  - `TAICHI_BACKEND`, `KERNEL_BACKEND` (`"auto"`/`"torch"`/`"taichi"`; anything else is an error), `TORCH_COMPILE`.
+  - `TAICHI_BACKEND`, `KERNEL_BACKEND` (`"auto"`/`"torch"`/`"taichi"`).
   - `FFT_KERNEL` (`"auto"`/`"torch"`/`"taichi"`): the field solve's column transform. `"auto"` takes the fused Taichi kernel where it runs (8192² mesh, torch and Taichi both on CUDA) unless `KERNEL_BACKEND` is `"torch"`; an explicit `"taichi"` that cannot run is an error.
   - `SORT_INTERVAL`: re-sort particles by grid tile every N PM steps; 0 disables.
   - `FIELD_INTERVAL`: opt-in multi-rate PM. Rebuild the field every N steps and reuse it in between; spawns and erases force a rebuild. Default 1.

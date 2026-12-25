@@ -38,36 +38,11 @@ def nbody_accel(pos, masses, kind_id, strength, spring_k_over_n, epsilon, sigma,
     return acc[:, 0], acc[:, 1]
 
 
-def _with_eager_fallback(fn, compiled):
-    """Call the torch.compile'd version; if compilation fails (e.g. no C compiler for Triton), fall back to eager."""
-    state = {"fn": compiled}
-
-    def call(*args, **kwargs):
-        try:
-            return state["fn"](*args, **kwargs)
-        except Exception as e:
-            if state["fn"] is fn:
-                raise
-            print(f"[kernels] torch.compile unavailable ({type(e).__name__}: {str(e).splitlines()[0][:120]}); "
-                  "using eager PyTorch")
-            state["fn"] = fn
-            return fn(*args, **kwargs)
-    return call
-
-
 class TorchBackend:
     name = "torch"
     fused = False
 
-    def __init__(self, use_compile=False):
-        self._build_stencil = KT.cic_stencil
-        self._gather = KT.gather_integrate
-        self._splat = KT.splat_view
-        if use_compile:
-            self._build_stencil = _with_eager_fallback(KT.cic_stencil, torch.compile(KT.cic_stencil, dynamic=True))
-            self._gather = _with_eager_fallback(KT.gather_integrate, torch.compile(KT.gather_integrate, dynamic=True))
-            self._splat = _with_eager_fallback(KT.splat_view, torch.compile(KT.splat_view, dynamic=True))
-            self.name = "torch+compile"
+    def __init__(self):
         self._stencil = None        # (positions, their version, other arguments, CICStencil) of the last deposit
 
     def _stencil_for(self, pos, n, cell_size, grid_w, grid_h):
@@ -78,7 +53,7 @@ class TorchBackend:
             known, version, known_args, stencil = self._stencil
             if known is pos and version == pos._version and known_args == args:
                 return stencil
-        stencil = self._build_stencil(pos, *args)
+        stencil = KT.cic_stencil(pos, *args)
         self._stencil = (pos, pos._version, args, stencil)
         return stencil
 
@@ -95,13 +70,13 @@ class TorchBackend:
         accel_x = accel_y = None
         if gas is not None:
             accel_x, accel_y = pressure_acceleration(gas, cell_size, *KT.force_buffers(h, w, phi_pad.device, "accel"))
-        self._gather(self._stencil_for(particles.pos, n, cell_size, w, h), particles.pos, particles.vel,
-                     particles.masses, n, fx, fy, push.dt, push.damping, push.use_charge, push.strength, accel_x,
-                     accel_y, push.uniform)
+        KT.gather_integrate(self._stencil_for(particles.pos, n, cell_size, w, h), particles.pos, particles.vel,
+                            particles.masses, n, fx, fy, push.dt, push.damping, push.use_charge, push.strength,
+                            accel_x, accel_y, push.uniform)
         self._stencil = None
 
     def splat_view(self, pos, n, window):
-        return self._splat(pos, n, *window)
+        return KT.splat_view(pos, n, *window)
 
     def sort_keys(self, pos, n, tile_size, tiles_x, tiles_y):
         return KT.sort_keys(pos, n, tile_size, tiles_x, tiles_y)
@@ -190,7 +165,7 @@ class TaichiBackend:
         return keys
 
 
-def make_backend(device, choice="auto", use_compile=False):
+def make_backend(device, choice="auto"):
     """choice: "auto" | "torch" | "taichi" (from simulation.KERNEL_BACKEND)."""
     choice = (choice or "auto").lower()
     if choice not in ("auto", "torch", "taichi"):
@@ -202,4 +177,4 @@ def make_backend(device, choice="auto", use_compile=False):
             print(f"[kernels] Warning: Taichi cannot share memory with torch device '{device}'; every kernel call "
                   "will copy through the host. Set KERNEL_BACKEND to \"auto\" or \"torch\".")
         return TaichiBackend()
-    return TorchBackend(use_compile=use_compile)
+    return TorchBackend()

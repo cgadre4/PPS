@@ -7,6 +7,7 @@ import pytest
 import torch
 
 from particle_mesh import kernels as K
+from particle_mesh.kernels import torch_impl as KT
 from particle_mesh.kernels.interface import PARKED
 from particle_mesh.view_state import ViewWindow
 
@@ -83,13 +84,13 @@ def test_torch_gpu_matches_cpu():
     assert torch.equal(s_g, s_c)
 
 
-def test_torch_stencil_is_shared_but_never_stale():
+def test_torch_stencil_is_shared_but_never_stale(monkeypatch):
     """The torch backend builds the CIC stencil once per step (deposits + gather), and again after any write to the
     positions."""
     pos, mass, phi, _ = _inputs()
     backend, built = K.TorchBackend(), []
-    build = backend._build_stencil
-    backend._build_stencil = lambda *a: (built.append(1), build(*a))[1]
+    build = KT.cic_stencil
+    monkeypatch.setattr(KT, "cic_stencil", lambda *a: (built.append(1), build(*a))[1])
     p = SimpleNamespace(pos=pos, vel=torch.zeros(N, 2), masses=mass, num_active=N, grid_w=W, grid_h=H)
     dens = torch.zeros(H, 2 * W)
     for step in range(2):
@@ -110,7 +111,7 @@ def test_backend_selection_never_hands_taichi_unshared_tensors():
     if K.taichi_shares_memory(E.DEVICE):
         assert backend.name == "taichi"
     else:
-        assert backend.name.startswith("torch")
+        assert backend.name == "torch"
 
 
 def test_unknown_backend_is_an_error():

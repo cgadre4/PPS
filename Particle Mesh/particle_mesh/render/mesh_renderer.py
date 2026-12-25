@@ -15,8 +15,8 @@ WIDTH = SETTINGS.width
 HEIGHT = SETTINGS.height
 RENDER_CELL_SIZE = SETTINGS.render_cell_size
 
-VIEW_W = SETTINGS.view_w
-VIEW_H = SETTINGS.view_h
+VIEW_W = SETTINGS.view.width
+VIEW_H = SETTINGS.view.height
 
 # Largest count-indexed colour LUT (entries); beyond this the float colour path is used
 MAX_COUNT_LUT = 1 << 20

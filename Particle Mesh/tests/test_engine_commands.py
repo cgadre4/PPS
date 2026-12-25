@@ -46,6 +46,12 @@ def test_pressure_model(make_engine):
         eng.set_pressure_model("steam")
 
 
+def test_unknown_solver_is_an_error():
+    """It used to be accepted, and then no step did anything."""
+    with pytest.raises(ValueError, match="Unknown solver 'tree'"):
+        E.SimulationEngine(initial_particles=10, solver="tree")
+
+
 def test_there_is_no_boundary_switch():
     """Open is the only boundary: no mode attribute and no toggle command for the panel to call."""
     from particle_mesh.physics import engine as E

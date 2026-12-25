@@ -30,6 +30,7 @@ KERNEL_REBUILD_DELAY = 0.15
 PARKED_CLEANUP_INTERVAL = 50
 
 POTENTIALS = ('gravity', 'lennard_jones', 'harmonic', 'coulomb')
+SOLVERS = ('pm', 'nbody')
 PRESSURE_MODELS = ('none', 'isothermal', 'polytropic')
 # The boundary is open, and that is the only mode: particles that leave the physics mesh are deleted (nothing wraps
 # around to the opposite edge), and forces come from an isolated (zero-padded) field solve with no periodic images.
@@ -37,8 +38,8 @@ PRESSURE_MODELS = ('none', 'isothermal', 'polytropic')
 # The force-range slider's maximum means "no screening": the pure 2D law |a| = G * m / r
 FORCE_RANGE_OFF = SETTINGS.slider("gravity_range")[1]
 
-UNIVERSE_W = SETTINGS.universe_w
-UNIVERSE_H = SETTINGS.universe_h
+UNIVERSE_W = int(SETTINGS.grid.world_w)
+UNIVERSE_H = int(SETTINGS.grid.world_h)
 GRID_W = PHYSICS_GRID_W
 GRID_H = PHYSICS_GRID_H
 
@@ -62,6 +63,8 @@ class SimulationEngine:
 
         # Solver & Mode Settings
         self.solver_type = (solver or SETTINGS.solver).lower()
+        if self.solver_type not in SOLVERS:
+            raise ValueError(f"Unknown solver {solver!r}: use {' or '.join(map(repr, SOLVERS))}")
         self.potential_type = 'gravity' # 'gravity', 'lennard_jones', 'harmonic'
         self.pressure_model = 'none' # 'none', 'isothermal', 'polytropic'
 
@@ -95,11 +98,7 @@ class SimulationEngine:
             initial_particles = NBODY_MAX_PARTICLES
 
         # Particle-kernel backend: Taichi on shared memory (CUDA/CPU), pure PyTorch otherwise (Intel XPU)
-        self.kernels = make_backend(
-            self.device,
-            SETTINGS.kernel_backend,
-            SETTINGS.torch_compile
-        )
+        self.kernels = make_backend(self.device, SETTINGS.kernel_backend)
         self.particles = ParticleStore(self.capacity(), GRID_W, GRID_H, PHYSICS_CELL_SIZE, self.device, self.kernels)
 
         # Seed initial particles
@@ -138,7 +137,7 @@ class SimulationEngine:
     def _make_pm_solver(self):
         # KERNEL_BACKEND "torch" asks for a run without Taichi kernels, so it also decides an "auto" FFT_KERNEL
         fft_kernel = SETTINGS.fft_kernel
-        if fft_kernel == "auto" and self.kernels.name.startswith("torch"):
+        if fft_kernel == "auto" and self.kernels.name == "torch":
             fft_kernel = "torch"
         return ParticleMeshSolver(
             GRID_W, GRID_H, PHYSICS_CELL_SIZE, self.device, self.pot_manager, self.kernels, self.crowding,
