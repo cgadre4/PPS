@@ -126,10 +126,10 @@ def test_nbody_has_no_resolution_section(start):
 # ---------------------------------------------------------------------- the frame rate cap
 
 class Clock:
-    """Stands in for the time module: every frame takes 1 ms, and sleep() is what the throttle adds."""
+    """Stands in for the time module. Every sleep takes `late` seconds longer than asked for."""
 
-    def __init__(self):
-        self.now, self.slept = 0.0, []
+    def __init__(self, late=0.0):
+        self.now, self.slept, self.late = 0.0, [], late
 
     def time(self):
         return self.now
@@ -138,6 +138,37 @@ class Clock:
 
     def sleep(self, seconds):
         self.slept.append(seconds)
+        self.now += seconds + self.late
+
+
+def _frame_ends(monkeypatch, clock, work, caps):
+    """When each frame ends, waiting included. work: seconds of work per frame; caps: the cap after each."""
+    monkeypatch.setattr(A, "time", clock)
+    limiter, ends = A.FrameLimiter(), []
+    for seconds, cap in zip(work, caps, strict=True):
+        clock.now += seconds
+        limiter.wait(cap)
+        ends.append(clock.now)
+    return ends
+
+
+@pytest.mark.parametrize("cap", [120.0, 240.0])
+def test_the_cap_is_reached_although_sleeps_take_too_long(monkeypatch, cap):
+    ends = _frame_ends(monkeypatch, Clock(late=3e-4), [2e-3] * 200, [cap] * 200)
+    assert 199 / (ends[-1] - ends[0]) == pytest.approx(cap, rel=0.002)
+
+
+def test_a_slow_frame_is_not_followed_by_a_burst(monkeypatch):
+    ends = _frame_ends(monkeypatch, Clock(), [1e-3] * 3 + [0.5] + [1e-3] * 4, [100.0] * 8)
+    lengths = [b - a for a, b in zip(ends, ends[1:], strict=False)]
+    assert lengths == pytest.approx([0.01, 0.01, 0.5, 1e-3, 9e-3, 0.01, 0.01])
+
+
+def test_another_cap_starts_a_new_schedule(monkeypatch):
+    """Frames that ran without a cap, or with another one, are neither made up for nor waited for."""
+    ends = _frame_ends(monkeypatch, Clock(), [1e-3] * 9, [100.0] * 3 + [0.0] * 3 + [200.0] * 3)
+    lengths = [b - a for a, b in zip(ends, ends[1:], strict=False)]
+    assert lengths == pytest.approx([0.01, 0.01, 1e-3, 1e-3, 1e-3, 1e-3, 0.005, 0.005])
 
 
 @pytest.mark.parametrize("button,wait", [(None, 1 / 120), ("FPS cap: 240", 1 / 240), ("FPS cap: off", None),
@@ -152,13 +183,13 @@ def test_the_cap_limits_the_frame_rate_but_not_the_time_step(start, monkeypatch,
 
     def recorded(dt, window):
         steps.append(dt)
-        clock.now += 1e-3
+        clock.now += 1e-3                           # what a frame takes
         app.window.running = len(steps) < 3
         return step(dt, window)
     monkeypatch.setattr(app.engine, "step", recorded)
     app.run()
     assert steps == [1 / 120] * 3
-    assert clock.slept == pytest.approx([] if wait is None else [wait - 1e-3] * 3)
+    assert clock.slept == pytest.approx([] if wait is None else [wait - 1e-3] * 2)      # the first one sets the schedule
 
 
 @pytest.mark.parametrize("settings,offered,active", [

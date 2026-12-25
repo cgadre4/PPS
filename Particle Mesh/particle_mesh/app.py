@@ -32,6 +32,28 @@ BACKGROUND = (0.02, 0.02, 0.03)
 WindowFactory = Callable[..., ti.ui.Window]     # called like ti.ui.Window
 
 
+class FrameLimiter:
+    """
+    Holds the frame rate at a cap by keeping a schedule. time.sleep wakes up a little late every time (0.2 to 0.3 ms on
+    Windows); sleeping for the rest of each frame by itself would lose that in every frame, 7 % of the rate at 240 FPS.
+    """
+
+    def __init__(self):
+        self._cap = None
+        self._due = 0.0         # when the last frame should have ended
+
+    def wait(self, cap: float) -> None:
+        """Call after every frame. cap: frames per second, 0 for no limit."""
+        now = time.perf_counter()
+        if cap != self._cap:
+            self._cap, self._due = cap, now
+        elif cap > 0:
+            # At most one frame behind: a slow frame must not be followed by a burst of fast ones
+            self._due = max(self._due + 1.0 / cap, now - 1.0 / cap)
+            if self._due > now:
+                time.sleep(self._due - now)
+
+
 class App:
     def __init__(self, window: ti.ui.Window, engine: SimulationEngine, camera: SimulationCamera, palettes: Palettes,
                  controls: Controls, controller: InputController, panel: SimulationGUI, brush: BrushOverlay,
@@ -125,14 +147,11 @@ class App:
         self.window.show()
 
     def run(self) -> None:
+        limiter = FrameLimiter()
         try:
             while self.window.running:
-                start = time.perf_counter()
                 self.frame()
-                if self.controls.fps_cap > 0:
-                    left = 1.0 / self.controls.fps_cap - (time.perf_counter() - start)
-                    if left > 0:
-                        time.sleep(left)
+                limiter.wait(self.controls.fps_cap)
         finally:
             self.close()
 

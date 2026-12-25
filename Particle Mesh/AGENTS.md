@@ -61,7 +61,7 @@ uv run python main.py              # from this folder
   - `test_no_waits.py` (CUDA only): stepping, drawing, zooming, changing the theme, painting, erasing and dragging a slider return while the GPU is still busy. Add a case for anything new that runs inside a frame.
   - `test_presenter.py`: which frame is shown with and without overlap, the force arrows' vertices, `App.frame` drawing from the step's own splat.
   - `test_engine_commands.py`, `test_view_state.py`, `test_controls.py`, `test_settings.py`: engine commands, ViewState forwarding and palettes, input handling with a scripted fake window and clock (wheel, frame-rate independent key zoom, panel zoom controls), settings vs `config.json`.
-  - `test_resolution_controls.py`: the panel's resolution and FPS cap buttons through the real `App.frame`: announced in one frame, done in the next.
+  - `test_resolution_controls.py`: the panel's resolution and FPS cap buttons through the real `App.frame`: announced in one frame, done in the next. The frame limiter with a scripted clock.
   - `test_upload_heap.py`: when the heap is held and when not, and that every failure releases what was created (fake Vulkan loader; one test with the real one).
   - `test_wheel.py` (Windows only): the WM_MOUSEWHEEL subclass hook on a plain ctypes-made window (notch counting, message chaining, detach on destroy).
   - `test_layering.py`, `test_imports.py`, `test_cleanup.py`: package layering rules, import with no side effects, kernel layout and rebuild delay.
@@ -193,7 +193,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 
 ### Frame loop (`App.frame`)
 
-A pending resolution change → input (`InputController.process` → `FrameIntent`) → brush spawn/erase → `engine.step(dt, window)` → render (`MeshRenderer.render_pm` or `CircleRenderer.render_nbody`) → brush ring → ImGui panel (or the "show panel" arrow) → `window.show()`. `App.run()` adds the FPS throttle (`controls.fps_cap`, 0 = none). `dt = (1/FPS_TARGET) * 10**controls.log_time` (the previous frame's slider value), whatever the cap: a higher frame rate than FPS_TARGET makes the simulation run faster in real time.
+A pending resolution change → input (`InputController.process` → `FrameIntent`) → brush spawn/erase → `engine.step(dt, window)` → render (`MeshRenderer.render_pm` or `CircleRenderer.render_nbody`) → brush ring → ImGui panel (or the "show panel" arrow) → `window.show()`. `App.run()` adds the FPS throttle (`FrameLimiter` with `controls.fps_cap`, 0 = none); it keeps a schedule, because `time.sleep` wakes up 0.2-0.3 ms late and that would add up. `dt = (1/FPS_TARGET) * 10**controls.log_time` (the previous frame's slider value), whatever the cap: a higher frame rate than FPS_TARGET makes the simulation run faster in real time.
 
 The panel's resolution buttons only write a `ui.state.ResolutionRequest` into `Controls`. A mesh switch can block: an app that started at physics x2 or higher compiles the 8192 FFT kernel at its first switch to x1 (about 1 s from Taichi's disk cache, about 20 s the first time on a machine). So the next frame still shows the old mesh with the notice "Preparing the mesh...", and the frame after it starts by doing the switch (`App._change_resolution`), panel open or not. A `MeshError` ends up in the same line of the panel.
 
