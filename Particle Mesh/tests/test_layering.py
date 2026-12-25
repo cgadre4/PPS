@@ -78,8 +78,6 @@ def test_init_taichi_is_idempotent():
 
 
 def test_runtime_device_is_shared():
-    from particle_mesh.kernels import to_taichi, taichi_shares_memory
     from particle_mesh.physics import engine
     from particle_mesh.runtime import device
-    assert to_taichi is device.to_taichi and taichi_shares_memory is device.taichi_shares_memory
     assert engine.DEVICE == device.get_torch_device()

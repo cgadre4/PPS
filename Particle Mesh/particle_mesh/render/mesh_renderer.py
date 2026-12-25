@@ -6,11 +6,9 @@ import math
 import torch
 
 from particle_mesh.render.arrows import ForceArrows
-from particle_mesh.render.colormap import (  # noqa: F401  (re-exported)
-    ALPHA, _LUT_CACHE, _color_lut, _gradient, _log_norm, _pack_rgb, colorize,
-)
+from particle_mesh.render.colormap import color_lut, log_norm, colorize
 from particle_mesh.render.frame_presenter import FramePresenter
-from particle_mesh.render.viewport import _sample, build_view_grid  # noqa: F401  (re-exported)
+from particle_mesh.render.viewport import sample_view, build_view_grid
 from particle_mesh.settings import SETTINGS
 
 WIDTH = SETTINGS.width
@@ -53,7 +51,7 @@ class MeshRenderer:
         C is the count at which the curve saturates, so clamping larger counts to C is exact. Returns None if
         that would exceed MAX_COUNT_LUT entries (then the float path is used).
         """
-        table = _color_lut(color_map)
+        table = color_lut(color_map)
         key = (min_log, max_log, scale)
         if self._count_lut_key != key or self._count_lut_table is not table:
             self._count_lut_table = table
@@ -62,7 +60,7 @@ class MeshRenderer:
                 self._count_lut, self._count_lut_key = None, key
                 return None
             counts = torch.arange(c_max + 1, device=color_map.device, dtype=torch.float32)
-            idx = (_log_norm(counts * scale, min_log, max_log) * 255.0).round_().to(torch.int64)
+            idx = (log_norm(counts * scale, min_log, max_log) * 255.0).round_().to(torch.int64)
             idx[:1].fill_(256)      # empty cell -> black. (idx[0] = 256 would wait for the GPU, in every zooming frame)
             self._count_lut, self._count_lut_key = table[idx], key
         return self._count_lut
@@ -117,7 +115,7 @@ class MeshRenderer:
         """|phi| on a log scale. The solver keeps phi per unit strength; rescaling the (small) viewport is cheaper than
         rescaling the whole grid."""
         solver = engine.pm_solver
-        phi = _sample(solver.phi_scaled, self._view_grid_for(camera, engine)).abs_()
+        phi = sample_view(solver.phi_scaled, self._view_grid_for(camera, engine)).abs_()
         phi.mul_(solver.phi_unit * solver.strength)
         # Coloured through the transposed view, so the packed image comes out in GGUI's [x, y] layout
         return colorize(phi.t(), color_map, view.pot_min_log, view.pot_max_log, 1.0)

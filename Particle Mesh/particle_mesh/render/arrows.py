@@ -5,7 +5,7 @@ import math
 
 import torch
 
-from particle_mesh.render.colormap import _gradient, _log_norm
+from particle_mesh.render.colormap import gradient, log_norm
 from particle_mesh.render.ggui_present import VERTEX_POSITION, VERTEX_RGBA, VERTEX_STRIDE
 
 VERTICES_PER_ARROW = 6      # three lines: the shaft and the two wings of the head
@@ -83,6 +83,6 @@ class ForceArrows:
         from_x, from_y = self._shape
         out = self._zero_length.clone()
         out[..., VERTEX_POSITION] += (shaft_x * from_x).addcmul_(shaft_y, from_y).view(-1, VERTICES_PER_ARROW, 2)
-        color = _gradient(_log_norm(size, min_log, max_log), color_map) / 255.0
+        color = gradient(log_norm(size, min_log, max_log), color_map) / 255.0
         out[..., VERTEX_RGBA.start:VERTEX_RGBA.stop - 1] = color[:, None]
         return out.view(-1, VERTEX_STRIDE)

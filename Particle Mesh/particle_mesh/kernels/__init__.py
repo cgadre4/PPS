@@ -15,7 +15,7 @@ from particle_mesh.kernels import taichi_impl as KTI
 from particle_mesh.kernels.grid_ops import gaussian_smooth, neg_gradient, pressure_acceleration
 from particle_mesh.kernels.interface import Gas, ParticleKernels, Push  # noqa: F401  (re-exported)
 from particle_mesh.kernels.taichi_launch import launch
-from particle_mesh.runtime.device import taichi_shares_memory, to_taichi  # noqa: F401  (re-exported)
+from particle_mesh.runtime.device import taichi_shares_memory
 
 
 def nbody_accel(pos, masses, kind_id, strength, spring_k_over_n, epsilon, sigma, soft2, inv_range):

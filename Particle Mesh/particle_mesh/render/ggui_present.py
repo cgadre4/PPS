@@ -1,6 +1,6 @@
 """
 Hands finished frames and overlay vertices to GGUI. The only module that touches Taichi's private canvas API
-(PyCanvas.set_image / circles / lines / triangles with host-mapped buffers); where that attribute is missing (for example
+(PyCanvas.set_image / lines / triangles with host-mapped buffers); where that attribute is missing (for example
 in a future Taichi), the public Canvas API is used instead.
 """
 import numpy as np
@@ -39,22 +39,13 @@ def draw_host_image(canvas, image):
         canvas.set_image(np.ascontiguousarray(image.view(np.uint8).reshape(*image.shape, 4)[..., :3]))
 
 
-def draw_host_circles(canvas, vbo, radius, color):
-    """
-    One-colour circles at the positions in a host_vertex_buffer, handed to PyCanvas.circles as host-mapped memory:
-    what Canvas.circles does after its copy_all_to_vbo_particle kernel, minus that kernel and its Vulkan wait.
-    Returns False when the PyCanvas attribute is missing (the caller then uses the public API).
-    """
-    py_canvas = _py_canvas(canvas, "circles")
-    if py_canvas is None:
-        return False
-    py_canvas.circles(get_field_info(vbo), False, False, color, radius)
-    return True
-
-
 def draw_host_lines(canvas, vbo, width, color=(0.0, 0.0, 0.0), per_vertex_color=False):
-    """Line segments (consecutive vertex pairs of a host_vertex_buffer), in one colour or in each vertex's own; width is
-    relative to the window height. See draw_host_circles."""
+    """
+    Line segments (consecutive vertex pairs of a host_vertex_buffer), in one colour or in each vertex's own; width is
+    relative to the window height. The vertices go to PyCanvas.lines as host-mapped memory: what Canvas.lines does after
+    copying a field into such a buffer, minus that Taichi kernel and its Vulkan wait. Returns False when the PyCanvas
+    attribute is missing (the caller then uses the public API).
+    """
     py_canvas = _py_canvas(canvas, "lines")
     if py_canvas is None:
         return False
@@ -63,7 +54,7 @@ def draw_host_lines(canvas, vbo, width, color=(0.0, 0.0, 0.0), per_vertex_color=
 
 
 def draw_host_triangles(canvas, vbo, color):
-    """One-colour triangles (consecutive vertex triples of a host_vertex_buffer); see draw_host_circles."""
+    """One-colour triangles (consecutive vertex triples of a host_vertex_buffer); see draw_host_lines."""
     py_canvas = _py_canvas(canvas, "triangles")
     if py_canvas is None:
         return False

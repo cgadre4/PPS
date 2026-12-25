@@ -1,7 +1,7 @@
 import time
 import torch
 import math
-from particle_mesh.settings import CONFIG, SETTINGS  # noqa: F401  (CONFIG re-exported)
+from particle_mesh.settings import SETTINGS
 from particle_mesh.physics.potentials import PotentialsManager
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure

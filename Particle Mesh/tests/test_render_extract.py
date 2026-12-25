@@ -1,9 +1,8 @@
-"""Render pieces extracted from main.py / MeshRenderer: N-body colouring, viewport re-exports, overlays."""
+"""Render pieces extracted from main.py / MeshRenderer: N-body colouring, overlays."""
 import pytest
 import torch
 
 from particle_mesh.render import mesh_renderer as MR
-from particle_mesh.render import viewport as VP
 from particle_mesh.render.circle_renderer import CircleRenderer
 from particle_mesh.render.overlays import BrushOverlay
 from particle_mesh.render.themes import THEMES
@@ -42,10 +41,6 @@ def test_render_nbody_passes_main_arguments(make_engine, circles, monkeypatch):
     eng.num_active = 0
     circles.render_nbody("canvas", eng, Cam, cmap)
     assert len(calls) == 1
-
-
-def test_viewport_reexported():
-    assert MR.build_view_grid is VP.build_view_grid and MR._sample is VP._sample
 
 
 def test_brush_overlay_host_buffers_skip_taichi_kernels():

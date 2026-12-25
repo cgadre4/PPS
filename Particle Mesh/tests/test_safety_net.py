@@ -4,6 +4,7 @@ import torch
 
 from particle_mesh.physics import engine as E
 from particle_mesh.render import mesh_renderer as MR
+from particle_mesh.render.colormap import colorize
 
 
 def reference_nbody_colors(engine, color_map):
@@ -52,7 +53,7 @@ def test_count_lut_matches_colorize(make_engine):
     lut = renderer._counts_lut(cmap, 0.0, 3.0, 1.0)
     counts = torch.arange(lut.shape[0] + 5, device=eng.device)
     via_lut = lut[counts.clamp(max=lut.shape[0] - 1)]
-    via_float = MR.colorize(counts.to(torch.float32), cmap, 0.0, 3.0, 1.0)
+    via_float = colorize(counts.to(torch.float32), cmap, 0.0, 3.0, 1.0)
     assert torch.equal(via_lut, via_float)
 
 
