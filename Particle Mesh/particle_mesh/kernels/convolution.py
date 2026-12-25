@@ -11,6 +11,7 @@ from typing import Protocol
 import torch
 
 from particle_mesh.kernels import taichi_fft
+from particle_mesh.kernels.taichi_launch import compile_kernel, launch
 from particle_mesh.runtime.device import taichi_shares_memory
 
 
@@ -84,18 +85,17 @@ class TaichiConvolution:
 
     def solve(self, row_pad):
         rows = torch.fft.rfft(row_pad, dim=1)
-        taichi_fft.column_conv(rows.view(torch.int64), self._kernel, self._columns.view(torch.int64), self._twiddles,
-                               self._cols)
+        launch(taichi_fft.column_conv, (rows.view(torch.int64), self._kernel, self._columns.view(torch.int64),
+                                        self._twiddles), self._cols)
         del rows
         return torch.fft.irfft(self._columns.t(), n=self._size, dim=1, norm="forward")
 
     def warm_up(self):
-        """Compile column_conv by running it on a single empty column."""
+        """Compile column_conv."""
         print("[Kernels] Preparing the FFT kernel (about 20 s the first time on this machine)", flush=True)
-        device = self._twiddles.device
-        column = torch.zeros((taichi_fft.ROWS, 1), dtype=torch.int64, device=device)
-        kernel = torch.zeros((1, taichi_fft.SPLIT, taichi_fft.POINTS), device=device)
-        taichi_fft.column_conv(column, kernel, column.clone().view(1, -1), self._twiddles, 1)
+        columns = self._columns.view(torch.int64)
+        compile_kernel(taichi_fft.column_conv, (columns, torch.zeros((1, 1, 1), device=columns.device), columns,
+                                                self._twiddles))
 
 
 def make_convolution(grid_w, grid_h, device, choice="auto"):
