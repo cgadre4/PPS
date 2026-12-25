@@ -150,6 +150,31 @@ def test_strength_acts_on_the_next_step_without_a_rebuild(make_engine, centre, p
     assert v1 != 0.0 and v2 == pytest.approx(2.5 * v1, rel=1e-5)
 
 
+def test_pressure_settings_act_on_steps_that_reuse_the_field(make_engine, centre):
+    """FIELD_INTERVAL 2: like G, the pressure's strength does not wait for the next solve, and neither does turning it
+    off."""
+    eng = make_engine(2)
+    eng.friction = 0.0
+    eng.G = 1e-6
+    eng.field_interval = 1000
+    eng.set_pressure_model('isothermal')
+    eng.precompute_kernel()
+    x, y = centre
+    cs = E.PHYSICS_CELL_SIZE
+
+    def kick():
+        eng.pos[:2] = torch.tensor([[x, y], [x + 2 * cs, y]])
+        eng.vel[:2] = 0.0
+        eng.step(1e-6)
+        return eng.vel[0, 0].item()
+    eng.pressure_strength = 10.0
+    v1 = kick()
+    eng.pressure_strength = 25.0
+    assert v1 < 0.0 and kick() == pytest.approx(2.5 * v1, rel=1e-3)     # pushed away from its neighbour
+    eng.set_pressure_model('none')
+    assert abs(kick()) < 1e-3 * abs(v1) and eng.pm_solver.gas is None
+
+
 def test_harmonic_mean_field_scale_follows_n(make_engine, centre):
     """The harmonic 1/N is part of the strength: it follows the particle count without a kernel rebuild."""
     eng = make_engine(2)

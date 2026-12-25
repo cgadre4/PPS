@@ -15,9 +15,8 @@ from typing import NamedTuple
 import torch
 
 from particle_mesh.kernels.convolution import make_convolution
-from particle_mesh.kernels.grid_ops import (
-    cic_corners, gaussian_smooth, gaussian_weights, sample_gradient, sample_grid,
-)
+from particle_mesh.kernels.grid_ops import cic_corners, gaussian_weights, sample_gradient, sample_pressure
+from particle_mesh.kernels.interface import Gas
 from particle_mesh.physics.potentials import strength, unit_params
 
 # CIC deconvolution gain cap. The full 1 / W(k)^2 reaches ~37 at the spectrum's corner; on a coarse mesh (4 world
@@ -33,10 +32,15 @@ PRESSURE_DENSITY_FLOOR = 0.05
 
 
 class Pressure(NamedTuple):
-    """Gas pressure settings: P = strength * rho^gamma (gamma is 1 for the isothermal model)."""
+    """Gas pressure settings: P = strength * rho^gamma (AUDIT 2.9). gamma only counts for the polytropic model (1.4 = air,
+    1.67 = monatomic gas); the isothermal one has gamma = 1."""
     model: str = 'none'
     strength: float = 0.0
     gamma: float = 1.0
+
+    @property
+    def exponent(self):
+        return self.gamma if self.model == 'polytropic' else 1.0
 
     @property
     def active(self):
@@ -78,11 +82,10 @@ class ParticleMeshSolver:
         self._kernel_key = None
         self.kernel_version = 0
 
-        # Gas pressure, allocated on first use
-        self._px = self._py = None         # pressure acceleration grids
-        self._number = None                # Coulomb: |charge| deposit (density_grid holds the charge there)
+        # Gas pressure
+        self.gas = None                    # kernels.interface.Gas while pressure is on; kept by steps without a solve
+        self._number = None                # Coulomb: |charge| deposit, on first use (density_grid holds the charge there)
         self._smooth_sigma = self._smooth_weights = None
-        self._pressure_accel = None        # (px, py) while pressure is on; kept for steps that skip the field solve
 
     @property
     def phi(self):
@@ -150,26 +153,26 @@ class ParticleMeshSolver:
         """
         (ax, ay) of the field at the given (M, 2) positions, strength included: exactly what the particle pass of
         either backend gives there, mesh edges included. For a unit charge in Coulomb mode. include_pressure adds the
-        gas pressure acceleration of the last step.
+        gas pressure of the last step.
         """
         corners = cic_corners(positions, self.cell_size, self.grid_w, self.grid_h)
         ax, ay = (a.mul_(self.strength) for a in sample_gradient(self.phi_scaled, corners))
-        if include_pressure and self._pressure_accel is not None:
-            px, py = self._pressure_accel
-            ax.add_(sample_grid(px, corners))
-            ay.add_(sample_grid(py, corners))
+        if include_pressure and self.gas is not None:
+            px, py = sample_pressure(self.gas, corners, self.cell_size)
+            ax.add_(px)
+            ay.add_(py)
         return ax, ay
 
-    def _pressure_acceleration(self, particles, kind, params, pressure):
+    def update_gas(self, particles, kind, params, pressure):
         """
-        Gas pressure acceleration grids (px, py): a = -grad(P) / rho on a Gaussian-smoothed number density (AUDIT
-        2.9). They do not depend on charge or strength, so they are gathered separately from the field. The smoothing
-        runs in real space with zeros around the mesh, so mass near one edge never leaks onto the other. Reads
-        density_grid, so it has to run before the particle pass overwrites that.
+        Set self.gas for the particles as they are now: their number density, smoothed with a Gaussian in real space, with
+        zeros around the mesh, so that mass near one edge never leaks onto the other. Reads density_grid, so it has to run
+        after solve_field and before the particle pass overwrites that.
         """
-        if self._px is None:
-            self._px, self._py = (torch.zeros((self.grid_h, self.grid_w), device=self.device) for _ in range(2))
-        number = self.density_grid
+        self.gas = None                     # release the previous density before the next one is allocated
+        if not pressure.active:
+            return
+        number = self._row_pad
         if kind == 'coulomb':
             # density_grid holds charge here; pressure acts on particles, so deposit |charge| separately
             if self._number is None:
@@ -183,10 +186,8 @@ class ParticleMeshSolver:
             # Applied once per axis, so 1 / cell_size here turns counts per cell into a density per unit area
             self._smooth_weights = gaussian_weights(sigma, self.device).div_(self.cell_size)
             self._smooth_sigma = sigma
-        density = gaussian_smooth(number, self._smooth_weights)
-        gamma = pressure.gamma if pressure.model == 'polytropic' else 1.0
-        return self.pot_manager.compute_pressure_forces(
-            density, pressure.strength, gamma, PRESSURE_DENSITY_FLOOR / self.cell_size ** 2, self._px, self._py)
+        self.gas = Gas(self.kernels.smooth(number, self.grid_w, self._smooth_weights), pressure.strength,
+                       pressure.exponent, PRESSURE_DENSITY_FLOOR / self.cell_size ** 2)
 
     # ------------------------------------------------------------------ step
 
@@ -204,13 +205,15 @@ class ParticleMeshSolver:
             self.solve_field(particles, kind, params)
             if before_gather is not None:
                 before_gather(self)
-            self._pressure_accel = (self._pressure_acceleration(particles, kind, params, pressure)
-                                    if pressure.active else None)
+            self.update_gas(particles, kind, params, pressure)
         else:
             self.strength = strength(kind, params, particles.live_count)
-        accel = self._pressure_accel if pressure.active else None
+            if not pressure.active:
+                self.gas = None
+            elif self.gas is not None:
+                self.gas = self.gas._replace(strength=pressure.strength, gamma=pressure.exponent)
         counts = self.kernels.advance(particles, self.phi_pad, self._row_pad, self.cell_size,
-                                      push._replace(strength=self.strength), accel, window)
+                                      push._replace(strength=self.strength), self.gas, window)
         if self.kernels.fused:
             self.stamp_density(particles)
         else:

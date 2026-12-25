@@ -75,10 +75,10 @@ def deposit(stencil, mass, num_active, density):
     density[:, :w].copy_(_fold_halo(padded[0, 0]))
 
 
-def force_buffers(grid_h, grid_w, device):
-    """(fx, fy) tensors the field solver writes forces into: the interiors of one persistent (2, H+2, W+2)
-    padded buffer, so the gather only has to refresh the thin halo (no 32 MB copy per step)."""
-    buf = _buffer("forces", (1, 2, grid_h + 2, grid_w + 2), device)
+def force_buffers(grid_h, grid_w, device, name="forces"):
+    """(x, y) grids to write the accelerations of the field ("forces") or of the gas pressure ("accel") into: interiors
+    of one persistent (2, H+2, W+2) padded buffer, so the gather only has to refresh its thin halo, without a copy."""
+    buf = _buffer(name, (1, 2, grid_h + 2, grid_w + 2), device)
     return buf[0, 0, 1:-1, 1:-1], buf[0, 1, 1:-1, 1:-1]
 
 

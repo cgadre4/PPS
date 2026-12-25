@@ -23,6 +23,15 @@ class Push(NamedTuple):
     uniform: tuple = (0.0, 0.0)     # uniform acceleration
 
 
+class Gas(NamedTuple):
+    """Gas pressure P = strength * rho^gamma, whose acceleration is -grad(P) / rho. It depends on neither the particles'
+    charge nor the field strength."""
+    density: object                 # rho: contiguous (H, W) smoothed number density per unit area, >= 0
+    strength: float
+    gamma: float = 1.0              # 1: isothermal, which only depends on the density's profile, not on its amplitude
+    floor: float = 0.0              # the rho divided by is at least this, which keeps nearly empty cells finite
+
+
 class ParticleKernels(Protocol):
     """The interface both backends implement (documentation; the backends are duck-typed)."""
     name: str
@@ -32,11 +41,15 @@ class ParticleKernels(Protocol):
         """Overwrite density[:, :grid_w] with the clamped CIC deposit. density is (H, W) or a wider (H, >= W) buffer
         whose other columns (the solver's FFT padding) are left alone. The Taichi backend needs it contiguous."""
 
-    def advance(self, particles, phi_pad, density, cell_size, push, accel=None, window=None):
+    def smooth(self, density, grid_w, weights):
+        """density[:, :grid_w] smoothed along both axes with symmetric 1D weights (an odd number of them), as if zeros
+        surrounded the mesh. density is laid out as for deposit(). Returns a new contiguous (H, grid_w) grid."""
+
+    def advance(self, particles, phi_pad, density, cell_size, push, gas=None, window=None):
         """
         Gather -grad(phi) at the particles (a physics.particles.ParticleStore), kick and drift them in place.
         phi_pad: contiguous (H, S) potential, prescaled by 1 / (2 cell_size), of which the columns < W count.
-        accel: optional (px, py) acceleration grids (H, W), gathered without charge and strength (gas pressure).
+        gas: an optional Gas, whose pressure is added.
         A fused backend also parks the particles that leave the mesh, counts them in particles.escaped, overwrites
         density[:, :W] with the deposit of the moved particles, and returns their splat_view counts if a window (a
         view_state.ViewWindow) is given. Any other returns None, leaves escapes where they are and density untouched.

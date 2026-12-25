@@ -7,7 +7,8 @@ import taichi as ti
 import torch
 
 from particle_mesh import kernels as K
-from particle_mesh.kernels.interface import PARKED, PARKED_KEY, Push
+from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights
+from particle_mesh.kernels.interface import PARKED, PARKED_KEY, Gas, Push
 from particle_mesh.physics import engine as E
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.view_state import ViewWindow
@@ -46,8 +47,16 @@ def _state(edges=True):
     phi = torch.zeros(H, 2 * W)
     phi[:, :W] = torch.randn(H, W, generator=g) * 0.2
     phi[:, W:] = float('nan')                               # the convolution's garbage columns must never be read
-    accel = (torch.randn(H, W, generator=g), torch.randn(H, W, generator=g))
-    return pos, vel, mass, phi, accel
+    rho = (torch.rand(H, W, generator=g) - 0.2).clamp_(min=0.0) * 2.0           # a fifth of the cells is empty
+    return pos, vel, mass, phi, rho
+
+
+# Accelerations of the order of the field's
+GASES = {"no gas": None, "isothermal": (4.0, 1.0, 0.3), "polytropic": (3.0, 1.4, 0.3)}
+
+
+def _gas(rho, model, device=CPU):
+    return Gas(rho.to(device), *GASES[model]) if GASES[model] else None
 
 
 def _store(backend, device, pos, vel, mass, tile=8, sort=True):
@@ -61,14 +70,14 @@ def _store(backend, device, pos, vel, mass, tile=8, sort=True):
     return store
 
 
-def _reference(pos, vel, mass, phi, push, accel, tile=8, sort=True):
+def _reference(pos, vel, mass, phi, push, gas, tile=8, sort=True):
     """The same step through the torch backend on the CPU: moved store, density of the particles still on the mesh, and
     their splat counts."""
     backend = K.TorchBackend()
     store = _store(backend, CPU, pos, vel, mass, tile, sort)
     density = torch.zeros(H, 2 * W)
     backend.deposit(store.pos, store.masses, store.num_active, density, CS, W)
-    assert backend.advance(store, phi, density, CS, push, accel, WINDOW) is None
+    assert backend.advance(store, phi, density, CS, push, gas, WINDOW) is None
     n = store.num_active
     inside = store.inside(store.pos[:n])
     left = store.pos[:n][inside]
@@ -78,20 +87,19 @@ def _reference(pos, vel, mass, phi, push, accel, tile=8, sort=True):
 
 @pytest.mark.parametrize("block_local,device", FUSED)
 @pytest.mark.parametrize("tile", [8, 32])
-@pytest.mark.parametrize("pressure", [False, True])
+@pytest.mark.parametrize("gas", GASES)
 @pytest.mark.parametrize("use_charge", [False, True])
 @pytest.mark.parametrize("sort", [True, False], ids=["sorted", "unsorted"])
-def test_fused_pass_matches_the_torch_backend(block_local, device, tile, pressure, use_charge, sort):
-    pos, vel, mass, phi, accel = _state()
+def test_fused_pass_matches_the_torch_backend(block_local, device, tile, gas, use_charge, sort):
+    pos, vel, mass, phi, rho = _state()
     push = Push(0.37, 0.9, use_charge, 1.6, (0.3, -0.2))
-    ref, inside, density, counts = _reference(pos, vel, mass, phi, push, accel if pressure else None, tile, sort)
+    ref, inside, density, counts = _reference(pos, vel, mass, phi, push, _gas(rho, gas), tile, sort)
     assert 0 < int((~inside).sum()) < N // 4                # some particles do leave
 
     backend = K.TaichiBackend(block_local)
     store = _store(backend, device, pos, vel, mass, tile, sort)
     row_pad = torch.full((H, 2 * W), 7.0, device=device)    # the pass overwrites the mesh, never the padding
-    got = backend.advance(store, phi.to(device), row_pad, CS, push,
-                          tuple(a.to(device) for a in accel) if pressure else None, WINDOW)
+    got = backend.advance(store, phi.to(device), row_pad, CS, push, _gas(rho, gas, device), WINDOW)
     p, v = store.pos[:N].cpu(), store.vel[:N].cpu()
     # Same tolerances as the parity test of the separate passes (test_kernels)
     assert (v[inside] - ref.vel[:N][inside]).abs().max() < 1e-4
@@ -121,9 +129,26 @@ def test_force_is_not_halved_at_any_edge(block_local, device):
     assert (store.vel[:len(pos)].cpu() / 1e-3 - 1.0).abs().max() < 1e-4
 
 
+@pytest.mark.parametrize("device", {CPU, E.DEVICE if ON_CUDA else CPU}, ids=str)
+@pytest.mark.parametrize("sigma", [1.0, 10.0])
+def test_smoothing_matches_the_torch_backend(device, sigma):
+    """On a row-padded buffer whose other columns are garbage, with a kernel wider than the distance to the edges."""
+    rho = _state()[4]
+    padded = torch.full((H, 2 * W), float('nan'))
+    padded[:, :W] = rho
+    weights = gaussian_weights(sigma, device)
+    out = K.TaichiBackend().smooth(padded.to(device), W, weights)
+    assert out.shape == (H, W) and out.is_contiguous()
+    reference = K.TorchBackend().smooth(padded, W, weights.cpu())
+    assert torch.equal(reference, gaussian_smooth(rho, weights.cpu()))
+    assert (out.cpu() - reference).abs().max() <= 2e-6 * reference.max()
+
+
 @pytest.mark.parametrize("block_local,device", FUSED)
-def test_escapes_are_parked_counted_and_ignored(block_local, device):
-    """Through every edge, or with a NaN or infinite velocity. Parked particles are skipped by every later pass."""
+@pytest.mark.parametrize("draw", [True, False], ids=["splat", "no splat"])
+def test_escapes_are_parked_counted_and_ignored(block_local, device, draw):
+    """Through every edge, or with a NaN or infinite velocity. Parked particles are skipped by every later pass. Without a
+    splat, its unused argument must not disturb the count (CPU tensors on a GPU arch are copied in and out)."""
     inf, nan = float('inf'), float('nan')
     mid = [UW / 2, UH / 2]
     pos = torch.tensor([mid, [1.0, 50.0], mid, [UW - 1.0, 50.0], [50.0, 1.0], [50.0, UH - 1.0], mid, mid, mid])
@@ -133,11 +158,12 @@ def test_escapes_are_parked_counted_and_ignored(block_local, device):
     backend = K.TaichiBackend(block_local)
     store = _store(backend, device, pos, vel, torch.ones(len(pos), dtype=torch.int8), sort=False)
     phi, density = torch.zeros(H, 2 * W, device=device), torch.zeros(H, 2 * W, device=device)
-    window = ViewWindow(0.0, 0.0, 0.5, W, H)
+    window = ViewWindow(0.0, 0.0, 0.5, W, H) if draw else None
     for step in range(3):
         counts = backend.advance(store, phi, density, CS, Push(1.0), None, window)
         assert int(store.escaped) == 7                      # each one counted once
-        assert float(density.sum()) == pytest.approx(2.0) and int(counts.sum()) == 2
+        assert float(density.sum()) == pytest.approx(2.0)
+        assert int(counts.sum()) == 2 if draw else counts is None
     p, v = store.pos[:len(pos)].cpu(), store.vel[:len(pos)].cpu()
     parked = [i for i in range(len(pos)) if i not in live]
     assert bool((p[parked] == PARKED).all()) and not v[parked].any()

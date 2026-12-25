@@ -50,15 +50,15 @@ def describe(args):
 
 
 def field_solve(eng):
-    """A function that does one PM field solve of the engine's particles, gas pressure included when it is on. Their
-    density is deposited by the first call only."""
+    """A function that does one PM field solve of the engine's particles and, with gas pressure on, smooths their number
+    density. The particles are deposited by the first call only, except that Coulomb with pressure also needs their number
+    density, which every call deposits."""
     solver, kind, params = eng.pm_solver, eng.potential_type, eng._physics_params()
     pressure = Pressure(eng.pressure_model, eng.pressure_strength, eng.gamma)
 
     def solve():
         solver.solve_field(eng.particles, kind, params)
-        if pressure.active:
-            solver._pressure_acceleration(eng.particles, kind, params, pressure)
+        solver.update_gas(eng.particles, kind, params, pressure)
     return solve
 
 

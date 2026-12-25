@@ -12,8 +12,8 @@ import torch
 
 from particle_mesh.kernels import torch_impl as KT
 from particle_mesh.kernels import taichi_impl as KTI
-from particle_mesh.kernels.grid_ops import neg_gradient
-from particle_mesh.kernels.interface import ParticleKernels, Push  # noqa: F401  (re-exported)
+from particle_mesh.kernels.grid_ops import gaussian_smooth, neg_gradient, pressure_acceleration
+from particle_mesh.kernels.interface import Gas, ParticleKernels, Push  # noqa: F401  (re-exported)
 from particle_mesh.kernels.taichi_launch import launch
 from particle_mesh.runtime.device import taichi_shares_memory, to_taichi  # noqa: F401  (re-exported)
 
@@ -85,11 +85,16 @@ class TorchBackend:
     def deposit(self, pos, mass, n, density, cell_size, grid_w):
         KT.deposit(self._stencil_for(pos, n, cell_size, grid_w, density.shape[0]), mass, n, density)
 
-    def advance(self, particles, phi_pad, density, cell_size, push, accel=None, window=None):
+    def smooth(self, density, grid_w, weights):
+        return gaussian_smooth(density[:, :grid_w], weights)
+
+    def advance(self, particles, phi_pad, density, cell_size, push, gas=None, window=None):
         n, w, h = particles.num_active, particles.grid_w, particles.grid_h
         fx, fy = KT.force_buffers(h, w, phi_pad.device)
         neg_gradient(phi_pad[:, :w], fx, fy, cell_size, prescaled=True)
-        accel_x, accel_y = accel or (None, None)
+        accel_x = accel_y = None
+        if gas is not None:
+            accel_x, accel_y = pressure_acceleration(gas, cell_size, *KT.force_buffers(h, w, phi_pad.device, "accel"))
         self._gather(self._stencil_for(particles.pos, n, cell_size, w, h), particles.pos, particles.vel,
                      particles.masses, n, fx, fy, push.dt, push.damping, push.use_charge, push.strength, accel_x,
                      accel_y, push.uniform)
@@ -109,6 +114,7 @@ class TaichiBackend:
     def __init__(self, block_local=None):
         """block_local: deposit through shared memory (advance_local_kernel; CUDA only). None: wherever it runs."""
         self._block_local = block_local
+        self._dummies = {}
 
     def _uses_block_local(self, tile):
         if self._block_local is not None:
@@ -121,27 +127,46 @@ class TaichiBackend:
         density[:, :grid_w].zero_()
         launch(KTI.deposit_kernel, (pos, mass, density), n, (grid_w, density.shape[0], float(cell_size)))
 
-    def advance(self, particles, phi_pad, density, cell_size, push, accel=None, window=None):
-        w, h = particles.grid_w, particles.grid_h
+    def smooth(self, density, grid_w, weights):
+        rows, radius = density.shape[0], len(weights) // 2
+        for along_x in (True, False):
+            smoothed = torch.empty((rows, grid_w), device=density.device)
+            launch(KTI.smooth_kernel, (density, smoothed, weights), rows, (grid_w, radius), (along_x,))
+            density = smoothed
+        return density
+
+    def _dummy(self, dtype, device):
+        """
+        A 1 x 1 array for a kernel argument that the launched specialisation never touches: Taichi needs a real one. It
+        must not share memory with another argument. Where Taichi copies the arrays in and out, the copy of the untouched
+        one would overwrite what the kernel wrote to the other.
+        """
+        key = (dtype, str(device))
+        if key not in self._dummies:
+            self._dummies[key] = torch.zeros((1, 1), dtype=dtype, device=device)
+        return self._dummies[key]
+
+    def advance(self, particles, phi_pad, density, cell_size, push, gas=None, window=None):
+        w, h, device = particles.grid_w, particles.grid_h, phi_pad.device
         density[:, :w].zero_()
-        # Taichi needs a real array for every ndarray argument: tiny dummies stand in for the ones that the specialised
-        # kernel (template arguments with_accel and with_splat) never touches
-        accel_x, accel_y = accel or (phi_pad[:1, :1], phi_pad[:1, :1])
-        counts, view = particles.escaped.view(1, 1), (0.0, 0.0, 1.0, 1, 1)
+        gas_model, rho, gas_scalars = KTI.NO_GAS, self._dummy(torch.float32, device), (0.0, 1.0, 0.0)
+        if gas is not None:
+            gas_model = KTI.ISOTHERMAL if gas.gamma == 1.0 else KTI.POLYTROPIC
+            rho, gas_scalars = gas.density, (gas.strength / (2.0 * cell_size), float(gas.gamma), float(gas.floor))
+        counts, view = self._dummy(torch.int32, device), (0.0, 0.0, 1.0, 1, 1)
         if window is not None:
-            counts = torch.zeros((window.width, window.height), dtype=torch.int32, device=phi_pad.device)
+            counts = torch.zeros((window.width, window.height), dtype=torch.int32, device=device)
             view = window
         cam_x, cam_y, scale, view_w, view_h = view
         kernel = KTI.advance_kernel
         scalars = (w, h, float(cell_size), float(push.dt), float(push.damping), float(push.strength),
-                   int(push.use_charge), float(push.uniform[0]), float(push.uniform[1]), float(cam_x), float(cam_y),
-                   float(scale), view_w, view_h)
+                   int(push.use_charge), float(push.uniform[0]), float(push.uniform[1]), *gas_scalars, float(cam_x),
+                   float(cam_y), float(scale), view_w, view_h)
         if self._uses_block_local(particles.tile):
             kernel = KTI.advance_local_kernel
             scalars += (particles.tile,)
-        launch(kernel, (particles.pos, particles.vel, particles.masses, phi_pad, accel_x, accel_y, density,
-                        particles.escaped, counts), particles.num_active, scalars,
-               (accel is not None, window is not None))
+        launch(kernel, (particles.pos, particles.vel, particles.masses, phi_pad, rho, density, particles.escaped,
+                        counts), particles.num_active, scalars, (gas_model, window is not None))
         return counts if window is not None else None
 
     def splat_view(self, pos, n, window):

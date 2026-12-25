@@ -26,6 +26,9 @@ MAX_LOCAL_TILE = 32
 # (512 * 3 * 2^20 < 2^31); masses and charges are +/-1.
 FIXED_ONE = float(1 << 20)
 
+# Gas pressure in the particle pass (its template argument gas_model)
+NO_GAS, ISOTHERMAL, POLYTROPIC = 0, 1, 2
+
 
 @ti.func
 def _cic_corners(px, py, inv_cell, grid_w, grid_h):
@@ -51,31 +54,63 @@ def _edge_factor(i, size):
 
 
 @ti.func
-def _gradient_at(phi: ti.template(), i0, j0, i1, j1, wx, wy, grid_w, grid_h):
-    # CIC gather of -grad(phi) for a prescaled phi: neg_gradient and a bilinear gather in one, without gradient grids
-    w00 = (1.0 - wx) * (1.0 - wy)
-    w10 = wx * (1.0 - wy)
-    w01 = (1.0 - wx) * wy
-    w11 = wx * wy
+def _corner_weights(wx, wy):
+    return (1.0 - wx) * (1.0 - wy), wx * (1.0 - wy), (1.0 - wx) * wy, wx * wy
+
+
+@ti.func
+def _value(grid: ti.template(), j, i, gamma, with_power: ti.template()):
+    value = grid[j, i]
+    if ti.static(with_power):
+        value = ti.pow(value, gamma)
+    return value
+
+
+@ti.func
+def _weighted_gradient(f: ti.template(), i0, j0, i1, j1, w00, w10, w01, w11, grid_w, grid_h, gamma,
+                       with_power: ti.template()):
+    # The sum over the four corner cells of weight * -grad(p), where p = f or f^gamma, prescaled by 1 / (2 dx)
     west = ti.max(i0 - 1, 0)
     east = ti.min(i1 + 1, grid_w - 1)
     south = ti.max(j0 - 1, 0)
     north = ti.min(j1 + 1, grid_h - 1)
-    p00 = phi[j0, i0]
-    p10 = phi[j0, i1]
-    p01 = phi[j1, i0]
-    p11 = phi[j1, i1]
-    gx = (_edge_factor(i0, grid_w) * ((phi[j0, west] - p10) * w00 + (phi[j1, west] - p11) * w01)
-          + _edge_factor(i1, grid_w) * ((p00 - phi[j0, east]) * w10 + (p01 - phi[j1, east]) * w11))
-    gy = (_edge_factor(j0, grid_h) * ((phi[south, i0] - p01) * w00 + (phi[south, i1] - p11) * w10)
-          + _edge_factor(j1, grid_h) * ((p00 - phi[north, i0]) * w01 + (p10 - phi[north, i1]) * w11))
+    p00 = _value(f, j0, i0, gamma, with_power)
+    p10 = _value(f, j0, i1, gamma, with_power)
+    p01 = _value(f, j1, i0, gamma, with_power)
+    p11 = _value(f, j1, i1, gamma, with_power)
+    west0 = _value(f, j0, west, gamma, with_power)
+    west1 = _value(f, j1, west, gamma, with_power)
+    east0 = _value(f, j0, east, gamma, with_power)
+    east1 = _value(f, j1, east, gamma, with_power)
+    south0 = _value(f, south, i0, gamma, with_power)
+    south1 = _value(f, south, i1, gamma, with_power)
+    north0 = _value(f, north, i0, gamma, with_power)
+    north1 = _value(f, north, i1, gamma, with_power)
+    gx = (_edge_factor(i0, grid_w) * ((west0 - p10) * w00 + (west1 - p11) * w01)
+          + _edge_factor(i1, grid_w) * ((p00 - east0) * w10 + (p01 - east1) * w11))
+    gy = (_edge_factor(j0, grid_h) * ((south0 - p01) * w00 + (south1 - p11) * w10)
+          + _edge_factor(j1, grid_h) * ((p00 - north0) * w01 + (p10 - north1) * w11))
     return gx, gy
 
 
 @ti.func
-def _bilinear(grid: ti.template(), i0, j0, i1, j1, wx, wy):
-    return ((grid[j0, i0] * (1.0 - wx) + grid[j0, i1] * wx) * (1.0 - wy)
-            + (grid[j1, i0] * (1.0 - wx) + grid[j1, i1] * wx) * wy)
+def _gradient_at(phi: ti.template(), i0, j0, i1, j1, wx, wy, grid_w, grid_h):
+    # CIC gather of -grad(phi) for a prescaled phi: neg_gradient and a bilinear gather in one, without gradient grids
+    w00, w10, w01, w11 = _corner_weights(wx, wy)
+    return _weighted_gradient(phi, i0, j0, i1, j1, w00, w10, w01, w11, grid_w, grid_h, 1.0, False)
+
+
+@ti.func
+def _pressure_at(rho: ti.template(), i0, j0, i1, j1, wx, wy, grid_w, grid_h, scale, gamma, floor,
+                 with_power: ti.template()):
+    # CIC gather of -grad(P) / rho with P = K rho^gamma and scale = K / (2 dx): grid_ops.pressure_acceleration and a
+    # bilinear gather in one. Each corner cell divides by its own rho, so that goes into the corner's weight.
+    w00, w10, w01, w11 = _corner_weights(wx, wy)
+    w00 *= scale / ti.max(rho[j0, i0], floor)
+    w10 *= scale / ti.max(rho[j0, i1], floor)
+    w01 *= scale / ti.max(rho[j1, i0], floor)
+    w11 *= scale / ti.max(rho[j1, i1], floor)
+    return _weighted_gradient(rho, i0, j0, i1, j1, w00, w10, w01, w11, grid_w, grid_h, gamma, with_power)
 
 
 @ti.func
@@ -103,8 +138,8 @@ def _splat(counts: ti.template(), x, y, cam_x, cam_y, scale, view_w, view_h):
 
 @ti.func
 def _push_particle(p, pos: ti.template(), vel: ti.template(), mass: ti.template(), phi: ti.template(),
-                   accel_x: ti.template(), accel_y: ti.template(), escaped: ti.template(), grid_w, grid_h, inv_cell,
-                   size_x, size_y, dt, damping, strength, use_charge, uniform_x, uniform_y, with_accel: ti.template()):
+                   rho: ti.template(), escaped: ti.template(), grid_w, grid_h, inv_cell, size_x, size_y, dt, damping,
+                   strength, use_charge, uniform_x, uniform_y, gas_scale, gas_gamma, gas_floor, gas_model: ti.template()):
     """Gather, kick and drift particle p. Returns its new (x, y), its mass and whether it is still on the mesh; one that
     leaves (or whose state is not finite) is parked and counted."""
     x = pos[p, 0]
@@ -120,9 +155,11 @@ def _push_particle(p, pos: ti.template(), vel: ti.template(), mass: ti.template(
             f *= q
         ax = ax * f + uniform_x
         ay = ay * f + uniform_y
-        if ti.static(with_accel):       # gas pressure, which depends on neither
-            ax += _bilinear(accel_x, i0, j0, i1, j1, wx, wy)
-            ay += _bilinear(accel_y, i0, j0, i1, j1, wx, wy)
+        if ti.static(gas_model != NO_GAS):      # its pressure depends on neither
+            px, py = _pressure_at(rho, i0, j0, i1, j1, wx, wy, grid_w, grid_h, gas_scale, gas_gamma, gas_floor,
+                                  ti.static(gas_model == POLYTROPIC))
+            ax += px
+            ay += py
         vx = (vel[p, 0] + ax * dt) * damping
         vy = (vel[p, 1] + ay * dt) * damping
         x += vx * dt
@@ -144,19 +181,19 @@ def _push_particle(p, pos: ti.template(), vel: ti.template(), mass: ti.template(
 
 @ti.kernel
 def advance_kernel(
-    pos: ndarray(), vel: ndarray(), mass: ndarray(), phi: ndarray(), accel_x: ndarray(), accel_y: ndarray(),
-    density: ndarray(), escaped: ndarray(), counts: ndarray(),
+    pos: ndarray(), vel: ndarray(), mass: ndarray(), phi: ndarray(), rho: ndarray(), density: ndarray(),
+    escaped: ndarray(), counts: ndarray(),
     n: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, dt: ti.f32, damping: ti.f32, strength: ti.f32,
-    use_charge: ti.i32, uniform_x: ti.f32, uniform_y: ti.f32,
+    use_charge: ti.i32, uniform_x: ti.f32, uniform_y: ti.f32, gas_scale: ti.f32, gas_gamma: ti.f32, gas_floor: ti.f32,
     cam_x: ti.f32, cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32,
-    with_accel: ti.template(), with_splat: ti.template()
+    gas_model: ti.template(), with_splat: ti.template()
 ):
     """The fused particle pass on any Taichi arch and in any particle order: every deposit is a global atomic add."""
     inv_cell = 1.0 / cell_size
     for p in range(n):
         x, y, m, alive = _push_particle(
-            p, pos, vel, mass, phi, accel_x, accel_y, escaped, grid_w, grid_h, inv_cell, grid_w * cell_size,
-            grid_h * cell_size, dt, damping, strength, use_charge, uniform_x, uniform_y, with_accel)
+            p, pos, vel, mass, phi, rho, escaped, grid_w, grid_h, inv_cell, grid_w * cell_size, grid_h * cell_size, dt,
+            damping, strength, use_charge, uniform_x, uniform_y, gas_scale, gas_gamma, gas_floor, gas_model)
         if alive != 0:
             i0, j0, i1, j1, wx, wy = _cic_corners(x, y, inv_cell, grid_w, grid_h)
             _add_to_grid(density, m, i0, j0, i1, j1, wx, wy)
@@ -166,12 +203,12 @@ def advance_kernel(
 
 @ti.kernel
 def advance_local_kernel(
-    pos: ndarray(), vel: ndarray(), mass: ndarray(), phi: ndarray(), accel_x: ndarray(), accel_y: ndarray(),
-    density: ndarray(), escaped: ndarray(), counts: ndarray(),
+    pos: ndarray(), vel: ndarray(), mass: ndarray(), phi: ndarray(), rho: ndarray(), density: ndarray(),
+    escaped: ndarray(), counts: ndarray(),
     n: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, dt: ti.f32, damping: ti.f32, strength: ti.f32,
-    use_charge: ti.i32, uniform_x: ti.f32, uniform_y: ti.f32,
+    use_charge: ti.i32, uniform_x: ti.f32, uniform_y: ti.f32, gas_scale: ti.f32, gas_gamma: ti.f32, gas_floor: ti.f32,
     cam_x: ti.f32, cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32, tile: ti.i32,
-    with_accel: ti.template(), with_splat: ti.template()
+    gas_model: ti.template(), with_splat: ti.template()
 ):
     """
     advance_kernel for CUDA and particles sorted by tiles of `tile` <= MAX_LOCAL_TILE cells: BLOCK consecutive particles
@@ -194,8 +231,8 @@ def advance_local_kernel(
         ti.simt.block.sync()
         if p < n:
             x, y, m, alive = _push_particle(
-                p, pos, vel, mass, phi, accel_x, accel_y, escaped, grid_w, grid_h, inv_cell, grid_w * cell_size,
-                grid_h * cell_size, dt, damping, strength, use_charge, uniform_x, uniform_y, with_accel)
+                p, pos, vel, mass, phi, rho, escaped, grid_w, grid_h, inv_cell, grid_w * cell_size, grid_h * cell_size,
+                dt, damping, strength, use_charge, uniform_x, uniform_y, gas_scale, gas_gamma, gas_floor, gas_model)
             if alive != 0:
                 i0, j0, i1, j1, wx, wy = _cic_corners(x, y, inv_cell, grid_w, grid_h)
                 u = i0 - ox
@@ -230,6 +267,23 @@ def deposit_kernel(
         if pos[p, 0] >= ALIVE_MIN:
             i0, j0, i1, j1, wx, wy = _cic_corners(pos[p, 0], pos[p, 1], inv_cell, grid_w, grid_h)
             _add_to_grid(density, ti.cast(mass[p], ti.f32), i0, j0, i1, j1, wx, wy)
+
+
+@ti.kernel
+def smooth_kernel(src: ndarray(), dst: ndarray(), weights: ndarray(), rows: ti.i32, cols: ti.i32, radius: ti.i32,
+                  along_x: ti.template()):
+    """One axis of a separable smoothing with 2 radius + 1 weights, zeros around the grid. src may be wider than cols.
+    Both axes together take 1.3 / 2.4 / 5.3 ms at 8192^2 for sigma 1.5 / 4 / 10 cells on an RTX 5090, against 2.6 / 3.2 /
+    4.9 for grid_ops.gaussian_smooth (cuDNN and two transposes)."""
+    for j, i in ti.ndrange(rows, cols):
+        total = 0.0
+        if ti.static(along_x):
+            for k in range(ti.max(-radius, -i), ti.min(radius, cols - 1 - i) + 1):
+                total += src[j, i + k] * weights[radius + k]
+        else:
+            for k in range(ti.max(-radius, -j), ti.min(radius, rows - 1 - j) + 1):
+                total += src[j + k, i] * weights[radius + k]
+        dst[j, i] = total
 
 
 @ti.kernel

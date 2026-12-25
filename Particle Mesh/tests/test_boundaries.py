@@ -7,7 +7,7 @@ import torch
 
 from particle_mesh import kernels as K
 from particle_mesh.physics import engine as E
-from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights
+from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights, pressure_acceleration
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pm_solver import ParticleMeshSolver
 from particle_mesh.physics.potentials import PotentialsManager, attraction
@@ -124,7 +124,8 @@ def test_pressure_smoothing_does_not_wrap(make_engine):
     eng.pressure_strength = 1000.0
     eng.precompute_kernel()
     eng.step(1e-6)
-    px = eng.pm_solver._px
+    grids = [torch.empty((E.GRID_H, E.GRID_W), device=eng.device) for _ in range(2)]
+    px, _ = pressure_acceleration(eng.pm_solver.gas, CS, *grids)
     assert float(px[:, :8].abs().max()) > 0
     assert float(px[:, -8:].abs().max()) <= 1e-4 * float(px[:, :8].abs().max())
 
@@ -196,9 +197,10 @@ def test_screened_pm_matches_nbody(make_engine, potential, sep_cells, force_rang
 
 
 @pytest.mark.parametrize("backend", ["torch", "taichi"])
-def test_sample_forces_matches_the_cic_gather(backend):
-    """Spawn orbit speeds and arrows sample the field exactly like the particle gather of both backends, including
-    within half a cell of every mesh edge (clamped CIC, one-sided differences)."""
+@pytest.mark.parametrize("gamma", [None, 1.0, 1.67], ids=["no gas", "isothermal", "polytropic"])
+def test_sample_forces_matches_the_cic_gather(backend, gamma):
+    """Spawn orbit speeds and arrows sample the field, and the gas pressure, exactly like the particle gather of both
+    backends, including within half a cell of every mesh edge (clamped CIC, one-sided differences)."""
     kernels = K.TorchBackend() if backend == "torch" else K.TaichiBackend(block_local=False)
     w, h, cs, cpu = 64, 48, 2.0, torch.device('cpu')
     solver = ParticleMeshSolver(w, h, cs, cpu, PotentialsManager(w, h, cs, cpu), kernels)
@@ -207,6 +209,8 @@ def test_sample_forces_matches_the_cic_gather(backend):
     phi_pad[:, :w] = torch.randn(h, w, generator=g)
     solver.phi_scaled = phi_pad[:, :w]
     solver.strength = 0.7
+    if gamma is not None:
+        solver.gas = K.Gas(torch.rand(h, w, generator=g), 2.0, gamma, 0.2)
     edges = torch.tensor([[0.1, 20.0], [0.9, 20.2], [w * cs - 0.1, 31.0], [w * cs - 0.9, 30.0], [50.0, 0.1],
                           [50.3, h * cs - 0.1], [0.2, 0.3], [w * cs - 0.2, h * cs - 0.3], [w * cs - 0.2, 0.3]])
     x = torch.cat((edges, torch.rand(2000, 2, generator=g) * torch.tensor([w * cs, h * cs])))
@@ -214,10 +218,10 @@ def test_sample_forces_matches_the_cic_gather(backend):
     store = ParticleStore(n, w, h, cs, cpu, kernels)
     store.append(x, torch.zeros(n, 2), torch.ones(n, dtype=torch.int8))
     dt = 2.0 ** -10                                                     # short enough that nobody leaves the mesh
-    kernels.advance(store, phi_pad, torch.zeros(h, 2 * w), cs, K.Push(dt, strength=solver.strength))
+    kernels.advance(store, phi_pad, torch.zeros(h, 2 * w), cs, K.Push(dt, strength=solver.strength), solver.gas)
     assert int(store.escaped) == 0
     vel = store.vel / dt
-    ax, ay = solver.sample_forces(x)
+    ax, ay = solver.sample_forces(x, include_pressure=True)
     assert (torch.stack((ax, ay), 1) - vel).abs().max() <= 1e-4     # the backends' own parity (test_kernels)
     assert float(vel[:len(edges)].abs().min()) > 0.0                    # the edge points do feel a force
 

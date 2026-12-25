@@ -1,8 +1,6 @@
 import torch
 import math
 
-from particle_mesh.kernels.grid_ops import neg_gradient
-
 
 LJ_FORCE_CLAMP = 500000.0
 # Radial potential tables are integrated on this many samples per physics cell
@@ -139,28 +137,6 @@ class PotentialsManager:
             raise ValueError(f"Unknown potential type: {potential_type}")
         s = self.isolated_size
         return self._sampled_kernel(potential_type, params, s, s)
-
-    def compute_pressure_forces(self, density, pressure_strength, gamma, density_floor, out_x, out_y):
-        """
-        Polytropic gas pressure acceleration a = -grad(P) / rho with P = K * rho^gamma (AUDIT 2.9), written into
-        out_x / out_y. For gamma = 1 (isothermal) this is -K * grad(ln rho): it depends on the density *profile*,
-        not its amplitude, so dense clumps no longer get explosive kicks.
-
-        density: smoothed number density per unit area (H, W), >= 0
-        pressure_strength: K
-        gamma: polytropic index (1.0 = isothermal, 1.4 = air, 1.67 = monatomic gas)
-        density_floor: rho used in the denominator is at least this (keeps near-empty cells finite)
-        """
-        if pressure_strength <= 1e-5:
-            out_x.zero_()
-            out_y.zero_()
-            return out_x, out_y
-
-        p = density if gamma == 1.0 else density ** gamma          # no pow pass when isothermal (AUDIT §8 F22)
-        # Central differences of P / K, slices (no roll copies); K / (2 dx) rides on the division by rho below
-        neg_gradient(p, out_x, out_y, self.cell_size, prescaled=True)
-        divisor = density.clamp(min=density_floor).mul_(2.0 * self.cell_size / pressure_strength)
-        return out_x.div_(divisor), out_y.div_(divisor)
 
     def get_uniform_gravity_forces(self, magnitude, angle_deg):
         """

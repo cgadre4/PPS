@@ -24,13 +24,12 @@ def _inputs():
     mass = torch.randint(0, 2, (N,), dtype=torch.int8, generator=g) * 2 - 1
     phi = torch.zeros(H, 2 * W)
     phi[:, :W] = torch.randn(H, W, generator=g) * 0.5
-    # The extra (pressure) acceleration
-    accel = torch.randn(H, W, generator=g) * 0.5, torch.randn(H, W, generator=g) * 0.5
-    return pos, mass, phi, accel
+    gas = K.Gas(torch.rand(H, W, generator=g), 2.0, 1.4, 0.2)
+    return pos, mass, phi, gas
 
 
 def _run(backend, device):
-    pos, mass, phi, accel = _inputs()
+    pos, mass, phi, gas = _inputs()
     p = SimpleNamespace(pos=pos.to(device), vel=torch.zeros(N, 2, device=device), masses=mass.to(device), num_active=N,
                         grid_w=W, grid_h=H, tile=1, escaped=torch.zeros(1, dtype=torch.int32, device=device))
     dens = torch.zeros(H, 2 * W, device=device)
@@ -38,9 +37,9 @@ def _run(backend, device):
     deposited = dens[:, :W].cpu().clone()
     view = backend.splat_view(p.pos, N, ViewWindow(3.0, -2.0, 0.85, 80, 60))
     assert view.shape == (80, 60)                               # (view_w, view_h), x-major
-    # Charge and strength scale the field; the extra (pressure) acceleration and uniform gravity take neither
+    # Charge and strength scale the field; gas pressure and uniform gravity take neither
     backend.advance(p, phi.to(device), dens, CS, K.Push(0.37, 0.9, True, 1.6, (0.3, -0.2)),
-                    tuple(a.to(device) for a in accel))
+                    gas._replace(density=gas.density.to(device)))
     return deposited, p.pos.cpu(), p.vel.cpu(), view.cpu().long(), mass
 
 

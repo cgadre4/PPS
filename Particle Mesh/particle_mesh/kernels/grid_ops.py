@@ -50,30 +50,48 @@ def cic_corners(positions, cell_size, grid_w, grid_h):
             torch.stack((wx0 * wy0, wx1 * wy0, wx0 * wy1, wx1 * wy1)))
 
 
-def sample_grid(grid, corners):
-    """Bilinear value of an (H, W) grid at the positions behind `corners` (cic_corners)."""
-    i, j, weight = corners
-    return (grid[j, i] * weight).sum(dim=0)
+def _weighted_gradient(grid, i, j, weight, gamma=1.0):
+    """The weighted sum over the cells (i, j) of -grad(grid ** gamma), for a grid prescaled by 1 / (2 * cell_size)."""
+    h, w = grid.shape
+    west, east = (i - 1).clamp_(min=0), (i + 1).clamp_(max=w - 1)
+    south, north = (j - 1).clamp_(min=0), (j + 1).clamp_(max=h - 1)
+    left, right, below, above = grid[j, west], grid[j, east], grid[south, i], grid[north, i]
+    if gamma != 1.0:
+        left, right, below, above = (v ** gamma for v in (left, right, below, above))
+    # On the first and last cell the difference is one-sided, over one cell instead of two: counts double
+    grad_x = (left - right) * weight * (2.0 / (east - west))
+    grad_y = (below - above) * weight * (2.0 / (north - south))
+    return grad_x.sum(dim=0), grad_y.sum(dim=0)
 
 
 def sample_gradient(phi, corners):
     """
     (x, y) components of -grad(phi) at the positions behind `corners`: what neg_gradient(..., prescaled=True) followed
-    by sample_grid gives, without building the two gradient grids. phi is prescaled by 1 / (2 * cell_size).
+    by a bilinear gather gives, without building the two gradient grids. phi is prescaled by 1 / (2 * cell_size).
     """
+    return _weighted_gradient(phi, *corners)
+
+
+def pressure_acceleration(gas, cell_size, out_x, out_y):
+    """Writes the acceleration -grad(P) / rho of a kernels.interface.Gas into out_x / out_y (as for neg_gradient)."""
+    rho = gas.density
+    p = rho if gas.gamma == 1.0 else rho ** gas.gamma          # no pow pass when isothermal (AUDIT §8 F22)
+    # Differences of P / strength; strength / (2 dx) rides on the division by rho
+    neg_gradient(p, out_x, out_y, cell_size, prescaled=True)
+    divisor = rho.clamp(min=gas.floor).mul_(2.0 * cell_size / gas.strength)
+    return out_x.div_(divisor), out_y.div_(divisor)
+
+
+def sample_pressure(gas, corners, cell_size):
+    """The (x, y) components of pressure_acceleration at the positions behind `corners`, without the grids."""
     i, j, weight = corners
-    h, w = phi.shape
-    west, east = (i - 1).clamp_(min=0), (i + 1).clamp_(max=w - 1)
-    south, north = (j - 1).clamp_(min=0), (j + 1).clamp_(max=h - 1)
-    # On the first and last cell the difference is one-sided, over one cell instead of two: counts double
-    grad_x = (phi[j, west] - phi[j, east]) * weight * (2.0 / (east - west))
-    grad_y = (phi[south, i] - phi[north, i]) * weight * (2.0 / (north - south))
-    return grad_x.sum(dim=0), grad_y.sum(dim=0)
+    scale = gas.strength / (2.0 * cell_size) / gas.density[j, i].clamp_(min=gas.floor)
+    return _weighted_gradient(gas.density, i, j, weight * scale, gas.gamma)
 
 
 def gaussian_weights(sigma_cells, device):
-    """Normalised (2 r + 1,) weights of a Gaussian with standard deviation sigma_cells, cut at r = ceil(4 sigma). Computed
-    on the device: uploading them would wait for the GPU, in every frame in which the softening slider moves."""
+    """Normalised (2 r + 1,) weights of a Gaussian with standard deviation sigma_cells, cut at r = ceil(4 sigma).
+    Computed on the device: an upload would wait for the GPU, in every frame in which the softening slider moves."""
     r = math.ceil(4.0 * sigma_cells)
     x = torch.arange(-r, r + 1, dtype=torch.float64, device=device)
     w = torch.exp(-0.5 * (x / sigma_cells) ** 2)
