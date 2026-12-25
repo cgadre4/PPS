@@ -36,32 +36,24 @@ def neg_gradient(src, out_x, out_y, cell_size, prescaled=False):
 
 def cic_corners(positions, cell_size, grid_w, grid_h):
     """
-    The four cells around each (M, 2) position and the cloud-in-cell weights: (i0, j0, i1, j1, wx, wy), int64 indices.
-    Clamped at the mesh edge exactly like the deposit and gather of both kernel backends (within the outer half cell
-    all the weight goes to the edge cell).
+    The four cells around each (M, 2) position and their cloud-in-cell weights: (i, j, weight), each (4, M), the indices
+    int64. Clamped at the mesh edge exactly like the deposit and gather of both kernel backends (within the outer half
+    cell all the weight goes to the edge cell).
     """
     x = (positions[:, 0] / cell_size - 0.5).clamp_(0.0, grid_w - 1.0)
     y = (positions[:, 1] / cell_size - 0.5).clamp_(0.0, grid_h - 1.0)
-    fx, fy = x.floor(), y.floor()
-    i0, j0 = fx.long(), fy.long()
-    return i0, j0, (i0 + 1).clamp_(max=grid_w - 1), (j0 + 1).clamp_(max=grid_h - 1), x - fx, y - fy
-
-
-def _blend(value_at, corners):
-    """Bilinear blend of value_at(i, j) over the four corners."""
-    i0, j0, i1, j1, wx, wy = corners
-    low = torch.lerp(value_at(i0, j0), value_at(i1, j0), wx)
-    return torch.lerp(low, torch.lerp(value_at(i0, j1), value_at(i1, j1), wx), wy)
+    i0, j0 = x.long(), y.long()
+    i1, j1 = (i0 + 1).clamp_(max=grid_w - 1), (j0 + 1).clamp_(max=grid_h - 1)
+    wx1, wy1 = x - i0, y - j0
+    wx0, wy0 = 1.0 - wx1, 1.0 - wy1
+    return (torch.stack((i0, i1, i0, i1)), torch.stack((j0, j0, j1, j1)),
+            torch.stack((wx0 * wy0, wx1 * wy0, wx0 * wy1, wx1 * wy1)))
 
 
 def sample_grid(grid, corners):
     """Bilinear value of an (H, W) grid at the positions behind `corners` (cic_corners)."""
-    return _blend(lambda i, j: grid[j, i], corners)
-
-
-def _edge_factor(index, size):
-    """2 on the first and last cell, where the difference is one-sided over one cell instead of two; else 1."""
-    return 1.0 + ((index == 0) | (index == size - 1)).float()
+    i, j, weight = corners
+    return (grid[j, i] * weight).sum(dim=0)
 
 
 def sample_gradient(phi, corners):
@@ -69,15 +61,14 @@ def sample_gradient(phi, corners):
     (x, y) components of -grad(phi) at the positions behind `corners`: what neg_gradient(..., prescaled=True) followed
     by sample_grid gives, without building the two gradient grids. phi is prescaled by 1 / (2 * cell_size).
     """
+    i, j, weight = corners
     h, w = phi.shape
-
-    def grad_x(i, j):
-        return (phi[j, (i - 1).clamp_(min=0)] - phi[j, (i + 1).clamp_(max=w - 1)]) * _edge_factor(i, w)
-
-    def grad_y(i, j):
-        return (phi[(j - 1).clamp_(min=0), i] - phi[(j + 1).clamp_(max=h - 1), i]) * _edge_factor(j, h)
-
-    return _blend(grad_x, corners), _blend(grad_y, corners)
+    west, east = (i - 1).clamp_(min=0), (i + 1).clamp_(max=w - 1)
+    south, north = (j - 1).clamp_(min=0), (j + 1).clamp_(max=h - 1)
+    # On the first and last cell the difference is one-sided, over one cell instead of two: counts double
+    grad_x = (phi[j, west] - phi[j, east]) * weight * (2.0 / (east - west))
+    grad_y = (phi[south, i] - phi[north, i]) * weight * (2.0 / (north - south))
+    return grad_x.sum(dim=0), grad_y.sum(dim=0)
 
 
 def gaussian_weights(sigma_cells, device):

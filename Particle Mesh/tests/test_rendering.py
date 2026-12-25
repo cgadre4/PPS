@@ -20,7 +20,7 @@ def test_splat_and_colormap_reach_the_frame(make_engine, headless_canvas):
     eng.num_active = 500
     cam = SimulationCamera(MR.WIDTH, MR.HEIGHT, eng.universe_w, eng.universe_h)
     cam.cam_x, cam.cam_y, cam.zoom = cam_x, cam_y, 1.0
-    renderer.render(canvas, eng.pos, eng.num_active, cam, red, 0.0, 3.0, 0.01)
+    renderer.render_pm(canvas, eng, cam, red)
     img = window.get_image_buffer_as_numpy()                     # [x, y, rgba], y = 0 at the bottom
     assert img[gx, gy, 0] > 0.9 and img[gx, gy, 1] < 0.1        # clump drawn at its render cell
     assert float(img[1300, 100, :3].max()) == 0.0               # empty cells stay black
@@ -70,7 +70,7 @@ def test_render_pm_has_no_fft_views(make_engine, headless_canvas):
     cam = SimulationCamera(MR.WIDTH, MR.HEIGHT, eng.universe_w, eng.universe_h)
     cmap = torch.tensor([[255, 255, 255]] * 9, dtype=torch.float32, device=eng.device)
     assert list(inspect.signature(renderer.render_pm).parameters) == ["canvas", "engine", "camera", "color_map",
-                                                                       "view"]
+                                                                       "view", "counts"]
     renderer.render_pm(canvas, eng, cam, cmap)
     for name in ("fft_thumbnail", "bandpass_mask", "padded_bandpass_mask", "_minimap"):
         assert not hasattr(renderer, name)

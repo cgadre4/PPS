@@ -4,6 +4,7 @@
     "HEIGHT": 1800,
     "FPS_TARGET": 120.0,
     "FONT_SIZE": 16,
+    "OVERLAP_FRAMES": "auto",
     "pixels_per_arrow": 32,
     "arrow_width": 0.0002,
     "arrow_length_scale": 1,

@@ -1,14 +1,16 @@
 """
 Hands finished frames and overlay vertices to GGUI. The only module that touches Taichi's private canvas API
-(PyCanvas.set_image / circles / triangles with host-mapped buffers); callers fall back to the public Canvas API when
-that attribute is missing.
+(PyCanvas.set_image / circles / lines / triangles with host-mapped buffers); where that attribute is missing (for example
+in a future Taichi), the public Canvas API is used instead.
 """
 import numpy as np
-import torch
+import taichi as ti
 from taichi.ui.utils import get_field_info
 
 # GGUI vertex layout (taichi.ui.staging_buffer): position 3, normal 3, texcoord 2, colour 4, all float32
 VERTEX_STRIDE = 12
+VERTEX_POSITION = slice(0, 2)       # x, y of a 2D vertex
+VERTEX_RGBA = slice(8, 12)
 
 
 def _py_canvas(canvas, method):
@@ -18,8 +20,23 @@ def _py_canvas(canvas, method):
 
 
 def host_vertex_buffer(n):
-    """Persistent zeroed host vertex buffer for n vertices in GGUI's layout; 2D positions go in columns 0 and 1."""
+    """Persistent zeroed host vertex buffer for n vertices in GGUI's layout."""
     return np.zeros((n, VERTEX_STRIDE), dtype=np.float32)
+
+
+def draw_host_image(canvas, image):
+    """
+    Fill the canvas with an image: a (w, h) uint32 array of packed RGBA8 in GGUI's [x, y] layout, y = 0 at the bottom.
+
+    It goes to GGUI as host-mapped memory: exactly what Taichi's own Canvas.set_image does after its to_rgba8
+    conversion, minus that conversion and the field.from_torch upload (two Taichi kernel launches and two Vulkan waits
+    per frame; AUDIT §8 F01).
+    """
+    py_canvas = _py_canvas(canvas, "set_image")
+    if py_canvas is not None:
+        py_canvas.set_image(get_field_info(image))
+    else:
+        canvas.set_image(np.ascontiguousarray(image.view(np.uint8).reshape(*image.shape, 4)[..., :3]))
 
 
 def draw_host_circles(canvas, vbo, radius, color):
@@ -35,13 +52,13 @@ def draw_host_circles(canvas, vbo, radius, color):
     return True
 
 
-def draw_host_lines(canvas, vbo, width, color):
-    """One-colour line segments (consecutive vertex pairs of a host_vertex_buffer); width is relative to the window
-    height. See draw_host_circles."""
+def draw_host_lines(canvas, vbo, width, color=(0.0, 0.0, 0.0), per_vertex_color=False):
+    """Line segments (consecutive vertex pairs of a host_vertex_buffer), in one colour or in each vertex's own; width is
+    relative to the window height. See draw_host_circles."""
     py_canvas = _py_canvas(canvas, "lines")
     if py_canvas is None:
         return False
-    py_canvas.lines(get_field_info(vbo), get_field_info(None), False, color, width)
+    py_canvas.lines(get_field_info(vbo), get_field_info(None), per_vertex_color, color, width)
     return True
 
 
@@ -54,32 +71,17 @@ def draw_host_triangles(canvas, vbo, color):
     return True
 
 
-class HostFramePresenter:
-    """Persistent host frame buffer: packed RGBA8 uint32 in GGUI's [x, y] layout (view_w, view_h), pinned when the
-    torch accelerator supports it (faster readback)."""
+class FallbackFields:
+    """Taichi fields holding columns of host vertex buffers, for canvases without the PyCanvas attribute. Each is
+    created on first use (after ti.init), so normally there are none."""
 
-    def __init__(self, view_w, view_h):
-        self.view_w = view_w
-        self.view_h = view_h
-        try:
-            self.host = torch.empty((view_w, view_h), dtype=torch.int32, pin_memory=True)
-        except RuntimeError:
-            self.host = torch.empty((view_w, view_h), dtype=torch.int32)
-        self.host_np = self.host.numpy().view(np.uint32)
-        self.host_info = get_field_info(self.host_np)
+    def __init__(self):
+        self._fields = {}
 
-    def present(self, canvas, image):
-        """
-        image: (view_w, view_h) packed RGBA8 int32 on the sim device, GGUI [x, y] layout, y = 0 at the bottom.
-
-        The frame is copied once into the host buffer and handed to GGUI as a host-mapped uint32 image: exactly
-        what Taichi's own Canvas.set_image does after its to_rgba8 conversion, minus that conversion and the
-        field.from_torch upload (two Taichi kernel launches and two Vulkan waits per frame; AUDIT §8 F01).
-        """
-        self.host.copy_(image)
-        py_canvas = _py_canvas(canvas, "set_image")
-        if py_canvas is not None:
-            py_canvas.set_image(self.host_info)
-        else:  # public-API fallback (e.g. a future Taichi without the PyCanvas attribute)
-            rgb = np.ascontiguousarray(self.host_np.view(np.uint8).reshape(self.view_w, self.view_h, 4)[..., :3])
-            canvas.set_image(rgb)
+    def get(self, name, values):
+        """The field called `name`, filled with the (n, m) float32 array `values`."""
+        field = self._fields.get(name)
+        if field is None:
+            field = self._fields[name] = ti.Vector.field(values.shape[1], dtype=ti.f32, shape=values.shape[0])
+        field.from_numpy(np.ascontiguousarray(values))
+        return field

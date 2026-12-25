@@ -12,6 +12,7 @@ FIELDS = [
     ("pixels_per_arrow", D, "pixels_per_arrow"),
     ("arrow_width", D, "arrow_width"), ("arrow_length_scale", D, "arrow_length_scale"),
     ("arrow_head_size", D, "arrow_head_size"), ("arrow_head_angle", D, "arrow_head_angle"),
+    ("overlap_frames", D, "OVERLAP_FRAMES"),
     ("max_particles", S, "MAX_PARTICLES"), ("nbody_max_particles", S, "NBODY_MAX_PARTICLES"),
     ("initial_particles", S, "initial_particles"), ("grid_w", S, "PHYSICS_GRID_W"), ("grid_h", S, "PHYSICS_GRID_H"),
     ("physics_cell_size", S, "PHYSICS_CELL_SIZE"), ("render_cell_size", S, "RENDER_CELL_SIZE"),

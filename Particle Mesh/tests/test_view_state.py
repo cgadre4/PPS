@@ -30,6 +30,15 @@ def test_colormap_reexported_by_mesh_renderer():
         assert getattr(MR, name) is getattr(CM, name)
 
 
+def test_color_table_is_not_reused_for_another_theme(make_engine):
+    """A freed theme's address goes to the next tensor, which must not inherit its colours."""
+    device = make_engine(0).device
+    for shade in (10.0, 200.0, 90.0):
+        theme = torch.full((9, 3), shade, device=device)
+        assert int(CM._color_lut(theme)[0]) & 0xFF == int(shade)
+        del theme
+
+
 def test_palettes(make_engine):
     eng = make_engine(0)
     p = CM.Palettes(THEMES, eng.device)

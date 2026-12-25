@@ -8,7 +8,6 @@ each one waits for the queue (~1.3 ms of the windowed frame at 1M particles on t
 import math
 
 import numpy as np
-import taichi as ti
 
 from particle_mesh.render import ggui_present
 
@@ -20,7 +19,7 @@ ARROW_COLOR = (0.8, 0.8, 0.8)
 
 
 class BrushOverlay:
-    """Host vertex buffers; Taichi fields only for the public-API fallback, created on first use (after ti.init)."""
+    """The overlays' persistent host vertex buffers."""
 
     RING_SEGMENTS = 128
     RING_WIDTH = 0.002      # line width, relative to the window height
@@ -35,7 +34,7 @@ class BrushOverlay:
         angle = k / self.RING_SEGMENTS * np.float32(2.0 * math.pi)
         self._cos, self._sin = np.cos(angle), np.sin(angle)
         self._ring_key = None
-        self._fallback_fields = {}
+        self._fallback = ggui_present.FallbackFields()
 
     def draw_ring(self, canvas, centre_norm, radius_px, width, height, erasing):
         """Brush outline (a closed line loop) around centre_norm: red while erasing, green otherwise. radius_px is in
@@ -48,17 +47,11 @@ class BrushOverlay:
             self._ring_key = key
         color = ERASE_COLOR if erasing else RING_COLOR
         if not ggui_present.draw_host_lines(canvas, self.ring_vbo, self.RING_WIDTH, color):
-            canvas.lines(self._fallback_field("ring", self.ring_vbo), self.RING_WIDTH, color=color)
+            canvas.lines(self._fallback.get("ring", self.ring_vbo[:, ggui_present.VERTEX_POSITION]), self.RING_WIDTH,
+                         color=color)
 
     def draw_arrow(self, canvas):
         """Top-left marker shown while the panel is hidden (clicking it reopens the panel)."""
         if not ggui_present.draw_host_triangles(canvas, self.arrow_vbo, ARROW_COLOR):
-            canvas.triangles(self._fallback_field("arrow", self.arrow_vbo), color=ARROW_COLOR)
-
-    def _fallback_field(self, name, vbo):
-        """A Taichi field holding the buffer's positions, for canvases without the PyCanvas attribute."""
-        field = self._fallback_fields.get(name)
-        if field is None:
-            field = self._fallback_fields[name] = ti.Vector.field(2, dtype=ti.f32, shape=vbo.shape[0])
-        field.from_numpy(np.ascontiguousarray(vbo[:, :2]))
-        return field
+            canvas.triangles(self._fallback.get("arrow", self.arrow_vbo[:, ggui_present.VERTEX_POSITION]),
+                             color=ARROW_COLOR)

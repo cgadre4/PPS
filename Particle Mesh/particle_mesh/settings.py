@@ -100,6 +100,7 @@ class Settings:
     arrow_length_scale: float = 1
     arrow_head_size: float = 0.25
     arrow_head_angle: float = 0.5
+    overlap_frames: bool | str = "auto"
     # simulation
     solver: str = "pm"
     max_particles: int = 4000000
@@ -143,6 +144,7 @@ class Settings:
             arrow_length_scale=pick(d, "arrow_length_scale", "arrow_length_scale"),
             arrow_head_size=pick(d, "arrow_head_size", "arrow_head_size"),
             arrow_head_angle=pick(d, "arrow_head_angle", "arrow_head_angle"),
+            overlap_frames=pick(d, "OVERLAP_FRAMES", "overlap_frames"),
             solver=str(pick(s, "SOLVER", "solver")).lower(),
             max_particles=pick(s, "MAX_PARTICLES", "max_particles"),
             nbody_max_particles=pick(s, "NBODY_MAX_PARTICLES", "nbody_max_particles"),

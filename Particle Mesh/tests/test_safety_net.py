@@ -1,5 +1,4 @@
 """Safety-net tests written before the package refactor: they pin behaviour that had no coverage."""
-import numpy as np
 import pytest
 import torch
 
@@ -42,26 +41,6 @@ def test_remove_particles_keeps_survivors_in_order(make_engine):
     assert eng.num_active == 2 * per
     assert torch.equal(eng.pos[:2 * per], expected_pos)
     assert torch.equal(eng.vel[:2 * per], expected_vel)
-
-
-def test_present_public_fallback_matches_private_bytes(make_engine):
-    eng = make_engine()
-    renderer = MR.MeshRenderer(eng.kernels)
-
-    class FakeCanvas:            # no .canvas attribute -> the public set_image(numpy) fallback
-        def __init__(self):
-            self.received = None
-
-        def set_image(self, img):
-            self.received = np.array(img)
-
-    g = torch.Generator().manual_seed(2)
-    image = torch.randint(-2**31, 2**31 - 1, (MR.VIEW_W, MR.VIEW_H), dtype=torch.int32, generator=g).to(eng.device)
-    fake = FakeCanvas()
-    renderer._present(fake, image.clone())
-    expected = renderer._host_np.view(np.uint8).reshape(MR.VIEW_W, MR.VIEW_H, 4)[..., :3]
-    assert fake.received is not None and np.array_equal(fake.received, expected)
-    assert np.array_equal(renderer._host_np.view(np.int32), image.cpu().numpy())
 
 
 def test_count_lut_matches_colorize(make_engine):

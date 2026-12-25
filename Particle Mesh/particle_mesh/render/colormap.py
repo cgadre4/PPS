@@ -2,6 +2,7 @@
 Colour mapping: 9-stop theme gradients, log normalisation, packed RGBA8 words and the per-theme 257-entry LUT.
 """
 import torch
+from torch.utils.weak import WeakTensorKeyDictionary
 
 # Opaque alpha in the packed RGBA8 word (little-endian bytes R, G, B, A), as a signed int32
 ALPHA = -(1 << 24)  # 0xFF000000
@@ -27,17 +28,18 @@ def _pack_rgb(rgb):
     return rgb[..., 0] | (rgb[..., 1] << 8) | (rgb[..., 2] << 16) | ALPHA
 
 
-_LUT_CACHE = {}
+# Theme tensor -> its table. Weak keys: an address would be reused by the next tensor once a theme is freed
+_LUT_CACHE = WeakTensorKeyDictionary()
+
 
 def _color_lut(color_map):
     """257-entry packed-RGBA8 table for a theme: 256 gradient steps plus opaque black for empty cells."""
-    key = (color_map.data_ptr(), str(color_map.device))
-    lut = _LUT_CACHE.get(key)
+    lut = _LUT_CACHE.get(color_map)
     if lut is None:
         steps = _gradient(torch.linspace(0.0, 1.0, 256, device=color_map.device), color_map)
         rgb = torch.cat((steps, torch.zeros((1, 3), device=color_map.device))).to(torch.uint8)
         lut = _pack_rgb(rgb)
-        _LUT_CACHE[key] = lut
+        _LUT_CACHE[color_map] = lut
     return lut
 
 
@@ -49,8 +51,7 @@ def colorize(values, color_map, min_log, max_log, scale):
 
 
 class Palettes:
-    """The colour themes as (9, 3) float tensors on the sim device, kept alive for the whole run (the LUT cache
-    is keyed by tensor address)."""
+    """The colour themes as (9, 3) float tensors on the sim device."""
 
     def __init__(self, themes, device):
         self.names = list(themes.keys())

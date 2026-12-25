@@ -1,11 +1,10 @@
-"""Render pieces extracted from main.py / MeshRenderer: N-body colouring, viewport re-exports, presenter, overlays."""
+"""Render pieces extracted from main.py / MeshRenderer: N-body colouring, viewport re-exports, overlays."""
 import pytest
 import torch
 
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render import viewport as VP
 from particle_mesh.render.circle_renderer import CircleRenderer
-from particle_mesh.render.ggui_present import HostFramePresenter
 from particle_mesh.render.overlays import BrushOverlay
 from particle_mesh.render.themes import THEMES
 from test_safety_net import reference_nbody_colors
@@ -47,13 +46,6 @@ def test_render_nbody_passes_main_arguments(make_engine, circles, monkeypatch):
 
 def test_viewport_reexported():
     assert MR.build_view_grid is VP.build_view_grid and MR._sample is VP._sample
-
-
-def test_presenter_owns_the_host_buffer(make_engine):
-    eng = make_engine(0)
-    renderer = MR.MeshRenderer(eng.kernels)
-    assert isinstance(renderer._presenter, HostFramePresenter)
-    assert renderer._host is renderer._presenter.host and renderer._host.shape == (MR.VIEW_W, MR.VIEW_H)
 
 
 def test_brush_overlay_host_buffers_skip_taichi_kernels():

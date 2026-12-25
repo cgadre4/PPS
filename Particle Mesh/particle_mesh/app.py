@@ -52,6 +52,7 @@ class App:
     def frame(self):
         """One frame, without the FPS throttle."""
         engine, canvas, controls = self.engine, self.canvas, self.controls
+        pm = engine.solver_type == 'pm'
 
         # Calculate active time delta based on time scale log slider
         dt = self.target_frame_time * (10 ** controls.log_time)
@@ -72,17 +73,20 @@ class App:
         if intent.erase:
             engine.remove_particles(intent.world_x, intent.world_y, intent.world_radius)
 
-        engine.step(dt)
+        # The PM step can draw the particles in the same pass that moves them (counts is None if it did not)
+        window = self.mesh_renderer.window(self.camera) if pm and not engine.view.show_potential else None
+        counts = engine.step(dt, window)
 
         canvas.set_background_color(BACKGROUND)
         active_map = self.palettes.get(engine.color_theme)
-        if engine.num_active > 0:
-            if engine.solver_type == 'nbody':
-                # Circles coloured by speed (or charge in Coulomb mode), computed on the sim device
+        if pm and engine.num_active > 0:
+            # Density or potential view and force arrows; possibly those of the previous frame (FramePresenter)
+            self.mesh_renderer.render_pm(canvas, engine, self.camera, active_map, view=engine.view, counts=counts)
+        else:
+            self.mesh_renderer.reset()
+            # Circles coloured by speed (or charge in Coulomb mode), computed on the sim device
+            if engine.num_active > 0:
                 self.circle_renderer.render_nbody(canvas, engine, self.camera, active_map)
-            elif engine.solver_type == 'pm':
-                # Density or potential view and force arrows (see MeshRenderer.render_pm)
-                self.mesh_renderer.render_pm(canvas, engine, self.camera, active_map, view=engine.view)
 
         # Overlays, then the panel (or the "show panel" arrow while it is hidden)
         self.brush.draw_ring(canvas, intent.ring_norm, controls.radius, self.width, self.height, erasing=intent.erase)
@@ -101,6 +105,16 @@ class App:
             loop_elapsed = time.time() - loop_start
             if loop_elapsed < self.target_frame_time:
                 time.sleep(self.target_frame_time - loop_elapsed)
+
+
+def overlaps_frames(choice, engine):
+    """Whether to show each PM frame one frame late while the GPU computes the next (display.OVERLAP_FRAMES). "auto":
+    where it was measured to pay off, on CUDA with the fused kernels, whose steps never wait for the GPU."""
+    if choice == "auto":
+        return engine.device.type == "cuda" and engine.kernels.fused
+    if not isinstance(choice, bool):
+        raise ValueError(f"display.OVERLAP_FRAMES must be true, false or \"auto\", not {choice!r}")
+    return choice
 
 
 def build_app(solver=None, window_factory=None, engine_factory=None, settings=SETTINGS):
@@ -125,7 +139,7 @@ def build_app(solver=None, window_factory=None, engine_factory=None, settings=SE
     palettes = Palettes(THEMES, engine.device)
     camera = SimulationCamera(settings.width, settings.height, engine.universe_w, engine.universe_h)
     circle_renderer = CircleRenderer()
-    mesh_renderer = MeshRenderer(engine.kernels)
+    mesh_renderer = MeshRenderer(engine.kernels, settings, overlap=overlaps_frames(settings.overlap_frames, engine))
     # Brush, spawn, time-scale and panel state shared by input handling and the panel
     controls = Controls.from_settings(settings)
     panel = SimulationGUI(engine, camera, CONFIG, palettes, controls)
