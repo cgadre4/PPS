@@ -31,9 +31,11 @@ uv run --no-project setup_env.py   # once per machine, from the repo root
 uv run python main.py              # from this folder
 ```
 
+- `../README.md` is the user's side: controls, the multipliers and what they cost, the settings that matter. Update it when one of those changes.
 - `uv run python -m particle_mesh` does the same. `main.py` is a thin entry point; the app is `particle_mesh/app.py`.
 - Run from this folder. uv finds the project at the repo root. Python 3.13 (`../.python-version`).
 - torch has one build per GPU vendor, so `../pyproject.toml` puts `torch`/`torchvision` in three conflicting extras, each with its own PyTorch wheel index: `cuda` (cu130, the RTX 5090 desktop), `xpu` (the Intel Arc B390 laptop) and `cpu`. `../setup_env.py` detects the GPU (NVIDIA via `nvidia-smi` → `cuda`; Intel Arc → `xpu`; else `cpu`) and runs `uv sync --extra <name>`; `--backend` forces one, `--dry-run` only reports. Plain `uv run` doesn't remove the installed build, but a bare `uv sync` without `--extra` does: rerun `setup_env.py` after one.
+- Taichi is held below 1.8 in `../pyproject.toml`: `kernels/taichi_launch.py` and `render/ggui_present.py` depend on 1.7.4 internals.
 - If the installed build can't use the machine's GPU (for example the laptop's XPU build on the desktop), the startup banner prints a warning naming the fix (`runtime.device.torch_build_hint`).
 - `config.json` is read once by `particle_mesh/settings.py` (path resolved from that file), so the working directory doesn't matter for config. It does matter for the panel (`ui/panel.py`), which scans the current directory for spawnable images (at startup and on "Rescan Images").
 - Device and backend selection at startup (a status banner prints the result, `bootstrap.print_status`):
@@ -43,7 +45,7 @@ uv run python main.py              # from this folder
     - `taichi` when Taichi shares memory with the torch device (torch CUDA + Taichi CUDA, or torch CPU + Taichi CPU);
     - `torch` otherwise. The development laptop (Intel Arc B390) uses torch XPU + Taichi Vulkan, so it gets `torch`.
     - Override with `simulation.KERNEL_BACKEND`.
-- **Tests:** `uv run pytest` from this folder (~45 s on the desktop, all headless). Run the suite before and after any change. `uv run pytest -m actions` adds the end-to-end action tests (~6 min, below).
+- **Tests:** `uv run pytest` from this folder (~50 s on the desktop, all headless). Run the suite before and after any change. `uv run pytest -m actions` adds the end-to-end action tests (~6 min, below).
   - Tests take their settings, sizes and engines from `tests/support.py`. They run on the **base** profile (2048² mesh) whatever the machine. Those marked `machine` use the machine's own: the waits, the 8192² convolution, one force law, 100M particles, start-up, frames at the real window size. They are part of the default run; `PPS_PROFILE=xpu uv run pytest -m machine` (~12 s) repeats them with the laptop's settings.
   - `test_injection.py`: the app and the engine are as big as the settings they are given, two engines of different sizes do not disturb each other, and only `app.py` loads the settings.
   - `test_kernels.py`: torch vs Taichi backend parity. `test_nbody.py`: fused Taichi N-body kernel vs the torch reference.
@@ -107,23 +109,30 @@ Where the time goes at 1M:
 - **Open boundary** (isolated solve, padded square FFT, 4× the cells): synced `engine.step` at 1M measured 12.9–14.0 ms vs 5.7–6.0 ms periodic on 2048² (cell 2), and 52.6–55.7 ms vs 19.5–21.7 ms on 4096² (an 8192² FFT). (Periodic mode has since been removed; open is the only boundary.)
 - **Whole windowed `App.frame`** (visible window, panel open, no throttle): ~9.7 ms at 1M. Wall-clock per section: step 4–5.7, render_pm ~3.9, brush ring 0.4, panel 0.4, `window.show()` 0.8–1.2, input under 0.1.
 
-### Measured performance (RTX 5090, Taichi kernels, `AUDIT.md` §9–§12)
+### Measured performance (RTX 5090, Taichi kernels, `AUDIT.md` §13)
 
-8192² mesh (cell 1), 3840×2160 view, gravity, medians after 60 steps. `master` is b2c3449, before the fused frame core; both were timed alternately in one session (`AUDIT.md` §12 has every number and the conditions).
+8192² base mesh, 3840×2160 window, gravity. Offscreen with a stand-in for `show()`, upload heap held, 100 frames after 60 steps; each number is the median of three runs. The step includes the splat.
 
-| Particles | Step with splat, `master` | Step, now | p99 | Frame with a `show()` stand-in, `master` | Frame, now | Peak memory |
+| Particles | Physics | Render | Step | p99 | Frame | Peak memory |
 |---|---|---|---|---|---|---|
-| 1M | 10.9 ms | 6.35 ms | 7.0 ms | 28.6–29.8 ms | 18.7–19.8 ms | 6.1 GB |
-| 16M | 12.4 ms | 7.05 ms | 8.8 ms | 30.9 ms | 18.6–18.9 ms | 6.1 GB |
-| 100M | 23.4 ms | 13.3 ms | 22.1 ms | 41.8 ms | 21.1 ms | 8.6 GB |
-| 1M, isothermal or polytropic pressure | 21.2 ms | 7.45 ms | 8.1 ms | 39.3 ms | 18.8–19.6 ms | 6.4 GB |
+| 1M | x1 | x1 | 6.34 ms | 7.4 ms | 9.8 ms | 6.1 GB |
+| 16M | x1 | x1 | 7.06 ms | 8.8 ms | 10.7 ms | 6.1 GB |
+| 100M | x1 | x1 | 13.35 ms | 23.5 ms | 17.8 ms | 8.6 GB |
+| 1M | x2 | x1 | 2.08 ms | 2.7 ms | 5.3 ms | 4.5 GB |
+| 100M | x2 | x1 | 7.34 ms | 17.3 ms | 11.6 ms | 7.1 GB |
+| 1M | x2 | x2 | 2.06 ms | 2.6 ms | 4.0 ms | 4.5 GB |
+| 100M | x2 | x2 | 6.83 ms | 17.4 ms | 9.7 ms | 7.1 GB |
+| 1M | x4 | x1 | 0.60 ms | 1.1 ms | 5.1 ms | 3.7 GB |
+| 100M | x4 | x1 | 4.16 ms | 14.1 ms | 8.5 ms | 6.6 GB |
 
-- The field solve is ~6.0 ms of the step at any particle count (padded 16384² FFT); the particle pass, deposit and splat included, is ~0.3 ms at 1M and most of the rest at 100M, where the slowest steps are the ones that sort. Gas pressure adds ~1.1 ms per step at 1M and ~2.2 ms at 100M.
-- Painting or erasing in every frame adds under 1.5 ms to a whole frame at 1M and ~4 ms at 100M; zooming adds nothing measurable. The force arrows add ~1.1 ms.
-- At 1M and 16M the frame is limited by GGUI taking over the 4K image (~16 ms of CPU per frame offscreen, for `set_image` and the draw), not by the simulation. These numbers are from before the upload heap was held, which took ~9 ms off (`AUDIT.md` §13).
-- N-body 25k: ~1.7 ms per step.
+- **Without the upload heap hold** the x1 frames take 21.5, 21.0 and 22.2 ms at 1M, 16M and 100M; the steps are the same.
+- At x1 the field solve is ~6.0 ms of the step at any particle count (padded 16384² FFT). The particle pass, deposit and splat included, is ~0.3 ms at 1M and most of the rest at 100M, where the slowest steps are the ones that sort.
+- From x4 on, a 1M frame is limited by GGUI taking over the 4K picture (~5 ms); only larger render cells help there. x8 gains nothing over x4 at 1M and ~0.6 ms per step at 100M.
+- Gas pressure adds ~1.1 ms per step at 1M and ~2.2 ms at 100M; the Lennard-Jones crowding adds 0.6 ms.
+- Painting or erasing in every frame adds under 1.5 ms to a whole frame at 1M and ~4 ms at 100M; zooming adds nothing measurable. The force arrows add ~1.1 ms. (Measured before the upload heap was held, `AUDIT.md` §12.)
+- N-body 25k: 1.74 ms per step.
 
-Ideas for more speed, and those already tried and rejected, are at the end of `AUDIT.md` §12. Triton kernels and `torch.compile` are out: the user keeps the PyTorch + Taichi foundation.
+Ideas for more speed, and those already tried and rejected, are at the end of `AUDIT.md` §12 and §13. Triton kernels and `torch.compile` are out: the user keeps the PyTorch + Taichi foundation.
 
 ## Configuration (`config.json`)
 
@@ -136,7 +145,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
   - The base sections are the B390 laptop's values (`xpu` is empty). `cuda` (the RTX 5090 desktop) sets a 3840×2160 window, an 8192² grid at `PHYSICS_CELL_SIZE: 1` (the same 8192-wide universe at 4× the resolution) and `MAX_PARTICLES` 100M.
   - The app and the tools run with the machine's profile. Use `PPS_PROFILE=xpu` (or `base`) on the desktop to reproduce laptop-sized runs.
 - `display`: window size, `FPS_TARGET` (a frame simulates 1/FPS_TARGET s at time scale 1), `FPS_CAP` (frames per second at most; `0` = none, `null` = `FPS_TARGET`; the panel can change it), arrow-overlay styling, `ui_width` (panel width as a fraction of the window), `OVERLAP_FRAMES` (`"auto"`/`true`/`false`: show each PM frame one frame late while the GPU computes the next; `"auto"` means on CUDA with the fused kernels), `HOLD_UPLOAD_HEAP` (`"auto"`/`false`, below).
-  - **Upload heap** (`runtime/upload_heap.py`): without Resizable BAR, an NVIDIA card has a 214 MiB Vulkan heap that is both device-local and CPU-visible. GGUI allocates a staging buffer there for every image, which costs ~9 ms of every 4K frame. `build_app` fills that heap (192 of 214 MiB) before it creates the window, so GGUI falls back to fast host memory. `"auto"` does it on CUDA + Windows where such a heap exists, `App.close()` (and `atexit`) releases it, and any Vulkan failure quietly means "without". **Side effect:** while the app runs, other programs find that heap full and use host memory too. Not verified in a visible window, on another driver or with Resizable BAR on. Numbers: `AUDIT.md` §13.
+  - **Upload heap** (`runtime/upload_heap.py`): without Resizable BAR, an NVIDIA card has a 214 MiB Vulkan heap that is both device-local and CPU-visible. GGUI allocates a staging buffer there for every image, which costs ~9 ms of every 4K frame. `build_app` fills that heap (192 of 214 MiB) before it creates the window, so GGUI falls back to fast host memory. `"auto"` does it on CUDA + Windows where such a heap exists, `App.close()` (and `atexit`) releases it, and any Vulkan failure quietly means "without". **Side effect:** while the app runs, other programs find that heap full and use host memory too. N-body frames gain nothing. Not verified in a visible window, on another driver or with Resizable BAR on. Numbers: `AUDIT.md` §13.
 - `simulation`:
   - `SOLVER` (`"pm"` or `"nbody"`; chosen at startup only, there is no runtime switch).
   - `TAICHI_BACKEND`, `KERNEL_BACKEND` (`"auto"`/`"torch"`/`"taichi"`).
@@ -161,7 +170,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 | `runtime/bootstrap.py` | `configure_torch_env`, idempotent `init_taichi`, `print_status`. The only place that calls `ti.init`/`ti.reset`. |
 | `runtime/device.py` | `get_torch_device`, `taichi_shares_memory`, `to_taichi`, `const_tensor`, `record_event`, `host_buffer` (pinned if possible), `AsyncCounter` (reads a device counter without waiting). |
 | `runtime/upload_heap.py` | `hold_upload_heap`: keeps GGUI's uploads out of the small CPU-visible GPU heap. |
-| `kernels/__init__.py`, `interface.py` | Backend selection (`make_backend`), the two backends and `nbody_accel`; the `ParticleKernels` protocol, `Push`, `Gas` and the parking convention. |
+| `kernels/__init__.py`, `interface.py` | Backend selection (`make_backend`), the two backends and `nbody_accel`; the `ParticleKernels` protocol, `Particles` (what the kernels use of a `ParticleStore`), `Push`, `Gas` and the parking convention. |
 | `kernels/torch_impl.py`, `taichi_impl.py` | The particle kernels of the two backends. |
 | `kernels/convolution.py`, `taichi_fft.py` | The field solve's zero-padded FFT convolution (`TorchConvolution`, `TaichiConvolution`, `make_convolution`); the fused Taichi column kernel. |
 | `kernels/grid_ops.py` | Finite differences, sampling forces and pressure at positions, Gaussian smoothing. Pure PyTorch. |
@@ -302,7 +311,7 @@ The CPU does wait in a step that sorts (once per `SORT_INTERVAL`), when a brush 
 
 All image math runs in PyTorch on the simulation device; Taichi only receives finished buffers.
 - **PM frame entry point:** `MeshRenderer.render_pm(canvas, engine, camera, color_map, view=None, counts=None)` draws the density or potential view and the force arrows, reading toggles and ranges from `view` (default `engine.view`). `set_render_multiplier(m)` changes the size of the render cells: it makes a new presenter (dropping the queued frame), arrows and caches. Call it before the frame's `engine.step`, whose counts have the size of the picture.
-- **Density view:** `counts` are the integer particle counts per render cell, x-major. `App.frame` passes the visible `ViewWindow` (`MeshRenderer.window(camera)`) to `engine.step`, whose fused pass returns them; without them (torch backend) `render_pm` calls `kernels.splat_view`. They are coloured through a **count-indexed LUT**: count c maps through the same log10 curve, saturating at the count where the curve hits 1, so it's one clamp plus one gather. The curve is that of particles per *screen pixel* (counts are divided by the multiplier squared), so larger cells do not brighten the picture; but a cell with a single particle is never darker than at multiplier 1 (`colorize(faintest=...)`), or lone particles would vanish.
+- **Density view:** `counts` are the integer particle counts per render cell, x-major. `App.frame` passes the visible `ViewWindow` (`MeshRenderer.window(camera)`) to `engine.step`, whose fused pass returns them; without them (torch backend) `render_pm` calls `kernels.splat_view`. They are coloured through a **count-indexed LUT**: count c maps through the same log10 curve, saturating at the count where the curve hits 1, so it's one clamp plus one gather. The curve is that of particles per *screen pixel* (counts are divided by the multiplier squared), so larger cells do not brighten the picture; but a cell with a single particle is never darker than at multiplier 1 (`colorize(faintest=...)`), or lone particles would vanish. So a sparse scene does get brighter: the 1M start scene is 2.6 times as bright on average at x2 and 4.3 times at x4.
 - **Potential view:** samples `phi_scaled` with `grid_sample`, rescales the viewport by `phi_unit · strength`, and colours it with `colormap.colorize`: log10 through a cached 257-entry packed LUT; empty cells black. The view grid is cached while the camera is still.
 - **Presentation (`FramePresenter`):** `submit(image, lines)` copies a frame to a pinned host slot, `present(canvas)` hands a slot to GGUI.
   - Overlapped (two slots): the copy is only queued, and `present` waits for and draws the *previous* frame, while the GPU computes the new one. One frame of latency; the brush ring is drawn at the current cursor, so it leads the picture by one frame. `MeshRenderer.reset()` (called by frames without a mesh picture) drops queued frames, and the first frame after it shows itself.

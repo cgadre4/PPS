@@ -566,13 +566,17 @@ Known and left as they are: the springs' 1/N uses `live_count`, which lags a few
 
 Next, if the hand-off ever stops being the limit: a sort spread over several steps (the slowest steps at 100M are the ones that sort, and the only regular ones that wait for the GPU).
 
-## 13. Upload heap (2026-12-25)
+## 13. Upload heap, Lennard-Jones, resolution at run time (2026-12-25)
+
+Branch `feat/runtime-multipliers`, compared with `master` 3de455e (§12). It also passes the configuration into every module instead of keeping it in globals, and lets a mouse gesture belong to its press; AGENTS.md describes both.
+
+### Upload heap
 
 **Cause of the slow hand-off (§12).** Without Resizable BAR, the RTX 5090 shows the CPU a 214 MiB Vulkan heap that is both device-local and host-visible. GGUI's allocator puts a new staging buffer there for every image and frees it again, which is slow. If the heap is full, it uses host memory instead, which is fast.
 
 **Fix.** `runtime/upload_heap.py` fills that heap with memory it never uses, before the window is created (`display.HOLD_UPLOAD_HEAP`).
 
-### How much to leave free
+#### How much to leave free
 
 Whole frame with the `show()` stand-in, 1M particles, 8192² mesh, offscreen, medians of 100 frames. Two runs for the first two columns, one for the third and for 14 and 23 MiB. At most 201 MiB could be allocated.
 
@@ -587,7 +591,7 @@ Whole frame with the `show()` stand-in, 1M particles, 8192² mesh, offscreen, me
 
 The sweep allocated in 8 MiB pieces, so 23 MiB already meant 184 MiB held. The limit is somewhere between 192 held, which is fast, and 184, which is not at 1080p; nothing in between was tried. The shipped code halves the last pieces, so where memory can be had it leaves between 22 and 23 MiB on a heap of any size. The margin counts from the heap's size, of which 13 MiB were not to be had here. If other programs hold much less than that on another machine, a 1080p image could fit in again and be slow.
 
-### Result
+#### Result
 
 Frame with the `show()` stand-in, 4K view, gravity; median of three alternating rounds, with their range.
 
@@ -602,3 +606,68 @@ The step itself did not change (6.32, 7.03 and 13.23 ms).
 **N-body gains nothing:** at 25k a frame takes 4.31-4.52 ms without the hold and 4.31-4.37 ms with it (three runs each). Compare N-body only with `--present`: when frames are never drawn, the hold made two of three runs slower (3.4-3.6 against 7.5-7.7 ms per frame). The app draws every frame.
 
 **Side effect:** while the app runs, other programs find that heap full and use host memory too. **Not tested:** a visible window, another driver, Resizable BAR on.
+
+### Lennard-Jones
+
+Hundreds of particles sit within one σ, and `master` clamped each pair force only at 5e5. Its default scene fell from 1M to 4,975 particles in 60 steps. Two changes (`potentials.py`): within 0.9 σ the force stays at its value there, and it is divided by the *crowding*, the largest average number of other particles in a particle's own σ-sized tile seen so far.
+
+Share of the particles kept after a number of steps of 1/120 s (8192² mesh, ε 1000, σ 40, friction 0.1):
+
+| Scene | Crowding | 60 | 120 | 240 | 480 | 960 | Highest speed seen |
+|---|---|---|---|---|---|---|---|
+| Start rectangle, 1M | 190 | 100 % | 100 % | 100 % | 99.96 % | 95.7 % | 720 |
+| Brush disk, 785k | 3,952 | 100 % | 100 % | 100 % | 99.3 % | 89.4 % | 1,564 |
+| Start rectangle, 30k | 5.7 | 100 % | 100 % | 100 % | 99.98 % | 95.2 % | 800 |
+| N-body, 6k | 1.1 | 100 % | 100 % | 100 % | 99.93 % | 95.4 % | 809 |
+| N-body, 25k | 4.8 | 100 % | 100 % | 100 % | 99.97 % | 95.2 % | 710 |
+
+Cost at 1M: 7.00 ms per step with the crowding and 6.38 ms without, so 0.62 ms: 0.36 for the division of phi and 0.33 for the tile sums at σ = 40 cells (0.2 at 200 cells, up to 0.8 at 1 to 2).
+
+The price: a dense brush stroke weakens the force in the whole scene, and PM remains inaccurate around the edge of the core (AGENTS.md).
+
+### Resolution at run time
+
+`engine.set_physics_multiplier` and `MeshRenderer.set_render_multiplier`. Conditions as in §12: 3840×2160 window, offscreen with the `show()` stand-in, 100 frames after 60 steps. Upload heap held on both sides. Medians of three runs (`master` and branch alternating), with the range of the frames.
+
+| Particles | Physics | Render | Step | p99 | Frame | Peak memory |
+|---|---|---|---|---|---|---|
+| 1M, `master` | x1 | x1 | 6.33 ms | 7.1 ms | 9.81 ms (9.64-10.04) | 6.08 GB |
+| 1M | x1 | x1 | 6.34 ms | 7.4 ms | 9.77 ms (9.66-9.78) | 6.08 GB |
+| 1M | x2 | x1 | 2.08 ms | 2.7 ms | 5.26 ms (5.18-5.74) | 4.47 GB |
+| 1M | x4 | x1 | 0.60 ms | 1.1 ms | 5.05 ms (4.68-5.10) | 3.70 GB |
+| 1M | x8 | x1 | 0.58 ms | 1.3 ms | 4.93 ms (4.87-4.93) | 3.57 GB |
+| 1M | x1 | x2 | 6.31 ms | 7.1 ms | 8.46 ms (8.44-8.55) | 6.08 GB |
+| 1M | x2 | x2 | 2.06 ms | 2.6 ms | 3.99 ms (3.99-4.00) | 4.47 GB |
+| 16M, `master` | x1 | x1 | 7.05 ms | 9.5 ms | 10.66 ms (10.56-10.69) | 6.08 GB |
+| 16M | x1 | x1 | 7.06 ms | 8.8 ms | 10.69 ms (10.65-10.75) | 6.08 GB |
+| 16M | x2 | x1 | 2.58 ms | 4.3 ms | 5.43 ms (5.34-5.46) | 4.55 GB |
+| 100M, `master` | x1 | x1 | 13.27 ms | 23.0 ms | 17.76 ms (17.70-17.81) | 8.57 GB |
+| 100M | x1 | x1 | 13.35 ms | 23.5 ms | 17.75 ms (17.73-18.00) | 8.57 GB |
+| 100M | x2 | x1 | 7.34 ms | 17.3 ms | 11.64 ms (11.61-11.74) | 7.09 GB |
+| 100M | x4 | x1 | 4.16 ms | 14.1 ms | 8.45 ms (8.27-8.67) | 6.59 GB |
+| 100M | x8 | x1 | 3.59 ms | 13.4 ms | 7.70 ms (7.57-7.71) | 6.46 GB |
+| 100M | x1 | x2 | 13.05 ms | 23.5 ms | 16.11 ms (16.06-16.11) | 8.57 GB |
+| 100M | x2 | x2 | 6.83 ms | 17.4 ms | 9.70 ms (9.66-9.80) | 7.09 GB |
+
+Without the hold, the x1 frames take 21.25 ms on `master` and 21.48 on the branch at 1M, 21.43 and 20.99 at 16M, 22.25 and 22.18 at 100M. N-body at 25k: 1.73 and 1.74 ms per step. Laptop profile with torch kernels at 1M (on the 5090, not the Arc): 0.82 ms on both. No difference in this paragraph is larger than the noise. The 0.6 % at 100M x1 was there in every pair.
+
+- **Switching** at 100M takes 17 to 25 ms to a coarser mesh and 48 to 51 ms back to x1, with the first step on the new mesh. An app that starts at x2 has to compile the 8192² FFT kernel at its first switch to x1: 1.09 to 1.13 s (three runs) from Taichi's disk cache. Without the cache it is the ~20 s of §12 (G3), not measured again. Another render mesh costs 0.1 ms and an ordinary frame.
+- **Memory:** the old mesh is released before the new one is allocated, so the peak of a switch to x1 (8.23 GB at 1M) is what building that kernel takes anyway. torch keeps the memory it has reserved (8.7 GB at 1M), but that does not grow with further switches.
+- **Accuracy:** at every multiplier, PM and N-body agree within 5 % for pairs 20 cells apart (`test_multipliers.py`). Below about two cells the force is too weak and its direction wrong by several percent (§10), and a cell is 2, 4 or 8 times as large now.
+- **Brightness:** the colour stands for particles per screen pixel, but a lone particle keeps its colour and covers a whole cell. So dense areas look the same at any render multiplier, while the sparse 1M start scene becomes 2.6 times as bright on average at x2 and 4.3 times at x4.
+
+**Not tested:** the Intel Arc, a visible window with `show()`.
+
+### Rejected
+
+| Idea | Why |
+|---|---|
+| Lennard-Jones with the constant core only | 69 % of the 1M start scene left after 60 steps, 26 % after 120, 8 % after 240 (prototype on the 2048² mesh). |
+| A crowding that follows the density down | The force grows again as the scene spreads: 43 to 87 % left after 960 steps in the prototype. |
+| `avg_pool2d` for the tile sums | 0.4 ms at σ = 40 cells, 8.4 ms at 200. One axis at a time (`grid_ops.block_sums`) takes 0.2 to 0.8. |
+| `torch.bincount` or `torch.unique` for the N-body tiles | They wait for the GPU. |
+| Leaving 30 MiB of the upload heap free | An uploaded 1080p picture fits in there again and is slow (table above). |
+| Compiling the 8192² FFT kernel at every start, even at x2 | It would cost every start ~1 s to save one switch the same. |
+| Giving the cached memory back to the driver at every switch | Not needed: it does not grow. Only done on the way back after a failed switch. |
+
+Next candidate for coarser meshes: a fused column FFT for them, too. `TorchConvolution` does those now, and the whole step at x2 takes 2.08 ms at 1M.
