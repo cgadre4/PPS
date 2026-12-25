@@ -12,8 +12,8 @@ from particle_mesh.physics import engine as E
 
 
 def _run(script, *args):
-    r = subprocess.run([sys.executable, os.path.join("tools", script), *args], cwd=PM_DIR, capture_output=True, text=True,
-                       timeout=300)
+    r = subprocess.run([sys.executable, os.path.join("tools", script), *args], cwd=PM_DIR, capture_output=True,
+                       text=True, timeout=300)
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
     return r.stdout
 

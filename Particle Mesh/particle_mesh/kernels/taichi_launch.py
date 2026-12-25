@@ -1,9 +1,9 @@
 """
 Launching Taichi kernels on PyTorch tensors.
 
-Taichi 1.7.4 never lets go of the arguments a kernel was compiled with: each specialisation's syntax-tree context holds the
-tensors of its first launch (kernel_impl.Kernel.materialize). Compiling on the real arrays therefore pinned one potential,
-one spectrum and one key array for the life of the process: 1.1 GB on the 8192^2 mesh.
+Taichi 1.7.4 never lets go of the arguments a kernel was compiled with: each specialisation's syntax-tree context holds
+the tensors of its first launch (kernel_impl.Kernel.materialize). Compiling on the real arrays therefore pinned one
+potential, one spectrum and one key array for the life of the process: 1.1 GB on the 8192^2 mesh.
 """
 import torch
 

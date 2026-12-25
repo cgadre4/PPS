@@ -1,4 +1,4 @@
-"""ParticleStore (physics.particles): sorting, compaction, parked particles, the state key and the lagging escape count."""
+"""ParticleStore (physics.particles): sorting, compaction, parked particles, the state key, the lagging escape count."""
 import time
 
 import pytest

@@ -119,7 +119,8 @@ def overlaps_frames(choice, engine):
 
 def build_app(solver=None, window_factory=None, engine_factory=None, settings=SETTINGS):
     """
-    Wires the app together. Requires bootstrap.init_taichi() first (the renderers and overlays create Taichi fields).
+    Wires the app together. Requires bootstrap.init_taichi() first (the engine reads the active arch, CircleRenderer
+    creates Taichi fields).
     window_factory defaults to ti.ui.Window, looked up at call time so test harnesses can patch it.
     """
     window_factory = window_factory or ti.ui.Window

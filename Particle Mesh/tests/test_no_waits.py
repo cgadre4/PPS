@@ -1,5 +1,5 @@
-"""Nothing a frame does may wait for the GPU: with overlapped presentation (render.frame_presenter) a single wait costs the
-whole overlap. Work is queued on the GPU, then the call has to return while that work still runs."""
+"""Nothing a frame does may wait for the GPU: with overlapped presentation (render.frame_presenter) a single wait costs
+the whole overlap. Work is queued on the GPU, then the call has to return while that work still runs."""
 import pytest
 import torch
 

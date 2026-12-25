@@ -190,7 +190,8 @@ def _splat(counts: ti.template(), x, y, cam_x, cam_y, scale, view_w, view_h):
 @ti.func
 def _push_particle(p, pos: ti.template(), vel: ti.template(), mass: ti.template(), phi: ti.template(),
                    rho: ti.template(), escaped: ti.template(), grid_w, grid_h, inv_cell, size_x, size_y, dt, damping,
-                   strength, use_charge, uniform_x, uniform_y, gas_scale, gas_gamma, gas_floor, gas_model: ti.template()):
+                   strength, use_charge, uniform_x, uniform_y, gas_scale, gas_gamma, gas_floor,
+                   gas_model: ti.template()):
     """Gather, kick and drift particle p. Returns its new (x, y), its mass and whether it is still on the mesh; one that
     leaves (or whose state is not finite) is parked and counted."""
     x = pos[p, 0]
@@ -363,8 +364,8 @@ def sort_keys_kernel(pos: ndarray(), keys: ndarray(), n: ti.i32, inv_tile: ti.f3
 @ti.kernel
 def nbody_accel_kernel(
     pos: ti.types.ndarray(), mass: ti.types.ndarray(), acc: ti.types.ndarray(), num_active: ti.i32,
-    kind: ti.template(), strength: ti.f32, spring_k_over_n: ti.f32, epsilon: ti.f32, sigma: ti.f32,
-    soft2: ti.f32, inv_range: ti.f32, screened: ti.template()
+    strength: ti.f32, spring_k_over_n: ti.f32, epsilon: ti.f32, sigma: ti.f32, soft2: ti.f32, inv_range: ti.f32,
+    kind: ti.template(), screened: ti.template()
 ):
     """
     Exact pairwise accelerations, one thread per target particle, same force laws as nbody_solver's torch path

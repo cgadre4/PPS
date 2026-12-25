@@ -32,8 +32,8 @@ PRESSURE_DENSITY_FLOOR = 0.05
 
 
 class Pressure(NamedTuple):
-    """Gas pressure settings: P = strength * rho^gamma (AUDIT 2.9). gamma only counts for the polytropic model (1.4 = air,
-    1.67 = monatomic gas); the isothermal one has gamma = 1."""
+    """Gas pressure settings: P = strength * rho^gamma (AUDIT 2.9). gamma only counts for the polytropic model (1.4 =
+    air, 1.67 = monatomic gas); the isothermal one has gamma = 1."""
     model: str = 'none'
     strength: float = 0.0
     gamma: float = 1.0
@@ -84,7 +84,7 @@ class ParticleMeshSolver:
 
         # Gas pressure
         self.gas = None                    # kernels.interface.Gas while pressure is on; kept by steps without a solve
-        self._number = None                # Coulomb: |charge| deposit, on first use (density_grid holds the charge there)
+        self._number = None                # Coulomb: |charge| deposit, on first use (density_grid holds the charge)
         self._smooth_sigma = self._smooth_weights = None
 
     @property
@@ -168,9 +168,9 @@ class ParticleMeshSolver:
 
     def update_gas(self, particles, kind, params, pressure):
         """
-        Set self.gas for the particles as they are now: their number density, smoothed with a Gaussian in real space, with
-        zeros around the mesh, so that mass near one edge never leaks onto the other. Reads density_grid, so it has to run
-        after solve_field and before the particle pass overwrites that.
+        Set self.gas for the particles as they are now: their number density, smoothed with a Gaussian in real space,
+        with zeros around the mesh, so that mass near one edge never leaks onto the other. Reads density_grid, so it has
+        to run after solve_field and before the particle pass overwrites that.
         """
         self.gas = None                     # release the previous density before the next one is allocated
         if not pressure.active:

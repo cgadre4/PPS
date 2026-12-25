@@ -31,8 +31,8 @@ def nbody_accel(pos, masses, kind_id, strength, spring_k_over_n, epsilon, sigma,
     m = masses.contiguous() if shared else masses.to('cpu').contiguous()
     acc = torch.empty((N, 2), dtype=torch.float32, device=p.device)
     # kind and screened select a specialised kernel (Taichi template arguments, each compiled once)
-    KTI.nbody_accel_kernel(p, m, acc, N, int(kind_id), strength, spring_k_over_n, epsilon, sigma, soft2, inv_range,
-                           int(inv_range > 0.0))
+    launch(KTI.nbody_accel_kernel, (p, m, acc), N, (strength, spring_k_over_n, epsilon, sigma, soft2, inv_range),
+           (int(kind_id), int(inv_range > 0.0)))
     if not shared:
         acc = acc.to(pos.device)
     return acc[:, 0], acc[:, 1]

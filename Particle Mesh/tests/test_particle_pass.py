@@ -165,8 +165,8 @@ def test_smoothing_matches_the_torch_backend(device, sigma):
 @pytest.mark.parametrize("block_local,device", FUSED)
 @pytest.mark.parametrize("draw", [True, False], ids=["splat", "no splat"])
 def test_escapes_are_parked_counted_and_ignored(block_local, device, draw):
-    """Through every edge, or with a NaN or infinite velocity. Parked particles are skipped by every later pass. Without a
-    splat, its unused argument must not disturb the count (CPU tensors on a GPU arch are copied in and out)."""
+    """Through every edge, or with a NaN or infinite velocity. Parked particles are skipped by every later pass. Without
+    a splat, its unused argument must not disturb the count (CPU tensors on a GPU arch are copied in and out)."""
     inf, nan = float('inf'), float('nan')
     mid = [UW / 2, UH / 2]
     pos = torch.tensor([mid, [1.0, 50.0], mid, [UW - 1.0, 50.0], [50.0, 1.0], [50.0, UH - 1.0], mid, mid, mid])
