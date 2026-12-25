@@ -186,7 +186,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 
 A pending resolution change → input (`InputController.process` → `FrameIntent`) → brush spawn/erase → `engine.step(dt, window)` → render (`MeshRenderer.render_pm` or `CircleRenderer.render_nbody`) → brush ring → ImGui panel (or the "show panel" arrow) → `window.show()`. `App.run()` adds the FPS throttle (`controls.fps_cap`, 0 = none). `dt = (1/FPS_TARGET) * 10**controls.log_time` (the previous frame's slider value), whatever the cap: a higher frame rate than FPS_TARGET makes the simulation run faster in real time.
 
-The panel's resolution buttons only write a `ui.state.ResolutionRequest` into `Controls`. A mesh switch can block (a second for a kernel that was never compiled), so the next frame still shows the old mesh with the notice "Preparing the mesh...", and the frame after it starts by doing the switch (`App._change_resolution`), panel open or not. A `MeshError` ends up in the same line of the panel.
+The panel's resolution buttons only write a `ui.state.ResolutionRequest` into `Controls`. A mesh switch can block: an app that started at physics x2 or higher compiles the 8192 FFT kernel at its first switch to x1 (about 1 s from Taichi's disk cache, about 20 s the first time on a machine). So the next frame still shows the old mesh with the notice "Preparing the mesh...", and the frame after it starts by doing the switch (`App._change_resolution`), panel open or not. A `MeshError` ends up in the same line of the panel.
 
 With fused kernels (CUDA) one PM frame does this on the GPU, without the CPU waiting for it (exceptions below):
 
