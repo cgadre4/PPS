@@ -114,8 +114,8 @@ def test_phi_is_the_true_potential(make_engine):
     fx, fy = torch.empty_like(s.phi), torch.empty_like(s.phi)
     neg_gradient(s.phi, fx, fy, CS)
     # At cell centres sample_forces reads one grid value: every 7th cell, edges included
-    j, i = torch.meshgrid(torch.arange(0, s.grid_h, 7, device=eng.device),
-                          torch.arange(0, s.grid_w, 7, device=eng.device), indexing='ij')
+    j, i = torch.meshgrid(torch.arange(0, s.grid.height, 7, device=eng.device),
+                          torch.arange(0, s.grid.width, 7, device=eng.device), indexing='ij')
     ax, ay = s.sample_forces(s.corners((torch.stack((i, j), -1).view(-1, 2) + 0.5) * CS))
     scale = float(fx.abs().max())
     assert (fx[j, i].flatten() - ax).abs().max().item() <= 1e-5 * scale + 1e-12
@@ -206,7 +206,7 @@ def _count_deposits(eng, monkeypatch):
 def _fresh_density(eng):
     n, s = eng.num_active, eng.pm_solver
     out = torch.zeros_like(s.density_grid).contiguous()
-    K.make_backend(eng.device, eng.kernels.name).deposit(eng.pos, eng.masses, n, out, s.cell_size, s.grid_w)
+    K.make_backend(eng.device, eng.kernels.name).deposit(eng.pos, eng.masses, n, out, s.grid.cell_size, s.grid.width)
     return out
 
 
@@ -271,8 +271,8 @@ def test_the_field_never_uses_a_stale_density(make_engine, change, monkeypatch):
     monkeypatch.setattr(eng.pm_solver.convolution, "solve", lambda rho: (solved.append(rho.clone()), real(rho))[1])
     expected = _fresh_density(eng)
     eng.step(1e-3)
-    assert (solved[-1][:, :eng.pm_solver.grid_w] - expected).abs().max() < 1e-4
-    assert not solved[-1][:, eng.pm_solver.grid_w:].any()
+    assert (solved[-1][:, :eng.grid.width] - expected).abs().max() < 1e-4
+    assert not solved[-1][:, eng.grid.width:].any()
 
 
 def test_written_positions_change_the_next_force(make_engine, centre):

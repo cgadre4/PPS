@@ -2,11 +2,11 @@
 import pytest
 import torch
 
+from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.convolution import TaichiConvolution, TorchConvolution, make_convolution
 from particle_mesh.kernels.grid_ops import neg_gradient
-from particle_mesh.physics import engine as E
 from particle_mesh.physics.potentials import PotentialsManager, unit_params
-from support import DEVICE, TEST_SETTINGS, make_engine
+from support import DEVICE, make_engine
 
 PARAMS = unit_params({'epsilon': 1000.0, 'sigma': 5.0, 'softening_length': 1.5})
 POTENTIALS = ('gravity', 'coulomb', 'harmonic', 'lennard_jones')
@@ -19,7 +19,7 @@ DEVICES = sorted({'cpu', DEVICE.type})
 
 def _kernel(w, h, device, potential):
     """The potential's kernel with the inverse FFT's 1 / S^2 folded in, as the solver hands it over."""
-    manager = PotentialsManager(w, h, 1.0, device)
+    manager = PotentialsManager(GridSpec(w, h, 1.0), device)
     return manager.get_fourier_kernel(potential, PARAMS).mul_(1.0 / manager.isolated_size ** 2)
 
 
@@ -50,7 +50,7 @@ def _force_error(phi, ref):
 @pytest.mark.parametrize("w,h", [(64, 64), (64, 48), (48, 64), (256, 256)])
 def test_torch_convolution_matches_float64(w, h, potential, device):
     kernel, row_pad = _kernel(w, h, torch.device(device), potential), _density(w, h, device)
-    conv = TorchConvolution(w, h)
+    conv = TorchConvolution(GridSpec(w, h, 1.0))
     conv.set_kernel(kernel)
     ref = _reference(row_pad, kernel, w, h)
     before = row_pad.clone()
@@ -71,7 +71,8 @@ def test_kernels_are_even_in_ky(potential):
 
 
 N = 8192
-needs_taichi_fft = pytest.mark.skipif(not TaichiConvolution.supports(N, N, DEVICE),
+BIG, SMALL = GridSpec(N, N, 1.0), GridSpec(64, 64, 1.0)
+needs_taichi_fft = pytest.mark.skipif(not TaichiConvolution.supports(BIG, DEVICE),
                                       reason="needs torch and Taichi on CUDA")
 
 
@@ -80,7 +81,7 @@ needs_taichi_fft = pytest.mark.skipif(not TaichiConvolution.supports(N, N, DEVIC
 def test_taichi_convolution_matches_torch(potential):
     """The fused column kernel against the torch path on the full-size mesh, twice (it sums into a reused buffer)."""
     kernel, row_pad = _kernel(N, N, DEVICE, potential), _density(N, N, DEVICE)
-    torch_path, taichi_path = TorchConvolution(N, N), TaichiConvolution(DEVICE)
+    torch_path, taichi_path = TorchConvolution(BIG), TaichiConvolution(DEVICE)
     torch_path.set_kernel(kernel)
     taichi_path.set_kernel(kernel)
     del kernel
@@ -103,17 +104,15 @@ def test_warm_up_only_compiles(capsys):
 def test_choice():
     """Only the 8192 mesh on CUDA gets the Taichi kernel; asking for it anywhere else is an error, not a fallback."""
     cpu = torch.device('cpu')
-    auto = 'taichi' if TaichiConvolution.supports(N, N, DEVICE) else 'torch'
-    assert make_convolution(N, N, DEVICE).name == auto
-    assert make_convolution(N, N, DEVICE, 'torch').name == 'torch'
-    assert make_convolution(N, N, cpu).name == make_convolution(64, 64, DEVICE).name == 'torch'
-    for args in ((64, 64, DEVICE, 'taichi'), (N, N, cpu, 'taichi'), (N, N, DEVICE, 'cufft')):
+    auto = 'taichi' if TaichiConvolution.supports(BIG, DEVICE) else 'torch'
+    assert make_convolution(BIG, DEVICE).name == auto
+    assert make_convolution(BIG, DEVICE, 'torch').name == 'torch'
+    assert make_convolution(BIG, cpu).name == make_convolution(SMALL, DEVICE).name == 'torch'
+    for args in ((SMALL, DEVICE, 'taichi'), (BIG, cpu, 'taichi'), (BIG, DEVICE, 'cufft')):
         with pytest.raises(ValueError, match="FFT_KERNEL"):
             make_convolution(*args)
 
 
-def test_the_torch_backend_never_gets_the_taichi_fft(monkeypatch):
+def test_the_torch_backend_never_gets_the_taichi_fft():
     """KERNEL_BACKEND "torch" (for machines where Taichi cannot see torch's memory) covers the FFT too."""
-    import dataclasses
-    monkeypatch.setattr(E, "SETTINGS", dataclasses.replace(TEST_SETTINGS, kernel_backend="torch"))
-    assert make_engine().pm_solver.convolution.name == 'torch'
+    assert make_engine(kernel_backend="torch").pm_solver.convolution.name == 'torch'

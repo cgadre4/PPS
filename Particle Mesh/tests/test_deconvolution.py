@@ -16,7 +16,7 @@ CX, CY = WORLD_W / 2.0, WORLD_H / 2.0
 def eng():
     e = make_engine(2)
     e.G = 1.0
-    e.gravity_range = math.inf
+    e.gravity_range = e.force_range_off
     e.friction = 0.0
     e.precompute_kernel()
     return e
@@ -106,7 +106,7 @@ def test_lennard_jones_kernel_is_not_deconvolved(eng):
     s = eng.pm_solver
     s.cic_deconvolve = True
     params = unit_params(eng._physics_params())
-    scale = 1.0 / s.isolated_size ** 2 / s.phi_unit
+    scale = 1.0 / s.grid.isolated_size ** 2 / s.phi_unit
     for potential in ('lennard_jones', 'gravity'):
         plain = eng.pot_manager.get_fourier_kernel(potential, params).mul_(scale)
         assert torch.allclose(s.effective_kernel(potential, params), plain) == (potential == 'lennard_jones')

@@ -1,3 +1,5 @@
+import math
+
 import torch
 
 from particle_mesh.kernels import nbody_accel
@@ -53,7 +55,7 @@ class DirectNBodySolver:
             pos, masses, _KINDS[potential_type],
             float(params.get('G', 1.0)), float(params.get('spring_k', 0.1)) / N,
             float(params.get('epsilon', 1000.0)), float(params.get('sigma', 40.0)),
-            float(params.get('softening_length', 1.5)) ** 2, 1.0 / float(params.get('force_range', 8192.0))
+            float(params.get('softening_length', 1.5)) ** 2, 1.0 / float(params.get('force_range', math.inf))
         )
 
     def _solve_torch(self, pos, masses, potential_type, params):
@@ -68,7 +70,7 @@ class DirectNBodySolver:
         py = pos[:, 1]
         m = masses.to(pos.dtype)
         eps2 = params.get('softening_length', 1.5) ** 2          # Plummer softening
-        inv_range = 1.0 / params.get('force_range', 8192.0)      # exponential force-range screening
+        inv_range = 1.0 / params.get('force_range', math.inf)      # exponential force-range screening
         G = params.get('G', 1.0)
         spring_k = params.get('spring_k', 0.1)
 

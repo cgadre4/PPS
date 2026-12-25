@@ -235,11 +235,8 @@ def test_load_settings_applies_the_profile(load):
 # ---- until the constants are gone
 
 def test_module_constants_follow_settings():
-    from particle_mesh.physics import engine as E
     from particle_mesh.render import circle_renderer as CR
     from particle_mesh.render import mesh_renderer as MR
     settings = SM.SETTINGS
-    assert (E.UNIVERSE_W, E.UNIVERSE_H) == (int(settings.grid.world_w), int(settings.grid.world_h))
     assert (MR.VIEW_W, MR.VIEW_H) == (settings.view.width, settings.view.height)
     assert CR.MAX_RENDER_PARTICLES == settings.circle_buffer_size
-    assert (E.NBODY_MAX_PARTICLES, E.MAX_PARTICLES) == (settings.nbody_max_particles, settings.max_particles)

@@ -2,6 +2,7 @@
 Shared by the tools in this folder: the start-up the app does (same Taichi, torch and kernel selection), engine set-up,
 GPU synchronisation, memory statistics and percentiles. Import it before anything from particle_mesh.
 """
+import dataclasses
 import math
 import os
 import sys
@@ -18,6 +19,7 @@ bootstrap.init_taichi()
 import torch  # noqa: E402
 from particle_mesh.physics import engine as E  # noqa: E402
 from particle_mesh.physics.pm_solver import Pressure  # noqa: E402
+from particle_mesh.runtime.device import get_torch_device  # noqa: E402
 from particle_mesh.settings import SETTINGS  # noqa: E402
 
 
@@ -36,7 +38,7 @@ def particle_count(text, solver="pm"):
 
 def build_engine(n, args, solver="pm"):
     """The startup scene with n particles and the options of add_scene_arguments."""
-    eng = E.SimulationEngine(initial_particles=n, solver=solver)
+    eng = E.SimulationEngine(dataclasses.replace(SETTINGS, initial_particles=n, solver=solver))
     if args.force_range is not None:
         eng.gravity_range = args.force_range
     eng.set_pressure_model(args.pressure)
@@ -45,7 +47,8 @@ def build_engine(n, args, solver="pm"):
 
 
 def describe(args):
-    return (f"device={E.DEVICE} grid={E.GRID_W}x{E.GRID_H} isolated={2 * max(E.GRID_W, E.GRID_H)} "
+    grid = SETTINGS.grid
+    return (f"device={get_torch_device()} grid={grid.width}x{grid.height} isolated={grid.isolated_size} "
             f"potential={args.potential} pressure={args.pressure} range={args.force_range or 'default'}")
 
 

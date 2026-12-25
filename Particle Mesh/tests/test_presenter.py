@@ -128,8 +128,8 @@ def arrow_engine(make_engine, force):
     """An engine whose field pulls with the same force = (fx, fy) everywhere."""
     eng = make_engine()
     s = eng.pm_solver
-    jj, ii = torch.meshgrid(torch.arange(s.grid_h, device=eng.device, dtype=torch.float32),
-                            torch.arange(s.grid_w, device=eng.device, dtype=torch.float32), indexing="ij")
+    jj, ii = torch.meshgrid(torch.arange(s.grid.height, device=eng.device, dtype=torch.float32),
+                            torch.arange(s.grid.width, device=eng.device, dtype=torch.float32), indexing="ij")
     s.strength = 2.0
     s.phi_scaled = -(force[0] * ii + force[1] * jj) / 2.0 / s.strength      # -grad / (2 dx) of the prescaled potential
     return eng
@@ -177,7 +177,7 @@ def test_arrows_follow_the_camera(make_engine):
     eng = make_engine()
     s = eng.pm_solver
     s.phi_scaled = torch.zeros_like(s.phi_scaled)
-    s.phi_scaled[:, s.grid_w // 2:] = -1.0          # a pull to the right at the middle column only
+    s.phi_scaled[:, s.grid.width // 2:] = -1.0          # a pull to the right at the middle column only
     arrows = ForceArrows(320, 160, TEST_SETTINGS)
     palette = torch.zeros((9, 3), device=eng.device)
     middle = eng.universe_w / 2.0

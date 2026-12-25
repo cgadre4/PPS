@@ -6,6 +6,7 @@ import pytest
 import torch
 
 from particle_mesh import kernels as K
+from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights, pressure_acceleration
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pm_solver import ParticleMeshSolver
@@ -167,14 +168,14 @@ def test_harmonic_springs_stay_attractive(make_engine):
 
 def test_isolated_kernel_is_square(make_engine):
     eng = make_engine(0)
-    s = 2 * max(GRID.width, GRID.height)
+    s = GRID.isolated_size
     assert eng.pm_solver.effective_kernel('gravity', eng._physics_params()).shape == (s, s // 2 + 1)
     assert eng.pm_solver.phi.shape == (GRID.height, GRID.width)
 
 
 def test_force_range_at_max_means_no_screening(make_engine):
     eng = make_engine(0)
-    eng.gravity_range = math.inf
+    eng.gravity_range = eng.force_range_off
     assert eng._physics_params()['force_range'] == math.inf
     eng.gravity_range = 100.0
     assert eng._physics_params()['force_range'] == 100.0
@@ -201,7 +202,8 @@ def test_sample_forces_matches_the_cic_gather(backend, gamma):
     backends, including within half a cell of every mesh edge (clamped CIC, one-sided differences)."""
     kernels = K.TorchBackend() if backend == "torch" else K.TaichiBackend(block_local=False)
     w, h, cs, cpu = 64, 48, 2.0, torch.device('cpu')
-    solver = ParticleMeshSolver(w, h, cs, cpu, PotentialsManager(w, h, cs, cpu), kernels)
+    grid = GridSpec(w, h, cs)
+    solver = ParticleMeshSolver(grid, cpu, PotentialsManager(grid, cpu), kernels)
     g = torch.Generator().manual_seed(4)
     phi_pad = torch.zeros(h, 2 * w)
     phi_pad[:, :w] = torch.randn(h, w, generator=g)
@@ -213,7 +215,7 @@ def test_sample_forces_matches_the_cic_gather(backend, gamma):
                           [50.3, h * cs - 0.1], [0.2, 0.3], [w * cs - 0.2, h * cs - 0.3], [w * cs - 0.2, 0.3]])
     x = torch.cat((edges, torch.rand(2000, 2, generator=g) * torch.tensor([w * cs, h * cs])))
     n = len(x)
-    store = ParticleStore(n, w, h, cs, cpu, kernels)
+    store = ParticleStore(n, grid, cpu, kernels)
     store.append(x, torch.zeros(n, 2), torch.ones(n, dtype=torch.int8))
     dt = 2.0 ** -10                                                     # short enough that nobody leaves the mesh
     kernels.advance(store, phi_pad, torch.zeros(h, 2 * w), cs, K.Push(dt, strength=solver.strength), solver.gas)
@@ -255,8 +257,8 @@ def test_fft_padding_stays_zero(make_engine):
         eng.set_potential(potential)
         for _ in range(2):
             eng.step(1e-3)
-        assert not s._row_pad[:, s.grid_w:].any()
+        assert not s._row_pad[:, s.grid.width:].any()
         if s.convolution.name == 'torch':
-            assert not s.convolution._columns[:, s.grid_h:].any()
+            assert not s.convolution._columns[:, s.grid.height:].any()
     assert s._number is not None                                        # the Coulomb pressure path ran
     assert s.density_grid.data_ptr() == s._row_pad.data_ptr()

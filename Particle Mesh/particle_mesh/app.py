@@ -4,6 +4,7 @@ Composition root: builds the window, engine, renderers and UI, and runs the fram
 Frame: input -> brush spawn/erase -> engine.step(dt) -> render (PM mesh or N-body circles) -> overlays -> ImGui
 panel -> window.show() -> FPS throttle (run() only). dt = (1 / FPS_TARGET) * 10**controls.log_time.
 """
+import dataclasses
 import time
 
 import taichi as ti
@@ -146,8 +147,7 @@ def build_app(solver=None, window_factory=None, engine_factory=None, settings=SE
     wheel = attach_wheel(WINDOW_TITLE)
     brush = BrushOverlay()
 
-    # Startup count and solver from the configuration (the engine caps N-body startup counts)
-    engine = engine_factory(solver=solver or settings.solver)
+    engine = engine_factory(dataclasses.replace(settings, solver=solver or settings.solver))
     bootstrap.print_status(engine)
     engine.warm_up()
     engine.precompute_kernel()

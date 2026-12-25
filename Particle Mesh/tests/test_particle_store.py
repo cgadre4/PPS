@@ -5,6 +5,7 @@ import pytest
 import torch
 
 from particle_mesh import kernels as K
+from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.interface import ALIVE_MIN, PARKED
 from particle_mesh.physics.particles import ParticleStore
 from support import DEVICE
@@ -15,7 +16,7 @@ GRID, SIZE = 8192, 8192.0       # 256 x 256 tiles: the last tile has the highest
 
 
 def _store(n=0, capacity=5000, grid=GRID, seed=0):
-    store = ParticleStore(capacity, grid, grid, SIZE / grid, DEVICE, K.make_backend(DEVICE))
+    store = ParticleStore(capacity, GridSpec(grid, grid, SIZE / grid), DEVICE, K.make_backend(DEVICE))
     if n:
         g = torch.Generator(device=DEVICE).manual_seed(seed)
         pos = torch.rand(n, 2, device=DEVICE, generator=g) * SIZE

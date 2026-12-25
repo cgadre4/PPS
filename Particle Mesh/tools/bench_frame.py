@@ -34,11 +34,11 @@ import torch
 
 from _offscreen import OffscreenWindow
 from particle_mesh.app import build_app, overlaps_frames
-from particle_mesh.physics import engine as E
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.circle_renderer import CircleRenderer
 from particle_mesh.render.themes import THEMES
+from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.runtime.upload_heap import hold_upload_heap
 from particle_mesh.settings import SETTINGS
 
@@ -93,7 +93,7 @@ class Scene:
     def step(self):
         """Returns the step's splat, or None."""
         window = None if self.circles is not None else self.serial.window(self.camera)
-        return self.eng.step(1.0 / E.FPS_TARGET, window)
+        return self.eng.step(1.0 / SETTINGS.fps_target, window)
 
     def draw(self, renderer, counts):
         if self.circles is not None:
@@ -143,8 +143,7 @@ def bench_app(n, frames, solver, upload_heap):
     # Not read back: the frame is built and uploaded, but not drawn, which is where the measurement ends
     window = functools.partial(OffscreenWindow, read_back=False)
     app = build_app(solver, window_factory=window,
-                    engine_factory=lambda solver: E.SimulationEngine(initial_particles=n, solver=solver),
-                    settings=dataclasses.replace(SETTINGS, hold_upload_heap=upload_heap))
+                    settings=dataclasses.replace(SETTINGS, initial_particles=n, hold_upload_heap=upload_heap))
     times = []
     for k in range(frames + 5):
         start = time.perf_counter()
@@ -184,7 +183,7 @@ def main_():
     window = None
     if not args.solve_only:
         # Before the window, as in build_app; released at exit
-        hold = hold_upload_heap(UPLOAD_HEAP[args.upload_heap], E.DEVICE)
+        hold = hold_upload_heap(UPLOAD_HEAP[args.upload_heap], get_torch_device())
         print(f"upload heap: {f'holding {hold.held_bytes >> 20} of {hold.heap_bytes >> 20} MiB' if hold else 'not held'}")
         window = ti.ui.Window("bench", (MR.WIDTH, MR.HEIGHT), show_window=False)
     for count in args.counts:

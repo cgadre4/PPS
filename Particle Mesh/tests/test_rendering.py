@@ -34,7 +34,7 @@ def test_view_grid_aligns_with_particle_view(make_engine, zoom, frac):
     """AUDIT 2.10: a marker on the physics grid and particles at the same world point land in the same cell."""
     eng = make_engine()
     rcs = VIEW.cell
-    cs = eng.pm_solver.cell_size
+    cs = eng.grid.cell_size
     gh, gw = eng.pm_solver.density_grid.shape
     cam = SimulationCamera(VIEW.screen_w, VIEW.screen_h, eng.universe_w, eng.universe_h)
     if zoom != 1.0:

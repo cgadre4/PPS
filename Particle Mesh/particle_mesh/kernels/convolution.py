@@ -37,9 +37,9 @@ class TorchConvolution:
     """
     name = "torch"
 
-    def __init__(self, grid_w, grid_h):
-        self._grid_h = grid_h
-        self._size = 2 * max(grid_w, grid_h)
+    def __init__(self, grid):
+        self._grid_h = grid.height
+        self._size = grid.isolated_size
         self._kernel = None        # (M, S), transposed like the columns
         self._columns = None       # (M, S) complex64; the padding [:, H:] is never written, so it stays zero
 
@@ -76,9 +76,10 @@ class TaichiConvolution:
         self._twiddles = taichi_fft.twiddles(device)
 
     @staticmethod
-    def supports(grid_w, grid_h, device):
+    def supports(grid, device):
         """The kernel is written for one size, and Taichi has to see torch's memory on the same GPU."""
-        return grid_w == grid_h == taichi_fft.ROWS and device.type == "cuda" and taichi_shares_memory(device)
+        return (grid.width == grid.height == taichi_fft.ROWS and device.type == "cuda"
+                and taichi_shares_memory(device))
 
     def set_kernel(self, kernel):
         self._kernel = taichi_fft.thread_kernel(kernel)
@@ -98,16 +99,16 @@ class TaichiConvolution:
                                                 self._twiddles))
 
 
-def make_convolution(grid_w, grid_h, device, choice="auto"):
-    """choice: "auto" (the Taichi kernel where it runs, else torch) | "torch" | "taichi" (simulation.FFT_KERNEL)."""
+def make_convolution(grid, device, choice="auto"):
+    """grid: a geometry.GridSpec. choice: "auto" (the Taichi kernel where it runs, else torch) | "torch" | "taichi" (simulation.FFT_KERNEL)."""
     choice = (choice or "auto").lower()
     if choice not in ("auto", "torch", "taichi"):
         raise ValueError(f'Unknown FFT_KERNEL {choice!r}: use "auto", "torch" or "taichi"')
-    supported = TaichiConvolution.supports(grid_w, grid_h, device)
+    supported = TaichiConvolution.supports(grid, device)
     if choice == "taichi" and not supported:
         n = taichi_fft.ROWS
         raise ValueError(f'FFT_KERNEL "taichi" needs a {n} x {n} mesh with torch and Taichi both on CUDA, not '
-                         f'{grid_w} x {grid_h} on {device}. Use "auto".')
+                         f'{grid.width} x {grid.height} on {device}. Use "auto".')
     if supported and choice != "torch":
         return TaichiConvolution(device)
-    return TorchConvolution(grid_w, grid_h)
+    return TorchConvolution(grid)

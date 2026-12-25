@@ -17,13 +17,12 @@ MAX_TILES = 1 << 16         # sort keys are int16
 
 
 class ParticleStore:
-    def __init__(self, capacity, grid_w, grid_h, cell_size, device, kernels):
-        self.grid_w = grid_w
-        self.grid_h = grid_h
-        self.cell_size = cell_size
+    def __init__(self, capacity, grid, device, kernels):
+        """grid: the mesh (geometry.GridSpec). kernels: the particle backend (kernels.make_backend)."""
+        self.grid = grid
         self.device = device
         self.kernels = kernels
-        self.size = (float(grid_w * cell_size), float(grid_h * cell_size))      # world extent of the mesh
+        self.size = (grid.world_w, grid.world_h)
 
         self.pos = torch.zeros((capacity, 2), device=device)
         self.vel = torch.zeros((capacity, 2), device=device)
@@ -38,10 +37,10 @@ class ParticleStore:
         # 2048^2, 32 on 8192^2). int16 argsort is ~1.7x faster than float cell keys (AUDIT §8 F13) and ~2x faster than
         # int32 (AUDIT §9 B3).
         self.tile = 1
-        while math.ceil(grid_w / self.tile) * math.ceil(grid_h / self.tile) > MAX_TILES:
+        while math.ceil(grid.width / self.tile) * math.ceil(grid.height / self.tile) > MAX_TILES:
             self.tile *= 2
-        self.tiles_x = math.ceil(grid_w / self.tile)
-        self.tiles_y = math.ceil(grid_h / self.tile)
+        self.tiles_x = math.ceil(grid.width / self.tile)
+        self.tiles_y = math.ceil(grid.height / self.tile)
 
     @property
     def live_count(self):
@@ -65,7 +64,7 @@ class ParticleStore:
     def contains_disk(self, x, y, radius):
         """Whether every point of a disk is on the mesh, with a cell to spare for float32 rounding. Known without asking
         the GPU, unlike inside()."""
-        margin = radius + self.cell_size
+        margin = radius + self.grid.cell_size
         return margin <= x <= self.size[0] - margin and margin <= y <= self.size[1] - margin
 
     def tick(self):
@@ -143,7 +142,7 @@ class ParticleStore:
         n = self.num_active
         if n == 0:
             return
-        keys = self.kernels.sort_keys(self.pos, n, self.cell_size * self.tile, self.tiles_x, self.tiles_y)
+        keys = self.kernels.sort_keys(self.pos, n, self.grid.cell_size * self.tile, self.tiles_x, self.tiles_y)
         order = torch.argsort(keys)
         if self.kernels.fused:
             # Parked slots sorted to the end. Counting their keys, rather than trusting `escaped`, means that no live

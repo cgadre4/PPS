@@ -14,6 +14,7 @@ pressed and panel sliders set (by label; "min"/"max" pick the slider's own bound
 real ImGui object, so its widgets are drawn and its own code paths run.
 """
 import argparse
+import dataclasses
 import functools
 import json
 import math
@@ -87,11 +88,11 @@ class ScriptedGui:
 
 
 def build():
-    factory = None
+    settings = TEST_SETTINGS
     if ARGS.particles is not None:
-        factory = lambda solver: E.SimulationEngine(initial_particles=ARGS.particles, solver=solver)  # noqa: E731
+        settings = dataclasses.replace(settings, initial_particles=ARGS.particles)
     app = build_app(ARGS.solver, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible),
-                    engine_factory=factory)
+                    settings=settings)
     app.imgui = ScriptedGui(app.imgui)
     return app
 

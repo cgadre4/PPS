@@ -111,7 +111,7 @@ def test_sorting_preserves_physics(make_engine):
         eng.precompute_kernel()
     b.particles.sort()
     p = b.particles
-    keys = b.kernels.sort_keys(p.pos, n, p.cell_size * p.tile, p.tiles_x, p.tiles_y).to(torch.int32)
+    keys = b.kernels.sort_keys(p.pos, n, p.grid.cell_size * p.tile, p.tiles_x, p.tiles_y).to(torch.int32)
     assert bool((keys[1:] >= keys[:-1]).all())
     a.step(0.01)
     b.step(0.01)

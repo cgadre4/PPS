@@ -43,6 +43,7 @@ class TorchBackend:
     fused = False
 
     def __init__(self):
+        self._buffers = KT.Buffers()
         self._stencil = None        # (positions, their version, other arguments, CICStencil) of the last deposit
 
     def _stencil_for(self, pos, n, cell_size, grid_w, grid_h):
@@ -58,21 +59,22 @@ class TorchBackend:
         return stencil
 
     def deposit(self, pos, mass, n, density, cell_size, grid_w, tile=None):
-        KT.deposit(self._stencil_for(pos, n, cell_size, grid_w, density.shape[0]), mass, n, density)
+        KT.deposit(self._buffers, self._stencil_for(pos, n, cell_size, grid_w, density.shape[0]), mass, n, density)
 
     def smooth(self, density, grid_w, weights):
         return gaussian_smooth(density[:, :grid_w], weights)
 
     def advance(self, particles, phi_pad, density, cell_size, push, gas=None, window=None):
-        n, w, h = particles.num_active, particles.grid_w, particles.grid_h
-        fx, fy = KT.force_buffers(h, w, phi_pad.device)
+        n, w, h, device = particles.num_active, particles.grid.width, particles.grid.height, phi_pad.device
+        buffers = self._buffers
+        fx, fy = buffers.force_grids(h, w, device)
         neg_gradient(phi_pad[:, :w], fx, fy, cell_size, prescaled=True)
         accel_x = accel_y = None
         if gas is not None:
-            accel_x, accel_y = pressure_acceleration(gas, cell_size, *KT.force_buffers(h, w, phi_pad.device, "accel"))
-        KT.gather_integrate(self._stencil_for(particles.pos, n, cell_size, w, h), particles.pos, particles.vel,
-                            particles.masses, n, fx, fy, push.dt, push.damping, push.use_charge, push.strength,
-                            accel_x, accel_y, push.uniform)
+            accel_x, accel_y = pressure_acceleration(gas, cell_size, *buffers.force_grids(h, w, device, "accel"))
+        KT.gather_integrate(buffers, self._stencil_for(particles.pos, n, cell_size, w, h), particles.pos,
+                            particles.vel, particles.masses, n, fx, fy, push.dt, push.damping, push.use_charge,
+                            push.strength, accel_x, accel_y, push.uniform)
         self._stencil = None
 
     def splat_view(self, pos, n, window):
@@ -130,7 +132,7 @@ class TaichiBackend:
         return self._dummies[key]
 
     def advance(self, particles, phi_pad, density, cell_size, push, gas=None, window=None):
-        w, h, device = particles.grid_w, particles.grid_h, phi_pad.device
+        w, h, device = particles.grid.width, particles.grid.height, phi_pad.device
         density[:, :w].zero_()
         gas_model, rho, gas_scalars = KTI.NO_GAS, self._dummy(torch.float32, device), (0.0, 1.0, 0.0)
         if gas is not None:

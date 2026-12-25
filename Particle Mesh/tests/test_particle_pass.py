@@ -7,6 +7,7 @@ import taichi as ti
 import torch
 
 from particle_mesh import kernels as K
+from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights
 from particle_mesh.kernels.interface import PARKED, PARKED_KEY, Gas, Push
 from particle_mesh.physics.particles import ParticleStore
@@ -15,6 +16,7 @@ from support import DEVICE
 
 W, H, CS = 128, 96, 2.0
 UW, UH = W * CS, H * CS
+GRID = GridSpec(W, H, CS)
 N = 20000
 WINDOW = ViewWindow(30.3, 20.7, 0.85, 90, 70)          # zoomed and offset: part of the mesh, plus some of nothing
 CPU = torch.device('cpu')
@@ -60,7 +62,7 @@ def _gas(rho, model, device=CPU):
 
 
 def _store(backend, device, pos, vel, mass, tile=8, sort=True):
-    store = ParticleStore(len(pos) + 7, W, H, CS, device, backend)
+    store = ParticleStore(len(pos) + 7, GRID, device, backend)
     store.tile, store.tiles_x, store.tiles_y = tile, math.ceil(W / tile), math.ceil(H / tile)
     if sort:                                                # tile order, as the engine keeps it (same for every backend)
         keys = K.TorchBackend().sort_keys(pos, len(pos), CS * tile, store.tiles_x, store.tiles_y)
@@ -218,7 +220,7 @@ def test_torch_sort_keys():
 def test_taichi_sort_keys_match_and_reserve_one_for_parked_particles():
     pos = _state()[0]
     pos[7] = PARKED
-    store = ParticleStore(1, W, H, CS, CPU, K.TorchBackend())
+    store = ParticleStore(1, GRID, CPU, K.TorchBackend())
     live = torch.arange(N) != 7
     args = (N, CS * store.tile, store.tiles_x, store.tiles_y)
     keys = K.TaichiBackend().sort_keys(pos, *args)

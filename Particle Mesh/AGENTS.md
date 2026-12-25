@@ -149,6 +149,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 | Module | Role |
 |---|---|
 | `settings.py` | `CONFIG` (raw dict) and `SETTINGS` (frozen typed view). |
+| `geometry.py` | `GridSpec` (the mesh) and `ViewSpec` (the picture): sizes and what follows from them. |
 | `view_state.py` | `ViewState`: view toggles, colour ranges, theme index. `ViewWindow`: the part of the world on screen, in render cells. Pure Python. |
 | `runtime/bootstrap.py` | `configure_torch_env`, idempotent `init_taichi`, `print_status`. The only place that calls `ti.init`/`ti.reset`. |
 | `runtime/device.py` | `get_torch_device`, `taichi_shares_memory`, `to_taichi`, `const_tensor`, `record_event`, `host_buffer` (pinned if possible), `AsyncCounter` (reads a device counter without waiting). |
@@ -168,7 +169,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 | `ui/state.py`, `ui/input.py`, `ui/panel.py`, `ui/image_loader.py`, `ui/wheel.py` | `Controls`; `KeyEdges`/`InputController`/`FrameIntent`; the ImGui panel; image spawning; mouse wheel (Win32 hook). |
 | `app.py` | Composition root: `build_app()`, `App.frame()`/`run()`, `main()`. |
 
-**Layering** (enforced by `tests/test_layering.py`): settings/view_state → runtime → kernels → physics → render → ui → app.
+**Layering** (enforced by `tests/test_layering.py`): geometry/settings/view_state → runtime → kernels → physics → render → ui → app.
 - Only `particle_mesh.kernels` imports the Taichi kernel modules (`kernels/taichi_*`), and it never imports `physics`.
 - `ti.init`/`ti.reset` appear only in `runtime/bootstrap.py`.
 - `physics` never imports `render`, `ui` or `app`; `render` never imports `ui` or `app`.
@@ -204,7 +205,7 @@ The CPU does wait in a step that sorts (once per `SORT_INTERVAL`), when a brush 
   - **Parked particles:** with fused kernels a particle that leaves the mesh, or is erased (`ParticleStore.park_disk`), is moved to `(PARKED, PARKED)` (`kernels/interface.py`) and dropped by the next sort (every `SORT_INTERVAL` steps) or compaction, because deleting it at once would cost a GPU sync per step. So `num_active` may include dead slots. Code that touches all particles must skip them (`x >= ALIVE_MIN`); `engine.live_count` is the number to show (it lags a few steps, but never waits); `engine.settle()` drops them now, for tests, tools and exact counts. When new particles do not fit, `ParticleStore.free_slots` drops the parked ones first.
   - Tests and tools may fill rows by hand and then assign `engine.num_active`. That raises an error while particles are parked, because the next sort would drop or move rows: call `settle()` before filling them.
   - In N-body mode `engine.pm_solver` is `None`, and the arrays only have room for the N-body cap.
-  - Constructor: `SimulationEngine(initial_particles=None, solver=None)` (defaults from settings).
+  - Constructor: `SimulationEngine(settings, device=None)`. For another start count or solver pass `dataclasses.replace(settings, initial_particles=n, solver="nbody")`. The physics knows no global size: the mesh is `engine.grid` (a `GridSpec`), so engines of different sizes can live in one process.
   - Commands used by the panel: `set_potential(kind)` (resets masses/charges and rebuilds the kernel), `set_pressure_model(model)`. Slider-driven parameters (G, friction, ...) are plain attributes the panel writes, followed by `request_kernel_rebuild()` for those that shape a kernel (force range, softening, sigma).
   - View state lives in `engine.view` (a `ViewState`); `engine.show_potential`, `engine.show_field`, `engine.color_theme` and the other `ViewState` fields forward to it.
 - **UI state:** `Controls` (brush radius, spawn velocity/density, time scale, panel visibility) is shared by `InputController`, the panel and the frame loop. `Palettes` holds the theme tensors.

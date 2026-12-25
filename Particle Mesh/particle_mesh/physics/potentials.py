@@ -97,15 +97,14 @@ class Crowding:
 
 
 class PotentialsManager:
-    def __init__(self, grid_w, grid_h, cell_size, device):
-        self.grid_w = grid_w
-        self.grid_h = grid_h
-        self.cell_size = cell_size
+    def __init__(self, grid, device):
+        """grid: the mesh (geometry.GridSpec)."""
+        self.cell_size = grid.cell_size
         self.device = device
         # The boundary is open (no periodic images): every field solve zero-pads the grid to one square S x S FFT,
         # S = 2 * max(W, H), so every pair offset inside the mesh maps to a unique kernel cell and the kernel
         # reaches equally far along both axes (Hockney & Eastwood's free-space convolution).
-        self.isolated_size = 2 * max(grid_w, grid_h)
+        self.isolated_size = grid.isolated_size
 
     def padded_axes(self, fn):
         """A separable factor on the padded (S, S//2 + 1) rfft2 layout: fn(frequency in cycles per cell) evaluated

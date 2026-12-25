@@ -75,9 +75,3 @@ def test_init_taichi_is_idempotent():
     arch = ti.lang.impl.current_cfg().arch
     assert bootstrap.init_taichi() == arch
     assert bootstrap.init_taichi("cpu") == arch      # already initialised: the preference is ignored
-
-
-def test_runtime_device_is_shared():
-    from particle_mesh.physics import engine
-    from particle_mesh.runtime import device
-    assert engine.DEVICE == device.get_torch_device()
