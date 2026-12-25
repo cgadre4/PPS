@@ -1,29 +1,16 @@
 """
 Profiler view of the PM field solve: which device kernels one solve launches and how long each takes.
 
-    uv run python tools/profile_field.py [count] [--calls N] [--potential P] [--pressure M]
+    uv run python tools/profile_field.py [count] [--calls N] [--potential P] [--range R] [--pressure M]
     e.g.  uv run python tools/profile_field.py 1e6
 
-Prints the device kernels of `calls` field solves (per-solve launch count and time), heaviest first. Only trust the
-times on an idle GPU, and A/B them back to back (tools/bench_frame.py --solve-only) before acting on them.
+Heaviest kernels first, as time and launches per solve; Taichi's kernels are listed too, under their own names. Only trust
+the times on an idle GPU, and A/B them back to back (tools/bench_frame.py --solve-only) before acting on them.
 """
 import argparse
-import os
-import sys
 
-PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, PM_DIR)
-os.chdir(PM_DIR)
-
-from particle_mesh.runtime import bootstrap  # noqa: E402
-
-bootstrap.configure_torch_env()
-bootstrap.init_taichi()
-
-import torch  # noqa: E402
-from torch.profiler import ProfilerActivity, profile  # noqa: E402
-from particle_mesh.physics import engine as E  # noqa: E402
-from particle_mesh.physics.pm_solver import Pressure  # noqa: E402
+import _common as C  # first: starts Taichi and torch the way the app does
+from torch.profiler import ProfilerActivity, profile
 
 
 def _activities(device):
@@ -33,13 +20,6 @@ def _activities(device):
     elif device.type == "xpu" and hasattr(ProfilerActivity, "XPU"):
         acts.append(ProfilerActivity.XPU)
     return acts
-
-
-def _sync(device):
-    if device.type == "cuda":
-        torch.cuda.synchronize()
-    elif device.type == "xpu":
-        torch.xpu.synchronize()
 
 
 def _device_kernels(prof):
@@ -61,36 +41,23 @@ def main_():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("count", nargs="?", default="1e6", help="particle count")
     parser.add_argument("--calls", type=int, default=20, help="profiled field solves")
-    parser.add_argument("--potential", choices=("gravity", "coulomb", "harmonic", "lennard_jones"), default="gravity")
-    parser.add_argument("--pressure", choices=E.PRESSURE_MODELS, default="none")
+    C.add_scene_arguments(parser)
     args = parser.parse_args()
 
-    n = min(int(float(args.count)), E.MAX_PARTICLES)
-    eng = E.SimulationEngine(initial_particles=n)
-    eng.set_pressure_model(args.pressure)
-    eng.set_potential(args.potential)
-    s = eng.pm_solver
-    dev = eng.device
-    params = eng._physics_params()
-    pressure = Pressure(args.pressure, eng.pressure_strength, eng.gamma)
-
-    def solve():
-        s.solve_field(eng.particles, args.potential, params)
-        if pressure.active:
-            s._pressure_acceleration(eng.particles, args.potential, params, pressure)
-
-    print(f"device={dev} grid={s.grid_w}x{s.grid_h} isolated={s.isolated_size} particles={n:,d} "
-          f"potential={args.potential} pressure={args.pressure}")
-    if dev.type not in ("cuda", "xpu"):
+    n = C.particle_count(args.count)
+    eng = C.build_engine(n, args)
+    print(f"{C.describe(args)} particles={n:,d} convolution={eng.pm_solver.convolution.name}")
+    if eng.device.type not in ("cuda", "xpu"):
         print("no GPU device: nothing to profile")
         return
+    solve = C.field_solve(eng)
     for _ in range(3):
         solve()
-    _sync(dev)
-    with profile(activities=_activities(dev)) as prof:
+    C.sync(eng.device)
+    with profile(activities=_activities(eng.device)) as prof:
         for _ in range(args.calls):
             solve()
-        _sync(dev)
+        C.sync(eng.device)
 
     rows = _device_kernels(prof)
     total = sum(t for _, _, t in rows)
