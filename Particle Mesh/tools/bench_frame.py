@@ -3,7 +3,7 @@ Frame-time benchmark on an offscreen window: medians and percentiles over the fr
 
     uv run python tools/bench_frame.py [counts...] [--present] [--zoom Z] [--field] [--frames N] [--warmup N]
                                        [--solver pm|nbody] [--potential P] [--range R] [--pressure M]
-                                       [--overlap auto|on|off] [--solve-only] [--app]
+                                       [--overlap auto|on|off] [--upload-heap auto|off] [--solve-only] [--app]
     e.g.  uv run python tools/bench_frame.py 1e6 16e6 --present
           uv run python tools/bench_frame.py 1e6 --solve-only         (PM field solve only)
           uv run python tools/bench_frame.py 1e6 --pressure isothermal
@@ -19,9 +19,12 @@ window.show() needs a visible window, so without --present the frame ends at GGU
 reading the window's depth buffer, which makes GGUI draw the frame. It overstates show() somewhat, because it also copies
 the depth buffer (33 MB at 4K) and waits for queued GPU work.
 
+--upload-heap off measures without the app's hold on the small CPU-visible GPU heap (runtime.upload_heap).
+
 Always A/B performance changes back to back (e.g. against a git worktree of master), never against stored numbers.
 """
 import argparse
+import dataclasses
 import time
 
 import _common as C  # first: starts Taichi and torch the way the app does
@@ -34,8 +37,11 @@ from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.circle_renderer import CircleRenderer
 from particle_mesh.render.themes import THEMES
+from particle_mesh.runtime.upload_heap import hold_upload_heap
+from particle_mesh.settings import SETTINGS
 
 OVERLAP = {"auto": "auto", "on": True, "off": False}
+UPLOAD_HEAP = {"auto": "auto", "off": False}
 
 
 def bench_solve(eng, calls, warmup=10):
@@ -130,7 +136,7 @@ def bench_frame(scene, frames, warmup):
     return steps, presents, whole
 
 
-def bench_app(n, frames, solver):
+def bench_app(n, frames, solver, upload_heap):
     """Milliseconds of every App.frame (input, step, render, overlays, ImGui panel) on an offscreen window."""
     class OffscreenWindow:
         def __init__(self, name, res, vsync=False, pos=(0, 0)):
@@ -153,7 +159,8 @@ def bench_app(n, frames, solver):
             pass
 
     app = build_app(solver, window_factory=OffscreenWindow,
-                    engine_factory=lambda solver: E.SimulationEngine(initial_particles=n, solver=solver))
+                    engine_factory=lambda solver: E.SimulationEngine(initial_particles=n, solver=solver),
+                    settings=dataclasses.replace(SETTINGS, hold_upload_heap=upload_heap))
     times = []
     for k in range(frames + 5):
         start = time.perf_counter()
@@ -174,6 +181,8 @@ def main_():
     parser.add_argument("--warmup", type=int, default=60, help="frames before the timing starts")
     parser.add_argument("--solver", choices=("pm", "nbody"), default="pm", help="solver to time (default pm)")
     parser.add_argument("--overlap", choices=tuple(OVERLAP), default="auto", help="overlapped frames (default: as the app)")
+    parser.add_argument("--upload-heap", choices=tuple(UPLOAD_HEAP), default="auto",
+                        help="hold the small CPU-visible GPU heap (default: where the app would)")
     parser.add_argument("--solve-only", action="store_true", help="time only the PM field solve, with device events")
     parser.add_argument("--app", action="store_true",
                         help="time the whole App.frame instead (one count; default scene). For A/B only: offscreen, "
@@ -183,11 +192,17 @@ def main_():
     print(f"{C.describe(args)} view={MR.VIEW_W}x{MR.VIEW_H} zoom={args.zoom} field={args.field} solver={args.solver}")
 
     if args.app:
-        times, eng = bench_app(C.particle_count(args.counts[0], args.solver), args.frames, args.solver)
+        times, eng = bench_app(C.particle_count(args.counts[0], args.solver), args.frames, args.solver,
+                               UPLOAD_HEAP[args.upload_heap])
         print(f"{eng.num_active:>11,d}  kernels={eng.kernels.name:6s}  App.frame {C.summary(times)}")
         return
 
-    window = None if args.solve_only else ti.ui.Window("bench", (MR.WIDTH, MR.HEIGHT), show_window=False)
+    window = None
+    if not args.solve_only:
+        # Before the window, as in build_app; released at exit
+        hold = hold_upload_heap(UPLOAD_HEAP[args.upload_heap], E.DEVICE)
+        print(f"upload heap: {f'holding {hold.held_bytes >> 20} of {hold.heap_bytes >> 20} MiB' if hold else 'not held'}")
+        window = ti.ui.Window("bench", (MR.WIDTH, MR.HEIGHT), show_window=False)
     for count in args.counts:
         n = C.particle_count(count, args.solver)
         eng = C.build_engine(n, args, args.solver)

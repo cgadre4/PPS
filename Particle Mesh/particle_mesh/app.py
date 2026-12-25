@@ -16,6 +16,8 @@ from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.overlays import BrushOverlay
 from particle_mesh.render.themes import THEMES
 from particle_mesh.runtime import bootstrap
+from particle_mesh.runtime.device import get_torch_device
+from particle_mesh.runtime.upload_heap import hold_upload_heap
 from particle_mesh.settings import CONFIG, SETTINGS
 from particle_mesh.ui.input import InputController
 from particle_mesh.ui.panel import SimulationGUI
@@ -41,6 +43,7 @@ class App:
         self.brush = brush
         self.circle_renderer = circle_renderer
         self.mesh_renderer = mesh_renderer
+        self.upload_heap = None         # runtime.upload_heap.UploadHeapHold, set by build_app
         self.width = settings.width
         self.height = settings.height
         self.target_frame_time = 1.0 / settings.fps_target
@@ -98,13 +101,22 @@ class App:
         self.window.show()
 
     def run(self):
-        while self.window.running:
-            loop_start = time.time()
-            self.frame()
-            # Throttle FPS
-            loop_elapsed = time.time() - loop_start
-            if loop_elapsed < self.target_frame_time:
-                time.sleep(self.target_frame_time - loop_elapsed)
+        try:
+            while self.window.running:
+                loop_start = time.time()
+                self.frame()
+                # Throttle FPS
+                loop_elapsed = time.time() - loop_start
+                if loop_elapsed < self.target_frame_time:
+                    time.sleep(self.target_frame_time - loop_elapsed)
+        finally:
+            self.close()
+
+    def close(self):
+        """Give back what other programs could use. May be called more than once."""
+        if self.upload_heap is not None:
+            self.upload_heap.close()
+            self.upload_heap = None
 
 
 def overlaps_frames(choice, engine):
@@ -125,6 +137,10 @@ def build_app(solver=None, window_factory=None, engine_factory=None, settings=SE
     """
     window_factory = window_factory or ti.ui.Window
     engine_factory = engine_factory or SimulationEngine
+    # Before the window, whose first uploads would otherwise go into that heap. Released by App.close, or at exit
+    upload_heap = hold_upload_heap(settings.hold_upload_heap, get_torch_device())
+    if upload_heap is not None:
+        print(f"Upload heap: holding {upload_heap.held_bytes >> 20} MiB (display.HOLD_UPLOAD_HEAP)")
     window = window_factory(WINDOW_TITLE, (settings.width, settings.height), vsync=False, pos=(0, 0))
     # Mouse wheel from the Windows message loop (GGUI has none); None elsewhere or if the window isn't found
     wheel = attach_wheel(WINDOW_TITLE)
@@ -149,6 +165,7 @@ def build_app(solver=None, window_factory=None, engine_factory=None, settings=SE
     app = App(window, engine, camera, palettes, controls, controller, panel, brush, circle_renderer, mesh_renderer,
               settings)
     app.wheel = wheel
+    app.upload_heap = upload_heap
     return app
 
 

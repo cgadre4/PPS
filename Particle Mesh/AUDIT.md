@@ -543,6 +543,8 @@ Met since the review: isothermal pressure ≤ 4.5 ms per step (5.0 before, 1.1 n
 
 ### What limits the frame now
 
+> The hand-off was not a hard limit: §13 has its cause and the fix.
+
 GGUI's hand-off of the 4K image: `set_image` plus the draw took ~16 ms of CPU on their own when measured before the review (1.0 ms for an empty frame), against 6.34 ms for the step. Its cost jumps between a 3.2 and a 3.7 MB image, so a render cell size of 2 (1080p) does not help, but 4 does. Not tested: the Intel Arc (nothing here ran on it; its path is the torch one, with serial presentation), and a visible window.
 
 ### Rejected
@@ -563,3 +565,38 @@ GGUI's hand-off of the 4K image: `set_image` plus the draw took ~16 ms of CPU on
 Known and left as they are: the springs' 1/N uses `live_count`, which lags a few steps behind escapes and erasing; a brush stroke across the edge of the mesh still masks its particles, and so waits for the GPU.
 
 Next, if the hand-off ever stops being the limit: a sort spread over several steps (the slowest steps at 100M are the ones that sort, and the only regular ones that wait for the GPU).
+
+## 13. Upload heap (2026-12-25)
+
+**Cause of the slow hand-off (§12).** Without Resizable BAR, the RTX 5090 shows the CPU a 214 MiB Vulkan heap that is both device-local and host-visible. GGUI's allocator puts a new staging buffer there for every image and frees it again, which is slow. If the heap is full, it uses host memory instead, which is fast.
+
+**Fix.** `runtime/upload_heap.py` fills that heap with memory it never uses, before the window is created (`display.HOLD_UPLOAD_HEAP`).
+
+### How much to leave free
+
+Whole frame with the `show()` stand-in, 1M particles, 8192² mesh, offscreen, medians of 100 frames. Two runs for the first two columns, one for the third and for 14 and 23 MiB. At most 201 MiB could be allocated.
+
+| Left free by the setting | Held | 4K image | 1920×1080 image | 960×540 image |
+|---|---|---|---|---|
+| 0 (fill until it fails) | 201 MiB | 9.75, 9.75 ms | 8.40, 8.41 ms | 8.17 ms |
+| 14 MiB | 200 MiB | - | 8.42 ms | - |
+| **22 MiB** (used) | 192 MiB | 9.41, 9.44 ms | 8.10, 8.12 ms | 7.88 ms |
+| 23 MiB | 184 MiB | - | 13.38 ms | - |
+| 30 MiB | 184 MiB | 9.45, 9.31 ms | 16.05, 17.32 ms | 7.87 ms |
+| Not held | 0 | 19.89, 18.21 ms | 13.65, 14.49 ms | 7.86 ms |
+
+The sweep allocated in 8 MiB pieces, so 23 MiB already meant 184 MiB held. The limit is somewhere between 192 held, which is fast, and 184, which is not at 1080p; nothing in between was tried. The shipped code halves the last pieces, so where memory can be had it leaves between 22 and 23 MiB on a heap of any size. The margin counts from the heap's size, of which 13 MiB were not to be had here. If other programs hold much less than that on another machine, a 1080p image could fit in again and be slow.
+
+### Result
+
+Frame with the `show()` stand-in, 4K view, gravity; median of three alternating rounds, with their range.
+
+| Particles | `master` (3de455e) | Branch, not held | Branch, held |
+|---|---|---|---|
+| 1M | 19.54 ms (19.42-20.82) | 19.37 ms (19.25-19.51) | 9.36 ms (9.31-9.47) |
+| 16M | 19.47 ms (19.37-19.93) | 19.53 ms (19.35-19.56) | 10.23 ms (10.21-10.31) |
+| 100M | 21.38 ms (21.36-21.39) | 21.20 ms (21.19-21.28) | 17.45 ms (17.37-17.56) |
+
+The step itself did not change (6.32, 7.03 and 13.23 ms).
+
+**Side effect:** while the app runs, other programs find that heap full and use host memory too. **Not tested:** a visible window, another driver, Resizable BAR on.

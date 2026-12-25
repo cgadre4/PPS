@@ -101,6 +101,7 @@ class Settings:
     arrow_head_size: float = 0.25
     arrow_head_angle: float = 0.5
     overlap_frames: bool | str = "auto"
+    hold_upload_heap: bool | str = "auto"
     # simulation
     solver: str = "pm"
     max_particles: int = 4000000
@@ -145,6 +146,7 @@ class Settings:
             arrow_head_size=pick(d, "arrow_head_size", "arrow_head_size"),
             arrow_head_angle=pick(d, "arrow_head_angle", "arrow_head_angle"),
             overlap_frames=pick(d, "OVERLAP_FRAMES", "overlap_frames"),
+            hold_upload_heap=pick(d, "HOLD_UPLOAD_HEAP", "hold_upload_heap"),
             solver=str(pick(s, "SOLVER", "solver")).lower(),
             max_particles=pick(s, "MAX_PARTICLES", "max_particles"),
             nbody_max_particles=pick(s, "NBODY_MAX_PARTICLES", "nbody_max_particles"),

@@ -21,11 +21,12 @@ def _run(script, *args):
 @pytest.mark.parametrize("args", [
     ("--solve-only", "--potential", "coulomb", "--pressure", "polytropic"),
     ("--field", "--present", "--pressure", "isothermal"),
-    ("--solver", "nbody"),
+    ("--solver", "nbody", "--upload-heap", "off"),
 ], ids=["solve only", "frames", "nbody"])
 def test_bench_frame(args):
     out = _run("bench_frame.py", "2e3", "--frames", "3", "--warmup", "2", *args)
     assert "2,000  kernels=" in out
+    assert ("upload heap: not held" in out) or "--upload-heap" not in args
     medians = [float(ms) for ms in re.findall(r"([\d.]+) ms \(p90", out)]
     assert len(medians) == (1 if "--solve-only" in args else 3) and all(ms > 0 for ms in medians)
 
