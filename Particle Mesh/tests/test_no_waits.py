@@ -20,7 +20,7 @@ from support import DEVICE
 pytestmark = [pytest.mark.machine,
               pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
                                  reason="frames overlap on CUDA with the fused kernels only")]
-LOAD_MS = 150.0
+LOAD_MS = 80.0
 
 
 @pytest.fixture(scope="module")

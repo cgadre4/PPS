@@ -85,7 +85,7 @@ def without_legend(frame):
 
 def lit_fraction(image):
     """Share of the pixels of a frame ([x, y, rgba] in 0..1) that are not black."""
-    return float((image[..., :3].max(axis=-1) > 0.05).mean())
+    return float((image[::3, ::3, :3].max(axis=-1) > 0.05).mean())       # a ninth of them: 4K images take 0.1 s
 
 
 class SlowEvent:

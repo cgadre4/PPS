@@ -33,7 +33,7 @@ import time
 import taichi as ti
 
 import _common as C  # first: starts Taichi and torch the way the app does
-from _offscreen import OffscreenWindow
+from _offscreen import OffscreenWindow, drawing
 from particle_mesh.app import build_app, overlaps_frames
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.render.camera import SimulationCamera
@@ -86,13 +86,9 @@ class Scene:
         self.overlap = overlaps_frames(OVERLAP[args.overlap], eng)
         self.serial = MeshRenderer(eng.kernels, settings, overlap=False)
         self.overlapped = MeshRenderer(eng.kernels, settings, overlap=True) if self.overlap else self.serial
-        self._window = window
         self.view = ViewState.from_settings(settings)
         self.view.show_field = args.field
-        self._depth = None
-        if args.present:
-            from taichi.ui.staging_buffer import get_depth_ndarray
-            self._depth = get_depth_ndarray(window.window)
+        self._present = drawing(window) if args.present else None
 
     def step(self):
         """Returns the step's splat, or None."""
@@ -100,8 +96,8 @@ class Scene:
 
     def draw(self, renderer, counts):
         renderer.render_particles(self.canvas, self.eng, self.camera, self.colors, self.view, counts)
-        if self._depth is not None:
-            self._window.window.copy_depth_buffer_to_ndarray(self._depth.arr)
+        if self._present is not None:
+            self._present()
 
 
 def bench_frame(scene, frames, warmup):
@@ -141,7 +137,7 @@ def bench_frame(scene, frames, warmup):
 def bench_app(n, frames, settings, upload_heap):
     """Milliseconds of every App.frame (input, step, render, overlays, ImGui panel) on an offscreen window."""
     # Not read back: the frame is built and uploaded, but not drawn, which is where the measurement ends
-    window = functools.partial(OffscreenWindow, read_back=False)
+    window = functools.partial(OffscreenWindow, read_back=False, drawn=False)
     app = build_app(dataclasses.replace(settings, initial_particles=n, nbody_initial_particles=n, start_scene="rectangle",
                                         hold_upload_heap=upload_heap), window)
     times = []
@@ -193,8 +189,8 @@ def main(argv=None):
 
     window = None
     if not args.solve_only:
-        # Before the window and only for PM, as in build_app; released at exit
-        hold = hold_upload_heap(UPLOAD_HEAP[args.upload_heap], get_torch_device()) if args.solver == "pm" else None
+        # Before the window, as in build_app; released at exit
+        hold = hold_upload_heap(UPLOAD_HEAP[args.upload_heap], get_torch_device())
         print(f"upload heap: {f'holding {hold.held_bytes >> 20} of {hold.heap_bytes >> 20} MiB' if hold else 'not held'}")
         window = bench_window(settings.width, settings.height)
     for count in args.counts:

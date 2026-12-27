@@ -21,7 +21,6 @@ sys.path[:0] = [PM_DIR, os.path.join(PM_DIR, "tools")]
 os.chdir(PM_DIR)
 
 import taichi as ti
-from taichi.ui.staging_buffer import get_depth_ndarray
 
 from _offscreen import OffscreenWindow
 from particle_mesh import app as A
@@ -71,7 +70,6 @@ class ScriptedWindow(OffscreenWindow):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.gui = ClickingGui(self._window.get_gui())
-        self.depth = get_depth_ndarray(self._window.window)
         self.phases = list(PHASES)
         self.begin()
 
@@ -88,11 +86,7 @@ class ScriptedWindow(OffscreenWindow):
         self.held = phase.held if self.frames - self.first in phase.held_in else set()
 
     def show(self):
-        # Reading a 4K picture back takes 0.16 s, so only the last one of each phase is. Reading the depth buffer makes
-        # GGUI draw the others all the same (without that, ImGui would still be in its first frame at the end)
-        self.read_back = self.frames - self.first == self.phases[0].frames - 1
-        if not self.read_back:
-            self._window.window.copy_depth_buffer_to_ndarray(self.depth.arr)
+        self.read_back = self.frames - self.first == self.phases[0].frames - 1      # only the last one of each phase
         super().show()
 
     def shown(self):

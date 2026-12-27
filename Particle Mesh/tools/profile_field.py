@@ -10,24 +10,15 @@ the times on an idle GPU, and A/B them back to back (tools/bench_frame.py --solv
 """
 import argparse
 
-from torch.profiler import ProfilerActivity, profile
+from torch.autograd.profiler import profile
 
 import _common as C  # first: starts Taichi and torch the way the app does
-
-
-def _activities(device):
-    acts = [ProfilerActivity.CPU]
-    if device.type == "cuda":
-        acts.append(ProfilerActivity.CUDA)
-    elif device.type == "xpu" and hasattr(ProfilerActivity, "XPU"):
-        acts.append(ProfilerActivity.XPU)
-    return acts
 
 
 def _device_kernels(prof):
     """(name, launches, total device ms) of the device-side kernels in a profile, heaviest first."""
     rows = {}
-    for ev in prof.events():
+    for ev in prof.function_events:
         dev_type = str(getattr(ev, "device_type", ""))
         if "CUDA" not in dev_type and "XPU" not in dev_type:
             continue
@@ -58,7 +49,8 @@ def main(argv=None):
     for _ in range(3):
         solve()
     C.sync(eng.device)
-    with profile(activities=_activities(eng.device)) as prof:
+    # Not torch.profiler, which does the same but loads torch's whole compiler first (2 s)
+    with profile(use_device=eng.device.type, use_kineto=True) as prof:
         for _ in range(args.calls):
             solve()
         C.sync(eng.device)
