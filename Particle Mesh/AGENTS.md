@@ -169,7 +169,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 | `geometry.py` | `GridSpec` (the mesh) and `ViewSpec` (the picture): sizes and what follows from them. |
 | `view_state.py` | `ViewState`: view toggles, colour ranges, theme index. `ViewWindow`: the part of the world on screen, in render cells. Pure Python. |
 | `runtime/bootstrap.py` | `configure_torch_env`, idempotent `init_taichi`, `print_status`. The only place that calls `ti.init`/`ti.reset`. |
-| `runtime/device.py` | `get_torch_device`, `taichi_shares_memory`, `to_taichi`, `const_tensor`, `record_event`, `host_buffer` (pinned if possible), `AsyncCounter` (reads a device counter without waiting). |
+| `runtime/device.py` | `get_torch_device`, `taichi_shares_memory`, `to_taichi`, `const_tensor`, `record_event`, `copy_stream`, `host_buffer` (pinned if possible), `AsyncCounter` (reads a device counter without waiting). |
 | `runtime/upload_heap.py` | `hold_upload_heap`: keeps GGUI's uploads out of the small CPU-visible GPU heap. |
 | `kernels/__init__.py`, `interface.py` | Backend selection (`make_backend`), the two backends and `nbody_accel`; the `ParticleKernels` protocol, `Particles` (what the kernels use of a `ParticleStore`), `Push`, `Gas` and the parking convention. |
 | `kernels/torch_impl.py`, `taichi_impl.py` | The particle kernels of the two backends. |
@@ -194,7 +194,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 
 ### Frame loop (`App.frame`)
 
-A pending resolution change → input (`InputController.process` → `FrameIntent`) → brush spawn/erase → `engine.step(dt, window)` → render (`MeshRenderer.render_pm` or `CircleRenderer.render_nbody`) → brush ring → ImGui panel (or the "show panel" arrow) → `window.show()`. `App.run()` adds the FPS throttle (`FrameLimiter` with `controls.fps_cap`, 0 = none); it keeps a schedule, because `time.sleep` wakes up 0.2-0.3 ms late and that would add up. `dt = (1/FPS_TARGET) * 10**controls.log_time` (the previous frame's slider value), whatever the cap: a higher frame rate than FPS_TARGET makes the simulation run faster in real time.
+A pending resolution change → input (`InputController.process` → `FrameIntent`) → brush spawn/erase → `engine.step(dt, window)` → render (`MeshRenderer.render_pm` or `CircleRenderer.render_nbody`) → ImGui panel (GGUI draws it on top whatever the order) → brush ring, whose upload waits for the GPU, so everything that does not comes before it → "show panel" arrow while the panel is hidden → `window.show()`. `App.run()` adds the FPS throttle (`FrameLimiter` with `controls.fps_cap`, 0 = none); it keeps a schedule, because `time.sleep` wakes up 0.2-0.3 ms late and that would add up. `dt = (1/FPS_TARGET) * 10**controls.log_time` (the previous frame's slider value), whatever the cap: a higher frame rate than FPS_TARGET makes the simulation run faster in real time.
 
 The panel's resolution buttons only write a `ui.state.ResolutionRequest` into `Controls`. A mesh switch can block: an app that started at physics x2 or higher compiles the 8192 FFT kernel at its first switch to x1 (about 1 s from Taichi's disk cache, about 20 s the first time on a machine). So the next frame still shows the old mesh with the notice "Preparing the mesh...", and the frame after it starts by doing the switch (`App._change_resolution`), panel open or not. A `MeshError` ends up in the same line of the panel.
 
@@ -205,7 +205,7 @@ density of the current positions is already in the padded buffer (left there by 
 rfft rows -> column_conv (one Taichi kernel) -> irfft rows -> phi
 (gas pressure: smooth the density into a grid of its own)
 one particle pass: gather from phi and that grid, kick, drift, park escapes, deposit for the next step, splat the view
-colour -> non-blocking copy to a host slot; meanwhile the CPU hands the previous frame to GGUI
+colour -> non-blocking copy to a host slot, on a stream of its own; meanwhile the CPU hands the previous frame to GGUI
 ```
 
 The CPU does wait in a step that sorts (once per `SORT_INTERVAL`), when a brush stroke crosses the edge of the mesh, when a stroke or image no longer fits and parked particles have to make room, and for one-off work such as a kernel rebuild. `present` waits for the previous frame's copy, which is the pacing.
@@ -317,6 +317,7 @@ All image math runs in PyTorch on the simulation device; Taichi only receives fi
 - **Presentation (`FramePresenter`):** `submit(image, lines)` copies a frame to a pinned host slot, `present(canvas)` hands a slot to GGUI.
   - Overlapped (two slots): the copy is only queued, and `present` waits for and draws the *previous* frame, while the GPU computes the new one. One frame of latency; the brush ring is drawn at the current cursor, so it leads the picture by one frame. `MeshRenderer.reset()` (called by frames without a mesh picture) drops queued frames, and the first frame after it shows itself.
   - It only pays off while nothing in the frame waits for the GPU. Keep syncs out of the step and the renderers: `.item()`, `bool(tensor)`, boolean-mask indexing, and also creating a small tensor from Python values on the device (`torch.tensor(..., device=...)` waits for the upload; use scalars or `const_tensor`).
+  - On CUDA the overlapped copies run on `runtime.device.copy_stream`, beside the next step's kernels. The slot therefore keeps the image and the lines until the copy is done: the allocator would give their memory to the next step at once. Never write to a submitted image. Elsewhere the copies stay on the current stream.
   - Serial (one slot, the default of `MeshRenderer`): a blocking copy, so tests and tools see the frame they just rendered.
   - `render/ggui_present.py` is the only module touching Taichi's private canvas API (`PyCanvas.set_image(host_info)` and the like: what `Canvas.set_image` does after its to_rgba8 conversion, minus that conversion and the `from_torch` upload). A public-API fallback covers the case where the PyCanvas attribute disappears.
 - **Overlays:** the brush ring and the "show panel" arrow are GGUI primitives drawn afterwards from host vertex buffers (`render/overlays.BrushOverlay`; the ring is recomputed only when the cursor or brush size changes).

@@ -67,6 +67,13 @@ def record_event(device: torch.device) -> torch.Event | None:
     return event
 
 
+@functools.cache
+def copy_stream(device: torch.device) -> torch.Stream | None:
+    """The stream for copies that may run beside the kernels of the current stream: one per device, on CUDA. None
+    elsewhere: on Intel XPU it has not been tried."""
+    return torch.cuda.Stream(device) if device.type == 'cuda' else None
+
+
 def empty_cache(device: torch.device) -> None:
     """Give the device memory that torch keeps for reuse back to the driver, so that it can be cut up differently."""
     if device.type != 'cpu':

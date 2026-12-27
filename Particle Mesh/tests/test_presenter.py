@@ -1,5 +1,6 @@
 """Presentation: which frame FramePresenter shows, the force arrows' vertices, and App.frame's use of the step's splat."""
 import math
+import weakref
 from types import SimpleNamespace
 
 import numpy as np
@@ -8,15 +9,17 @@ import torch
 
 from particle_mesh import app as A
 from particle_mesh.geometry import ViewSpec
+from particle_mesh.render import frame_presenter
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.arrows import VERTICES_PER_ARROW, ForceArrows
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.frame_presenter import FramePresenter
 from particle_mesh.render.themes import THEMES
+from particle_mesh.runtime.device import copy_stream
 from particle_mesh.ui.state import Controls
 from particle_mesh.view_state import ViewWindow
-from support import TEST_SETTINGS
+from support import DEVICE, TEST_SETTINGS
 
 W, H = 6, 4
 
@@ -83,8 +86,9 @@ def test_overlap_shows_the_previous_frame(make_engine, monkeypatch):
 
 @pytest.mark.parametrize("overlap", [False, True])
 def test_frames_survive_reuse_of_the_device_image(make_engine, monkeypatch, overlap):
-    """The caller drops the image after submit(): work queued later must not reach the copy, however large the image and
-    however busy the GPU. Also covers images in transposed memory order (the potential view's)."""
+    """The caller drops the image after submit(): the next image, which may get the same memory, must not reach the copy,
+    however large they are and however busy the GPU. Also covers images in transposed memory order (the potential
+    view's)."""
     canvas, device = RecordingCanvas(monkeypatch), make_engine().device
     p = FramePresenter(1500, 1000, overlap=overlap)
     for k in range(6):
@@ -93,9 +97,55 @@ def test_frames_survive_reuse_of_the_device_image(make_engine, monkeypatch, over
             busy = busy @ busy
         image = torch.full((1000, 1500), k, dtype=torch.int32, device=device).t()
         p.submit(image)
-        image.fill_(-1)                             # in the same memory, but queued after the copy
+        del image
+        following = torch.full((1000, 1500), -1, dtype=torch.int32, device=device)
         p.present(canvas)
         assert (canvas.images[-1] == (max(k - 1, 0) if overlap else k)).all()
+        del following
+
+
+needs_copy_stream = pytest.mark.skipif(copy_stream(DEVICE) is None, reason="frames are copied on the kernels' stream here")
+
+
+@needs_copy_stream
+def test_a_frame_is_kept_until_its_copy_is_done(make_engine, monkeypatch):
+    canvas, device = RecordingCanvas(monkeypatch), make_engine().device
+    p = FramePresenter(W, H, overlap=True)
+    image, lines = frame(1, device), torch.ones((4, 12), device=device)
+    kept = weakref.ref(image), weakref.ref(lines)
+    p.submit(image, lines)
+    del image, lines
+    assert None not in (kept[0](), kept[1]())
+    p.present(canvas)                               # waits for the copy
+    assert kept[0]() is None and kept[1]() is None
+    # A slot that is filled again without having been presented must not drop its frame early either
+    waited = []
+    event = SimpleNamespace(synchronize=lambda: waited.append(p._slots[1]._sources))
+    p.submit(frame(2, device))
+    p.reset()
+    p.submit(frame(3, device))                      # slot 0
+    p._slots[1].event = event
+    p.submit(frame(4, device))
+    assert len(waited) == 1 and int(waited[0][0][0, 0]) == 2
+
+
+@needs_copy_stream
+def test_the_copy_stream_changes_nothing_in_the_picture(make_engine, monkeypatch):
+    canvas = RecordingCanvas(monkeypatch)
+    eng = make_engine(20000)
+    eng.step(1e-3)
+    settings = eng.settings
+    camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
+    colors = Palettes(THEMES, eng.device).get(0)
+    eng.view.show_field = True
+    for stream in (copy_stream(eng.device), None):
+        monkeypatch.setattr(frame_presenter, "copy_stream", lambda device, stream=stream: stream)
+        renderer = MR.MeshRenderer(eng.kernels, settings, overlap=True)
+        for _ in range(2):
+            renderer.render_pm(canvas, eng, camera, colors)
+    assert len(canvas.images) == len(canvas.lines) == 4 and canvas.images[0].any()
+    assert all(np.array_equal(image, canvas.images[0]) for image in canvas.images[1:])
+    assert all(np.array_equal(vertices, canvas.lines[0][0]) for vertices, _ in canvas.lines[1:])
 
 
 @pytest.mark.parametrize("overlap", [False, True])

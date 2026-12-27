@@ -2,7 +2,7 @@
 Composition root: builds the window, engine, renderers and UI, and runs the frame loop.
 
 Frame: another resolution, if asked for -> input -> brush spawn/erase -> engine.step(dt) -> render (PM mesh or N-body
-circles) -> overlays -> ImGui panel -> window.show() -> FPS throttle (run() only).
+circles) -> ImGui panel -> overlays -> window.show() -> FPS throttle (run() only).
 dt = (1 / FPS_TARGET) * 10**controls.log_time, however many frames per second there are.
 """
 import time
@@ -137,12 +137,14 @@ class App:
             if engine.num_active > 0:
                 self.circle_renderer.render_nbody(canvas, engine, self.camera, active_map)
 
-        # Overlays, then the panel (or the "show panel" arrow while it is hidden)
-        self.brush.draw_ring(canvas, intent.ring_norm, controls.radius, self.width, self.height, erasing=intent.erase)
-        if not controls.ui_open:
-            self.brush.draw_arrow(canvas)
-        else:
+        # The panel comes first: GGUI draws it on top of everything whatever the order, and the ring's upload can wait
+        # for the GPU to finish the last picture. While the panel is hidden there is an arrow that brings it back
+        panel_open = controls.ui_open
+        if panel_open:
             self.panel.render(self.imgui, self.fps_display)
+        self.brush.draw_ring(canvas, intent.ring_norm, controls.radius, self.width, self.height, erasing=intent.erase)
+        if not panel_open:
+            self.brush.draw_arrow(canvas)
 
         self.window.show()
 

@@ -8,13 +8,16 @@ Overlapping: with two slots, submit() only queues the copy and present() draws t
 frame while the CPU hands over the one before. On an RTX 5090 that saves 0.3 to 1.6 ms of a frame with 4K images and about
 0.3 ms with 1080p ones (AUDIT §13), and costs one frame of latency. Without overlap there is one slot, a blocking copy and
 no added latency.
+
+On CUDA the queued copies have a stream of their own. A 4K image takes over a millisecond to copy, and on the stream of the
+kernels the next step would have to wait for it.
 """
 import numpy as np
 import taichi as ti
 import torch
 
 from particle_mesh.render import ggui_present
-from particle_mesh.runtime.device import host_buffer, record_event
+from particle_mesh.runtime.device import copy_stream, host_buffer, record_event
 
 
 class _Slot:
@@ -26,8 +29,24 @@ class _Slot:
         self.lines = None               # allocated by the first frame that has lines
         self.has_lines = False
         self.event = None
+        self._sources = None            # the device tensors that a copy on another stream still reads
 
-    def fill(self, image, lines, blocking):
+    def fill(self, image, lines, blocking, stream=None):
+        """stream: queue the copies there, behind what the current stream has been given so far. None: on the current
+        stream."""
+        self.wait()                     # only after a reset: otherwise a slot is presented before its next turn
+        if stream is None:
+            self._copy(image, lines, blocking)
+            return
+        ready = record_event(image.device)
+        with torch.cuda.stream(stream):
+            stream.wait_event(ready)
+            self._copy(image, lines, blocking)
+        # The allocator gives freed memory to the next work of the current stream at once, and that does not wait for
+        # the copy. So keep the tensors until wait() has seen it done
+        self._sources = image, lines
+
+    def _copy(self, image, lines, blocking):
         self.image.copy_(image, non_blocking=not blocking)
         self.has_lines = lines is not None
         if self.has_lines:
@@ -39,7 +58,7 @@ class _Slot:
     def wait(self):
         if self.event is not None:
             self.event.synchronize()
-            self.event = None
+            self.event = self._sources = None
 
 
 class FramePresenter:
@@ -57,11 +76,12 @@ class FramePresenter:
         """
         Queue a frame. image: (view_w, view_h) packed RGBA8 int32 on the sim device, GGUI [x, y] layout, y = 0 at the
         bottom. lines: None, or (n, VERTEX_STRIDE) float32 vertices on the sim device, two per line. Both may be dropped
-        right away: whatever reuses their memory is queued behind the copy.
+        right away, but not written to: with overlap the copy may not have started.
         """
         if not self._slots:
             self._slots = [_Slot(self.view_w, self.view_h) for _ in range(2 if self.overlap else 1)]
-        self._slots[self._submitted % len(self._slots)].fill(image, lines, blocking=not self.overlap)
+        self._slots[self._submitted % len(self._slots)].fill(
+            image, lines, blocking=not self.overlap, stream=copy_stream(image.device) if self.overlap else None)
         self._submitted += 1
 
     def present(self, canvas: ti.ui.Canvas) -> None:
