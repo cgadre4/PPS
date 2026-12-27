@@ -6,6 +6,7 @@ from collections.abc import Callable
 import taichi as ti
 
 from particle_mesh.geometry import RENDER_MULTIPLIERS
+from particle_mesh.physics import registry
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
@@ -67,7 +68,7 @@ class SimulationGUI:
     def _param(self, gui, key):
         """The slider of a parameter (params.PARAMS), labelled "<label>###<key>": ImGui identifies it by what follows ###,
         so the label may change. On a logarithmic scale ImGui would show the exponent only, so there the label contains
-        the value. Returns whether the user moved it; only then is the value written."""
+        the value. The value is only written if the user moved it."""
         spec = self.settings.param(key)
         owner = self._owners[spec.owner]
         value = getattr(owner, spec.attribute)
@@ -78,13 +79,14 @@ class SimulationGUI:
             low, high, shown = spec.low, spec.high, value
             new = slider(gui, f"{spec.label}###{key}", shown, low, high)
         if new == shown:
-            return False
+            return
         if ctypes.c_float(new).value in (ctypes.c_float(low).value, ctypes.c_float(high).value):
             new = spec.low if new < (low + high) / 2 else spec.high     # an end means the end, not nearly
         elif spec.scale == "log":
             new = 10.0 ** new
         setattr(owner, spec.attribute, spec.clamp(new))
-        return True
+        if spec.shapes_kernel:
+            self.engine.request_kernel_rebuild()
 
     def _scene_centre(self):
         """Screen pixel at the centre of the scene area, right of the panel (the panel is open while it draws)."""
@@ -156,27 +158,19 @@ class SimulationGUI:
 
         gui.text("")
         gui.text("--- ACTIVE POTENTIAL ---")
-        gui.text(f"Selected: {engine.potential_type.upper()}")
-        if gui.button("Force: Gravity"):
-            engine.set_potential('gravity')
-        if gui.button("Force: Lennard-Jones"):
-            engine.set_potential('lennard_jones')
-        if gui.button("Force: Mutual Springs"):
-            engine.set_potential('harmonic')
-        if gui.button("Force: Coulomb"):
-            engine.set_potential('coulomb')  # randomises +/-1 charges
+        gui.text(f"Selected: {engine.potential.label}")
+        for potential in registry.POTENTIALS.values():
+            if gui.button(f"Force: {potential.label}"):
+                engine.set_potential(potential.key)
 
         # --- Gas Pressure (PM Mode only) ---
         if pm:
             gui.text("")
             gui.text("--- GAS PRESSURE ---")
-            gui.text(f"Selected: {engine.pressure_model.upper()}")
-            if gui.button("Gas: Cold Dust (None)"):
-                engine.set_pressure_model('none')
-            if gui.button("Gas: Isothermal (Linear)"):
-                engine.set_pressure_model('isothermal')
-            if gui.button("Gas: Polytropic (Adiabatic)"):
-                engine.set_pressure_model('polytropic')
+            gui.text(f"Selected: {registry.GAS_MODELS[engine.pressure_model].label}")
+            for model in registry.GAS_MODELS.values():
+                if gui.button(f"Gas: {model.label}"):
+                    engine.set_pressure_model(model.key)
 
         # --- Visual Theme Theme ---
         gui.text("")
@@ -200,40 +194,30 @@ class SimulationGUI:
         gui.text("--- ENGINE MODIFIERS ---")
 
         # Universal Force Range (Yukawa screening)
-        if self._param(gui, "gravity_range"):
-            engine.request_kernel_rebuild()
+        self._param(gui, "gravity_range")
 
         # Gas pressure scaling (PM Mode only)
         if pm:
             self._param(gui, "pressure")
-            if engine.pressure_model == 'polytropic':
+            if registry.GAS_MODELS[engine.pressure_model].uses_gamma:
                 self._param(gui, "polytropic_gamma")
 
         self._param(gui, "friction")
 
         # Force Softening
         # Softening length in world units: Plummer epsilon of N-body and of the sampled PM kernels (and the pressure
-        # smoothing length). The sampled kernels depend on it, so changes rebuild them.
-        if self._param(gui, "softening_length"):
-            engine.request_kernel_rebuild()
+        # smoothing length)
+        self._param(gui, "softening_length")
 
         self._param(gui, "time_scale_log")
 
         # --- Potential Coefficients ---
         gui.text("")
         gui.text("--- POTENTIAL COEFFICIENTS ---")
-        if engine.potential_type in ('gravity', 'coulomb'):
-            self._param(gui, "gravity")
-
-        elif engine.potential_type == 'harmonic':
-            self._param(gui, "spring_k")
-
-        elif engine.potential_type == 'lennard_jones':
-            self._param(gui, "epsilon")
-            if self._param(gui, "sigma"):
-                engine.request_kernel_rebuild()
-            if engine.crowding.value >= 2:
-                gui.text(f"Dense scene: force divided by {engine.crowding.value}")
+        for key in engine.potential.params:
+            self._param(gui, key)
+        if engine.potential.crowded and engine.crowding.value >= 2:
+            gui.text(f"Dense scene: force divided by {engine.crowding.value}")
 
         # --- Uniform Gravity Field ---
         gui.text("")
@@ -245,8 +229,8 @@ class SimulationGUI:
         gui.text("")
         gui.text("--- SPAWNER BRUSH ---")
         self._param(gui, "brush_radius")
-        # Gravity: multiple of the circular orbit speed (1 = equilibrium disk, negative = counter-rotating).
-        # Other potentials: thermal speed multiplier.
+        # Potentials with orbits: multiple of the circular orbit speed (1 = equilibrium disk, negative = counter-rotating).
+        # The others: of their thermal speed.
         self._param(gui, "spawn_velocity")
         self._param(gui, "spawn_density")
 

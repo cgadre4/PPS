@@ -364,12 +364,12 @@ def sort_keys_kernel(pos: ndarray(), keys: ndarray(), n: ti.i32, inv_tile: ti.f3
 @ti.kernel
 def nbody_accel_kernel(
     pos: ti.types.ndarray(), mass: ti.types.ndarray(), acc: ti.types.ndarray(), num_active: ti.i32,
-    strength: ti.f32, spring_k_over_n: ti.f32, epsilon: ti.f32, sigma: ti.f32, soft2: ti.f32, inv_range: ti.f32,
+    strength: ti.f32, sigma: ti.f32, soft2: ti.f32, inv_range: ti.f32,
     kind: ti.template(), screened: ti.template()
 ):
     """
-    Exact pairwise accelerations, one thread per target particle, same force laws as nbody_solver's torch path
-    (kind: 0 gravity, 1 Coulomb, 2 harmonic, 3 Lennard-Jones). Fused: no N x N temporaries at all.
+    Exact pairwise accelerations, one thread per target particle, same force laws as physics.registry.POTENTIALS
+    (kind: 0 gravity, 1 Coulomb, 2 harmonic, 3 Lennard-Jones; strength: Potential.strength). Fused: no N x N temporaries at all.
     The self term needs no special case: its displacement is exactly 0 and every force is finite there.
     kind and screened (inv_range > 0) are compile-time constants: one specialised kernel per
     combination, with no per-pair branches, no exp when unscreened (the default), one rsqrt and no divisions.
@@ -395,13 +395,13 @@ def nbody_accel_kernel(
             elif ti.static(kind == 1):
                 f = -strength * mj * screen * inv_r * inv_r
             elif ti.static(kind == 2):
-                f = spring_k_over_n * mj * screen
+                f = strength * mj * screen
             else:
                 inv_rf = ti.min(inv_r, max_inv_rf)          # the force stays constant inside the core
                 s = sigma * inv_rf
                 s6 = s * s * s * s * s * s
                 # Repulsive -dV/dr: pushes the target away from the source, along -(dx, dy)
-                force_mag = 24.0 * epsilon * inv_rf * (2.0 * s6 * s6 - s6)
+                force_mag = 24.0 * strength * inv_rf * (2.0 * s6 * s6 - s6)
                 f = -force_mag * inv_r * mj * screen
             ax += f * dx
             ay += f * dy

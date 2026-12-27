@@ -7,10 +7,10 @@ import torch
 
 from particle_mesh.kernels.grid_ops import block_sums
 from particle_mesh.kernels.interface import LJ_CORE
-from particle_mesh.physics import engine as E
 from particle_mesh.physics.nbody_solver import own_tile_count
-from particle_mesh.physics.potentials import Crowding, attraction
-from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W
+from particle_mesh.physics.potentials import Crowding
+from particle_mesh.physics.registry import POTENTIALS
+from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, force_params
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2
@@ -36,7 +36,7 @@ def _finite(eng):
     return bool(torch.isfinite(eng.pos[:n]).all() and torch.isfinite(eng.vel[:n]).all())
 
 
-@pytest.mark.parametrize("potential", E.POTENTIALS)
+@pytest.mark.parametrize("potential", POTENTIALS)
 @pytest.mark.parametrize("scene", ["start", "brush", "nbody"])
 def test_a_second_of_every_potential_keeps_the_particles(make_engine, scene, potential):
     eng = _scene(make_engine, scene, potential)
@@ -52,13 +52,13 @@ def test_a_second_of_every_potential_keeps_the_particles(make_engine, scene, pot
 # ---- the force law
 
 def test_the_force_is_constant_inside_the_core_and_continuous():
-    p = {"epsilon": 1000.0, "sigma": 40.0, "softening_length": 0.0, "force_range": math.inf}
-    edge = LJ_CORE * p["sigma"]
-    a = attraction("lennard_jones", p, torch.tensor([1e-3, 1.0, 0.5 * edge, edge, edge * (1 + 1e-9)],
-                                                    dtype=torch.float64))
+    p = force_params(softening_length=0.0)
+    edge = LJ_CORE * p.sigma
+    a = POTENTIALS["lennard_jones"].attraction(p, torch.tensor([1e-3, 1.0, 0.5 * edge, edge, edge * (1 + 1e-9)],
+                                                               dtype=torch.float64))
     assert torch.allclose(a, a[3].expand(5), rtol=1e-6)
     s6 = LJ_CORE ** -6
-    assert float(a[3]) == pytest.approx(-24.0 * p["epsilon"] / edge * (2.0 * s6 * s6 - s6), rel=1e-12)
+    assert float(a[3]) == pytest.approx(-24.0 * p.epsilon / edge * (2.0 * s6 * s6 - s6), rel=1e-12)
 
 
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
@@ -132,7 +132,10 @@ def test_what_resets_the_crowding(make_engine, solver, count):
     eng.softening_length = 3.0
     eng.precompute_kernel()
     eng.step(1e-6)
+    eng.set_potential("lennard_jones")              # the active one: nothing happens
+    eng.step(1e-6)
     assert _held(eng) == dense
+    eng.set_potential("gravity")
     eng.set_potential("lennard_jones")
     eng.step(1e-6)
     assert _held(eng) < 0.5 * dense

@@ -4,58 +4,13 @@ from collections.abc import Callable
 import torch
 
 from particle_mesh.geometry import GridSpec
-from particle_mesh.kernels.interface import LJ_CORE
+from particle_mesh.physics.registry import ForceParams, Potential
 from particle_mesh.runtime.device import AsyncCounter
 
 # Radial potential tables are integrated on this many samples per physics cell
 _TABLE_SAMPLES_PER_CELL = 16
 # Elements per chunk when sampling a radial table onto a grid (bounds the int64 index temporaries)
 _SAMPLE_CHUNK = 1 << 22
-
-
-def attraction(potential_type: str, params: dict, d: torch.Tensor) -> torch.Tensor:
-    """
-    Radial acceleration a(d) of a target towards a unit source at distance d (positive = pulled towards it): the
-    direct N-body force law (nbody_solver, taichi_impl.nbody_accel_kernel), so the PM kernels built from it match
-    N-body by construction. Plummer softening r = sqrt(d^2 + eps^2) and exponential force-range screening.
-    Coulomb is gravity with the opposite sign (the gather multiplies by the target's own charge). Lennard-Jones keeps
-    its force constant within LJ_CORE sigma; it is linear in epsilon.
-    params: what engine._physics_params returns. There are no defaults, so that a forgotten one cannot go unnoticed.
-    """
-    eps2 = params['softening_length'] ** 2
-    inv_range = 1.0 / params['force_range']
-    r2 = d * d + eps2
-    r = torch.sqrt(r2)
-    screen = torch.exp(-r * inv_range)
-    if potential_type in ('gravity', 'coulomb'):
-        sign = 1.0 if potential_type == 'gravity' else -1.0
-        return sign * params['G'] * screen * d / r2          # |a| = G * m / r: the 2D law
-    if potential_type == 'harmonic':
-        return params['spring_k'] * screen * d                # mean-field 1/N applied by the solver
-    if potential_type == 'lennard_jones':
-        sigma = params['sigma']
-        rf = r.clamp(min=LJ_CORE * sigma)
-        s6 = (sigma / rf) ** 6
-        repulsion = 24.0 * params['epsilon'] / rf * (2.0 * s6 * s6 - s6)
-        return -repulsion * screen * d / r
-    raise ValueError(f"Unknown potential type: {potential_type}")
-
-
-def unit_params(params: dict) -> dict:
-    """params with G, spring_k and epsilon = 1: the shape of the force law, which the Fourier kernel is built from."""
-    return {**params, 'G': 1.0, 'spring_k': 1.0, 'epsilon': 1.0}
-
-
-def strength(potential_type: str, params: dict, count: int) -> float:
-    """
-    The scalar in front of the force law, applied to the gathered field: changing it needs no kernel rebuild. Harmonic
-    springs use mean-field scaling (force per unit total mass, as in the N-body solver), hence 1 / count.
-    """
-    if potential_type in ('gravity', 'coulomb'):
-        return params['G']
-    if potential_type == 'harmonic':
-        return params['spring_k'] / max(count, 1)
-    return params['epsilon']
 
 
 class Crowding:
@@ -133,7 +88,7 @@ class PotentialsManager:
         i = torch.arange(n, device=self.device, dtype=torch.float32)
         return torch.where(i > n / 2.0, i - n, i) * self.cell_size
 
-    def _radial_potential(self, potential_type, params, r_max):
+    def _radial_potential(self, potential, params, r_max):
         """
         V(d) = -integral_d^r_max a(s) ds on a fine radial table (float64 on the CPU, trapezoid rule), so that
         a = -dV/dd reproduces the N-body force law. V is zero at r_max: large constant offsets would cost float32
@@ -141,7 +96,7 @@ class PotentialsManager:
         """
         h = self.cell_size / _TABLE_SAMPLES_PER_CELL
         d = torch.arange(int(math.ceil(r_max / h)) + 2, dtype=torch.float64) * h
-        a = attraction(potential_type, params, d)
+        a = potential.attraction(params, d)
         cum = torch.cat([torch.zeros(1, dtype=torch.float64), torch.cumsum((a[1:] + a[:-1]) * (0.5 * h), 0)])
         return (cum - cum[-1]).to(device=self.device, dtype=torch.float32), h
 
@@ -154,19 +109,23 @@ class PotentialsManager:
         v0 = table[i0]
         return v0.add_(table[i0 + 1].sub_(v0).mul_(frac))
 
-    def _sampled_kernel(self, potential_type, params):
+    def get_fourier_kernel(self, potential: Potential, params: ForceParams) -> torch.Tensor:
         """
-        rfft2 of the radial potential V, sampled at the signed-offset distance of every cell of the (S, S) grid from cell
-        (0, 0), as real float32. V is even along both axes (V[i] = V[S - i]), and so the transform along each of them is
-        real and even again. Hence only the rows 0..S/2 are sampled, only real parts are kept (half the kernel's memory,
-        and a real x complex multiply per step), and the other half of the result is a mirror image. In chunks, which
-        also bounds the memory: 0.9 GB instead of the 3.2 of one rfft2 at S = 16384, and 13 ms instead of 20.
+        The interaction kernel in Fourier space, per unit source mass per cell: rfft2 of the real-space potential V of
+        the force law (Potential.attraction), sampled at the signed-offset distance of every cell of the padded (S, S)
+        grid (S = isolated_size) from cell (0, 0). Layout (S, S//2 + 1), real float32. Free-space convolution (Hockney &
+        Eastwood): no k = 0 removal, the full sum is the physics.
+
+        V is even along both axes (V[i] = V[S - i]), and so the transform along each of them is real and even again.
+        Hence only the rows 0..S/2 are sampled, only real parts are kept (half the kernel's memory, and a real x complex
+        multiply per step), and the other half of the result is a mirror image. In chunks, which also bounds the memory:
+        0.9 GB instead of the 3.2 of one rfft2 at S = 16384, and 13 ms instead of 20.
         """
         s = self.isolated_size
         half = s // 2 + 1
         offsets = self._offsets(s)
         dy, dx_squared = offsets[:half], offsets[None, :] ** 2
-        table, spacing = self._radial_potential(potential_type, params, self.cell_size * math.hypot(s / 2, s / 2))
+        table, spacing = self._radial_potential(potential, params, self.cell_size * math.hypot(s / 2, s / 2))
         chunk = max(1, _SAMPLE_CHUNK // s)
         along_x = torch.empty((half, half), device=self.device)             # (y, kx)
         for j in range(0, half, chunk):
@@ -180,21 +139,6 @@ class PotentialsManager:
             kernel[:half, i:i + chunk] = columns
             kernel[half:, i:i + chunk] = columns[1:-1].flip(0)
         return kernel
-
-    def get_fourier_kernel(self, potential_type: str, params: dict) -> torch.Tensor:
-        """
-        The 2D Fourier-space interaction kernel K_k for the selected potential, per unit source mass per cell: the
-        real-space potential of the N-body force law (attraction()) sampled on the zero-padded square (S, S) grid
-        (S = isolated_size) and FFT'd, in rfft2 layout (S, S//2 + 1), real float32. Free-space convolution (Hockney &
-        Eastwood): no k = 0 removal, the full sum is the physics.
-
-        potential_type: 'gravity', 'lennard_jones', 'harmonic', 'coulomb'
-        params: dict containing sliders (G, epsilon, sigma, spring_k, force_range, softening_length);
-                force_range = inf means no screening.
-        """
-        if potential_type not in ('gravity', 'coulomb', 'harmonic', 'lennard_jones'):
-            raise ValueError(f"Unknown potential type: {potential_type}")
-        return self._sampled_kernel(potential_type, params)
 
     def get_uniform_gravity_forces(self, magnitude: float, angle_deg: float) -> tuple[float, float]:
         """

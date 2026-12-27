@@ -6,11 +6,12 @@ import torch
 
 from particle_mesh.kernels import Push, make_backend
 from particle_mesh.kernels.convolution import make_convolution
-from particle_mesh.physics import spawner
+from particle_mesh.physics import registry, spawner
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
+from particle_mesh.physics.registry import ForceParams, Potential
 from particle_mesh.runtime.device import empty_cache, get_torch_device
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import VIEW_FIELDS, ViewState, ViewWindow
@@ -19,10 +20,6 @@ from particle_mesh.view_state import VIEW_FIELDS, ViewState, ViewWindow
 KERNEL_REBUILD_DELAY = 0.15
 # Steps between clean-ups of particles that left the mesh, when no sort does it (SORT_INTERVAL 0)
 PARKED_CLEANUP_INTERVAL = 50
-
-SOLVERS = ('pm', 'nbody')
-POTENTIALS = ('gravity', 'lennard_jones', 'harmonic', 'coulomb')
-PRESSURE_MODELS = ('none', 'isothermal', 'polytropic')
 
 
 class MeshError(RuntimeError):
@@ -59,8 +56,6 @@ class SimulationEngine:
         to start with (N-body: at most NBODY_MAX_PARTICLES) and the start value of every parameter. device: where the
         particles live and the solvers run; default: runtime.device.get_torch_device.
         """
-        if settings.solver not in SOLVERS:
-            raise ValueError(f"Unknown solver {settings.solver!r}: use {' or '.join(map(repr, SOLVERS))}")
         self.settings = settings
         self.device = device or get_torch_device()
         self.base_grid = settings.base_grid     # the mesh at multiplier 1
@@ -70,8 +65,8 @@ class SimulationEngine:
 
         # Solver & Mode Settings
         self.solver_type = settings.solver
-        self.potential_type = 'gravity'     # one of POTENTIALS
-        self.pressure_model = 'none'        # one of PRESSURE_MODELS
+        self.potential_type = 'gravity'     # a key of registry.POTENTIALS: see set_potential
+        self.pressure_model = 'none'        # a key of registry.GAS_MODELS
 
         for spec in settings.params.values():
             if spec.owner == "engine":
@@ -112,11 +107,11 @@ class SimulationEngine:
         # Opt-in multi-rate PM: rebuild the field (deposit + FFT) every FIELD_INTERVAL steps; 1 = every step
         self.field_interval = settings.field_interval
         self._field_dirty = True       # particles added/removed or kernel changed since the last field solve
-        # Freshly spawned gravity disks waiting for their orbit speeds: (start, end, centre_x, centre_y, vel_mult).
+        # Freshly spawned disks (of potentials with orbits) waiting for their orbit speeds: (start, end, centre_x, centre_y, vel_mult).
         # Applied inside step() from that step's own field, so spawning needs no second solve (AUDIT §8 F04).
         self._pending_orbits = []
 
-        # What Lennard-Jones divides its force by. Survives kernel rebuilds and, unless its tiles change, mesh changes;
+        # What potentials with `crowded` (Lennard-Jones) divide their force by. Survives kernel rebuilds and, unless its tiles change, mesh changes;
         # starts again when the potential is selected, sigma changes or the scene is empty
         self.crowding = Crowding(self.device)
         # Direct N-body: fused Taichi kernel by default, tiled torch path if NBODY_KERNEL is "torch"
@@ -282,7 +277,7 @@ class SimulationEngine:
             self.kernels.warm_up(self.particles)
         else:
             self.nbody_solver.warm_up()
-        # torch loads the code of an operation when it is first used: here what only Lennard-Jones needs (30 ms)
+        # torch loads the code of an operation when it is first used: here what only crowded potentials need (30 ms)
         Crowding(self.device).update(torch.zeros((), device=self.device), 1.0)
 
     def request_kernel_rebuild(self) -> None:
@@ -290,7 +285,7 @@ class SimulationEngine:
         Debounced kernel rebuild for slider drags (AUDIT 3.6): the rebuild happens in step() once the parameter
         has been unchanged for KERNEL_REBUILD_DELAY seconds, instead of every frame while dragging (a rebuild is a
         full-grid FFT). Only for parameters that shape the force law: force range, softening, sigma. G, the Coulomb
-        constant, spring_k and epsilon just scale the field (potentials.strength) and act on the next step.
+        constant, spring_k and epsilon just scale the field (Potential.strength) and act on the next step.
         """
         self._kernel_dirty_since = time.perf_counter()
 
@@ -299,22 +294,31 @@ class SimulationEngine:
         self._kernel_dirty_since = None
         if self.solver_type == 'pm':
             self._field_dirty = True
-            self.pm_solver.update_kernel(self.potential_type, self._physics_params())
+            self.pm_solver.update_kernel(self.potential, self.force_params)
 
     # ------------------------------------------------------------------ commands (called by the GUI panel)
 
+    @property
+    def potential(self) -> Potential:
+        """The selected interaction, as described by the table."""
+        return registry.POTENTIALS[self.potential_type]
+
     def set_potential(self, kind: str) -> None:
-        """Switch the interaction potential. Resets every particle's mass/charge (random +/-1 charges for Coulomb,
-        1 otherwise) and rebuilds the kernel immediately."""
-        if kind not in POTENTIALS:
+        """Switch to another interaction, a key of registry.POTENTIALS. Resets every particle's mass or charge (random
+        +/-1 charges for Coulomb, 1 otherwise) and rebuilds the kernel immediately. The active one again: nothing."""
+        if kind not in registry.POTENTIALS:
             raise ValueError(f"Unknown potential: {kind}")
+        if kind == self.potential_type:
+            return
+        self._flush_pending_orbits()            # those disks were painted under the old one
         self.potential_type = kind
         self.crowding.reset()
         self.masses[:self.num_active] = self._new_masses(self.num_active)
         self.precompute_kernel()
 
     def set_pressure_model(self, model: str) -> None:
-        if model not in PRESSURE_MODELS:
+        """model: a key of registry.GAS_MODELS."""
+        if model not in registry.GAS_MODELS:
             raise ValueError(f"Unknown pressure model: {model}")
         self.pressure_model = model
 
@@ -326,21 +330,19 @@ class SimulationEngine:
 
     def _new_masses(self, count):
         """
-        Masses for newly spawned particles: 1, or a random +/-1 charge in Coulomb mode.
+        Masses for newly spawned particles: 1, or a random charge of +/-1 if the potential uses charges.
         """
-        if self.potential_type == 'coulomb':
+        if self.potential.uses_charge:
             return torch.randint(0, 2, (count,), device=self.device, dtype=torch.int8) * 2 - 1
         return torch.ones(count, device=self.device, dtype=torch.int8)
 
-    def _physics_params(self):
-        return {
-            'G': self.G,
-            'force_range': math.inf if self.gravity_range >= self.force_range_off else self.gravity_range,
-            'spring_k': self.spring_k,
-            'epsilon': self.epsilon,
-            'sigma': self.sigma,
-            'softening_length': self.softening_length
-        }
+    @property
+    def force_params(self) -> ForceParams:
+        """The parameters of the force laws as they are now."""
+        off = self.gravity_range >= self.force_range_off
+        return ForceParams(gravity=self.G, coulomb=self.G, spring_k=self.spring_k, epsilon=self.epsilon, sigma=self.sigma,
+                           softening_length=self.softening_length,
+                           force_range=math.inf if off else self.gravity_range)
 
     def _apply_pending_orbits(self, sample):
         """Give every pending spawned disk its orbit speeds; sample(start, end) returns the field (ax, ay) there."""
@@ -360,13 +362,12 @@ class SimulationEngine:
             return
         if self._kernel_dirty_since is not None:
             self.precompute_kernel()   # apply a pending slider change so the speeds match it
-        params = self._physics_params()
         if self.solver_type == 'nbody':
             n = self.num_active
-            ax, ay = self.nbody_solver.solve(self.pos[:n], self.masses[:n], 'gravity', params)
+            ax, ay = self.nbody_solver.solve(self.pos[:n], self.masses[:n], self.potential, self.force_params)
             self._apply_pending_orbits(lambda s, e: (ax[s:e], ay[s:e]))
         else:
-            self.pm_solver.solve_field(self.particles, 'gravity', params)
+            self.pm_solver.solve_field(self.particles, self.potential, self.force_params)
             self._apply_pending_orbits(self._field_at)
 
     def _free_slots(self, wanted):
@@ -377,17 +378,16 @@ class SimulationEngine:
 
     def add_galaxy(self, world_x: float, world_y: float, world_radius: float, count: int = 5000,
                    vel_mult: float = 0.0) -> None:
-        """Spawn a disk of particles. vel_mult: with gravity a multiple of the circular orbit speed, which each particle
-        gets in the next step (see _pending_orbits); with the other potentials it scales random velocities."""
+        """Spawn a disk of particles. vel_mult: for a potential with orbits a multiple of the circular orbit speed,
+        which each particle gets in the next step (see _pending_orbits); for the others of Potential.thermal_speed."""
         count = self._free_slots(int(count))
         if count <= 0:
             return
 
         new_pos = spawner.disk(count, world_x, world_y, world_radius, self.uniform_spawn, self.device)
-        if self.potential_type == 'gravity':
-            new_vel = torch.zeros((count, 2), device=self.device)  # orbit speeds, once the field has been measured
-        else:
-            new_vel = spawner.thermal_velocities(count, vel_mult, self.device)
+        potential = self.potential
+        new_vel = spawner.thermal_velocities(
+            count, potential.thermal_speed(self.force_params, self.live_count + count) * vel_mult, self.device)
         # Spawns outside the physics mesh would be deleted on the next step anyway. Counting them waits for the GPU, so
         # only look for them if the brush reaches over an edge.
         if not self.particles.contains_disk(world_x, world_y, world_radius):
@@ -399,7 +399,7 @@ class SimulationEngine:
 
         start, end = self.particles.append(new_pos, new_vel, self._new_masses(count))
         self._field_dirty = True
-        if self.potential_type == 'gravity' and vel_mult != 0.0:
+        if potential.orbits and vel_mult != 0.0:        # once the field has been measured
             self._pending_orbits.append((start, end, world_x, world_y, vel_mult))
 
     def remove_particles(self, world_x: float, world_y: float, world_radius: float) -> None:
@@ -456,7 +456,7 @@ class SimulationEngine:
         elif self.solver_type == 'pm':
             counts = self._step_pm(dt, damping, uniform, window)
         self.step_count += 1
-        if self.potential_type == 'lennard_jones':
+        if self.potential.crowded:
             self.crowding.poll()
 
         # Open boundary: particles that drifted off the mesh are gone. The fused PM pass has parked them already.
@@ -468,7 +468,7 @@ class SimulationEngine:
 
     def _step_nbody(self, dt, damping, uniform):
         n = self.num_active
-        ax, ay = self.nbody_solver.solve(self.pos[:n], self.masses[:n], self.potential_type, self._physics_params())
+        ax, ay = self.nbody_solver.solve(self.pos[:n], self.masses[:n], self.potential, self.force_params)
         if self._pending_orbits:
             self._apply_pending_orbits(lambda s, e: (ax[s:e], ay[s:e]))
         self.vel[:n, 0] = (self.vel[:n, 0] + (ax + uniform[0]) * dt) * damping
@@ -487,9 +487,9 @@ class SimulationEngine:
                 self._apply_pending_orbits(self._field_at)
         counts = self.pm_solver.step(
             self.particles,
-            self.potential_type,
-            self._physics_params(),
-            Push(dt, damping, use_charge=self.potential_type == 'coulomb', uniform=uniform),
+            self.potential,
+            self.force_params,
+            Push(dt, damping, uniform=uniform),
             pressure=Pressure(self.pressure_model, self.pressure_strength, self.gamma),
             recompute_field=recompute,
             before_gather=hook,

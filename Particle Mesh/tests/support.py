@@ -7,10 +7,12 @@ the machine's own profile are marked `machine` and use machine_settings().
 """
 import dataclasses
 import functools
+import math
 
 import torch
 
 from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.physics.registry import POTENTIALS, ForceParams
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.settings import PROFILE_ENV, load_settings
 
@@ -36,6 +38,17 @@ def make_engine(n=0, solver='pm', settings=TEST_SETTINGS, device=None, **overrid
     eng.uniform_gravity_mag = 0.0
     eng.sort_interval = 0
     return eng
+
+
+def force_params(**values):
+    """ForceParams with round numbers, all but `values`."""
+    return ForceParams(**{"gravity": 1.0, "coulomb": 1.0, "spring_k": 0.1, "epsilon": 1000.0, "sigma": 40.0,
+                          "softening_length": 1.5, "force_range": math.inf, **values})
+
+
+def force_law(potential, distance, params):
+    """The acceleration towards a unit source, as an exact number."""
+    return float(POTENTIALS[potential].attraction(params, torch.tensor(float(distance), dtype=torch.float64)))
 
 
 def lit_fraction(image):

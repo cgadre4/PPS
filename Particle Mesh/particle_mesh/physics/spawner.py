@@ -5,9 +5,6 @@ import math
 
 import torch
 
-# Thermal spawn velocity spread for non-gravity potentials (at vel_mult = 1)
-THERMAL_SPEED = 1250.0
-
 
 def start_rectangle(pos: torch.Tensor, vel: torch.Tensor, centre_x: float, centre_y: float, width: float,
                     height: float) -> None:
@@ -32,9 +29,9 @@ def disk(count: int, world_x: float, world_y: float, world_radius: float, unifor
     return pos
 
 
-def thermal_velocities(count: int, vel_mult: float, device: torch.device) -> torch.Tensor:
-    """Random velocities, the same spread in every direction."""
-    return (torch.rand((count, 2), device=device) - 0.5) * THERMAL_SPEED * vel_mult
+def thermal_velocities(count: int, rms_speed: float, device: torch.device) -> torch.Tensor:
+    """Random velocities as in a gas: normally distributed along each axis, with this root mean square speed."""
+    return torch.randn((count, 2), device=device) * (rms_speed / math.sqrt(2.0))
 
 
 def orbital_velocities(pos: torch.Tensor, ax: torch.Tensor, ay: torch.Tensor, world_x: float, world_y: float,

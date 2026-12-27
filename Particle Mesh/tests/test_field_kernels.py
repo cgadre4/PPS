@@ -9,7 +9,8 @@ from particle_mesh.geometry import GridSpec
 from particle_mesh.physics import engine as E
 from particle_mesh.physics import potentials
 from particle_mesh.physics.potentials import PotentialsManager
-from support import DEVICE
+from particle_mesh.physics.registry import POTENTIALS
+from support import DEVICE, force_params
 
 
 def test_kernels_are_half_spectrum_and_real_where_possible(make_engine):
@@ -18,8 +19,8 @@ def test_kernels_are_half_spectrum_and_real_where_possible(make_engine):
     eng = make_engine()
     s = eng.pot_manager.isolated_size
     for force_range in (100.0, math.inf):
-        params = dict(G=1.0, force_range=force_range, spring_k=0.1, epsilon=1000.0, sigma=40.0, softening_length=1.5)
-        for potential in ('gravity', 'coulomb', 'harmonic', 'lennard_jones'):
+        params = force_params(force_range=force_range)
+        for potential in POTENTIALS.values():
             K = eng.pot_manager.get_fourier_kernel(potential, params)
             assert K.shape == (s, s // 2 + 1) and not K.is_complex() and K.dtype == torch.float32
 
@@ -30,7 +31,7 @@ def test_the_kernel_is_the_transform_of_the_whole_sampled_grid(potential, chunk,
     """It is built from a quarter of the grid and mirrored, in chunks of rows (chunk 1: one row at a time)."""
     monkeypatch.setattr(potentials, "_SAMPLE_CHUNK", chunk)
     pm = PotentialsManager(GridSpec(48, 64, 4.0), DEVICE)
-    params = dict(G=1.0, force_range=300.0, spring_k=1.0, epsilon=1.0, sigma=20.0, softening_length=1.5)
+    params, potential = force_params(force_range=300.0, sigma=20.0).unit(), POTENTIALS[potential]
     kernel = pm.get_fourier_kernel(potential, params)
     offsets = pm._offsets(128)
     assert offsets.abs().max() == 64 * 4.0

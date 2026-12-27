@@ -22,8 +22,8 @@ from particle_mesh.runtime.device import taichi_shares_memory
 from particle_mesh.view_state import ViewWindow
 
 
-def nbody_accel(pos: torch.Tensor, masses: torch.Tensor, kind_id: int, strength: float, spring_k_over_n: float,
-                epsilon: float, sigma: float, soft2: float, inv_range: float) -> tuple[torch.Tensor, torch.Tensor]:
+def nbody_accel(pos: torch.Tensor, masses: torch.Tensor, kind_id: int, strength: float, sigma: float, soft2: float,
+                inv_range: float) -> tuple[torch.Tensor, torch.Tensor]:
     """
     Direct N-body accelerations with the fused Taichi kernel (taichi_impl.nbody_accel_kernel); returns (ax, ay)
     on pos.device. Zero-copy where Taichi shares memory with torch (CUDA, CPU). Otherwise (torch XPU + Taichi
@@ -36,7 +36,7 @@ def nbody_accel(pos: torch.Tensor, masses: torch.Tensor, kind_id: int, strength:
     m = masses.contiguous() if shared else masses.to('cpu').contiguous()
     acc = torch.empty((N, 2), dtype=torch.float32, device=p.device)
     # kind and screened select a specialised kernel (Taichi template arguments, each compiled once)
-    launch(KTI.nbody_accel_kernel, (p, m, acc), N, (strength, spring_k_over_n, epsilon, sigma, soft2, inv_range),
+    launch(KTI.nbody_accel_kernel, (p, m, acc), N, (strength, sigma, soft2, inv_range),
            (int(kind_id), int(inv_range > 0.0)))
     if not shared:
         acc = acc.to(pos.device)

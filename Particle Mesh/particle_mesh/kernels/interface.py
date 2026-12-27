@@ -26,7 +26,7 @@ class Push(NamedTuple):
     dt: float
     damping: float = 1.0            # exp(-friction * dt), applied to the velocity after the kick
     use_charge: bool = False        # Coulomb: the field force also scales with the particle's own charge
-    strength: float = 1.0           # scales the field force only (the solver fills it in: potentials.strength)
+    strength: float = 1.0           # scales the field force only (the solver fills it in: Potential.strength)
     uniform: tuple[float, float] = (0.0, 0.0)       # uniform acceleration
 
 

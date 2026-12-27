@@ -6,8 +6,8 @@ import pytest
 import torch
 
 from particle_mesh.physics.pm_solver import CIC_DECONV_MAX_GAIN
-from particle_mesh.physics.potentials import attraction, unit_params
-from support import CS, TEST_SETTINGS, WORLD_H, WORLD_W, make_engine
+from particle_mesh.physics.registry import POTENTIALS
+from support import CS, TEST_SETTINGS, WORLD_H, WORLD_W, force_law, make_engine
 
 CX, CY = WORLD_W / 2.0, WORLD_H / 2.0
 
@@ -42,7 +42,7 @@ def _pair_errors(eng, sep_cells, deconvolve, trials=12):
     eng.pm_solver.cic_deconvolve = deconvolve
     gen = torch.Generator().manual_seed(1)
     sep = sep_cells * CS
-    exact = float(attraction('gravity', eng._physics_params(), torch.tensor(sep, dtype=torch.float64)))
+    exact = force_law('gravity', sep, eng.force_params)
     bias, tang = 0.0, 0.0
     for _ in range(trials):
         ang = float(torch.rand(1, generator=gen)) * 2 * math.pi
@@ -92,7 +92,7 @@ def test_deconvolution_keeps_the_far_field_isotropic(eng, sep_cells, max_tan):
 def test_single_particle_feels_no_self_force(eng):
     eng.pm_solver.cic_deconvolve = True
     gen = torch.Generator().manual_seed(2)
-    a2 = float(attraction('gravity', eng._physics_params(), torch.tensor(2 * CS, dtype=torch.float64)))
+    a2 = force_law('gravity', 2 * CS, eng.force_params)
     for _ in range(8):
         ox, oy = (torch.rand(2, generator=gen) * CS).tolist()
         assert float(_accel(eng, [[CX + ox, CY + oy]]).norm()) <= 1e-3 * a2
@@ -101,15 +101,13 @@ def test_single_particle_feels_no_self_force(eng):
 def test_lennard_jones_kernel_is_not_deconvolved(eng):
     """The boosted high frequencies ring LJ's steep core out past sigma (on the 2048^2 / cell-4 mesh the attractive
     tail turned repulsive), so LJ keeps the plain kernel."""
-    from particle_mesh.physics.pm_solver import CIC_DECONV_POTENTIALS
-    assert 'lennard_jones' not in CIC_DECONV_POTENTIALS and 'gravity' in CIC_DECONV_POTENTIALS
     s = eng.pm_solver
     s.cic_deconvolve = True
-    params = unit_params(eng._physics_params())
+    params = eng.force_params.unit()
     scale = 1.0 / s.grid.isolated_size ** 2 / s.phi_unit
-    for potential in ('lennard_jones', 'gravity'):
+    for potential in POTENTIALS.values():
         plain = eng.pot_manager.get_fourier_kernel(potential, params).mul_(scale)
-        assert torch.allclose(s.effective_kernel(potential, params), plain) == (potential == 'lennard_jones')
+        assert torch.allclose(s.effective_kernel(potential, params), plain) == (potential.key == 'lennard_jones')
 
 
 def test_toggling_deconvolution_applies_on_the_next_solve(eng):

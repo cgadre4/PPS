@@ -1,0 +1,126 @@
+"""The table of potentials: one more row is all that a new one takes, and what the shipped ones start their particles with."""
+import dataclasses
+from types import MappingProxyType, SimpleNamespace
+
+import pytest
+import torch
+
+from particle_mesh import settings as SM
+from particle_mesh.params import PARAMS, ParamSpec
+from particle_mesh.physics import registry
+from particle_mesh.physics.nbody_solver import DirectNBodySolver
+from particle_mesh.physics.registry import POTENTIALS, Potential
+from particle_mesh.ui.panel import SimulationGUI
+from particle_mesh.ui.state import Controls
+from support import CS, DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, force_law, force_params, make_engine
+
+EACH = pytest.mark.parametrize("potential", POTENTIALS.values(), ids=list(POTENTIALS))
+
+
+@EACH
+def test_the_strength_is_the_factor_of_the_law(potential):
+    """attraction() with the parameters = strength() for one particle x attraction() with unit strengths."""
+    params = force_params(gravity=0.7, coulomb=3.0, spring_k=0.2, epsilon=50.0, force_range=900.0)
+    for distance in (1.0, 30.0, 500.0):
+        assert force_law(potential.key, distance, params) == pytest.approx(
+            potential.strength(params, 1) * force_law(potential.key, distance, params.unit()), rel=1e-12)
+
+
+@EACH
+def test_every_potential_is_complete(potential):
+    assert potential.label and potential.help and set(potential.params) <= set(PARAMS)
+    params = force_params()
+    assert potential.thermal_speed(params, 1000) >= 0.0 < potential.speed_scale(params, 1000)
+    assert not potential.orbits or potential.thermal_speed(params, 1000) == 0.0     # orbit speeds replace them
+
+
+DUMMY = Potential(
+    "rubber", "Tired springs", "For this test",
+    attraction=lambda p, d: p.spring_k * d * torch.exp(-d / 300.0),
+    strength=lambda p, n: p.spring_k, taichi_kind=2, params=("dummy",),
+    thermal_speed=lambda p, n: 10.0, speed_scale=lambda p, n: 1.0)
+
+
+@pytest.fixture
+def dummy(monkeypatch):
+    """One more potential, and one more parameter that belongs to it, in copies of the tables."""
+    monkeypatch.setattr(registry, "POTENTIALS", MappingProxyType({**POTENTIALS, "rubber": DUMMY}))
+    spec = ParamSpec("dummy", "engine", "dummy", "Dummy", 1.0, 9.0, 4.0)
+    monkeypatch.setattr(SM, "PARAMS", MappingProxyType({**PARAMS, "dummy": spec}))
+    return dataclasses.replace(TEST_SETTINGS, sliders={**TEST_SETTINGS.sliders, "dummy": (1.0, 9.0, 5.0)})
+
+
+def test_a_new_row_is_found_by_everything(dummy):
+    engine = make_engine(2, settings=dummy)
+    assert engine.dummy == 5.0
+    # The panel offers it, selects it and shows its parameter
+    controls = Controls.from_settings(dummy)
+    camera = SimpleNamespace(zoom=1.0, min_zoom=0.5, max_zoom=2.0, width=100, height=100)
+    panel = SimulationGUI(engine, camera, dummy, SimpleNamespace(names=["one"]), controls,
+                          SimpleNamespace(picture=TEST_SETTINGS.view), scan=lambda: [])
+    seen = []
+
+    def slider_float(label, value, low, high):
+        seen.append(label)
+        return 7.0 if label == "Dummy###dummy" else value
+    gui = SimpleNamespace(begin=lambda *a: None, end=lambda: None, text=seen.append, slider_float=slider_float,
+                          button=lambda label: label == "Force: Tired springs")
+    panel.render(gui, 60.0)
+    assert engine.potential is DUMMY and engine.dummy == 7.0 and "Dummy###dummy" in seen
+    # The PM solver and the torch N-body one obey its law
+    sep = 20 * CS
+    x, y = WORLD_W / 2 + CS / 2, WORLD_H / 2 + CS / 2
+    engine.pos[:2] = torch.tensor([[x, y], [x + sep, y]])
+    engine.vel[:2] = 0.0
+    engine.friction = 0.0
+    engine.step(1e-3)
+    expected = float(DUMMY.attraction(engine.force_params, torch.tensor(sep, dtype=torch.float64)))
+    ax, ay = DirectNBodySolver(DEVICE, use_taichi=False).solve(
+        torch.tensor([[x, y], [x + sep, y]], device=DEVICE), engine.masses[:2], DUMMY, engine.force_params)
+    assert [float(ax[0]), float(ax[1]), float(ay[0])] == pytest.approx([expected, -expected, 0.0], rel=1e-4)
+    assert float(engine.vel[0, 0]) / 1e-3 == pytest.approx(expected, rel=0.05)
+
+
+# ---- how painted particles start
+
+@pytest.mark.parametrize("solver", ["pm", "nbody"])
+def test_a_spring_disk_turns_whether_or_not_it_is_flushed(make_engine, solver):
+    """An erase stroke elsewhere measures the field on its own, and used to measure that of gravity."""
+    def speeds(erase):
+        torch.manual_seed(3)
+        engine = make_engine(0, solver)
+        engine.set_potential("harmonic")
+        engine.precompute_kernel()
+        engine.add_galaxy(WORLD_W / 2, WORLD_H / 2, 300.0, count=5000, vel_mult=1.0)
+        if erase:
+            engine.remove_particles(WORLD_W / 2 + 1500.0, WORLD_H / 2, 100.0)
+            assert not engine._pending_orbits
+        engine.step(1e-7)
+        r = (engine.pos[:5000] - torch.tensor([WORLD_W / 2, WORLD_H / 2], device=DEVICE)).norm(dim=1)
+        return engine.vel[:5000].clone(), r, engine.spring_k ** 0.5
+    waited, r, frequency = speeds(erase=False)
+    flushed, _, _ = speeds(erase=True)
+    assert torch.allclose(flushed, waited, rtol=1e-3, atol=0.5)      # float32, in a potential of 1e11
+    assert torch.allclose(waited.norm(dim=1), frequency * r, rtol=0.05, atol=1.5)       # all turn at the same rate
+
+
+@pytest.mark.parametrize("kind", ["coulomb", "lennard_jones"])
+def test_the_others_start_with_a_gentle_temperature(make_engine, kind):
+    engine = make_engine(0)
+    engine.set_potential(kind)
+    engine.add_galaxy(WORLD_W / 2, WORLD_H / 2, 300.0, count=20000, vel_mult=2.0)
+    v = engine.vel[:20000]
+    expected = 2.0 * engine.potential.thermal_speed(engine.force_params, 20000)
+    assert float((v * v).sum(1).mean().sqrt()) == pytest.approx(expected, rel=0.02)
+    assert float(v.mean(0).abs().max()) < 0.03 * expected
+
+
+def test_another_potential_first_finishes_the_orbits_of_the_old_one(make_engine):
+    engine = make_engine(0)
+    engine.add_galaxy(WORLD_W / 2, WORLD_H / 2, 300.0, count=5000, vel_mult=1.0)
+    engine.set_potential("gravity")                 # nothing happens: it is the active one
+    assert engine._pending_orbits and not engine.vel[:5000].any()
+    engine.set_potential("lennard_jones")
+    assert not engine._pending_orbits
+    speed = engine.vel[:5000].norm(dim=1)
+    assert float(speed.median()) == pytest.approx((engine.G * 2500) ** 0.5, rel=0.2)    # v^2 = G M(<r)

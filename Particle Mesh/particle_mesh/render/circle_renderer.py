@@ -46,7 +46,7 @@ class CircleRenderer:
         """(N, 3) colours 0-255 on the sim device: red/blue for +/- charges in Coulomb mode, else the theme
         gradient over speed (0 to MAX_SPEED)."""
         n = engine.num_active
-        if engine.potential_type == 'coulomb':
+        if engine.potential.uses_charge:
             if self._charge_colors is None:
                 self._charge_colors = (torch.tensor([255.0, 50.0, 50.0], device=engine.device),
                                        torch.tensor([50.0, 150.0, 255.0], device=engine.device))

@@ -7,7 +7,7 @@ import pytest
 import taichi as ti
 
 from particle_mesh.params import PARAMS
-from particle_mesh.physics import engine as E
+from particle_mesh.physics import registry
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.themes import THEMES
@@ -477,7 +477,7 @@ def test_untouched_sliders_never_drift(make_engine):
     for target, name in targets:
         setattr(target, name, 1.1)
     seen = set()
-    for potential in E.POTENTIALS:
+    for potential in registry.POTENTIALS:
         engine.potential_type = potential
         for _ in range(3):
             imgui = Float32Gui({})

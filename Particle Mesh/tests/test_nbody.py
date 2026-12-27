@@ -4,12 +4,12 @@ import math
 import pytest
 import torch
 
-from particle_mesh.physics import engine as E
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
-from support import DEVICE, TEST_SETTINGS
+from particle_mesh.physics.registry import POTENTIALS
+from support import DEVICE, TEST_SETTINGS, force_params
 
 
-@pytest.mark.parametrize("potential", ["gravity", "harmonic", "lennard_jones", "coulomb"])
+@pytest.mark.parametrize("potential", POTENTIALS.values(), ids=list(POTENTIALS))
 @pytest.mark.parametrize("force_range", [300.0, math.inf], ids=["screened", "unscreened"])
 def test_taichi_kernel_matches_torch(potential, force_range):
     dev = DEVICE
@@ -18,7 +18,7 @@ def test_taichi_kernel_matches_torch(potential, force_range):
     pos = torch.rand(N, 2, device=dev, generator=g) * 800.0
     pos[1] = pos[0] + 0.01                                   # near-coincident pair (softening / LJ clamp)
     masses = torch.randint(0, 2, (N,), device=dev, dtype=torch.int8, generator=g) * 2 - 1
-    params = dict(G=0.64, force_range=force_range, spring_k=0.1, epsilon=1000.0, sigma=20.0, softening_length=1.5)
+    params = force_params(gravity=0.64, coulomb=5.0, sigma=20.0, force_range=force_range)
     ref = DirectNBodySolver(dev, use_taichi=False).solve(pos, masses, potential, params)
     fused = DirectNBodySolver(dev, use_taichi=True).solve(pos, masses, potential, params)
     for a, b in zip(ref, fused, strict=True):
@@ -37,7 +37,7 @@ def test_nbody_mode_builds_nothing_of_the_pm_solver(make_engine, centre):
     eng = make_engine(100, 'nbody')
     assert eng.pm_solver is None and len(eng.pos) == eng.capacity() == TEST_SETTINGS.nbody_max_particles
     eng.warm_up()
-    for potential in E.POTENTIALS:
+    for potential in POTENTIALS:
         eng.set_potential(potential)
         eng.request_kernel_rebuild()
         eng._kernel_dirty_since -= 1.0                       # the slider has been still long enough
@@ -50,7 +50,7 @@ def test_nbody_mode_builds_nothing_of_the_pm_solver(make_engine, centre):
     assert 0 < eng.num_active < before and bool(torch.isfinite(eng.vel[:eng.num_active]).all())
 
 
-@pytest.mark.parametrize("potential", ["gravity", "harmonic", "lennard_jones", "coulomb"])
+@pytest.mark.parametrize("potential", POTENTIALS.values(), ids=list(POTENTIALS))
 def test_nbody_tiling_matches_single_tile(potential):
     """AUDIT 3.5: row tiling must not change the result."""
     dev = DEVICE
@@ -59,7 +59,7 @@ def test_nbody_tiling_matches_single_tile(potential):
     pos = torch.rand(N, 2, device=dev, generator=g) * 800.0
     pos[1] = pos[0] + 0.01                                             # near-coincident pair (clamps/softening)
     masses = torch.randint(0, 2, (N,), device=dev, dtype=torch.int8, generator=g) * 2 - 1
-    params = dict(G=0.64, force_range=300.0, spring_k=0.1, epsilon=1000.0, sigma=20.0, softening_length=1.5)
+    params = force_params(gravity=0.64, coulomb=5.0, sigma=20.0, force_range=300.0)
     whole = DirectNBodySolver(dev, tile_elements=N * N, use_taichi=False).solve(pos, masses, potential, params)
     tiled = DirectNBodySolver(dev, tile_elements=N * 37, use_taichi=False).solve(pos, masses, potential, params)
     for a, b in zip(whole, tiled, strict=True):

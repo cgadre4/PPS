@@ -10,8 +10,8 @@ from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights, pressure_acceleration
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pm_solver import ParticleMeshSolver
-from particle_mesh.physics.potentials import PotentialsManager, attraction
-from support import CS, DEVICE, GRID, WORLD_H, WORLD_W, machine_settings
+from particle_mesh.physics.potentials import PotentialsManager
+from support import CS, DEVICE, GRID, WORLD_H, WORLD_W, force_law, force_params, machine_settings
 
 CENTRE_Y = WORLD_H / 2.0 + CS / 2
 # LJ checks scale with the grid: PM resolves the core only to about the CIC width (sigma = 20 cells here)
@@ -39,12 +39,6 @@ def _pair_accel(make_engine, solver, potential, x0, x1, force_range=8192.0, **pa
     eng.settle()
     assert eng.num_active == 2
     return eng.vel[0, 0].item() / dt
-
-
-def _law(potential, sep, force_range=math.inf, **params):
-    p = {'G': 1.0, 'spring_k': 0.1, 'epsilon': 1000.0, 'sigma': 40.0, 'softening_length': 1.5,
-         'force_range': force_range, **params}
-    return float(attraction(potential, p, torch.tensor(float(sep), dtype=torch.float64)))
 
 
 def test_open_boundary_deletes_escaped_particles(make_engine):
@@ -137,7 +131,8 @@ def test_open_pm_matches_nbody_force_law(make_engine, potential, sep, force_rang
     params = {"sigma": LJ_SIGMA} if potential == "lennard_jones" else {}
     a_pm = _pair_accel(make_engine, "pm", potential, x0, x1, force_range, **params)
     a_nb = _pair_accel(make_engine, "nbody", potential, x0, x1, force_range, **params)
-    expected = _law(potential, x1 - x0, force_range if force_range < 8192.0 else math.inf, **params)
+    expected = force_law(potential, x1 - x0, force_params(
+        force_range=force_range if force_range < 8192.0 else math.inf, **params))
     if potential == 'harmonic':
         expected *= 0.5                                            # mean-field 1/N with N = 2
     assert a_nb == pytest.approx(expected, rel=1e-3)
@@ -150,7 +145,7 @@ def test_force_law_on_this_machines_mesh(make_machine_engine):
     grid = machine_settings().grid
     sep = 20 * grid.cell_size
     x0 = grid.world_w / 2.0 + grid.cell_size / 2 - sep / 2
-    expected = _law("gravity", sep)
+    expected = force_law("gravity", sep, force_params())
     assert _pair_accel(make_machine_engine, "nbody", "gravity", x0, x0 + sep) == pytest.approx(expected, rel=1e-3)
     assert _pair_accel(make_machine_engine, "pm", "gravity", x0, x0 + sep) == pytest.approx(expected, rel=0.05)
 
@@ -171,16 +166,16 @@ def test_harmonic_springs_stay_attractive(make_engine):
 def test_isolated_kernel_is_square(make_engine):
     eng = make_engine(0)
     s = GRID.isolated_size
-    assert eng.pm_solver.effective_kernel('gravity', eng._physics_params()).shape == (s, s // 2 + 1)
+    assert eng.pm_solver.effective_kernel(eng.potential, eng.force_params).shape == (s, s // 2 + 1)
     assert eng.pm_solver.phi.shape == (GRID.height, GRID.width)
 
 
 def test_force_range_at_max_means_no_screening(make_engine):
     eng = make_engine(0)
     eng.gravity_range = eng.force_range_off
-    assert eng._physics_params()['force_range'] == math.inf
+    assert eng.force_params.force_range == math.inf
     eng.gravity_range = 100.0
-    assert eng._physics_params()['force_range'] == 100.0
+    assert eng.force_params.force_range == 100.0
 
 
 @pytest.mark.parametrize("potential", ["gravity", "coulomb"])
@@ -192,7 +187,7 @@ def test_screened_pm_matches_nbody(make_engine, potential, sep_cells, force_rang
     x0, x1 = cx - sep / 2, cx + sep / 2
     a_pm = _pair_accel(make_engine, "pm", potential, x0, x1, force_range)
     a_nb = _pair_accel(make_engine, "nbody", potential, x0, x1, force_range)
-    expected = _law(potential, sep, force_range)
+    expected = force_law(potential, sep, force_params(force_range=force_range))
     assert a_nb == pytest.approx(expected, rel=1e-3)
     assert a_pm == pytest.approx(expected, rel=0.05)
 

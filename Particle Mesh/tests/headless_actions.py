@@ -50,6 +50,7 @@ from particle_mesh.app import build_app
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.kernels.interface import PARKED
 from particle_mesh.physics import engine as E
+from particle_mesh.physics import registry
 from support import lit_fraction, machine_settings
 
 LMB, RMB, MMB, CTRL, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SPACE
@@ -394,9 +395,8 @@ if PM:
     release()
 
 # --- every potential, with each potential's own sliders at both extremes
-POTENTIAL_BUTTONS = {"gravity": "Force: Gravity", "lennard_jones": "Force: Lennard-Jones",
-                     "harmonic": "Force: Mutual Springs", "coulomb": "Force: Coulomb"}
-OWN_SLIDERS = {"gravity": ["gravity"], "coulomb": ["gravity"], "harmonic": ["spring_k"], "lennard_jones": ["epsilon", "sigma"]}
+POTENTIAL_BUTTONS = {p.key: f"Force: {p.label}" for p in registry.POTENTIALS.values()}
+OWN_SLIDERS = {p.key: list(p.params) for p in registry.POTENTIALS.values()}
 SHARED = ["gravity_range", "friction", "softening_length", "time_scale_log", "uniform_gravity_mag", "uniform_gravity_angle",
           "spawn_velocity", "spawn_density"]
 REBUILD = int(math.ceil(E.KERNEL_REBUILD_DELAY * ENG.settings.fps_target)) + 2   # frames until a debounced rebuild runs
@@ -422,13 +422,13 @@ for kind, button in POTENTIAL_BUTTONS.items():
 
 # --- gas pressure models with their sliders at the extremes (PM)
 if PM:
-    for button in ("Gas: Isothermal (Linear)", "Gas: Polytropic (Adiabatic)"):
+    for button in ("Gas: Isothermal", "Gas: Polytropic"):
         step(button, FRAMES, press={button})
         for lab in ("pressure", "polytropic_gamma"):
             for end in ("min", "max"):
                 step(f"{button}: {lab} {end}", FRAMES, sliders={lab: end}, held={LMB}, cursor=SCENE)
     step("gas pressure P default", 1, sliders={"pressure": "default", "polytropic_gamma": "default"})
-    step("Gas: Cold Dust (None)", FRAMES, press={"Gas: Cold Dust (None)"})
+    step("Gas: None", FRAMES, press={"Gas: None"})
 
 # --- frame rate caps (the script does not throttle, so this only presses the buttons)
 for cap in APP.panel.fps_caps:
@@ -475,11 +475,11 @@ if PM:
             wait_rebuild(f"{kind} x{physics}: another range (rebuilt)")
             step(f"{kind} x{physics}: full range", 1, sliders={"gravity_range": "max"})
             wait_rebuild(f"{kind} x{physics}: full range (rebuilt)")
-    step("gas with another mesh", 1, press={"Gas: Isothermal (Linear)"})
+    step("gas with another mesh", 1, press={"Gas: Isothermal"})
     for physics in PHYSICS_MULTIPLIERS:
         resolution(physics, 1)
         step(f"gas x{physics}: spawn", FRAMES, held={LMB}, cursor=SCENE)
-    step("Gas: Cold Dust (None)", 1, press={"Gas: Cold Dust (None)"})
+    step("Gas: None", 1, press={"Gas: None"})
     step("a mesh with the panel hidden", 1, press={"Physics x1", "Render x1"})
     step("hide panel (M)", 3, held={'m'})
     release()

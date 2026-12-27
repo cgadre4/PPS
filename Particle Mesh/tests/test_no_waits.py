@@ -146,7 +146,7 @@ def test_nbody_lennard_jones_solve_does_not_wait(make_machine_engine, queue_work
     eng.set_potential("lennard_jones")
 
     def solve():
-        eng.nbody_solver.solve(eng.pos[:5000], eng.masses[:5000], "lennard_jones", eng._physics_params())
+        eng.nbody_solver.solve(eng.pos[:5000], eng.masses[:5000], eng.potential, eng.force_params)
         eng.crowding.poll()
     assert not waits(solve, queue_work)
 
