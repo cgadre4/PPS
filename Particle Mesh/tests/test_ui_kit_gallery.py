@@ -69,6 +69,13 @@ def test_the_longest_inspector_fits_or_scrolls():
     assert inside(ui.rect_of("mesh.display"), inspector.rect)
 
 
+@pytest.mark.parametrize("height", range(1408, 1441, 4))
+def test_a_card_as_high_as_its_widgets_does_not_scroll(height):
+    """Whatever the rounding of its edges."""
+    inspector = next(p for p in screen(2560, height).panels if p.name == "inspector")
+    assert inspector.rect.h == inspector.extent and inspector.scroll_limit == 0
+
+
 def test_the_legend_needs_a_wide_window():
     for width, height in SIZES:
         ui = screen(width, height)

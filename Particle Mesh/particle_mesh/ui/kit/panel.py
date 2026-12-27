@@ -165,7 +165,7 @@ class Panel:
         self._clean = np.zeros((*self.size[::-1], 4), np.uint8)
         self._view = self._bar = None
         height = round(self.extent * scale)
-        if self.fit and height > self.size[1]:
+        if self.fit and height > self.size[1] + 1:              # the edges are rounded: one pixel is no reason to scroll
             self._view = Viewport(self.size, height, scale, self.radius * scale, self.color)
             self._view.offset = min(offset, self._view.limit)
             self._bar = ScrollBar(self)
