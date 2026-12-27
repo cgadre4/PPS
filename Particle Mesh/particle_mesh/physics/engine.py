@@ -93,7 +93,8 @@ class SimulationEngine:
 
         # Particle-kernel backend: Taichi on shared memory (CUDA/CPU), pure PyTorch otherwise (Intel XPU)
         self.kernels = make_backend(self.device, settings.kernel_backend)
-        self.particles = ParticleStore(self.capacity(), self.grid, self.device, self.kernels)
+        self.particles = ParticleStore(self.capacity(), self.grid, self.device, self.kernels,
+                                       sorts=self.solver_type == 'pm')
 
         # Seed initial particles
         spawner.start_rectangle(self.pos[:initial_particles], self.vel[:initial_particles], self.universe_w / 2.0,
@@ -103,7 +104,7 @@ class SimulationEngine:
 
         # Re-sort particles by grid tile every N steps so CIC scatter/gather hit memory coherently (0 = off)
         self.sort_interval = settings.sort_interval
-        self._last_sort = -math.inf     # step_count at the last sort
+        self._last_sort = -math.inf     # step_count when the last sort began; -inf: never, on this mesh
         self.step_count = 0
         # Pending slider-driven kernel rebuild (see request_kernel_rebuild)
         self._kernel_dirty_since = None
@@ -228,6 +229,7 @@ class SimulationEngine:
         parked particles: dropping them reorders the arrays, so settle() has to come before the rows are written."""
         if int(self.particles.escaped) > 0:
             raise RuntimeError("some particles have left the mesh: call settle() before filling the arrays")
+        self.particles.cancel_sort()
         self.particles.num_active = n
 
     @property
@@ -248,19 +250,29 @@ class SimulationEngine:
 
     def _tidy_particles(self):
         """Sort when it is due, or at least drop the particles that have left the mesh. Never while spawned disks still
-        wait for their orbit speeds, because those are stored as index ranges."""
+        wait for their orbit speeds, because those are stored as index ranges. Call it once per step."""
         if self._pending_orbits:
             return
-        particles, solver = self.particles, self.pm_solver
+        particles = self.particles
         if self.sort_interval > 0:
-            if self.step_count - self._last_sort >= self.sort_interval:
-                density_is_current = solver.density_is_current(particles)
-                particles.sort()
+            if particles.sorting:
+                self._finish_sort()
+            elif self.step_count - self._last_sort >= self.sort_interval:
+                # The first sort on a mesh is worth waiting for: the order is of no use at all until then. Any other
+                # one is spread over two steps or more, half of its work in each, and never waits
+                first = self._last_sort == -math.inf
                 self._last_sort = self.step_count
-                if density_is_current:      # the order does not matter to the density
-                    solver.stamp_density(particles)
+                particles.begin_sort()
+                if first or not self._parks:
+                    self._finish_sort(wait=True)
         elif self.step_count % PARKED_CLEANUP_INTERVAL == 0 and self.live_count < self.num_active:
             particles.drop_parked()
+
+    def _finish_sort(self, wait=False):
+        solver, particles = self.pm_solver, self.particles
+        density_is_current = solver.density_is_current(particles)
+        if particles.finish_sort(wait) and density_is_current:      # the order does not matter to the density
+            solver.stamp_density(particles)
 
     def warm_up(self) -> None:
         """Compile every kernel that a step can launch now, instead of in the first step that needs it."""

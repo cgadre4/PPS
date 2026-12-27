@@ -8,8 +8,8 @@ from particle_mesh import kernels as K
 from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.interface import ALIVE_MIN, PARKED
 from particle_mesh.physics import spawner
-from particle_mesh.physics.particles import ParticleStore
-from support import DEVICE
+from particle_mesh.physics.particles import SORT_PATIENCE, ParticleStore
+from support import DEVICE, SlowEvent
 
 FUSED = K.make_backend(DEVICE).fused
 needs_parking = pytest.mark.skipif(not FUSED, reason="this machine's backend never parks particles")
@@ -120,6 +120,98 @@ def test_keep_drops_the_parked_too():
     keep[50] = False                                            # the mask says to keep the parked rows
     assert store.keep(keep) and store.num_active == 97
     assert bool((store.pos[:97, 0] >= ALIVE_MIN).all()) and int(store.escaped) == 0
+
+
+def _begin_slowly(store, queries):
+    """begin_sort(), but the GPU does not seem to be done before finish_sort() has asked `queries` times."""
+    store.begin_sort()
+    torch.cuda.synchronize()
+    event = SlowEvent(queries)
+    store._sort = store._sort._replace(event=event)
+    return event
+
+
+needs_events = pytest.mark.skipif(not FUSED or DEVICE.type != "cuda", reason="sorts are not split here")
+
+
+@needs_events
+def test_a_split_sort_equals_a_whole_one():
+    whole, split = _store(3000), _store(3000)
+    for store in (whole, split):
+        _park(store, torch.arange(0, 3000, 7, device=DEVICE))
+    whole.sort()
+    event, before = _begin_slowly(split, 2), split.pos
+    assert not split.finish_sort() and not split.finish_sort()
+    assert split.sorting and split.pos is before and split.num_active == 3000       # the old order stays in use
+    assert split.finish_sort() and not split.sorting and not event.waited
+    assert not split.finish_sort()                              # nothing left to do
+    n = whole.num_active
+    assert split.num_active == n and int(split.escaped) == split._escaped_seen.value == 0
+    assert all(torch.equal(getattr(whole, name)[:n], getattr(split, name)[:n]) for name in ("pos", "vel", "masses"))
+
+
+@needs_events
+@pytest.mark.parametrize("parks", [False, True])
+@pytest.mark.parametrize("appends", [False, True])
+def test_what_happens_during_a_split_sort_is_kept(appends, parks):
+    store = _store(3000)
+    early, late = torch.arange(0, 3000, 7, device=DEVICE), torch.arange(1, 3000, 11, device=DEVICE)
+    late = late[late % 7 != 0]
+    _park(store, early)
+    store.tick()
+    torch.cuda.synchronize()
+    store.tick()
+    assert store.live_count == 3000 - len(early)
+    _begin_slowly(store, 0)
+    if appends:
+        extra = torch.rand(50, 2, device=DEVICE) * SIZE
+        store.append(extra, extra * 2.0, torch.full((50,), 7, dtype=torch.int8, device=DEVICE))
+    if parks:
+        _park(store, late)
+        if appends:
+            _park(store, torch.tensor([3001, 3049], device=DEVICE))
+    store.vel[:store.num_active] += 1.0                         # and they all move on
+    live = store.pos[:store.num_active, 0] >= ALIVE_MIN
+    expected, still_parked = _rows(store, live), int(store.escaped) - len(early)
+    assert store.finish_sort()
+    assert store.num_active == int(live.sum()) + still_parked and int(store.escaped) == still_parked
+    live = store.pos[:store.num_active, 0] >= ALIVE_MIN
+    assert torch.equal(_rows(store, live), expected)
+    keys = store.kernels.sort_keys(store.pos, store.num_active, 32.0, 256, 256).int()
+    keys = keys[:3000 - len(early)][live[:3000 - len(early)]]
+    assert bool((keys[1:] >= keys[:-1]).all())
+    store.tick()
+    torch.cuda.synchronize()
+    store.tick()
+    assert store.live_count == len(expected)
+    store.drop_parked()
+    assert store.num_active == store.live_count == len(expected)
+
+
+@needs_events
+def test_reordering_cancels_a_split_sort():
+    def keep(store):
+        store.keep(torch.arange(store.num_active, device=DEVICE) != 4)
+
+    changes = {"keep": keep, "drop_parked": lambda store: store.drop_parked(),
+               "regrid": lambda store: store.regrid(GridSpec(4096, 4096, 2.0)), "another sort": lambda store: store.sort()}
+    for name, change in changes.items():
+        store = _store(500)
+        _park(store, torch.arange(10, 20, device=DEVICE))
+        _begin_slowly(store, 0)
+        change(store)
+        expected = _rows(store)
+        assert not store.sorting and not store.finish_sort() and torch.equal(_rows(store), expected), name
+
+
+@needs_events
+def test_a_split_sort_waits_in_the_end():
+    store = _store(500)
+    event = _begin_slowly(store, 1000)
+    tries = 1
+    while not store.finish_sort():
+        tries += 1
+    assert event.waited and tries == SORT_PATIENCE + 1
 
 
 def test_drop_outside():

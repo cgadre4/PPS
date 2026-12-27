@@ -5,7 +5,8 @@ import torch
 from particle_mesh import kernels as K
 from particle_mesh.kernels.grid_ops import neg_gradient
 from particle_mesh.physics import engine as E
-from support import CS, WORLD_H, WORLD_W
+from particle_mesh.physics import particles
+from support import CS, DEVICE, WORLD_H, WORLD_W, SlowEvent
 
 
 def test_neg_gradient_matches_reference():
@@ -297,14 +298,40 @@ def test_sort_is_due_not_scheduled(make_engine, monkeypatch):
     eng = make_engine(1000)
     eng.sort_interval = 4
     eng.precompute_kernel()
-    sorts, real = [], eng.particles.sort
-    monkeypatch.setattr(eng.particles, "sort", lambda: (sorts.append(eng.step_count), real())[1])
+    sorts, real = [], eng.particles.begin_sort
+    monkeypatch.setattr(eng.particles, "begin_sort", lambda: (sorts.append(eng.step_count), real())[1])
     for i in range(12):
         if i >= 3:
             eng.add_galaxy(CX, CY, 50.0, count=100, vel_mult=1.0)
         eng.step(1e-3)
         assert eng.pm_solver.density_is_current(eng.particles) == eng.kernels.fused
     assert sorts == [0, 4, 8]
+
+
+@pytest.mark.skipif(DEVICE.type != "cuda", reason="only here a sort has an event to poll")
+def test_a_sort_is_spread_over_steps(make_engine, monkeypatch):
+    """It begins when it is due and ends in the first step that finds the GPU done, here the third one after that. The
+    very first one is worth waiting for."""
+    eng = make_engine(5000)
+    if not eng.kernels.fused:
+        pytest.skip("needs the fused kernels")
+    monkeypatch.setattr(particles, "record_event", lambda device: (torch.cuda.synchronize(), SlowEvent(2))[1])
+    eng.sort_interval = 6
+    eng.precompute_kernel()
+    eng.pos[:9, 0], eng.vel[:9, 0] = 0.5, torch.arange(9, device=DEVICE) * -60.0        # they leave one after the other
+    sorting = []
+    for i in range(16):
+        if i in (7, 14):            # held up by orbit speeds, a step looks at the sort at its end
+            eng.add_galaxy(CX, CY, 50.0, count=100, vel_mult=1.0)
+        eng.step(1e-3)
+        sorting.append(eng.particles.sorting)
+        assert eng.pm_solver.density_is_current(eng.particles)
+        assert (eng.pm_solver.density_grid - _fresh_density(eng)).abs().max() < 1e-3
+        alive = int((eng.pos[:eng.num_active, 0] > 0).sum())
+        assert alive == eng.num_active - int(eng.particles.escaped)
+    assert [i for i, under_way in enumerate(sorting) if under_way] == [6, 7, 8, 12, 13, 14]
+    eng.settle()
+    assert eng.live_count == eng.num_active == alive == 5200 - 8
 
 
 def test_step_returns_the_splat_of_the_moved_particles(make_engine):

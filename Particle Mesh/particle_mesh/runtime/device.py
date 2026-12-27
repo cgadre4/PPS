@@ -120,9 +120,10 @@ class AsyncCounter:
             self._event = record_event(self._source.device)
         return self.value
 
-    def reset(self) -> None:
-        """The source was reset on the device: forget the readback in flight."""
-        self.value = 0
+    def reset(self, value: int = 0) -> None:
+        """The source was set to something else on the device, to `value` as far as the host knows: forget the readback in
+        flight."""
+        self.value = value
         self._event = None
 
 

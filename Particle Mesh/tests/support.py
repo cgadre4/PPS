@@ -41,3 +41,17 @@ def make_engine(n=0, solver='pm', settings=TEST_SETTINGS, device=None, **overrid
 def lit_fraction(image):
     """Share of the pixels of a frame ([x, y, rgba] in 0..1) that are not black."""
     return float((image[..., :3].max(axis=-1) > 0.05).mean())
+
+
+class SlowEvent:
+    """Stands in for the event of a sort: done after `queries` questions."""
+
+    def __init__(self, queries):
+        self.queries, self.waited = queries, False
+
+    def query(self):
+        self.queries -= 1
+        return self.queries < 0
+
+    def synchronize(self):
+        self.waited = True

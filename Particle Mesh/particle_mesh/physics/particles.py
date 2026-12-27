@@ -4,30 +4,49 @@ The particles: their preallocated arrays, sorting, and everything that adds or r
 The live ones fill the first num_active slots, in no particular order. With a fused kernel backend, particles that left
 the mesh or were erased stay among them as parked slots (kernels.interface) until the next sort or compaction. The arrays
 are swapped with spare ones by every sort and compaction, so never keep a reference to them across a step.
+
+A sort can be split: begin_sort() queues the work that finds the new order, and finish_sort(), some steps later, applies it.
+In between the particles move on in the old order, some may be added and some parked.
 """
 import math
+from typing import NamedTuple
 
 import torch
 from torch.autograd.graph import increment_version
 
 from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.interface import ALIVE_MIN, PARKED_KEY, ParticleKernels
-from particle_mesh.runtime.device import AsyncCounter, const_tensor
+from particle_mesh.runtime.device import AsyncCounter, const_tensor, host_buffer, record_event
 
 MAX_TILES = 1 << 16         # sort keys are int16
+# finish_sort() waits for the GPU after having returned this often without success: the order gets worse with every step
+SORT_PATIENCE = 5
+
+
+class _Sort(NamedTuple):
+    """A sort that has begun, of the first `count` slots."""
+    order: torch.Tensor                 # the slots by tile, the parked ones last
+    count: int
+    live: torch.Tensor | None           # on the host once `event` is done: how many of them were not parked. None: all
+    escaped: torch.Tensor               # what ParticleStore.escaped was then
+    event: torch.Event | None           # None: everything is done already
 
 
 class ParticleStore:
-    def __init__(self, capacity: int, grid: GridSpec, device: torch.device, kernels: ParticleKernels):
-        """grid: the mesh (geometry.GridSpec). kernels: the particle backend (kernels.make_backend)."""
+    def __init__(self, capacity: int, grid: GridSpec, device: torch.device, kernels: ParticleKernels,
+                 sorts: bool = False):
+        """grid: the mesh (geometry.GridSpec). kernels: the particle backend (kernels.make_backend). sorts: it will be
+        sorted, so allocate the arrays for that now rather than in the middle of a step."""
         self.device = device
         self.kernels = kernels
+        self._sort = None               # the _Sort that has begun, if any
+        self._sort_checks = 0           # how often finish_sort() has looked at it
         self.regrid(grid)
 
         self.pos = torch.zeros((capacity, 2), device=device)
         self.vel = torch.zeros((capacity, 2), device=device)
         self.masses = torch.zeros(capacity, dtype=torch.int8, device=device)    # doubles as the +/-1 charge
-        self._spare = None              # swap arrays for sorting and compaction, allocated on first use
+        self._spare = self._allocate_spare() if sorts else None     # swap arrays for sorting and compaction
         self.num_active = 0             # slots in use, parked ones included
         self.escaped = torch.zeros(1, dtype=torch.int32, device=device)     # particles parked since the last compaction
         self._escaped_seen = AsyncCounter(self.escaped)
@@ -36,6 +55,7 @@ class ParticleStore:
     def regrid(self, grid: GridSpec) -> None:
         """Put the particles on another mesh of the same world. None of them moves; only the tiles they are sorted by
         change, so sort soon."""
+        self.cancel_sort()
         self.grid = grid
         self.size = (grid.world_w, grid.world_h)
         # Particles are sorted by tiles of tile x tile cells: the finest whose count fits an int16 key (8 cells on
@@ -96,20 +116,23 @@ class ParticleStore:
 
     # ------------------------------------------------------------------ removing and reordering
 
+    def _allocate_spare(self):
+        return tuple(torch.empty_like(t) for t in (self.pos, self.vel, self.masses))
+
     def _take(self, order):
         """Make the slots listed in `order` the new particles 0..len(order), gathering straight into the spare arrays
-        and swapping those in: one index pass, no copy back. `order` must leave out every parked slot."""
+        and swapping those in: one index pass, no copy back. The caller corrects the count of the parked ones. A sort
+        that has begun is dropped, because its slots mean nothing any more."""
+        self.cancel_sort()
         n, kept = self.num_active, len(order)
         if self._spare is None:
-            self._spare = tuple(torch.empty_like(t) for t in (self.pos, self.vel, self.masses))
+            self._spare = self._allocate_spare()
         current = (self.pos, self.vel, self.masses)
         for source, target in zip(current, self._spare, strict=True):
             torch.index_select(source[:n], 0, order, out=target[:kept])
         self.pos, self.vel, self.masses = self._spare
         self._spare = current
         self.num_active = kept
-        self.escaped.zero_()
-        self._escaped_seen.reset()
 
     def _live(self):
         return self.pos[:self.num_active, 0] >= ALIVE_MIN
@@ -131,6 +154,8 @@ class ParticleStore:
         if kept == self.num_active:
             return False
         self._take(mask.nonzero().squeeze(1))
+        self.escaped.zero_()
+        self._escaped_seen.reset()
         return True
 
     def drop_parked(self) -> bool:
@@ -143,14 +168,59 @@ class ParticleStore:
 
     def sort(self) -> None:
         """Reorder the particles by tile, which makes deposit and gather 2-4x faster (they then walk the grids
-        coherently), and drop the parked ones."""
+        coherently), and drop the parked ones. Waits for the GPU: see begin_sort."""
+        self.begin_sort()
+        self.finish_sort(wait=True)
+
+    @property
+    def sorting(self) -> bool:
+        """Whether a sort has begun and is not finished."""
+        return self._sort is not None
+
+    def begin_sort(self) -> None:
+        """Queue the first half of a sort: find the new order. finish_sort() applies it. Anything else that reorders the
+        particles meanwhile cancels it."""
+        self.cancel_sort()
         n = self.num_active
         if n == 0:
             return
         keys = self.kernels.sort_keys(self.pos, n, self.grid.cell_size * self.tile, self.tiles_x, self.tiles_y)
-        order = torch.argsort(keys)
+        keys, order = torch.sort(keys)
+        live = event = None
         if self.kernels.fused:
-            # Parked slots sorted to the end. Counting their keys, rather than trusting `escaped`, means that no live
-            # particle can ever be cut off with them. One small sync per sort.
-            order = order[:n - int((keys == PARKED_KEY).sum())]
+            # Parked slots sorted to the end. Finding their first key, rather than trusting `escaped`, means that no live
+            # particle can ever be cut off with them. A search costs nothing; comparing all keys took 1.3 ms at 100M
+            live = host_buffer(1, torch.int64)
+            first_parked = torch.searchsorted(keys, const_tensor((PARKED_KEY,), self.device, keys.dtype))
+            live.copy_(first_parked, non_blocking=True)
+            event = record_event(self.device)
+        self._sort = _Sort(order, n, live, self.escaped.clone(), event)
+        self._sort_checks = 0
+
+    def finish_sort(self, wait: bool = False) -> bool:
+        """
+        Apply the order begin_sort() asked for, if the GPU has found it by now: call this once per step until it returns
+        True. Particles added since then stay behind the sorted ones, and those parked since then stay parked. After
+        SORT_PATIENCE calls in vain, or with wait, it waits for the GPU.
+        """
+        begun = self._sort
+        if begun is None:
+            return False
+        if begun.event is not None and not begun.event.query():
+            self._sort_checks += 1
+            if not wait and self._sort_checks <= SORT_PATIENCE:
+                return False
+            begun.event.synchronize()
+        live = begun.count if begun.live is None else int(begun.live)
+        order = begun.order[:live]
+        if self.num_active > begun.count:
+            order = torch.cat((order, torch.arange(begun.count, self.num_active, device=self.device)))
         self._take(order)
+        self.escaped.sub_(begun.escaped)
+        self._escaped_seen.reset(max(0, self._escaped_seen.value - (begun.count - live)))
+        return True
+
+    def cancel_sort(self) -> None:
+        """Forget the sort that has begun, if any. For those who write to the arrays by hand, too: it would drop the rows
+        that were parked when it began."""
+        self._sort = None

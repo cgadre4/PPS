@@ -106,6 +106,17 @@ class Scene:
             self.eng.set_potential("coulomb")
         self.paint()
 
+    def sort_while_the_gpu_is_behind(self):
+        """Three steps, a sort due in every one. Whatever was under way, one of them finishes or begins a sort and the last
+        one finds a sort that the GPU has not even started."""
+        self.eng.sort_interval = 1
+        for _ in range(3):
+            self.step()
+
+    def draw_while_sorting(self):
+        self.eng.sort_interval = 1
+        self.draw()
+
     def erase(self):
         self.eng.remove_particles(*self.centre, 100.0)
         self.step()
@@ -123,6 +134,7 @@ class Scene:
 
 @pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "change_theme_and_draw", "zoom_with_arrows",
                                     "zoom_the_potential", "paint", "paint_charges", "erase",
+                                    "sort_while_the_gpu_is_behind", "draw_while_sorting",
                                     "lennard_jones", "drag_softening_with_pressure"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
