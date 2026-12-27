@@ -6,9 +6,10 @@ import torch
 
 from particle_mesh.kernels import Push, make_backend
 from particle_mesh.kernels.convolution import make_convolution
-from particle_mesh.kernels.interface import ALIVE_MIN
 from particle_mesh.physics import registry, spawner
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
+from particle_mesh.physics.orbits import CHUNK, Disk, Orbits
+from particle_mesh.physics.outcome import OUTSIDE, Outcome, full
 from particle_mesh.physics.particles import ParticleStore, SavedParticles
 from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
@@ -30,7 +31,7 @@ class Snapshot(NamedTuple):
     particles: SavedParticles
     potential: str
     crowding: tuple
-    pending_orbits: tuple
+    disks: tuple                # those that still wait for their speeds: orbits.Disk
     sim_time: float
 
     @property
@@ -110,11 +111,7 @@ class SimulationEngine:
         # Opt-in multi-rate PM: rebuild the field (deposit + FFT) every FIELD_INTERVAL steps; 1 = every step
         self.field_interval = settings.field_interval
         self._field_dirty = True       # particles added/removed or kernel changed since the last field solve
-        # Freshly spawned disks (of potentials with orbits) waiting for their orbit speeds: (start, end, centre_x, centre_y, vel_mult).
-        # Applied inside step() from that step's own field, so spawning needs no second solve (AUDIT §8 F04).
-        self._pending_orbits = []
-
-        self._lattice = None           # spawner.Lattice of the present brush stroke, for potentials with `crowded`
+        self.orbits = Orbits(self.particles)    # new particles that wait for the next field to get their orbit speeds
 
         # What potentials with `crowded` (Lennard-Jones) divide their force by. Survives kernel rebuilds and, unless its tiles change, mesh changes;
         # starts again when the potential is selected, sigma changes or the scene is empty
@@ -263,9 +260,9 @@ class SimulationEngine:
         return self.solver_type == 'pm' and self.kernels.fused
 
     def _tidy_particles(self):
-        """Sort when it is due, or at least drop the particles that have left the mesh. Never while spawned disks still
+        """Sort when it is due, or at least drop the particles that have left the mesh. Never while new disks still
         wait for their orbit speeds, because those are stored as index ranges. Call it once per step."""
-        if self._pending_orbits:
+        if self.orbits.disks:
             return
         particles = self.particles
         if self.sort_interval > 0:
@@ -342,6 +339,7 @@ class SimulationEngine:
         if kind == self.potential_type:
             return
         self._flush_pending_orbits()            # those disks were painted under the old one
+        self.orbits.forget()
         self.potential_type = kind
         self.crowding.reset()
         self.masses[:self.num_active] = self._new_masses(self.num_active)
@@ -379,71 +377,86 @@ class SimulationEngine:
                            softening_length=self.softening_length,
                            force_range=math.inf if off else self.gravity_range)
 
-    def _apply_pending_orbits(self, sample):
-        """Give every pending spawned disk its orbit speeds; sample(start, end) returns the field (ax, ay) there."""
-        for start, end, world_x, world_y, vel_mult in self._pending_orbits:
-            pos = self.pos[start:end]
-            speeds = spawner.orbital_velocities(pos, *sample(start, end), world_x, world_y, vel_mult)
-            self.vel[start:end] = speeds * (pos[:, :1] >= ALIVE_MIN)        # those off the mesh are parked and stay at rest
-        self._pending_orbits.clear()
+    def _field_at(self, where):
+        """The PM field's acceleration (ax, ay) at some of the particles: a slice or a tensor of their slots. In pieces,
+        because the corners of the cells around 100 million would not fit into the memory."""
+        solver = self.pm_solver
+        parts = [solver.sample_forces(solver.corners(pos)) for pos in self.pos[where].split(CHUNK)]
+        return parts[0] if len(parts) == 1 else tuple(map(torch.cat, zip(*parts, strict=True)))
 
-    def _field_at(self, start, end):
-        """The PM field's acceleration (ax, ay) at particles start:end."""
-        return self.pm_solver.sample_forces(self.pm_solver.corners(self.pos[start:end]))
+    def _solve_nbody(self, dt=0.0):
+        """(ax, ay) of every particle, and the orbit speeds of those who wait for them. dt: of the step it is for."""
+        n = self.num_active
+        ax, ay = self.nbody_solver.solve(self.pos[:n], self.masses[:n], self.potential, self.force_params)
+        if self.orbits:
+            self.orbits.apply(lambda where: (ax[where], ay[where]), dt)
+        return ax, ay
 
     def _flush_pending_orbits(self):
-        """Apply pending orbit speeds right now with a separate field evaluation. Only needed when particles are
+        """Give new disks their orbit speeds right now with a separate field evaluation. Only needed when particles are
         about to be reordered or erased before the next step (the normal path reuses the step's field)."""
-        if not self._pending_orbits:
+        if not self.orbits.disks:
             return
         if self.solver_type == 'nbody':
-            n = self.num_active
-            ax, ay = self.nbody_solver.solve(self.pos[:n], self.masses[:n], self.potential, self.force_params)
-            self._apply_pending_orbits(lambda s, e: (ax[s:e], ay[s:e]))
+            self._solve_nbody()
         else:
             self.pm_solver.solve_field(self.particles, self.potential, self.force_params)
-            self._apply_pending_orbits(self._field_at)
+            self.orbits.apply(self._field_at)
 
-    def _free_slots(self, wanted):
+    def free_slots(self, wanted: int) -> int:
         """How many of `wanted` particles may be added. If not all, this first drops the ones that have left the mesh."""
         if self.num_active + wanted > self.capacity():
             self._flush_pending_orbits()    # dropping particles would invalidate their index ranges
         return self.particles.free_slots(self.capacity(), wanted)
 
-    def add_galaxy(self, world_x: float, world_y: float, world_radius: float, count: int = 5000,
-                   vel_mult: float = 0.0, charge: str = "+", held: bool = False) -> None:
+    def add_disk(self, x: float, y: float, radius: float, count: int = 5000, vel_mult: float = 0.0,
+                 charge: str = "+") -> Outcome:
         """
-        Spawn a disk of particles. vel_mult: for a potential with orbits a multiple of the circular orbit speed, which
-        each particle gets in the next step (see _pending_orbits); for the others of Potential.thermal_speed. charge: one
-        of registry.CHARGES, for a potential that uses them.
+        Add a disk of particles. vel_mult: for a potential with orbits a multiple of the circular orbit speed, which each
+        particle gets in the next step (physics.orbits); for the others of Potential.thermal_speed. charge: one of
+        registry.CHARGES, for a potential that uses them.
         With a crowded potential the disk becomes a piece of crystal, which has as many particles as there is room for,
-        whatever count is. held: the call belongs to the same brush stroke as the one before, so it only adds the places
-        that the brush has not covered yet. The others ignore it.
+        whatever count is. For a brush that is held down see physics.strokes.
         """
+        count = int(count)
         if charge not in registry.CHARGES:
             raise ValueError(f"Unknown charge {charge!r}: use one of {registry.CHARGES}")
-        particles, potential = self.particles, self.potential
-        if not particles.reaches_mesh(world_x, world_y, world_radius):
-            return
-        if potential.crowded:
-            new_pos, wanted = self._crystal(world_x, world_y, world_radius, held)
-        else:
-            new_pos = spawner.disk(self._free_slots(int(count)), world_x, world_y, world_radius, self.uniform_spawn,
-                                   self.device)
+        if not self.particles.reaches_mesh(x, y, radius):
+            return Outcome(count, 0, OUTSIDE)
+        if self.potential.crowded:
+            lattice = spawner.Lattice(self.universe_w, self.universe_h, self.crystal_spacing)
+            return self.add_places(lattice, lattice.take(x, y, radius), vel_mult, charge)
+        room = self.free_slots(count)
+        start = end = self.num_active
+        if room > 0:
+            pos = spawner.disk(room, x, y, radius, self.uniform_spawn, self.device)
             # What would lie outside the mesh is not wanted. Only looked for if the brush reaches over an edge
-            wanted = None if particles.contains_disk(world_x, world_y, world_radius) else particles.inside(new_pos)
-        count = len(new_pos)
-        if count == 0:
-            return
+            wanted = None if self.particles.contains_disk(x, y, radius) else self.particles.inside(pos)
+            start, end = self.spawn(pos, vel_mult, charge, wanted)
+        if start < end and self.potential.orbits and vel_mult != 0.0:       # once the field has been measured
+            self.orbits.disks.append(Disk(start, end, (x, y), vel_mult))
+        return Outcome(count, end - start, "" if room == count else full(self.num_active, self.capacity()))
 
-        new_vel = spawner.thermal_velocities(
-            count, potential.thermal_speed(self.force_params, self.live_count + count) * vel_mult, self.device)
-        new_masses = self._new_masses(count, charge)
-        start, end = self._add(new_pos, new_vel, new_masses, wanted)
-        if start == end:
-            return
-        if potential.orbits and vel_mult != 0.0:        # once the field has been measured
-            self._pending_orbits.append((start, end, world_x, world_y, vel_mult))
+    def add_places(self, lattice: spawner.Lattice, sites: np.ndarray, vel_mult: float = 0.0, charge: str = "+") -> Outcome:
+        """Add the particles of a crystal at the sites that Lattice.take returned, where there is room for them. How many
+        that are only the GPU knows, so `done` counts them all."""
+        wanted = sites.shape[1]
+        room = self.free_slots(wanted) if wanted else 0
+        if room > 0:
+            pos, free = spawner.lattice_places(lattice, sites[:, :room], self.particles, self.kernels)
+            self.spawn(pos, vel_mult, charge, free)
+        return Outcome(wanted, room, "" if room == wanted else full(self.num_active, self.capacity()))
+
+    def spawn(self, pos: torch.Tensor, vel_mult: float = 0.0, charge: str = "+",
+              wanted: torch.Tensor | None = None) -> tuple[int, int]:
+        """
+        Add particles at (n, 2) positions, no more than free_slots() allows, with vel_mult times the potential's thermal
+        speed. wanted: a bool mask of those to add, for example the ones on the mesh. Returns their (start, end) range;
+        unwanted ones are in it, but parked, where the steps park particles.
+        """
+        count = len(pos)
+        speed = self.potential.thermal_speed(self.force_params, self.live_count + count) * vel_mult
+        return self._add(pos, spawner.thermal_velocities(count, speed, self.device), self._new_masses(count, charge), wanted)
 
     def _add(self, pos, vel, masses, wanted=None):
         """Append new particles, or, if `wanted` (a bool mask) is given, those of them. Returns their (start, end)."""
@@ -463,16 +476,6 @@ class SimulationEngine:
     def crystal_spacing(self) -> float:
         """Distance between neighbours in the crystals that crowded potentials are painted as."""
         return spawner.LJ_DISTANCE * self.sigma
-
-    def _crystal(self, world_x, world_y, world_radius, held):
-        """Positions for a piece of crystal in a disk, and which of them are free (None: there are none at all)."""
-        if self._lattice is None or not held or self._lattice.spacing != self.crystal_spacing:
-            self._lattice = spawner.Lattice(self.universe_w, self.universe_h, self.crystal_spacing)
-        sites = self._lattice.take(world_x, world_y, world_radius)
-        sites = sites[:, :self._free_slots(sites.shape[1])]
-        if sites.shape[1] == 0:
-            return torch.empty((0, 2), device=self.device), None
-        return spawner.lattice_places(self._lattice, sites, self.particles, self.kernels)
 
     def end_erasing(self) -> None:
         """Call when an erase stroke has ended. The scene may be less crowded now, so that is measured again."""
@@ -500,7 +503,7 @@ class SimulationEngine:
         """
         if np_coords is None or len(np_coords) == 0:
             return
-        coords = torch.from_numpy(np_coords[:self._free_slots(len(np_coords))]).to(self.device)
+        coords = torch.from_numpy(np_coords[:self.free_slots(len(np_coords))]).to(self.device)
         coords = coords[self.particles.inside(coords)]
         if len(coords) == 0:
             return
@@ -508,7 +511,7 @@ class SimulationEngine:
 
     def clear(self) -> None:
         """Remove all particles, and start the time again."""
-        self._pending_orbits.clear()
+        self.orbits.forget()
         self.particles.clear()
         self.crowding.reset()
         self.sim_time = 0.0
@@ -529,14 +532,14 @@ class SimulationEngine:
 
     def snapshot(self) -> Snapshot:
         """A copy of everything that an edit can change, on the device. It does not wait for it, and changes nothing."""
-        return Snapshot(self.particles.save(), self.potential_type, self.crowding.save(), tuple(self._pending_orbits),
+        return Snapshot(self.particles.save(), self.potential_type, self.crowding.save(), tuple(self.orbits.disks),
                         self.sim_time)
 
     def restore(self, snapshot: Snapshot) -> None:
         """Go back to a snapshot, exactly. The parameters and the mesh stay as they are."""
         self.particles.restore(snapshot.particles)
-        self._pending_orbits = list(snapshot.pending_orbits)
-        self._lattice = None
+        self.orbits.forget()
+        self.orbits.disks.extend(snapshot.disks)
         self.crowding.restore(snapshot.crowding)
         self.sim_time = snapshot.sim_time
         self._field_dirty = True
@@ -596,8 +599,9 @@ class SimulationEngine:
             self.crowding.reset()
             return
         if self.solver_type == 'nbody':
-            self._flush_pending_orbits()
-        elif need_field or self._pending_orbits:
+            if self.orbits.due:
+                self._solve_nbody(dt)
+        elif need_field or self.orbits.due:
             self._prepare_field(dt, self._field_dirty)
         if self.potential.crowded:
             self.crowding.poll()
@@ -606,18 +610,16 @@ class SimulationEngine:
 
     def _prepare_field(self, dt, recompute):
         self.pm_solver.prepare(self.particles, self.potential, self.force_params, self.pressure, dt, recompute,
-                               self._orbits_hook())
+                               self._orbits_hook(dt))
         self._field_dirty = False
 
-    def _orbits_hook(self):
+    def _orbits_hook(self, dt):
         """before_gather for the solver, if there are speeds to set."""
-        return (lambda _solver: self._apply_pending_orbits(self._field_at)) if self._pending_orbits else None
+        return (lambda _solver: self.orbits.apply(self._field_at, dt)) if self.orbits else None
 
     def _step_nbody(self, dt, damping, uniform):
         n = self.num_active
-        ax, ay = self.nbody_solver.solve(self.pos[:n], self.masses[:n], self.potential, self.force_params)
-        if self._pending_orbits:
-            self._apply_pending_orbits(lambda s, e: (ax[s:e], ay[s:e]))
+        ax, ay = self._solve_nbody(dt)
         self.vel[:n, 0] = (self.vel[:n, 0] + (ax + uniform[0]) * dt) * damping
         self.vel[:n, 1] = (self.vel[:n, 1] + (ay + uniform[1]) * dt) * damping
         self.pos[:n].add_(self.vel[:n], alpha=dt)
@@ -628,7 +630,7 @@ class SimulationEngine:
             self.crowding.reset()
             return None
         recompute = (self._field_dirty or self.field_interval <= 1 or self.step_count % self.field_interval == 0)
-        hook = self._orbits_hook()
+        held_up = bool(self.orbits.disks)
         counts = self.pm_solver.step(
             self.particles,
             self.potential,
@@ -636,10 +638,10 @@ class SimulationEngine:
             Push(dt, damping, uniform=uniform),
             pressure=self.pressure,
             recompute_field=recompute,
-            before_gather=hook,
+            before_gather=self._orbits_hook(dt),
             window=window
         )
         self._field_dirty = False
-        if hook is not None:
-            self._tidy_particles()      # the pending speeds held it up: while painting, that is in every step
+        if held_up:
+            self._tidy_particles()      # the new disks were in the way: if there are some in every step, always
         return counts

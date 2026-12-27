@@ -199,7 +199,7 @@ def test_a_disk_painted_while_paused_turns(make_engine, solver):
     engine = make_engine(100, solver)
     engine.precompute_kernel()
     engine.step(DT)
-    engine.add_galaxy(WORLD_W / 2, WORLD_H / 2, 100.0, count=3000, vel_mult=1.0)
+    engine.add_disk(WORLD_W / 2, WORLD_H / 2, 100.0, count=3000, vel_mult=1.0)
     assert float(engine.vel[100:3100].norm()) == 0.0
     engine.refresh(DT)
     pos, vel = engine.pos[100:3100].cpu(), engine.vel[100:3100].cpu()

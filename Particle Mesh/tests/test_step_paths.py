@@ -58,7 +58,7 @@ def test_field_interval_skips_solves(make_engine, monkeypatch):
     for _ in range(6):
         eng.step(1e-3)
     assert len(calls) == 3              # steps 0 (dirty and due), 2 and 4; steps 1, 3, 5 reuse the field
-    eng.add_galaxy(WORLD_W / 2, WORLD_H / 2, 50.0, count=1000, vel_mult=1.0)
+    eng.add_disk(WORLD_W / 2, WORLD_H / 2, 50.0, count=1000, vel_mult=1.0)
     before = len(calls)
     eng.step(1e-3)                      # step 6 is due anyway; spawn also forces a rebuild
     eng.step(1e-3)                      # step 7: skipped
@@ -70,10 +70,10 @@ def test_spawn_then_erase_flushes_orbit_speeds(make_engine):
     eng = make_engine(0)
     eng.precompute_kernel()
     cx, cy = WORLD_W / 2, WORLD_H / 2
-    eng.add_galaxy(cx, cy, 200.0, count=5000, vel_mult=1.0)
-    assert eng._pending_orbits
+    eng.add_disk(cx, cy, 200.0, count=5000, vel_mult=1.0)
+    assert eng.orbits.disks
     eng.remove_particles(10.0, 10.0, 5.0)               # erase far away (nothing there)
-    assert not eng._pending_orbits
+    assert not eng.orbits.disks
     speed = eng.vel[:eng.num_active].norm(dim=1)
     assert float(speed.median()) > 0.0
 
@@ -240,9 +240,9 @@ CHANGES = {
     "write through a view": lambda e: e.pos[:e.num_active][:, 1].mul_(0.9),
     "write one row": lambda e: e.pos.__setitem__(0, torch.tensor([CX - 700.0, CY])),
     "write masses": lambda e: e.masses[:e.num_active:2].mul_(-1),
-    "spawn": lambda e: e.add_galaxy(CX, CY, 200.0, count=3000, vel_mult=0.0),
-    "spawn with orbit speeds": lambda e: e.add_galaxy(CX, CY, 200.0, count=3000, vel_mult=1.0),
-    "spawn, then erase": lambda e: (e.add_galaxy(CX, CY, 200.0, count=3000, vel_mult=1.0),
+    "spawn": lambda e: e.add_disk(CX, CY, 200.0, count=3000, vel_mult=0.0),
+    "spawn with orbit speeds": lambda e: e.add_disk(CX, CY, 200.0, count=3000, vel_mult=1.0),
+    "spawn, then erase": lambda e: (e.add_disk(CX, CY, 200.0, count=3000, vel_mult=1.0),
                                     e.remove_particles(CX, CY, 100.0)),
     "erase": lambda e: e.remove_particles(CX, CY, 300.0),
     "erase and refill to the same count": lambda e: (
@@ -304,7 +304,7 @@ def test_sort_is_due_not_scheduled(make_engine, monkeypatch):
     monkeypatch.setattr(eng.particles, "begin_sort", lambda: (sorts.append(eng.step_count), real())[1])
     for i in range(12):
         if i >= 3:
-            eng.add_galaxy(CX, CY, 50.0, count=100, vel_mult=1.0)
+            eng.add_disk(CX, CY, 50.0, count=100, vel_mult=1.0)
         eng.step(1e-3)
         assert eng.pm_solver.density_is_current(eng.particles) == eng.kernels.fused
     assert sorts == [0, 4, 8]
@@ -321,7 +321,7 @@ def test_added_particles_are_added_to_the_density(make_engine, monkeypatch, pote
     deposits, real = [], eng.kernels.deposit
     monkeypatch.setattr(eng.kernels, "deposit", lambda *a: deposits.append(1) or real(*a))
     for x in (CX, 10.0):
-        eng.add_galaxy(x, CY, 100.0, count=1000, charge="-")
+        eng.add_disk(x, CY, 100.0, count=1000, charge="-")
         assert eng.pm_solver.density_is_current(eng.particles)
         assert (eng.pm_solver.density_grid - _fresh_density(eng)).abs().max() < 1e-3
     del deposits[:]
@@ -346,7 +346,7 @@ def test_a_sort_is_spread_over_steps(make_engine, monkeypatch):
     sorting = []
     for i in range(16):
         if i in (7, 14):            # held up by orbit speeds, a step looks at the sort at its end
-            eng.add_galaxy(CX, CY, 50.0, count=100, vel_mult=1.0)
+            eng.add_disk(CX, CY, 50.0, count=100, vel_mult=1.0)
         eng.step(1e-3)
         sorting.append(eng.particles.sorting)
         assert eng.pm_solver.density_is_current(eng.particles)
@@ -396,7 +396,7 @@ def test_a_nearly_full_engine_reuses_the_slots_of_particles_that_left(make_engin
     eng.load_particles_from_array((torch.rand(300, 2) * 100 + 900).numpy())
     eng.settle()
     assert eng.num_active == 900
-    eng.add_galaxy(CX, CY, 100.0, count=300, vel_mult=1.0)
+    eng.add_disk(CX, CY, 100.0, count=300, vel_mult=1.0)
     assert eng.num_active == 1010
 
 

@@ -88,7 +88,7 @@ def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
         eng.set_potential(potential)
         eng.set_pressure_model(gas)
         for window in (renderer.window(camera), None):
-            eng.add_galaxy(eng.universe_w / 2, eng.universe_h / 2, 100.0, count=100, vel_mult=1.0)
+            eng.add_disk(eng.universe_w / 2, eng.universe_h / 2, 100.0, count=100, vel_mult=1.0)
             eng.step(1e-3, window)
             eng.remove_particles(eng.universe_w / 2, eng.universe_h / 2, 50.0)
             eng.kernels.splat_view(eng.pos, eng.num_active, renderer.window(camera))

@@ -29,7 +29,7 @@ COMMAND_KEYS = tuple(dict.fromkeys([_GGUI_NAMES[chord.key] for chord, _ in keyma
 DRAG_RATE = 5.0
 # Up/Down arrow zoom speed, ln(zoom factor) per second: 1.02x per frame at 120 FPS, now independent of the frame rate
 KEY_ZOOM_RATE = 120.0 * math.log(1.02)
-# Longest frame time the key zoom integrates over (a stalled frame must not jump the zoom)
+# Longest frame time that key zoom and brush count (after a stalled frame neither may jump)
 MAX_KEY_DT = 0.1
 # Zoom factor per wheel notch, towards the cursor
 WHEEL_ZOOM_STEP = 1.2
@@ -76,7 +76,8 @@ class FrameIntent:
     spawn: bool
     erase: bool
     spawn_count: int
-    held: bool              # the brush was already at work in the previous frame of this press
+    held: bool              # no button has gone down in this frame: the drag, if there is one, is not new
+    seconds: float          # since the previous frame, at most MAX_KEY_DT
     erase_ended: bool       # an erase stroke is over
 
 
@@ -188,5 +189,5 @@ class InputController:
             # A brush drag that crosses the panel pauses there: the user cannot see what it does
             spawn=gesture is Gesture.SPAWN and not over_ui, erase=gesture is Gesture.ERASE and not over_ui,
             spawn_count=max(1, int(math.pi * (controls.radius ** 2) * controls.spawn_density)),
-            held=not started, erase_ended=gesture_before is Gesture.ERASE and (started or gesture is not Gesture.ERASE),
+            held=not started, seconds=dt, erase_ended=gesture_before is Gesture.ERASE and (started or gesture is not Gesture.ERASE),
         )

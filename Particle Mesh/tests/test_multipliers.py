@@ -88,10 +88,10 @@ def test_the_particles_do_not_notice(make_engine, backend):
 @BACKENDS
 def test_a_switch_does_not_forget_the_orbit_speeds(make_engine, backend):
     eng = make_engine(0, kernel_backend=backend)
-    eng.add_galaxy(WORLD_W / 2, WORLD_H / 2, 400.0, count=20000, vel_mult=1.0)
+    eng.add_disk(WORLD_W / 2, WORLD_H / 2, 400.0, count=20000, vel_mult=1.0)
     assert not eng.vel[:20000].any()
     eng.set_physics_multiplier(2)
-    assert not eng._pending_orbits
+    assert not eng.orbits.disks
     d = eng.pos[:20000] - torch.tensor([WORLD_W / 2, WORLD_H / 2], device=DEVICE)
     r, speed = d.norm(dim=1), eng.vel[:20000].norm(dim=1)
     outer = r > 200.0
@@ -180,7 +180,7 @@ def test_a_visit_to_a_coarse_mesh_does_not_weaken_lennard_jones(make_engine, bac
 
     def step():
         eng.step(1e-6)
-        return float(eng.crowding._held), torch.stack(eng._field_at(0, eng.num_active))
+        return float(eng.crowding._held), torch.stack(eng._field_at(slice(0, eng.num_active)))
     held, force = step()
     eng.set_physics_multiplier(8)
     assert step()[0] > 10.0 * held
@@ -285,7 +285,7 @@ def test_nbody_has_no_mesh_to_rebuild(make_engine):
     eng.set_physics_multiplier(4)
     assert eng.physics_multiplier == 4 and eng.pm_solver is None and _same_state(eng, before)
     assert (eng.universe_w, eng.universe_h) == (WORLD_W, WORLD_H)
-    eng.add_galaxy(WORLD_W / 2, WORLD_H / 2, 100.0, count=200, vel_mult=1.0)
+    eng.add_disk(WORLD_W / 2, WORLD_H / 2, 100.0, count=200, vel_mult=1.0)
     eng.step(1e-3)
     assert eng.num_active == 500
 

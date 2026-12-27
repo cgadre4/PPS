@@ -61,13 +61,13 @@ def test_pair_force_signs(make_engine, centre, solver, potential, q_left, q_righ
 def test_the_brush_paints_the_charge_it_is_told_to(make_engine, centre, charge, signs):
     eng = make_engine()
     eng.set_potential("coulomb")
-    eng.add_galaxy(*centre, 50.0, count=2000, charge=charge)
+    eng.add_disk(*centre, 50.0, count=2000, charge=charge)
     assert set(eng.masses[:eng.num_active].tolist()) == signs
     eng.set_potential("gravity")
-    eng.add_galaxy(*centre, 50.0, count=2000, charge=charge)
+    eng.add_disk(*centre, 50.0, count=2000, charge=charge)
     assert set(eng.masses[:eng.num_active].tolist()) == {1}         # elsewhere it is a mass
     with pytest.raises(ValueError, match="positive"):
-        eng.add_galaxy(*centre, 50.0, charge="positive")
+        eng.add_disk(*centre, 50.0, charge="positive")
 
 
 def test_a_charged_disk_blows_itself_up(make_engine):
@@ -79,7 +79,7 @@ def test_a_charged_disk_blows_itself_up(make_engine):
         eng.set_potential("coulomb")
         eng.G = 0.0
         x, y = WORLD_W / 2, WORLD_H / 2
-        eng.add_galaxy(x, y, 150.0, count=20000, vel_mult=1.0)      # with the default constant's thermal speed
+        eng.add_disk(x, y, 150.0, count=20000, vel_mult=1.0)      # with the default constant's thermal speed
         eng.coulomb = coulomb or eng.coulomb
         for _ in range(60):
             eng.step(1.0 / 120.0)
@@ -92,12 +92,12 @@ def test_a_charged_disk_blows_itself_up(make_engine):
 def test_nbody_particle_cap(make_engine, centre):
     """AUDIT 2.5: brush and image spawning respect NBODY_MAX_PARTICLES; PM is not capped by it."""
     eng = make_engine(100, 'nbody')
-    eng.add_galaxy(*centre, 200.0, count=10**6)
+    eng.add_disk(*centre, 200.0, count=10**6)
     assert eng.num_active == TEST_SETTINGS.nbody_max_particles
     eng.load_particles_from_array(np.full((5000, 2), centre[0], dtype=np.float32))
     assert eng.num_active == TEST_SETTINGS.nbody_max_particles
     pm = make_engine(100, 'pm')
-    pm.add_galaxy(*centre, 200.0, count=50000)
+    pm.add_disk(*centre, 200.0, count=50000)
     assert pm.num_active == 50100
 
 

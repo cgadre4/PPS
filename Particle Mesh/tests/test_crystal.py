@@ -8,6 +8,7 @@ import torch
 from particle_mesh import kernels as K
 from particle_mesh.kernels.interface import ALIVE_MIN, PARKED
 from particle_mesh.physics import spawner
+from particle_mesh.physics.strokes import Stroke
 from support import DEVICE, WORLD_H, WORLD_W, dense_disk
 
 CX, CY = WORLD_W / 2, WORLD_H / 2
@@ -32,7 +33,7 @@ def _nearest(pos):
 def test_a_stamp_is_a_piece_of_crystal(make_engine, solver):
     """About 40 particles with the default brush, whatever the density asks for, as far apart as the force wants them."""
     eng = _lj(make_engine, solver=solver)
-    eng.add_galaxy(CX, CY, 150.0, count=70000, vel_mult=1.0)
+    eng.add_disk(CX, CY, 150.0, count=70000, vel_mult=1.0)
     assert eng.num_active == pytest.approx(spawner.crystal_count(150.0, eng.crystal_spacing), abs=4)
     assert spawner.crystal_count(150.0, eng.crystal_spacing) == 40
     pos = eng.pos[:eng.num_active]
@@ -46,7 +47,7 @@ def test_a_second_stamp_adds_what_the_first_one_left_out(make_engine, solver):
     eng = _lj(make_engine, solver=solver)
 
     def stamp(x, **options):
-        eng.add_galaxy(x, CY, 150.0, **options)
+        eng.add_disk(x, CY, 150.0, **options)
         eng.settle()
         return eng.num_active
     first = stamp(CX)
@@ -60,26 +61,43 @@ def test_a_second_stamp_adds_what_the_first_one_left_out(make_engine, solver):
 def test_a_held_brush_offers_every_place_once(make_engine):
     """Whatever has moved away since: a crystal that melts under the brush is not refilled."""
     eng = _lj(make_engine)
-    eng.add_galaxy(CX, CY, 150.0)
+    stroke = Stroke(eng, 150.0, 70000)
+    assert stroke.begin(CX, CY) == (eng.num_active, eng.num_active, "")
     first = eng.num_active
     eng.pos[:first] += 1000.0
     for _ in range(3):
-        eng.add_galaxy(CX, CY, 150.0, held=True)
+        stroke.spray(CX, CY, 1.0)
     assert eng.num_active == first
-    eng.add_galaxy(CX + 60.0, CY, 150.0, held=True)         # only what the brush has not covered yet
+    stroke.spray(CX + 60.0, CY, 0.01)                       # only what the brush has not covered yet
     assert first < eng.num_active < first + 20
-    eng.add_galaxy(CX, CY, 150.0)                           # another press
+    eng.add_disk(CX, CY, 150.0)                           # another press
     eng.settle()
     assert eng.num_active > first + 20
+
+
+def test_a_fast_stroke_leaves_no_gap(make_engine):
+    """However far the brush moves between two frames, it paints all that it sweeps, once."""
+    counts = []
+    for frames in (1, 2, 40):
+        eng = _lj(make_engine)
+        stroke = Stroke(eng, 150.0, 70000)
+        stroke.begin(CX - 1000.0, CY - 500.0)
+        for i in range(1, frames + 1):
+            stroke.spray(CX - 1000.0 + 2000.0 * i / frames, CY - 500.0 + 1000.0 * i / frames, 0.01)
+        eng.settle()
+        counts.append(eng.num_active)
+    area = math.pi * 150.0 ** 2 + 300.0 * math.hypot(2000.0, 1000.0)
+    assert counts[0] == counts[1] == counts[2]
+    assert counts[0] == pytest.approx(area / (eng.crystal_spacing ** 2 * math.sqrt(0.75)), rel=0.05)
 
 
 def test_blocked_places_are_parked_without_a_wait(make_engine):
     eng = _lj(make_engine)
     if not eng._parks:
         pytest.skip("this backend filters them out")
-    eng.add_galaxy(CX, CY, 150.0)
+    eng.add_disk(CX, CY, 150.0)
     first = eng.num_active
-    eng.add_galaxy(CX + 200.0, CY, 150.0)
+    eng.add_disk(CX + 200.0, CY, 150.0)
     parked = eng.pos[:eng.num_active, 0] < ALIVE_MIN
     assert int(eng.particles.escaped) == int(parked.sum()) > 0 and not parked[:first].any()
     assert bool((eng.pos[:eng.num_active][parked] == PARKED).all()) and not eng.vel[:eng.num_active][parked].any()
@@ -89,7 +107,7 @@ def test_nothing_fits_into_a_dense_scene(make_engine):
     eng = _lj(make_engine)
     dense_disk(eng, CX, CY, 200.0, 20000)
     before = eng.num_active
-    eng.add_galaxy(CX, CY, 100.0)
+    eng.add_disk(CX, CY, 100.0)
     eng.settle()
     assert eng.num_active == before
 
@@ -130,8 +148,10 @@ def test_the_occupied_places_are_those_near_a_particle(backend, spacing):
 def test_the_brush_does_not_weaken_the_scene(make_engine):
     """A stamp and a stroke elsewhere leave the divisor at 1, and so does erasing a dense place."""
     eng = _lj(make_engine)
+    stroke = Stroke(eng, 150.0, 70000, vel_mult=1.0)
+    stroke.begin(CX, CY)
     for i in range(20):
-        eng.add_galaxy(CX + 20.0 * i, CY, 150.0, vel_mult=1.0, held=i > 0)
+        stroke.spray(CX + 20.0 * i, CY, DT)
         eng.step(DT)
     assert float(eng.crowding._held) == pytest.approx(1.0, abs=0.1)
     dense_disk(eng, CX, CY + 1000.0, 200.0, 20000)

@@ -5,6 +5,7 @@ import torch
 
 from particle_mesh import kernels as K
 from particle_mesh.physics.history import History
+from particle_mesh.physics.strokes import Stroke
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
@@ -100,12 +101,12 @@ class Scene:
         self.renderer._potential_image(self.eng, self.camera, self.palettes.get(0), self.view)
 
     def paint(self):
-        self.eng.add_galaxy(*self.centre, 200.0, count=2000, vel_mult=1.0)
+        self.eng.add_disk(*self.centre, 200.0, count=2000, vel_mult=1.0)
         self.step()
 
     def refresh(self):
         """A frame while paused: a painted disk gets its speeds, and the arrows follow a slider."""
-        self.eng.add_galaxy(*self.centre, 200.0, count=2000, vel_mult=1.0)
+        self.eng.add_disk(*self.centre, 200.0, count=2000, vel_mult=1.0)
         self.eng.softening_length += 0.01
         self.eng.refresh(1e-3, need_field=True)
         window = self.renderer.window(self.camera)
@@ -131,7 +132,7 @@ class Scene:
     def paint_charges(self):
         if self.eng.potential_type != "coulomb":
             self.eng.set_potential("coulomb")
-        self.eng.add_galaxy(*self.centre, 200.0, count=2000, vel_mult=1.0, charge="mixed")
+        self.eng.add_disk(*self.centre, 200.0, count=2000, vel_mult=1.0, charge="mixed")
         self.step()
 
     def sort_while_the_gpu_is_behind(self):
@@ -145,6 +146,25 @@ class Scene:
         self.eng.sort_interval = 1
         self.draw()
 
+    def spray(self, radius=200.0, seconds=0.1):
+        """A frame of a drag."""
+        if not hasattr(self, "stroke"):
+            self.stroke, self.dragged = Stroke(self.eng, radius, 20000, vel_mult=1.0), 0.0
+            self.stroke.begin(self.centre[0] - 500.0, self.centre[1])
+        self.dragged += 50.0
+        self.stroke.spray(self.centre[0] - 500.0 + self.dragged, self.centre[1], seconds)
+        self.step()
+
+    def spray_while_sorting(self):
+        """The slots of the stroke are corrected by every sort."""
+        self.eng.sort_interval = 1
+        for _ in range(3):
+            self.spray()
+
+    def spray_over_the_edge(self):
+        self.centre = 500.0, self.centre[1]
+        self.spray()
+
     def erase(self):
         self.eng.remove_particles(*self.centre, 100.0)
         self.step()
@@ -155,15 +175,13 @@ class Scene:
         self.step()
 
     def paint_over_the_edge(self):
-        self.eng.add_galaxy(10.0, self.centre[1], 200.0, count=2000, vel_mult=1.0)
+        self.eng.add_disk(10.0, self.centre[1], 200.0, count=2000, vel_mult=1.0)
         self.step()
 
     def lennard_jones_stroke(self):
         """A drag: every frame offers places that are new, some of them taken by the particles of the scene."""
         self.lennard_jones()
-        self.dragged = getattr(self, "dragged", 0.0) + 50.0
-        self.eng.add_galaxy(self.centre[0] - 500.0 + self.dragged, self.centre[1], 150.0, vel_mult=1.0, held=True)
-        self.step()
+        self.spray(150.0, 1.0)
         self.eng.end_erasing()
         self.step()
 
@@ -179,7 +197,7 @@ class Scene:
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",
-                                    "edit_and_undo"])
+                                    "edit_and_undo", "spray", "spray_while_sorting", "spray_over_the_edge"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 

@@ -59,16 +59,21 @@ class Lattice:
         self.columns = max(1, int(world_w / spacing))
         self._offered = np.zeros((self.rows, self.columns), dtype=bool)
 
-    def take(self, x: float, y: float, radius: float) -> np.ndarray:
-        """The (2, n) rows and columns of the places in a disk that have not been taken before. All on the host, because
-        their number has to be known without waiting for the GPU."""
+    def take(self, x: float, y: float, radius: float, since: tuple[float, float] | None = None) -> np.ndarray:
+        """The (2, n) rows and columns of the places that have not been taken before in a disk, or in all that it sweeps on
+        its way from `since` to (x, y). All on the host, because their number has to be known without waiting for the GPU."""
+        x0, y0 = since or (x, y)
+        dx, dy = x - x0, y - y0
         height, a = ROW_HEIGHT * self.spacing, self.spacing
-        first_row, first_column = max(0, int((y - radius) / height - 0.5)), max(0, int((x - radius) / a - 1.0))
-        row = np.arange(first_row, min(self.rows, int((y + radius) / height + 1.5)))[:, None]
-        column = np.arange(first_column, min(self.columns, int((x + radius) / a + 1.0)))
+        first_row = max(0, int((min(y, y0) - radius) / height - 0.5))
+        first_column = max(0, int((min(x, x0) - radius) / a - 1.0))
+        row = np.arange(first_row, min(self.rows, int((max(y, y0) + radius) / height + 1.5)))[:, None]
+        column = np.arange(first_column, min(self.columns, int((max(x, x0) + radius) / a + 1.0)))
         if not len(row) or not len(column):
             return np.empty((2, 0), dtype=np.int64)
-        inside = (((column + LATTICE_MARGIN + row % 2 / 2) * a - x) ** 2 + ((row + 0.5) * height - y) ** 2) <= radius ** 2
+        across, up = (column + LATTICE_MARGIN + row % 2 / 2) * a - x0, (row + 0.5) * height - y0
+        t = np.clip((across * dx + up * dy) / max(dx * dx + dy * dy, 1e-12), 0.0, 1.0)      # the nearest point of the way
+        inside = (across - t * dx) ** 2 + (up - t * dy) ** 2 <= radius ** 2
         offered = self._offered[row[0, 0]:row[-1, 0] + 1, column[0]:column[-1] + 1]
         new = np.stack(np.nonzero(inside & ~offered))
         offered |= inside
@@ -95,16 +100,17 @@ def thermal_velocities(count: int, rms_speed: float, device: torch.device) -> to
     return torch.randn((count, 2), device=device) * (rms_speed / math.sqrt(2.0))
 
 
-def orbital_velocities(pos: torch.Tensor, ax: torch.Tensor, ay: torch.Tensor, world_x: float, world_y: float,
-                       vel_mult: float) -> torch.Tensor:
+def orbital_velocities(pos: torch.Tensor, ax: torch.Tensor, ay: torch.Tensor,
+                       centre: tuple[float, float] | torch.Tensor, vel_mult: float) -> torch.Tensor:
     """
-    The circular speeds of a disk of particles centred on (world_x, world_y) in the field they actually feel
-    (AUDIT 2.12): v = sqrt(r * a_inward), clockwise, times vel_mult. (ax, ay) is the field acceleration at those particles
-    from a real field evaluation (the step's PM solve or direct N-body), including the new disk itself, existing
-    particles, softening and force-range screening.
+    The circular speeds of particles around the centre of their disk in the field they actually feel (AUDIT 2.12):
+    v = sqrt(r * a_inward), clockwise, times vel_mult. centre: one for all, or an (n, 2) tensor. (ax, ay) is the field
+    acceleration at those particles from a real field evaluation (the step's PM solve or direct N-body), including the new
+    disk itself, existing particles, softening and force-range screening.
     """
-    dx = pos[:, 0] - float(world_x)     # Python scalars: a tensor of them would wait for the GPU
-    dy = pos[:, 1] - float(world_y)
+    x, y = centre.unbind(1) if isinstance(centre, torch.Tensor) else map(float, centre)
+    dx = pos[:, 0] - x                  # Python scalars: a tensor of them would wait for the GPU
+    dy = pos[:, 1] - y
     r = torch.hypot(dx, dy).clamp_(min=1e-6)
     a_inward = -(ax * dx + ay * dy) / r
     speed = torch.sqrt((a_inward * r).clamp_(min=0.0)) * vel_mult

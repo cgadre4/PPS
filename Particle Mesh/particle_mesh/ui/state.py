@@ -25,6 +25,7 @@ class Controls:
     radius: float           # brush radius, screen pixels
     spawn_vel: float        # spawn velocity multiplier (x circular orbit speed for gravity)
     spawn_density: float    # spawned particles per screen pixel^2
+    spawn_rate: float       # disks per second that a brush sprays
     time_scale: float       # simulated time per frame, relative to 1 / FPS_TARGET s
     fps_cap: float          # frames per second at most; 0: as many as possible
     brush_charge: str = "+"  # what the brush paints under a potential that uses charges: one of registry.CHARGES

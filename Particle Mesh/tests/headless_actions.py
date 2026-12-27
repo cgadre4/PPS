@@ -159,7 +159,7 @@ def _sync_sections():
                     print(f"SLOW {name} {ms:.0f} ms n={APP.engine.num_active} zoom={CAM.zoom:.4g}",
                           file=sys.stderr, flush=True)
         setattr(obj, name, timed)
-    for obj, name in ((APP.engine, "step"), (APP.engine, "add_galaxy"), (APP.engine, "remove_particles"),
+    for obj, name in ((APP.engine, "step"), (APP.engine, "add_disk"), (APP.engine, "remove_particles"),
                       (APP.mesh_renderer, "render_pm"), (APP.circle_renderer, "render_nbody"),
                       (APP.brush, "draw_ring"), (APP.panel, "render")):
         wrap(obj, name)

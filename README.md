@@ -33,7 +33,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 
 | Input | What it does |
 |---|---|
-| Left button | paint particles |
+| Left button | click: one disk of particles. Hold or drag: spray more (Spray rate, disks per second) |
 | Right button | erase |
 | Wheel, Ctrl + left drag, up/down arrows | zoom |
 | Middle drag, Space + left drag | pan |

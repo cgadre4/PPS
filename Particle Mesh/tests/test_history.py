@@ -34,7 +34,7 @@ def history(engine, snapshots=100.0):
 
 
 EDITS = {
-    "paint": lambda engine: engine.add_galaxy(*CENTRE, 200.0, count=500, vel_mult=1.0),
+    "paint": lambda engine: engine.add_disk(*CENTRE, 200.0, count=500, vel_mult=1.0),
     "erase": lambda engine: engine.remove_particles(*CENTRE, 500.0),
     "image": lambda engine: engine.load_particles_from_array(np.full((50, 2), 1000.0, dtype=np.float32)),
     "coulomb": lambda engine: engine.set_potential("coulomb"),

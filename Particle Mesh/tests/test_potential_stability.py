@@ -28,7 +28,7 @@ def _scene(make_engine, name, potential):
     eng.sort_interval = TEST_SETTINGS.sort_interval
     eng.set_potential(potential)
     if name == "brush":
-        eng.add_galaxy(CX, CY, BRUSH_RADIUS, count=BRUSH_COUNT, vel_mult=1.0)
+        eng.add_disk(CX, CY, BRUSH_RADIUS, count=BRUSH_COUNT, vel_mult=1.0)
     elif name == "disk":
         dense_disk(eng, CX, CY, BRUSH_RADIUS, BRUSH_COUNT)
     return eng
@@ -179,7 +179,7 @@ def test_a_sigma_drag_measures_the_scene_again(make_engine):
 
     def step():
         eng.step(1e-6)
-        return _held(eng), torch.stack(eng._field_at(0, eng.num_active))
+        return _held(eng), torch.stack(eng._field_at(slice(0, eng.num_active)))
     held, force = step()
     for sigma in (200.0, 40.0):
         eng.sigma = sigma

@@ -40,7 +40,7 @@ def test_nbody_mode_builds_nothing_of_the_pm_solver(make_engine, centre):
     for potential in POTENTIALS:
         eng.set_potential(potential)
         eng.set_param("softening_length", 2.0 + eng.num_active / 1e4)
-        eng.add_galaxy(*centre, 200.0, count=500, vel_mult=1.0)
+        eng.add_disk(*centre, 200.0, count=500, vel_mult=1.0)
         eng.step(1e-3)
     before = eng.num_active
     eng.remove_particles(*centre, 50.0)

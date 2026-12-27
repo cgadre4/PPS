@@ -79,8 +79,8 @@ def test_nothing_wraps_around_at_any_edge(make_engine, solver):
 
 def test_open_spawn_outside_the_mesh_is_dropped(make_engine):
     eng = make_engine(0)
-    eng.add_galaxy(0.0, CENTRE_Y, 50.0, count=10000, vel_mult=1.0)     # disk centred on the left edge
-    eng.add_galaxy(-51.0, CENTRE_Y, 50.0, count=10000)                 # all of it is outside
+    eng.add_disk(0.0, CENTRE_Y, 50.0, count=10000, vel_mult=1.0)     # disk centred on the left edge
+    eng.add_disk(-51.0, CENTRE_Y, 50.0, count=10000)                 # all of it is outside
     assert eng.num_active <= 10000
     eng.step(1e-6)
     eng.settle()

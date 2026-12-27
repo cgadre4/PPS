@@ -171,7 +171,7 @@ class Brush(Section):
 
     def draw(self, gui: ti.ui.Gui, session: Session) -> None:
         engine = session.engine
-        for key in ("brush_radius", "spawn_velocity", "spawn_density"):
+        for key in ("brush_radius", "spawn_velocity", "spawn_density", "spawn_rate"):
             param_slider(gui, session, key)
         if engine.potential.crowded:
             places = crystal_count(session.controls.radius / session.camera.zoom, engine.crystal_spacing)

@@ -9,6 +9,7 @@ A sort can be split: begin_sort() queues the work that finds the new order, and 
 In between the particles move on in the old order, some may be added and some parked.
 """
 import math
+import weakref
 from typing import NamedTuple
 
 import torch
@@ -32,6 +33,14 @@ class _Sort(NamedTuple):
     event: torch.Event | None           # None: everything is done already
 
 
+class Tracked:
+    """Slots of particles that somebody wants to find again. ParticleStore.track makes it and keeps it up to date as long as
+    anyone holds on to it."""
+
+    def __init__(self, index: torch.Tensor):
+        self.index = index          # int64; -1: that particle is gone. May be replaced
+
+
 class SavedParticles(NamedTuple):
     """A copy of the slots in use. ParticleStore.save makes it."""
     pos: torch.Tensor
@@ -52,6 +61,7 @@ class ParticleStore:
         sorted, so allocate the arrays for that now rather than in the middle of a step."""
         self.device = device
         self.kernels = kernels
+        self._tracked = weakref.WeakSet()
         self._sort = None               # the _Sort that has begun, if any
         self._sort_checks = 0           # how often finish_sort() has looked at it
         self.regrid(grid)
@@ -126,7 +136,8 @@ class ParticleStore:
                               self.escaped.clone(), self._escaped_seen.value)
 
     def restore(self, saved: SavedParticles) -> None:
-        """Put exactly those back, in the same slots."""
+        """Put exactly those back, in the same slots. All that is tracked is gone."""
+        self._lose_tracked()
         self.cancel_sort()
         n = len(saved.pos)
         for tensor, copy in zip((self.pos, self.vel, self.masses), saved, strict=False):
@@ -137,6 +148,7 @@ class ParticleStore:
 
     def clear(self) -> None:
         """Delete all of them."""
+        self._lose_tracked()
         self.cancel_sort()
         self.num_active = 0
         self.escaped.zero_()
@@ -181,6 +193,7 @@ class ParticleStore:
         and swapping those in: one index pass, no copy back. The caller corrects the count of the parked ones. A sort
         that has begun is dropped, because its slots mean nothing any more."""
         self.cancel_sort()
+        self._correct_tracked(order)
         n, kept = self.num_active, len(order)
         if self._spare is None:
             self._spare = self._allocate_spare()
@@ -190,6 +203,27 @@ class ParticleStore:
         self.pos, self.vel, self.masses = self._spare
         self._spare = current
         self.num_active = kept
+
+    def track(self, index: torch.Tensor) -> Tracked:
+        """Follow the particles in these slots (int64) through every sort and every deletion. Parked ones count as there
+        until they are dropped."""
+        tracked = Tracked(index)
+        self._tracked.add(tracked)
+        return tracked
+
+    def _correct_tracked(self, order):
+        """The slots in `order` become 0, 1, ...: see _take. Without a wait."""
+        if not len(self._tracked):
+            return
+        new_slot = torch.full((self.num_active,), -1, dtype=torch.int32, device=self.device)
+        new_slot[order] = torch.arange(len(order), dtype=torch.int32, device=self.device)
+        for tracked in self._tracked:
+            old = tracked.index
+            tracked.index = torch.where(old >= 0, new_slot[old.clamp(min=0)], -1).long()
+
+    def _lose_tracked(self):
+        for tracked in self._tracked:
+            tracked.index = torch.full_like(tracked.index, -1)
 
     def _live(self):
         return self.pos[:self.num_active, 0] >= ALIVE_MIN
