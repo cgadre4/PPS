@@ -14,6 +14,7 @@ from particle_mesh.ui.kit.widgets.base import Ctx, Widget
 class Choice(Widget):
     """The common part. An option counts as pressed if the mouse button goes down and up over the same one."""
     interactive = True
+    spill = 0                       # how far an option is painted outside its rectangle, at most tokens.REACH
 
     def __init__(self, key: str, rect: Rect, options: Sequence[Action]):
         super().__init__(key, rect)
@@ -46,8 +47,9 @@ class Choice(Widget):
         """Only the options concerned: a row of tiles is large, and the cursor crosses it often."""
         if self.shown is None or self.look()[2:4] != self.shown[2:4]:      # focus, enabled: all of it
             return [self.rect]
-        return [self.option_rect(i) for i, (now, before) in enumerate(zip(self.state(), self.shown[-1], strict=True))
-                if now != before]
+        inset = T.REACH - self.spill                                        # the panel adds REACH on every side
+        pairs = zip(self.state(), self.shown[-1], strict=True)
+        return [self.option_rect(i).inset(inset) for i, (now, before) in enumerate(pairs) if now != before]
 
     def tip(self) -> Tip | None:
         if self.part < 0:
@@ -133,6 +135,7 @@ class IconTiles(Segmented):
 
 class Swatches(Choice):
     """Colour ramps in rows of `columns`, the active one ringed."""
+    spill = 4
 
     def __init__(self, key: str, rect: Rect, options: Sequence[Action], ramps: Sequence[np.ndarray], *,
                  columns: int = 3, gap: float = 10):
