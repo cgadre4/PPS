@@ -9,7 +9,7 @@ from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.interface import ALIVE_MIN, PARKED
 from particle_mesh.physics import spawner
 from particle_mesh.physics.particles import SORT_PATIENCE, ParticleStore
-from support import DEVICE, SlowEvent
+from support import DEVICE, WORLD_H, WORLD_W, SlowEvent
 
 FUSED = K.make_backend(DEVICE).fused
 needs_parking = pytest.mark.skipif(not FUSED, reason="this machine's backend never parks particles")
@@ -323,3 +323,23 @@ def test_contains_disk():
                  (-500.0, SIZE / 2), (float('nan'), SIZE / 2)):
         assert not store.contains_disk(x, y, 200.0), (x, y)
     assert not store.contains_disk(SIZE / 2, SIZE / 2, SIZE)
+
+
+def test_remove_particles_keeps_survivors_in_order(make_engine):
+    eng = make_engine(0)
+    cx, cy = WORLD_W / 2, WORLD_H / 2
+    clumps = [(cx - 300, cy), (cx, cy), (cx + 300, cy)]
+    per = 100
+    for k, (x, y) in enumerate(clumps):
+        sl = slice(k * per, (k + 1) * per)
+        eng.pos[sl] = torch.tensor([x, y]) + torch.randn(per, 2) * 5
+        eng.vel[sl] = torch.tensor([float(k), -float(k)])
+        eng.masses[sl] = 1
+    eng.num_active = 3 * per
+    expected_pos = torch.cat((eng.pos[:per], eng.pos[2 * per:3 * per])).clone()
+    expected_vel = torch.cat((eng.vel[:per], eng.vel[2 * per:3 * per])).clone()
+    eng.remove_particles(cx, cy, 60.0)
+    eng.settle()                                    # fused kernels park the erased ones first
+    assert eng.num_active == 2 * per
+    assert torch.equal(eng.pos[:2 * per], expected_pos)
+    assert torch.equal(eng.vel[:2 * per], expected_vel)

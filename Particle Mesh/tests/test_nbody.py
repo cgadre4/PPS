@@ -48,3 +48,19 @@ def test_nbody_mode_builds_nothing_of_the_pm_solver(make_engine, centre):
     eng.remove_particles(*centre, 50.0)
     eng.settle()
     assert 0 < eng.num_active < before and bool(torch.isfinite(eng.vel[:eng.num_active]).all())
+
+
+@pytest.mark.parametrize("potential", ["gravity", "harmonic", "lennard_jones", "coulomb"])
+def test_nbody_tiling_matches_single_tile(potential):
+    """AUDIT 3.5: row tiling must not change the result."""
+    dev = DEVICE
+    g = torch.Generator(device=dev).manual_seed(7)
+    N = 1500
+    pos = torch.rand(N, 2, device=dev, generator=g) * 800.0
+    pos[1] = pos[0] + 0.01                                             # near-coincident pair (clamps/softening)
+    masses = torch.randint(0, 2, (N,), device=dev, dtype=torch.int8, generator=g) * 2 - 1
+    params = dict(G=0.64, force_range=300.0, spring_k=0.1, epsilon=1000.0, sigma=20.0, softening_length=1.5)
+    whole = DirectNBodySolver(dev, tile_elements=N * N, use_taichi=False).solve(pos, masses, potential, params)
+    tiled = DirectNBodySolver(dev, tile_elements=N * 37, use_taichi=False).solve(pos, masses, potential, params)
+    for a, b in zip(whole, tiled, strict=True):
+        assert torch.allclose(a, b, rtol=1e-4, atol=1e-3)

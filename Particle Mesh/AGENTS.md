@@ -45,7 +45,7 @@ uv run python main.py              # from this folder
     - `taichi` when Taichi shares memory with the torch device (torch CUDA + Taichi CUDA, or torch CPU + Taichi CPU);
     - `torch` otherwise. The development laptop (Intel Arc B390) uses torch XPU + Taichi Vulkan, so it gets `torch`.
     - Override with `simulation.KERNEL_BACKEND`.
-- **Tests:** `uv run pytest` from this folder (~50 s on the desktop, all headless). Run the suite before and after any change. `uv run pytest -m actions` adds the end-to-end action tests (~6 min, below).
+- **Tests:** `uv run pytest` from this folder (~38 s on the desktop, all headless). Run the suite before and after any change. `uv run pytest -m actions` adds the end-to-end action tests (~6 min, below).
   - Tests take their settings, sizes and engines from `tests/support.py`. They run on the **base** profile (2048² mesh) whatever the machine. Those marked `machine` use the machine's own: the waits, the 8192² convolution, one force law, 100M particles, start-up, frames at the real window size. They are part of the default run; `PPS_PROFILE=xpu uv run pytest -m machine` (~12 s) repeats them with the laptop's settings.
   - `test_device.py`: the startup warning about the wrong torch build, and `AsyncCounter` with and without pinned memory (the only direct test of the fallback for the Arc path). `test_geometry.py`: `GridSpec` and `ViewSpec`.
   - `test_injection.py`: the app and the engine are as big as the settings they are given, two engines of different sizes do not disturb each other, and only `app.py` loads the settings.
@@ -58,7 +58,7 @@ uv run python main.py              # from this folder
   - `test_multipliers.py`: another mesh at run time: sizes, forces, untouched particles, memory, and the way back when memory runs out.
   - `test_deconvolution.py`: the capped CIC deconvolution (near-field bias down, far field still isotropic, no self-force).
   - `test_render_multiplier.py`: another size of the render cells at run time: brightness, places on the screen, arrows, queued frames, memory.
-  - `test_rendering.py`, `test_render_extract.py`, `test_safety_net.py`: frame contents, view alignment, the extracted render pieces, and behaviour pinned before the refactor.
+  - `test_rendering.py`, `test_render_extract.py`, `test_colors.py`: frame contents, view alignment, the extracted render pieces, and how counts and speeds become colours.
   - `test_no_waits.py` (CUDA only): stepping, drawing, zooming, changing the theme, painting, erasing and dragging a slider return while the GPU is still busy. Add a case for anything new that runs inside a frame.
   - `test_presenter.py`: which frame is shown with and without overlap, the force arrows' vertices, `App.frame` drawing from the step's own splat.
   - `test_engine_commands.py`, `test_view_state.py`, `test_controls.py`, `test_settings.py`: engine commands, ViewState forwarding and palettes, input handling with a scripted fake window and clock (wheel, frame-rate independent key zoom, panel zoom controls), settings vs `config.json`.
@@ -66,9 +66,9 @@ uv run python main.py              # from this folder
   - `test_upload_heap.py`: when the heap is held and when not, and that every failure releases what was created (fake Vulkan loader; one test with the real one).
   - `test_wheel.py` (Windows only): the WM_MOUSEWHEEL subclass hook on a plain ctypes-made window (notch counting, message chaining, detach on destroy).
   - `test_warm_up.py` (CUDA only): every Taichi kernel is compiled before the first frame.
-  - `test_layering.py`, `test_imports.py`, `test_cleanup.py`: package layering rules, import with no side effects, kernel layout and rebuild delay.
-  - `test_tools.py`: `bench_frame.py` and `profile_field.py` still run (each in a subprocess), and the percentile they report.
-  - `test_smoke.py`: the full app loop per mode, each in a subprocess via `tests/headless_main.py`.
+  - `test_layering.py`, `test_imports.py`: package layering rules, import with no side effects. `test_field_kernels.py`: the force laws' Fourier kernels, their layout and the rebuild delay.
+  - `test_tools.py`: `bench_frame.py` and `profile_field.py` still run (all of it in one subprocess, `tests/headless_tools.py`), and the percentile they report.
+  - `test_smoke.py`: the full app loop, one subprocess per solver via `tests/headless_main.py`. A run goes through several phases (spawning, the views, another resolution) because starting the app takes most of the time. A new one is a line in `PHASES` and a test that reads its result.
   - `test_actions.py` (marker `actions`, a few minutes): every user action and the extremes of every slider through the real `App.frame`, in PM and N-body, via `tests/headless_actions.py` in a subprocess. It drives the real panel through a proxy of the ImGui object (scripted button presses and slider values; every widget still drawn), and after every frame checks: no crash, finite positions and velocities, count within capacity, every particle on the mesh or parked and counted, zoom within limits. It also walks through every pair of physics and render multipliers and every potential on every mesh. It fails if any panel button (except the file-dialog Browse) or slider was never exercised. Not part of the default run (`pytest.ini` deselects the marker; ~6 min): run it with `uv run pytest -m actions`, at least after changes to input, the panel, the camera, rendering or the engine step.
   - `uv run python tests/headless_actions.py pm --visible` (or `nbody`) runs the same script in a real window, presenting every frame. `ACTIONS_TRACE=1` prints each step with the particle count, zoom and XPU memory; `ACTIONS_SYNC=1` synchronises and times each frame section, so an asynchronous GPU error is attributed to its section.
 - **Benchmark:** `uv run python tools/bench_frame.py [1e6 16e6 ...]` reports median, p90 and p99 of three things, with the app's backend selection: `step` (including the splat with fused kernels), `present` (the rest of the frame, serially), and `frame` (both as the app runs them, overlapped where the app overlaps).

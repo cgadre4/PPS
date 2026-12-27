@@ -1,10 +1,10 @@
-"""Safety-net tests written before the package refactor: they pin behaviour that had no coverage."""
+"""How counts and speeds become colours: the lookup table of the PM picture, and the reference for the N-body circles."""
 import pytest
 import torch
 
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.colormap import colorize
-from support import TEST_SETTINGS, WORLD_H, WORLD_W
+from support import TEST_SETTINGS
 
 
 def reference_nbody_colors(engine, color_map):
@@ -23,26 +23,6 @@ def reference_nbody_colors(engine, color_map):
     idx_upper = torch.clamp(idx_lower + 1, 0, 8)
     weight = (idx_f - idx_lower.float()).unsqueeze(1)
     return color_map[idx_lower] * (1.0 - weight) + color_map[idx_upper] * weight
-
-
-def test_remove_particles_keeps_survivors_in_order(make_engine):
-    eng = make_engine(0)
-    cx, cy = WORLD_W / 2, WORLD_H / 2
-    clumps = [(cx - 300, cy), (cx, cy), (cx + 300, cy)]
-    per = 100
-    for k, (x, y) in enumerate(clumps):
-        sl = slice(k * per, (k + 1) * per)
-        eng.pos[sl] = torch.tensor([x, y]) + torch.randn(per, 2) * 5
-        eng.vel[sl] = torch.tensor([float(k), -float(k)])
-        eng.masses[sl] = 1
-    eng.num_active = 3 * per
-    expected_pos = torch.cat((eng.pos[:per], eng.pos[2 * per:3 * per])).clone()
-    expected_vel = torch.cat((eng.vel[:per], eng.vel[2 * per:3 * per])).clone()
-    eng.remove_particles(cx, cy, 60.0)
-    eng.settle()                                    # fused kernels park the erased ones first
-    assert eng.num_active == 2 * per
-    assert torch.equal(eng.pos[:2 * per], expected_pos)
-    assert torch.equal(eng.vel[:2 * per], expected_vel)
 
 
 def test_count_lut_matches_colorize(make_engine):

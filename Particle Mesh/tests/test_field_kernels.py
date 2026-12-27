@@ -1,4 +1,4 @@
-"""Checks for the cleanup/performance batch (AUDIT 3.1, 3.5, 3.6)."""
+"""The Fourier kernels of the force laws: how they are stored, what they are the transform of, and when they are rebuilt."""
 import math
 import time
 
@@ -8,7 +8,6 @@ import torch
 from particle_mesh.geometry import GridSpec
 from particle_mesh.physics import engine as E
 from particle_mesh.physics import potentials
-from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.potentials import PotentialsManager
 from support import DEVICE
 
@@ -39,22 +38,6 @@ def test_the_kernel_is_the_transform_of_the_whole_sampled_grid(potential, chunk,
     whole = torch.fft.rfft2(pm._sample_rows(table, spacing, offsets, offsets[None, :] ** 2).double())
     assert whole.imag.abs().max() < 1e-6 * whole.real.abs().max()
     assert kernel.shape == (128, 65) and (kernel - whole.real).abs().max() < 1e-6 * whole.real.abs().max()
-
-
-@pytest.mark.parametrize("potential", ["gravity", "harmonic", "lennard_jones", "coulomb"])
-def test_nbody_tiling_matches_single_tile(potential):
-    """AUDIT 3.5: row tiling must not change the result."""
-    dev = DEVICE
-    g = torch.Generator(device=dev).manual_seed(7)
-    N = 1500
-    pos = torch.rand(N, 2, device=dev, generator=g) * 800.0
-    pos[1] = pos[0] + 0.01                                             # near-coincident pair (clamps/softening)
-    masses = torch.randint(0, 2, (N,), device=dev, dtype=torch.int8, generator=g) * 2 - 1
-    params = dict(G=0.64, force_range=300.0, spring_k=0.1, epsilon=1000.0, sigma=20.0, softening_length=1.5)
-    whole = DirectNBodySolver(dev, tile_elements=N * N, use_taichi=False).solve(pos, masses, potential, params)
-    tiled = DirectNBodySolver(dev, tile_elements=N * 37, use_taichi=False).solve(pos, masses, potential, params)
-    for a, b in zip(whole, tiled, strict=True):
-        assert torch.allclose(a, b, rtol=1e-4, atol=1e-3)
 
 
 def test_slider_kernel_rebuild_is_debounced(make_engine, centre):

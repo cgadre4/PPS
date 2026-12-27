@@ -16,10 +16,11 @@ class OffscreenWindow:
 
     def __init__(self, name, res, vsync=False, pos=(0, 0), visible=False, read_back=True):
         """visible: open a real window and present the frames after all. read_back: draw every frame into last_image.
-        Without it the frames are built and uploaded, but never drawn, so GGUI's work piles up: only for short runs."""
+        Without it the frames are built and uploaded, but never drawn, so GGUI's work piles up: only for short runs. A
+        script may change it between frames."""
         self._window = Window(name, res, vsync=vsync, show_window=visible, pos=pos)
         self._visible = visible
-        self._read_back = read_back
+        self.read_back = read_back
         self.running = True
         self.held = set()
         self.cursor = SCENE
@@ -44,7 +45,7 @@ class OffscreenWindow:
         """The real show() crashes without a visible window, so draw the frame into the image buffer instead."""
         if self._visible:
             self._window.show()
-        elif self._read_back:
+        elif self.read_back:
             self.last_image = self._window.get_image_buffer_as_numpy()
         self.frames += 1
         self.shown()

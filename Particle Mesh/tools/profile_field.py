@@ -39,12 +39,13 @@ def _device_kernels(prof):
     return sorted(rows.values(), key=lambda r: -r[2])
 
 
-def main_():
+def main(argv=None):
+    """argv: the arguments; default: those of the command line."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("count", nargs="?", default="1e6", help="particle count")
     parser.add_argument("--calls", type=int, default=20, help="profiled field solves")
     C.add_scene_arguments(parser)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     settings = C.scene_settings(args, solver="pm")
     n = C.particle_count(args.count, settings)
@@ -71,4 +72,4 @@ def main_():
 
 
 if __name__ == "__main__":
-    main_()
+    main()

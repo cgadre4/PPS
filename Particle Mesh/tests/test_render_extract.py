@@ -6,7 +6,7 @@ from particle_mesh.render.circle_renderer import CircleRenderer
 from particle_mesh.render.overlays import BrushOverlay
 from particle_mesh.render.themes import THEMES
 from support import TEST_SETTINGS, VIEW
-from test_safety_net import reference_nbody_colors
+from test_colors import reference_nbody_colors
 
 
 @pytest.fixture(scope="module")
