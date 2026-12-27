@@ -18,13 +18,13 @@ LATTICE_JITTER = 0.03
 OCCUPIED_REACH = 0.8 / LJ_DISTANCE
 
 
-def start_rectangle(pos: torch.Tensor, vel: torch.Tensor, centre_x: float, centre_y: float, width: float,
-                    height: float) -> None:
+def start_rectangle(pos: torch.Tensor, vel: torch.Tensor, centre_x: float, centre_y: float, width: float, height: float,
+                    generator: torch.Generator | None = None) -> None:
     """Fill the (n, 2) positions and velocities of the start scene: evenly over a rectangle, almost at rest. In place,
     because this is the one spawn that can be as large as the particle arrays themselves (1.6 GB at 100M)."""
-    pos[:, 0].uniform_().mul_(width).add_(centre_x - width / 2.0)
-    pos[:, 1].uniform_().mul_(height).add_(centre_y - height / 2.0)
-    vel.uniform_().sub_(0.5).mul_(10.0)
+    pos[:, 0].uniform_(generator=generator).mul_(width).add_(centre_x - width / 2.0)
+    pos[:, 1].uniform_(generator=generator).mul_(height).add_(centre_y - height / 2.0)
+    vel.uniform_(generator=generator).sub_(0.5).mul_(10.0)
 
 
 def disk(count: int, world_x: float, world_y: float, world_radius: float, uniform: bool,

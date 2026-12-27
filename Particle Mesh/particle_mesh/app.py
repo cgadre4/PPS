@@ -23,6 +23,7 @@ from particle_mesh.runtime.upload_heap import hold_upload_heap
 from particle_mesh.settings import Settings, load_settings
 from particle_mesh.ui import win32
 from particle_mesh.ui.input import InputController
+from particle_mesh.ui.painter import Painter
 from particle_mesh.ui.panel import Panel
 from particle_mesh.ui.session import Session
 from particle_mesh.ui.state import Controls, ResolutionRequest
@@ -71,6 +72,7 @@ class App:
         self.view = session.view                # what is shown, and how
         self.mesh_renderer = session.renderer
         self.controller = controller
+        self.painter = Painter(session)
         self.panel = panel
         self.brush = brush
         self.circle_renderer = circle_renderer
@@ -116,13 +118,7 @@ class App:
 
         # Keys, camera and this frame's brush action
         intent = self.controller.process(self.session)
-        if intent.spawn:
-            engine.add_galaxy(intent.world_x, intent.world_y, intent.world_radius, count=intent.spawn_count,
-                              vel_mult=controls.spawn_vel, charge=controls.brush_charge, held=intent.held)
-        if intent.erase:
-            engine.remove_particles(intent.world_x, intent.world_y, intent.world_radius)
-        if intent.erase_ended:
-            engine.end_erasing()
+        self.painter.frame(intent)
 
         dt = self.frame_dt * controls.time_scale
         counts = None

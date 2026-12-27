@@ -209,6 +209,7 @@ class Settings:
     sort_interval: int = option(50, "simulation", "SORT_INTERVAL", low=0)           # steps; 0: never
     field_interval: int = option(1, "simulation", "FIELD_INTERVAL", low=1)          # steps
     cic_deconvolve: bool = option(True, "simulation", "CIC_DECONVOLVE")
+    undo_memory_mb: int = option(4096, "simulation", "UNDO_MEMORY_MB", low=0)       # of the device; 0: no undo
 
     # Name -> (min, max, default); param() has the rest
     sliders: Mapping[str, tuple] = field(default_factory=lambda: MappingProxyType(_SLIDER_DEFAULTS))

@@ -1,4 +1,5 @@
 import math
+from typing import NamedTuple
 
 import numpy as np
 import torch
@@ -8,11 +9,11 @@ from particle_mesh.kernels.convolution import make_convolution
 from particle_mesh.kernels.interface import ALIVE_MIN
 from particle_mesh.physics import registry, spawner
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
-from particle_mesh.physics.particles import ParticleStore
+from particle_mesh.physics.particles import ParticleStore, SavedParticles
 from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential
-from particle_mesh.runtime.device import empty_cache, get_torch_device
+from particle_mesh.runtime.device import empty_cache, get_torch_device, random_state
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewWindow
 
@@ -22,6 +23,20 @@ PARKED_CLEANUP_INTERVAL = 50
 
 class MeshError(RuntimeError):
     """The physics mesh could not be changed. The engine goes on with the one it had."""
+
+
+class Snapshot(NamedTuple):
+    """What an edit can change, as SimulationEngine.snapshot found it. Not the parameters."""
+    particles: SavedParticles
+    potential: str
+    crowding: tuple
+    pending_orbits: tuple
+    sim_time: float
+
+    @property
+    def nbytes(self) -> int:
+        """Of the device's memory."""
+        return self.particles.nbytes
 
 
 class SimulationEngine:
@@ -84,11 +99,8 @@ class SimulationEngine:
         self.particles = ParticleStore(self.capacity(), self.grid, self.device, self.kernels,
                                        sorts=self.solver_type == 'pm')
 
-        # Seed initial particles
-        spawner.start_rectangle(self.pos[:initial_particles], self.vel[:initial_particles], self.universe_w / 2.0,
-                                self.universe_h / 2.0, settings.width, settings.height)
-        self.masses[:initial_particles] = 1
-        self.particles.num_active = initial_particles
+        self._start = initial_particles, random_state(self.device)      # for restart()
+        self._make_start()
 
         # Re-sort particles by grid tile every N steps so CIC scatter/gather hit memory coherently (0 = off)
         self.sort_interval = settings.sort_interval
@@ -111,6 +123,14 @@ class SimulationEngine:
         self.nbody_solver = DirectNBodySolver(
             self.device, self.crowding, use_taichi=settings.nbody_kernel != "torch")
         self._make_mesh()
+
+    def _make_start(self, generator=None):
+        """Fill the empty arrays with the start scene."""
+        n = self._start[0]
+        spawner.start_rectangle(self.pos[:n], self.vel[:n], self.universe_w / 2.0, self.universe_h / 2.0,
+                                self.settings.width, self.settings.height, generator)
+        self.masses[:n] = self._new_masses(n, generator=generator)
+        self.particles.num_active = n
 
     # ------------------------------------------------------------------ the mesh
 
@@ -344,10 +364,10 @@ class SimulationEngine:
         """
         return self.settings.nbody_capacity if self.solver_type == 'nbody' else self.settings.max_particles
 
-    def _new_masses(self, count, charge="mixed"):
+    def _new_masses(self, count, charge="mixed", generator=None):
         """Masses for newly spawned particles: 1, or, if the potential uses charges, one of registry.CHARGES."""
         if self.potential.uses_charge and charge == "mixed":
-            return torch.randint(0, 2, (count,), device=self.device, dtype=torch.int8) * 2 - 1
+            return torch.randint(0, 2, (count,), device=self.device, dtype=torch.int8, generator=generator) * 2 - 1
         sign = -1 if self.potential.uses_charge and charge == "-" else 1
         return torch.full((count,), sign, device=self.device, dtype=torch.int8)
 
@@ -476,6 +496,49 @@ class SimulationEngine:
             return
         self.particles.append(coords, torch.zeros_like(coords), self._new_masses(len(coords)))
         self._field_dirty = True
+
+    def clear(self) -> None:
+        """Remove all particles, and start the time again."""
+        self._pending_orbits.clear()
+        self.particles.clear()
+        self.crowding.reset()
+        self.sim_time = 0.0
+        self._field_dirty = True
+
+    def restart(self) -> None:
+        """Back to the start scene, with exactly the same particles, but the present force law and parameters."""
+        self.clear()
+        generator = torch.Generator(self.device)
+        generator.set_state(self._start[1])
+        self._make_start(generator)
+        self._sort_soon()
+
+    @property
+    def snapshot_bytes(self) -> int:
+        """How much of the device's memory a snapshot() takes now."""
+        return self.particles.nbytes
+
+    def snapshot(self) -> Snapshot:
+        """A copy of everything that an edit can change, on the device. It does not wait for it, and changes nothing."""
+        return Snapshot(self.particles.save(), self.potential_type, self.crowding.save(), tuple(self._pending_orbits),
+                        self.sim_time)
+
+    def restore(self, snapshot: Snapshot) -> None:
+        """Go back to a snapshot, exactly. The parameters and the mesh stay as they are."""
+        self.particles.restore(snapshot.particles)
+        self._pending_orbits = list(snapshot.pending_orbits)
+        self._lattice = None
+        self.crowding.restore(snapshot.crowding)
+        self.sim_time = snapshot.sim_time
+        self._field_dirty = True
+        if snapshot.potential != self.potential_type:
+            self.potential_type = snapshot.potential
+            self.precompute_kernel()
+        self._sort_soon()
+
+    def _sort_soon(self):
+        """The particles are not in the order of the last sort any more: begin another one in the next step."""
+        self._last_sort = min(self._last_sort, self.step_count - self.sort_interval)
 
     def step(self, dt: float, window: ViewWindow | None = None) -> torch.Tensor | None:
         """

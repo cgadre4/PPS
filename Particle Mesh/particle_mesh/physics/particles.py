@@ -32,6 +32,19 @@ class _Sort(NamedTuple):
     event: torch.Event | None           # None: everything is done already
 
 
+class SavedParticles(NamedTuple):
+    """A copy of the slots in use. ParticleStore.save makes it."""
+    pos: torch.Tensor
+    vel: torch.Tensor
+    masses: torch.Tensor
+    escaped: torch.Tensor
+    escaped_seen: int           # what the host knew of `escaped`
+
+    @property
+    def nbytes(self) -> int:
+        return self.pos.nbytes + self.vel.nbytes + self.masses.nbytes
+
+
 class ParticleStore:
     def __init__(self, capacity: int, grid: GridSpec, device: torch.device, kernels: ParticleKernels,
                  sorts: bool = False):
@@ -99,6 +112,35 @@ class ParticleStore:
     def tick(self) -> None:
         """Call once per step: lets live_count follow the number of parked particles, without a sync."""
         self._escaped_seen.poll()
+
+    # ------------------------------------------------------------------ saving
+
+    @property
+    def nbytes(self) -> int:
+        """What save() takes up on the device."""
+        return sum(t.element_size() * t[:1].numel() for t in (self.pos, self.vel, self.masses)) * self.num_active
+
+    def save(self) -> SavedParticles:
+        """A copy of them on the device. Does not wait for it (2 ms for 100 million)."""
+        return SavedParticles(*(t[:self.num_active].clone() for t in (self.pos, self.vel, self.masses)),
+                              self.escaped.clone(), self._escaped_seen.value)
+
+    def restore(self, saved: SavedParticles) -> None:
+        """Put exactly those back, in the same slots."""
+        self.cancel_sort()
+        n = len(saved.pos)
+        for tensor, copy in zip((self.pos, self.vel, self.masses), saved, strict=False):
+            tensor[:n] = copy
+        self.num_active = n
+        self.escaped.copy_(saved.escaped)
+        self._escaped_seen.reset(saved.escaped_seen)
+
+    def clear(self) -> None:
+        """Delete all of them."""
+        self.cancel_sort()
+        self.num_active = 0
+        self.escaped.zero_()
+        self._escaped_seen.reset()
 
     # ------------------------------------------------------------------ adding
 

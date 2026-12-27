@@ -80,6 +80,11 @@ def empty_cache(device: torch.device) -> None:
         getattr(torch, device.type).empty_cache()
 
 
+def random_state(device: torch.device) -> torch.Tensor:
+    """The state of torch's generator for a device, to make the same random numbers again (torch.Generator.set_state)."""
+    return torch.get_rng_state() if device.type == 'cpu' else getattr(torch, device.type).get_rng_state(device)
+
+
 def host_buffer(shape: int | Sequence[int], dtype: torch.dtype) -> torch.Tensor:
     """Uninitialised host tensor, pinned if the torch accelerator supports it (faster readback, and the only kind it
     fills without blocking)."""

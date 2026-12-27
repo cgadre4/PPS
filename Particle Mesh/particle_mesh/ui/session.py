@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 
 from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.physics.history import History
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.mesh_renderer import MeshRenderer
@@ -41,6 +42,8 @@ class Session:
         self.notices = Notices(clock)
         self.gesture = GestureTracker()         # the mouse drag that is going on
         self.playback = Playback()
+        self.history = History(engine, settings.undo_memory_mb * 2 ** 20)
+        self._undo_works = settings.undo_memory_mb > 0
         self.fps = 0.0                          # frames per second, as measured by the app
         self.speed = 0.0                        # simulated seconds per second, likewise
         self.fps_caps = (*sorted({settings.fps_target, controls.fps_cap, *FPS_CAPS} - {0.0}), 0.0)     # 0: none
@@ -76,7 +79,56 @@ class Session:
         """Zoom about the middle of the scene: for the panel, where the cursor points at no place in it."""
         self.camera.zoom_around_mouse(*self.scene_centre, factor)
 
-    # ------------------------------------------------------------------ what takes more than an assignment
+    # ------------------------------------------------------------------ edits, which can be undone
+
+    def record(self, edit: str) -> None:
+        """Call before every change of the particles, with what it is about to do. If it cannot be undone, the user is
+        told so, once."""
+        worked, self._undo_works = self._undo_works, self.history.record(edit)
+        if worked and not self._undo_works:
+            engine = self.engine
+            self.notices.say(f"Undo is off: {engine.num_active / 1e6:.3g} M particles need "
+                             f"{engine.snapshot_bytes / 1e9:.2g} GB", "warning")
+
+    def undo(self) -> None:
+        self.gesture.cancel()           # or the button that is still down would go on painting
+        done = self.history.undo()
+        if done is None:
+            self.notices.say("Nothing to undo")
+        elif done.reversible:
+            self.notices.say(f"Undone: {done.label} (back to {done.sim_time:.1f} s). Ctrl+Y brings it back")
+        else:
+            self.notices.say(f"Undone: {done.label}. Not enough memory for redo", "warning")
+
+    def redo(self) -> None:
+        self.gesture.cancel()
+        done = self.history.redo()
+        self.notices.say("Nothing to redo" if done is None else f"Redone: {done.label}")
+
+    def clear(self) -> None:
+        self.gesture.cancel()
+        if self.engine.num_active > 0:
+            self.record("clear")
+            self.engine.clear()
+            self.notices.say("Cleared")
+        else:
+            self.notices.say("There are no particles")
+
+    def restart(self) -> None:
+        """The start scene again, with the present force law and parameters."""
+        self.gesture.cancel()
+        self.record("restart")
+        self.engine.restart()
+        self.notices.say("Started again")
+
+    def set_potential(self, kind: str) -> None:
+        """Another force law. An edit, because it gives every particle a new mass or charge."""
+        if kind != self.engine.potential_type:
+            self.gesture.cancel()
+            self.record("another force")
+            self.engine.set_potential(kind)
+
+    # ------------------------------------------------------------------ what else takes more than an assignment
 
     def change_speed(self, faster: bool) -> None:
         """The next time scale of playback.SPEEDS, as far as the configured range goes."""
@@ -88,9 +140,11 @@ class Session:
     def spawn_image(self, path: str) -> None:
         """Add the particles that a picture stands for, as large as the window shows it."""
         camera, engine = self.camera, self.engine
-        engine.load_particles_from_array(self.images.load(
-            path, camera.cam_x, camera.cam_y, camera.zoom, self.controls.spawn_density, camera.width, camera.height,
-            engine.universe_w, engine.universe_h))
+        points = self.images.load(path, camera.cam_x, camera.cam_y, camera.zoom, self.controls.spawn_density, camera.width,
+                                  camera.height, engine.universe_w, engine.universe_h)
+        if points is not None:
+            self.record("image")
+            engine.load_particles_from_array(points)
 
     def cancel(self) -> None:
         """End the drag that is going on, or close the help. If there is neither, ask whether to quit, and quit if that

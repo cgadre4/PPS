@@ -267,7 +267,7 @@ class StubWindow:
 
 def make_app(eng, canvas, overlap):
     """The real App, engine and renderer with stubbed input, panel and overlays."""
-    intent = SimpleNamespace(spawn=False, erase=False, erase_ended=False, ring_norm=(0.5, 0.5))
+    intent = SimpleNamespace(spawn=False, erase=False, held=True, erase_ended=False, ring_norm=(0.5, 0.5))
     stub = SimpleNamespace(process=lambda session: intent, draw_ring=lambda *a, **k: None, render=lambda *a: None)
     session = make_session(eng, eng.settings, palettes=Palettes(THEMES, eng.device),
                            renderer=MR.MeshRenderer(eng.kernels, eng.settings, overlap=overlap))

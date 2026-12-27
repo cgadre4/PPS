@@ -48,6 +48,15 @@ class Crowding:
         self._rounded.fill_(1)
         self._seen.reset()
 
+    def save(self) -> tuple[float | None, torch.Tensor, int]:
+        """Its state, for restore()."""
+        return self._tile, self._held, self._seen.value         # update() replaces _held and never writes to it
+
+    def restore(self, saved: tuple[float | None, torch.Tensor, int]) -> None:
+        self._tile, self._held, seen = saved
+        self._rounded.copy_(self._held.round())
+        self._seen.reset(seen)
+
     def poll(self) -> None:
         """Call once per step: lets `value` follow the held one, without a sync."""
         self._seen.poll()

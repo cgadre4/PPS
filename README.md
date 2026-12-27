@@ -41,6 +41,10 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Space | pause, and go on. You can paint and erase meanwhile |
 | N or . | one step |
 | - and + (or J and K) | slower, faster |
+| Ctrl + Z or U | undo: painting, erasing, an image, another force, clear, restart |
+| Ctrl + Y or Y | redo |
+| C | remove all particles |
+| T | start again with the same scene |
 | R | reset the view |
 | P, F | potential view, force arrows (particle mesh only) |
 | Left/right arrows | colour theme |
@@ -101,6 +105,7 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 | `display.HOLD_UPLOAD_HEAP` | `"auto"` fills about 200 MB of GPU memory that slow down the picture's upload otherwise, which about halves the frame time at 4K with a few million particles. Only with the particle mesh, on NVIDIA cards under Windows without Resizable BAR. Other programs cannot use that memory meanwhile; `false` turns it off |
 | `simulation.initial_particles`, `MAX_PARTICLES` | particles at the start, and at most |
 | `simulation.SOLVER` | `"pm"` (particle mesh) or `"nbody"` (exact, at most `NBODY_MAX_PARTICLES`) |
+| `simulation.UNDO_MEMORY_MB` | GPU memory that undo may use; 100 million particles need 1700 per level. `0`: no undo |
 | `simulation.PHYSICS_CELL_MULTIPLIER`, `RENDER_CELL_MULTIPLIER` | the resolution at the start, see above |
 | `sliders` | `[lowest, highest, start value]` of every slider |
 

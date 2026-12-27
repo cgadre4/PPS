@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from particle_mesh import kernels as K
+from particle_mesh.physics.history import History
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
@@ -118,6 +119,15 @@ class Scene:
         self.eng.sound_speed *= 0.98
         self.eng.refresh(1e-3, need_field=True)
 
+    def edit_and_undo(self):
+        """The first frame of a click, and undoing it. Restoring asks for a sort, which must not wait either."""
+        self.history = getattr(self, "history", None) or History(self.eng, 2 ** 30)
+        self.eng.sort_interval = 50
+        self.history.record("paint")
+        self.paint()
+        self.history.undo()
+        self.step()
+
     def paint_charges(self):
         if self.eng.potential_type != "coulomb":
             self.eng.set_potential("coulomb")
@@ -168,7 +178,8 @@ class Scene:
                                     "zoom_the_potential", "paint", "paint_charges", "erase",
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
-                                    "drag_softening_with_pressure", "refresh", "refresh_with_pressure"])
+                                    "drag_softening_with_pressure", "refresh", "refresh_with_pressure",
+                                    "edit_and_undo"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 

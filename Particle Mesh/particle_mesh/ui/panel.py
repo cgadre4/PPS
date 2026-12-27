@@ -88,7 +88,8 @@ class Run(Section):
             button(gui, session, command)
         param_slider(gui, session, "time_scale")
         gui.text(f"Time: {engine.sim_time:.2f} s, {session.speed:.2g}x real time")
-        button(gui, session, "quit")
+        for command in ("undo", "redo", "clear", "restart", "quit"):
+            button(gui, session, command)
         gui.text(f"FPS: {session.fps:.1f} ({f'at most {controls.fps_cap:g}' if controls.fps_cap else 'no cap'})")
         for cap in session.fps_caps:
             active = controls.fps_cap == cap

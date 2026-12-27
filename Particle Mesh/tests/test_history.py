@@ -1,0 +1,293 @@
+"""Undo and redo: exactly the arrays from before, within the memory budget, for every kind of edit."""
+import numpy as np
+import pytest
+import taichi as ti
+import torch
+
+from particle_mesh.physics.history import MAX_LEVELS, History
+from particle_mesh.ui import commands
+from particle_mesh.ui.image_loader import Images
+from particle_mesh.ui.input import InputController
+from particle_mesh.ui.painter import Painter
+from support import WORLD_H, WORLD_W, make_session
+from test_controls import FakeWindow
+
+DT = 1e-3
+CENTRE = WORLD_W / 2, WORLD_H / 2
+BOTH = pytest.mark.parametrize("solver", ["pm", "nbody"])
+
+
+def state(engine):
+    """Everything about the particles, exactly."""
+    n = engine.num_active
+    return (engine.pos[:n].clone(), engine.vel[:n].clone(), engine.masses[:n].clone(), engine.particles.escaped.clone(),
+            torch.tensor([engine.live_count, engine.sim_time]), engine.potential_type)
+
+
+def same(a, b):
+    return a[-1] == b[-1] and all(map(torch.equal, a[:-1], b[:-1]))
+
+
+def history(engine, snapshots=100.0):
+    """With room for this many snapshots of the present."""
+    return History(engine, int(snapshots * engine.snapshot_bytes))
+
+
+EDITS = {
+    "paint": lambda engine: engine.add_galaxy(*CENTRE, 200.0, count=500, vel_mult=1.0),
+    "erase": lambda engine: engine.remove_particles(*CENTRE, 500.0),
+    "image": lambda engine: engine.load_particles_from_array(np.full((50, 2), 1000.0, dtype=np.float32)),
+    "coulomb": lambda engine: engine.set_potential("coulomb"),
+    "lennard_jones": lambda engine: engine.set_potential("lennard_jones"),
+    "clear": lambda engine: engine.clear(),
+    "restart": lambda engine: engine.restart(),
+}
+
+
+@BOTH
+@pytest.mark.parametrize("edit", EDITS)
+def test_undo_and_redo_are_exact(make_engine, solver, edit):
+    engine = make_engine(2000, solver)
+    engine.precompute_kernel()
+    for _ in range(3):
+        engine.step(DT)
+    past = history(engine)
+    before = state(engine)
+    assert past.record(edit) and same(state(engine), before)
+    EDITS[edit](engine)
+    engine.refresh(DT)
+    after = state(engine)
+    assert not same(after, before)
+    for steps in (0, 5):                            # also if time has gone on since then
+        for _ in range(steps):
+            engine.step(DT)
+        present = state(engine)
+        undone = past.undo()
+        assert undone == (edit, pytest.approx(3 * DT), True) and same(state(engine), before)
+        assert past.depths == (0, 1)
+        assert past.redo().label == edit and same(state(engine), present) and past.depths == (1, 0)
+    engine.step(DT)
+    assert engine.num_active == 0 or bool(torch.isfinite(engine.pos[:engine.num_active]).all())
+
+
+def test_restart_is_the_same_scene(make_engine):
+    for potential in ("gravity", "coulomb"):
+        engine = make_engine(3000)
+        start = state(engine)[:2]
+        engine.set_potential(potential)
+        engine.restart()
+        masses = engine.masses[:3000].clone()
+        engine.step(DT)
+        torch.rand(10, device=engine.device)
+        engine.restart()
+        assert all(map(torch.equal, state(engine)[:2], start)) and torch.equal(engine.masses[:3000], masses)
+        assert engine.potential_type == potential and engine.sim_time == 0.0
+
+
+def test_a_snapshot_with_parked_particles(make_engine):
+    engine = make_engine(3000)
+    if not engine._parks:
+        pytest.skip("these kernels delete at once")
+    engine.precompute_kernel()
+    engine.remove_particles(*CENTRE, 800.0)
+    engine.step(DT)
+    past = history(engine)
+    before = state(engine)
+    escaped = int(engine.particles.escaped)
+    assert escaped > 0
+    past.record("clear")
+    engine.clear()
+    assert engine.live_count == engine.num_active == 0
+    past.undo()
+    assert same(state(engine), before)
+    engine.settle()
+    assert engine.num_active == 3000 - escaped
+
+
+def test_undo_in_the_middle_of_a_sort(make_engine):
+    """The sort that had begun belongs to other particles, and the next one comes at once."""
+    engine = make_engine(3000)
+    engine.precompute_kernel()
+    engine.sort_interval = 50
+    engine.step(DT)
+    past = history(engine)
+    past.record("paint")
+    EDITS["paint"](engine)
+    engine.particles.begin_sort()
+    past.undo()
+    assert not engine.particles.sorting
+    before = engine.pos[:3000, 0].double().sum()
+    engine.step(1e-9)
+    assert engine._last_sort == engine.step_count - 1
+    engine.step(1e-9)
+    engine.step(1e-9)
+    assert float(engine.pos[:3000, 0].double().sum()) == pytest.approx(float(before), rel=1e-6)
+
+
+def test_the_crowding_goes_back_too(make_engine):
+    engine = make_engine(5000)
+    engine.set_potential("lennard_jones")
+    engine.step(DT)
+    before = float(engine.crowding._held)
+    past = history(engine)
+    past.record("clear")
+    engine.clear()
+    engine.step(DT)
+    assert float(engine.crowding._held) == 1.0
+    past.undo()
+    assert float(engine.crowding._held) == before > 1.0
+
+
+def test_a_new_edit_ends_redo(make_engine):
+    engine = make_engine(100)
+    past = history(engine)
+    past.record("a")
+    past.undo()
+    assert past.depths == (0, 1)
+    past.record("b")
+    assert past.depths == (1, 0) and past.redo() is None
+    assert past.undo().label == "b" and past.undo() is None
+
+
+def test_the_budget(make_engine):
+    """The oldest go first, and one snapshot that fits is always kept."""
+    engine = make_engine(100)
+    past = history(engine, 3.5)
+    for label in "abcde":
+        assert past.record(label)
+    assert past.depths == (3, 0)
+    # The first undo needs room for the present, which costs the oldest one; the next only move from list to list
+    assert [past.undo().label for _ in range(2)] == ["e", "d"] and past.undo() is None and past.depths == (0, 2)
+    past = history(engine)
+    for label in range(30):
+        past.record(str(label))
+    assert past.depths == (MAX_LEVELS, 0)
+
+
+def test_undo_without_room_for_the_way_back(make_engine):
+    engine = make_engine(1000)
+    past = history(engine, 1.5)
+    before = state(engine)
+    past.record("clear")
+    EDITS["paint"](engine)
+    assert past.undo() == ("clear", 0.0, False) and same(state(engine), before) and past.depths == (0, 0)
+    # An empty scene is no trouble
+    past.record("clear")
+    engine.clear()
+    assert past.undo().reversible and past.redo().reversible and engine.num_active == 0
+
+
+def test_too_many_particles(make_engine, monkeypatch):
+    engine = make_engine(1000)
+    past = history(engine, 1.5)
+    past.record("a")
+    EDITS["paint"](engine)
+    EDITS["paint"](engine)
+    assert not past.record("b") and past.depths == (0, 0)
+
+    # The device is full although the budget is not: earlier levels make room, once
+    past, snapshot, full = history(engine), engine.snapshot, [False, True, False]
+
+    def failing():
+        if full.pop(0):
+            raise torch.OutOfMemoryError("full")
+        return snapshot()
+    monkeypatch.setattr(engine, "snapshot", failing)
+    assert past.record("a") and past.record("b") and past.depths == (1, 0)
+    full[:] = [True]
+    assert past.undo() == ("b", 0.0, False)
+
+
+# ---- through the session
+
+def test_the_session_says_what_it_did(make_engine):
+    session = make_session(make_engine(1000))
+    engine, history_ = session.engine, session.history
+
+    def says(command):
+        commands.run(session, command)
+        return session.notices.current.text
+    assert says("undo") == "Nothing to undo" and says("redo") == "Nothing to redo"
+    engine.sim_time = 12.41
+    assert says("clear") == "Cleared" and engine.num_active == 0
+    assert says("clear") == "There are no particles"            # and that is no edit
+    assert says("undo") == "Undone: clear (back to 12.4 s). Ctrl+Y brings it back" and engine.num_active == 1000
+    assert says("redo") == "Redone: clear" and says("restart") == "Started again" and engine.num_active == 1000
+    commands.run(session, "potential.gravity")                  # the present one
+    assert history_.depths == (2, 0)
+    commands.run(session, "potential.coulomb")
+    assert history_.depths == (3, 0)
+    commands.run(session, "undo")
+    assert engine.potential_type == "gravity"
+
+
+def test_undo_is_off_is_said_once(make_engine):
+    session = make_session(make_engine(1000))
+    session.history.budget = 10
+    session.record("erase")
+    assert session.notices.current.text == "Undo is off: 0.001 M particles need 1.7e-05 GB"
+    session.notices.say("something else")
+    session.record("erase")
+    assert session.notices.current.text == "something else"
+
+
+def test_an_image_can_be_undone(make_engine):
+    points = [np.full((50, 2), 1000.0, dtype=np.float32), None]
+    session = make_session(make_engine(100), images=Images(scan=lambda: [], load=lambda *a: points.pop(0)))
+    session.spawn_image("a.png")
+    session.spawn_image("broken.png")               # not an edit
+    assert session.engine.num_active == 150 and session.history.depths == (1, 0)
+    session.undo()
+    assert session.engine.num_active == 100
+
+
+@pytest.fixture
+def brush(make_engine):
+    """frame(*keys, cursor=...): a frame of input through the controller and the painter, with a real engine."""
+    session = make_session(make_engine(1000))
+    window = FakeWindow()
+    controller, painter = InputController(window), Painter(session)
+
+    def frame(*held, cursor=(0.5, 0.5)):
+        window.held, window.cursor = set(held), cursor
+        painter.frame(controller.process(session))
+        session.engine.step(DT)
+        return session
+    return frame
+
+
+@pytest.mark.parametrize("button", [ti.ui.LMB, ti.ui.RMB])
+def test_a_drag_is_one_edit(brush, button):
+    before = state(brush().engine)
+    for _ in range(3):
+        brush(button)
+    brush(button, cursor=(0.05, 0.5))               # across the panel and back
+    session = brush(button)
+    assert session.history.depths == (1, 0)
+    brush()
+    brush(button)
+    assert session.history.depths == (2, 0)
+    session.undo()
+    session.undo()
+    assert same(state(session.engine), before)
+
+
+def test_a_brush_beside_the_mesh_is_no_edit(brush):
+    session = brush()
+    session.camera.pan(-1e6, 0.0)
+    brush(ti.ui.LMB)
+    assert session.history.depths == (0, 0)
+
+
+def test_undo_ends_the_stroke(brush):
+    session = brush()
+    n = session.engine.num_active
+    brush(ti.ui.LMB)
+    brush(ti.ui.LMB)
+    assert session.engine.num_active > n
+    brush(ti.ui.LMB, "u")
+    brush(ti.ui.LMB)
+    assert session.engine.num_active == n
+    brush()
+    brush(ti.ui.LMB)
+    assert session.engine.num_active > n

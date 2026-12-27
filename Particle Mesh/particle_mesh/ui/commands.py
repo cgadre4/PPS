@@ -103,7 +103,7 @@ def _choices():
     """A row for every row of the tables of potentials, gas models, charges and cell sizes."""
     for key, potential in registry.POTENTIALS.items():
         yield Command(f"potential.{key}", f"Force: {potential.label}", "Force", potential.help,
-                      run=lambda s, key=key: s.engine.set_potential(key),
+                      run=lambda s, key=key: s.set_potential(key),
                       active=lambda s, key=key: s.engine.potential_type == key)
     for key, model in registry.GAS_MODELS.items():
         yield Command(f"gas.{key}", f"Gas: {model.label}", "Gas", model.help,
@@ -138,6 +138,11 @@ def build() -> Mapping[str, Command]:
         Command("single_step", "One step", "Time", "Pause, and go on by a single step", _single_step),
         Command("slower", "Slower", "Time", "Smaller time steps", lambda s: s.change_speed(faster=False)),
         Command("faster", "Faster", "Time", "Larger time steps", lambda s: s.change_speed(faster=True)),
+        Command("undo", "Undo", "Edit", "Back to before the last edit: painting, erasing, an image, another force, clearing",
+                Session.undo),
+        Command("redo", "Redo", "Edit", "Undo the undo", Session.redo),
+        Command("clear", "Clear", "Edit", "Remove all particles", Session.clear),
+        Command("restart", "Restart", "Edit", "The start scene again. The force and all settings stay", Session.restart),
         Command("view_density", "Density", "View", "Show how many particles there are", _show_density,
                 enabled=_has_field, active=lambda s: not s.view.show_potential, refusal=MESH_ONLY),
         Command("view_potential", "Potential", "View", "Show the potential of the field instead of the particles",

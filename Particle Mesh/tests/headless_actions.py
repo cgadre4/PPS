@@ -385,6 +385,21 @@ step("faster", 1, press=click("faster"))
 if APP.session.playback.paused or APP.controls.time_scale != 1.0:
     FAILURES.append("the simulation did not go on at its old speed")
 
+# --- edits, and undoing them
+step("clear (C)", 1, held={'c'})
+release()
+if ENG.num_active:
+    FAILURES.append("clear left particles")
+step("undo (U)", 2, held={'u'})
+release()
+if not ENG.num_active:
+    FAILURES.append("undo did not bring them back")
+step("undo while painting", 2, held={LMB}, cursor=SCENE)
+step("undo while painting", 2, held={LMB, 'u'}, cursor=SCENE)
+release()
+for command in ("undo", "redo", "restart", "clear", "undo"):
+    step(f"{command} button", FRAMES, press=click(command))
+
 # --- panning far away (Space+LMB and MMB), act off the mesh, come back
 for k in range(6):
     drag(f"pan space {k}", {SPACE, LMB}, (0.9, 0.9), (0.2, 0.1))

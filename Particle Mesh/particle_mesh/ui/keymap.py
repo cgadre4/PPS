@@ -23,6 +23,10 @@ KEYMAP: tuple[tuple[Chord, str], ...] = (
     (Chord("n"), "single_step"), (Chord("period"), "single_step"),
     (Chord("minus"), "slower"), (Chord("j"), "slower"),
     (Chord("plus"), "faster"), (Chord("plus", shift=True), "faster"), (Chord("k"), "faster"),   # shifted on some keyboards
+    (Chord("z", ctrl=True), "undo"), (Chord("u"), "undo"),
+    (Chord("y", ctrl=True), "redo"), (Chord("z", ctrl=True, shift=True), "redo"), (Chord("y"), "redo"),
+    (Chord("c"), "clear"),
+    (Chord("t"), "restart"),
     (Chord("p"), "view_potential"),
     (Chord("f"), "arrows"),
     (Chord("left"), "palette_previous"),
