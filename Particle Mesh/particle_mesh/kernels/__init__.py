@@ -16,7 +16,7 @@ from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels import taichi_impl as KTI
 from particle_mesh.kernels import torch_impl as KT
 from particle_mesh.kernels.grid_ops import gaussian_smooth, neg_gradient, pressure_acceleration, pressure_of
-from particle_mesh.kernels.interface import PARKED, Gas, ParticleKernels, Particles, Push
+from particle_mesh.kernels.interface import PARKED, SUMS, Gas, ParticleKernels, Particles, Push
 from particle_mesh.kernels.taichi_launch import launch
 from particle_mesh.runtime.device import taichi_shares_memory
 from particle_mesh.view_state import ViewWindow
@@ -98,6 +98,9 @@ class TorchBackend:
 
     def splat_view(self, pos: torch.Tensor, n: int, window: ViewWindow) -> torch.Tensor:
         return KT.splat_view(pos, n, *window)
+
+    def splat_sums(self, particles: Particles, window: ViewWindow, what: str, stride: int = 1) -> torch.Tensor:
+        return KT.splat_sums(particles.pos, particles.vel, particles.masses, particles.num_active, *window, what, stride)
 
     def sort_keys(self, pos: torch.Tensor, n: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
         return KT.sort_keys(pos, n, tile_size, tiles_x, tiles_y)
@@ -217,6 +220,14 @@ class TaichiBackend:
             launch(KTI.splat_view_kernel, (pos, counts), n, (float(window.cam_x), float(window.cam_y),
                                                              float(window.scale), window.width, window.height))
         return counts
+
+    def splat_sums(self, particles: Particles, window: ViewWindow, what: str, stride: int = 1) -> torch.Tensor:
+        pos = particles.pos
+        sums = torch.zeros((SUMS[what], window.width, window.height), device=pos.device)
+        launch(KTI.splat_sums_kernel, (pos, particles.vel, particles.masses, sums), -(-particles.num_active // stride),
+               (stride, float(window.cam_x), float(window.cam_y), float(window.scale), window.width, window.height),
+               (list(SUMS).index(what),))
+        return sums
 
     def sort_keys(self, pos: torch.Tensor, n: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
         keys = torch.empty(n, dtype=torch.int16, device=pos.device)

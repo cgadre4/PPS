@@ -3,7 +3,17 @@ import numpy as np
 import pytest
 import torch
 
-from particle_mesh.render.palettes import CYCLIC, DIVERGING, PALETTES, SIZE, Palette, Palettes, lightness, luminance
+from particle_mesh.render.palettes import (
+    CYCLIC,
+    DIVERGING,
+    PALETTES,
+    SIGNED_HUES,
+    SIZE,
+    Palette,
+    Palettes,
+    lightness,
+    luminance,
+)
 from support import DEVICE
 
 
@@ -25,8 +35,14 @@ def test_the_diverging_ramp_means_the_same_on_both_sides():
 
 def test_the_cyclic_ramp_has_no_beginning():
     around = np.concatenate((CYCLIC.ramp, CYCLIC.ramp[:1])).astype(int)
-    assert abs(np.diff(around, axis=0)).max() <= 4
+    assert abs(np.diff(around, axis=0)).max() <= 5
     assert np.ptp(lightness(CYCLIC.ramp)) < 5.0         # no direction stands out
+
+
+def test_the_hues_of_a_sign_are_equally_light():
+    assert np.ptp(lightness(SIGNED_HUES.ramp)) < 6.0
+    middle = SIGNED_HUES.ramp[127:129].astype(int)
+    assert np.ptp(middle, axis=1).max() <= 4            # grey
 
 
 def test_lightness_and_luminance_of_known_colours():

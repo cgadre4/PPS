@@ -47,6 +47,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | T | start again with the same scene |
 | R | reset the view |
 | P, F | potential view, force arrows (particle mesh only) |
+| V | what the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the density with the particle mesh, the speed with N-body |
 | Left/right arrows | colour palette |
 | E | automatic exposure: the densest places are just below white. Off: the exposure stays as it is |
 | M | show or hide the panel; twice puts it back at the left edge |
@@ -54,7 +55,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Esc | end a drag; twice in a row: quit |
 | Ctrl + Q | quit |
 
-Everything else is in the panel: colours, exposure and contrast, forces and their strength, time scale, drag, gas, spawning from an image, resolution and
+Everything else is in the panel: what the colours show, palettes, exposure and contrast, forces and their strength, time scale, drag, gas, spawning from an image, resolution and
 frame rate cap.
 
 What the brush paints depends on the force:

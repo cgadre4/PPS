@@ -8,6 +8,8 @@ velocity. Every kernel skips parked particles, and the next sort or compaction (
 them for good.
 """
 import math
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import NamedTuple, Protocol
 
 import torch
@@ -23,6 +25,15 @@ PARKED_KEY = 32767      # sort key of parked particles: the largest int16, share
 # x = (column + LATTICE_MARGIN + row % 2 / 2) * spacing and y = (row + 1/2) * ROW_HEIGHT * spacing
 LATTICE_MARGIN = 0.25
 ROW_HEIGHT = 0.75 ** 0.5
+
+# What splat_sums can add up in the cells of the picture, and how many channels each takes. The last channel of all is
+# the number of particles, for the mean
+SUMS: Mapping[str, int] = MappingProxyType({
+    "speed": 2,         # |v|
+    "velocity": 3,      # x, y
+    "spread": 4,        # x, y, v^2
+    "charge": 2,        # the mass
+})
 
 LJ_CORE = 0.9           # Lennard-Jones: closer than this many sigma, the force stays what it is there
 
@@ -109,6 +120,10 @@ class ParticleKernels(Protocol):
 
     def splat_view(self, pos: torch.Tensor, n: int, window: ViewWindow) -> torch.Tensor:
         """Integer particle counts per render cell, (window.width, window.height): x-major, GGUI's [x, y] layout."""
+
+    def splat_sums(self, particles: Particles, window: ViewWindow, what: str, stride: int = 1) -> torch.Tensor:
+        """float32 sums over the particles of each render cell, (SUMS[what], window.width, window.height). Only every
+        stride-th particle is looked at."""
 
     def sort_keys(self, pos: torch.Tensor, n: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
         """int16 sort keys, ascending with the row-major index of the particle's tile, for at most 65536 tiles of side

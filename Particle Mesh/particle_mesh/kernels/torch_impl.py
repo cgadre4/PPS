@@ -149,12 +149,30 @@ def splat_view(pos: torch.Tensor, num_active: int, cam_x: float, cam_y: float, s
     land on the ring, which is dropped. That needs no bool masks or torch.where, and spreads off-screen hits over
     the ring's ~2*(W+H) cells instead of one hot bin.
     """
-    p = pos[:num_active]
+    counts = torch.bincount(_ringed_cells(pos[:num_active], cam_x, cam_y, scale, view_w, view_h),
+                            minlength=(view_w + 2) * (view_h + 2))
+    return counts.view(view_w + 2, view_h + 2)[1:-1, 1:-1]
+
+
+def _ringed_cells(p, cam_x, cam_y, scale, view_w, view_h):
+    """The flat index of each particle's cell in a view with a ring of one cell around it."""
     gx = (p[:, 0] - cam_x).mul_(scale).floor_().add_(1.0).clamp_(0.0, view_w + 1.0)
     gy = (p[:, 1] - cam_y).mul_(scale).floor_().add_(1.0).clamp_(0.0, view_h + 1.0)
-    flat = gx.mul_(view_h + 2).add_(gy).to(torch.int64)        # exact in float32 below 2^24 cells
-    counts = torch.bincount(flat, minlength=(view_w + 2) * (view_h + 2))
-    return counts.view(view_w + 2, view_h + 2)[1:-1, 1:-1]
+    return gx.mul_(view_h + 2).add_(gy).to(torch.int64)        # exact in float32 below 2^24 cells
+
+
+def splat_sums(pos: torch.Tensor, vel: torch.Tensor, mass: torch.Tensor, num_active: int, cam_x: float, cam_y: float,
+               scale: float, view_w: int, view_h: int, what: str, stride: int = 1) -> torch.Tensor:
+    """interface.ParticleKernels.splat_sums, in the layout of splat_view."""
+    some = slice(0, num_active, stride)
+    v = vel[some]
+    cells = _ringed_cells(pos[some], cam_x, cam_y, scale, view_w, view_h)
+    terms = {"speed": lambda: [v.norm(dim=1)], "velocity": lambda: [v[:, 0], v[:, 1]],
+             "spread": lambda: [v[:, 0], v[:, 1], (v * v).sum(dim=1)], "charge": lambda: [mass[some].float()]}[what]()
+    sums = torch.zeros((len(terms) + 1, (view_w + 2) * (view_h + 2)), device=pos.device)
+    for channel, term in zip(sums, [*terms, torch.ones_like(cells, dtype=torch.float32)], strict=True):
+        channel.scatter_add_(0, cells, term)
+    return sums.view(-1, view_w + 2, view_h + 2)[:, 1:-1, 1:-1]
 
 
 def mark_occupied(pos: torch.Tensor, num_active: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:

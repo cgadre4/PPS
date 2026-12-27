@@ -49,6 +49,7 @@ from particle_mesh.app import build_app
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.kernels.interface import PARKED
 from particle_mesh.physics import registry
+from particle_mesh.render.color_modes import MODES
 from particle_mesh.render.palettes import PALETTES
 from particle_mesh.ui.commands import COMMANDS
 from support import lit_fraction, machine_settings
@@ -451,6 +452,20 @@ for index in reversed(range(len(PALETTES))):
     step(f"colours: {PALETTES[index].name}", FRAMES, press=click(f"palette.{PALETTES[index].name.lower()}"))
     if APP.view.palette != index:
         FAILURES.append(f"the palette is not {PALETTES[index].name}")
+for key in ("auto", *MODES):
+    if key != "charge":                                         # only with charges, see the potentials
+        step(f"show {key}", FRAMES, press=click(f"color.{key}"))
+        step(f"show {key}, zoom in", FRAMES, cursor=SCENE, call=lambda: WHEEL.add(4))
+        step(f"show {key}, zoom out", FRAMES, cursor=SCENE, call=lambda: WHEEL.add(-6))
+        frame_ok(f"show {key}")
+        if APP.view.color_by != key:
+            FAILURES.append(f"the colours do not stand for {key}, but for {APP.view.color_by}")
+for _ in MODES:                                                 # as many as there are with "auto" and without the charge
+    step("show something else (V)", 1, held={'v'})
+    release()
+step("show automatic", 1, press=click("color.auto"))
+step("reset R", 1, held={'r'})
+release()
 step("exposure stays (E)", 1, held={'e'})
 release()
 for lab in ("exposure", "contrast"):
@@ -506,6 +521,8 @@ for kind in registry.POTENTIALS:
     if registry.POTENTIALS[kind].uses_charge:
         for charge in ("mixed", "minus", "plus"):       # ends with the default
             step(f"{kind}: paint {charge}", FRAMES, press=click(f"charge.{charge}"), held={LMB}, cursor=SCENE)
+        step(f"{kind}: show the charge", FRAMES, press=click("color.charge"))
+        frame_ok(f"{kind}: show the charge")
     for lab in OWN_SLIDERS[kind] + SHARED:
         for end in ("min", "max"):
             step(f"{kind}: {lab} {end}", 1, sliders={lab: end})
@@ -514,6 +531,9 @@ for kind in registry.POTENTIALS:
     # back to the defaults
     step(f"{kind}: defaults", 1, sliders=dict.fromkeys(OWN_SLIDERS[kind] + SHARED, "default"))
     wait_rebuild(f"{kind}: defaults (rebuilt)")
+
+if APP.view.color_by != "auto":
+    FAILURES.append("the colours stand for charges that are not there")
 
 # --- gas pressure models with their sliders at the extremes (PM)
 if PM:

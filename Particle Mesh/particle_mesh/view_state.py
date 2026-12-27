@@ -31,6 +31,7 @@ class ViewState:
     field_min_log: float = 0.0
     field_max_log: float = 3.0
     palette: int = 0            # index of the palette (render.palettes.Palettes)
+    color_by: str = "auto"      # what the colours of the particles stand for: a key of render.color_modes.MODES, or "auto"
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "ViewState":

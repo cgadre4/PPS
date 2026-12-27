@@ -13,6 +13,7 @@ import taichi as ti
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.physics import registry
 from particle_mesh.physics.spawner import crystal_count
+from particle_mesh.render import color_modes
 from particle_mesh.render.palettes import PALETTES
 from particle_mesh.ui import commands, keymap
 from particle_mesh.ui.session import Session
@@ -116,6 +117,7 @@ class View(Section):
     def draw(self, gui: ti.ui.Gui, session: Session) -> None:
         camera = session.camera
         choice(gui, session, ["view_density", "view_potential", "arrows"])
+        choice(gui, session, [f"color.{key}" for key in (color_modes.AUTO, *color_modes.MODES)])
         choice(gui, session, [f"palette.{palette.name.lower()}" for palette in PALETTES])
         choice(gui, session, ["auto_exposure"])
         param_slider(gui, session, "exposure")

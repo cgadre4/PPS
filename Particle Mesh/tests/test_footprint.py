@@ -88,7 +88,7 @@ def test_a_scene_of_many_is_drawn_without_dots(make_engine, monkeypatch):
     camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, eng.universe_w, eng.universe_h)
     colors, view = Palettes(DEVICE).get(0), ViewState(auto_exposure=False)
     counts = eng.kernels.splat_view(eng.pos, 1000, renderer.window(camera))
-    many = SimpleNamespace(num_active=10 ** 6, scene_version=0)
+    many = SimpleNamespace(num_active=10 ** 6, scene_version=0, potential=eng.potential, solver=eng.solver)
     calls = []
     monkeypatch.setattr(footprint, "spread", lambda counts, *_: calls.append(1) or counts.float())
     renderer._density_image(counts.clone(), many, camera, colors, view)
@@ -106,5 +106,5 @@ def test_both_solvers_draw_a_particle_in_the_same_place(make_engine):
         renderer = MeshRenderer(eng.kernels, TEST_SETTINGS)
         camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, eng.universe_w, eng.universe_h)
         counts = eng.kernels.splat_view(eng.pos, 500, renderer.window(camera))
-        images.append(renderer._density_image(counts, eng, camera, PALETTES.get(0), ViewState()))
+        images.append(renderer._density_image(counts, eng, camera, PALETTES.get(0), ViewState(color_by="density")))
     assert torch.equal(*images) and int((brightness(images[0]) > 0.1).sum()) > 500

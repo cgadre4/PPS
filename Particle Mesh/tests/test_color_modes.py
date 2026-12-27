@@ -1,0 +1,203 @@
+"""What the colours of the particles stand for: the sums over the cells, the hues, and which mode is shown when."""
+import dataclasses
+
+import pytest
+import torch
+
+from particle_mesh import kernels as K
+from particle_mesh.kernels.interface import PARKED, SUMS
+from particle_mesh.physics.particles import ParticleStore
+from particle_mesh.render import color_modes
+from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.color_modes import MODES
+from particle_mesh.render.colormap import to_linear
+from particle_mesh.render.density import DensityPicture
+from particle_mesh.render.mesh_renderer import MeshRenderer
+from particle_mesh.render.palettes import PALETTES, Palettes
+from particle_mesh.ui import commands
+from particle_mesh.view_state import ViewState, ViewWindow
+from support import DEVICE, TEST_SETTINGS, make_session
+
+WINDOW = ViewWindow(100.0, 50.0, 0.5, 160, 90)          # 320 x 180 world units
+KERNELS = K.make_backend(DEVICE)
+COLORS = Palettes(DEVICE)
+LUMINANCE = torch.tensor(color_modes.LUMINANCE, device=DEVICE)
+HUES = [mode for mode in MODES.values() if mode.sums]
+
+
+def particles(pos, vel, charge=1.0):
+    store = ParticleStore(len(pos) + 8, TEST_SETTINGS.grid, DEVICE, KERNELS)
+    store.pos[:len(pos)], store.vel[:len(pos)], store.masses[:len(pos)] = pos, vel, charge
+    store.num_active = len(pos)
+    return store
+
+
+def crowd(n=20_000, seed=1):
+    """Particles in and around the window, some of them parked."""
+    torch.manual_seed(seed)
+    pos = torch.rand((n, 2), device=DEVICE) * torch.tensor([420.0, 280.0], device=DEVICE)
+    pos[::97] = PARKED
+    charge = torch.where(torch.rand(n, device=DEVICE) < 0.7, 1.0, -1.0)
+    return particles(pos, torch.randn((n, 2), device=DEVICE) * 50.0 + 20.0, charge)
+
+
+def draw(mode, store, window=WINDOW, palette=0):
+    """The picture of these particles, as (width, height, 3) sRGB in 0..1."""
+    picture, sums = DensityPicture(), None
+    counts = KERNELS.splat_view(store.pos, store.num_active, window).clone()
+    if mode.sums:
+        cells = color_modes.crowd_window(mode, window, store.num_active, 320.0 * 180.0) if mode.crowd else window
+        sums = KERNELS.splat_sums(store, cells, mode.sums)
+    image = picture.draw(counts, window.scale, COLORS.get(palette), ViewState(), mode=mode, sums=sums)
+    return torch.stack([(image >> shift) & 0xFF for shift in (0, 8, 16)], dim=-1) / 255.0
+
+
+# ---- the sums
+
+@pytest.mark.parametrize("what", SUMS)
+@pytest.mark.parametrize("stride", [1, 3])
+def test_the_sums_agree_with_torch(what, stride):
+    store = crowd()
+    torch_store = K.TorchBackend().splat_sums(store, WINDOW, what, stride)
+    sums = KERNELS.splat_sums(store, WINDOW, what, stride)
+    assert sums.shape == (SUMS[what], WINDOW.width, WINDOW.height)
+    torch.testing.assert_close(sums, torch_store, rtol=1e-4, atol=1e-2)
+    if stride == 1:
+        assert torch.equal(sums[-1].int(), KERNELS.splat_view(store.pos, store.num_active, WINDOW).int())
+
+
+@pytest.mark.parametrize("what", SUMS)
+def test_every_fourth_particle_gives_the_same_mean(what):
+    store = crowd(200_000)
+    whole, part = (KERNELS.splat_sums(store, WINDOW, what, stride).sum(dim=(1, 2)) for stride in (1, 4))
+    torch.testing.assert_close(part[:-1] / part[-1], whole[:-1] / whole[-1], rtol=0.05, atol=0.0)
+
+
+def test_large_scenes_are_sampled():
+    assert [color_modes.stride(n) for n in (0, 1, 25_000_000, 25_000_001, 100_000_000)] == [1, 1, 1, 2, 4]
+
+
+# ---- the hues
+
+def blobs(first, second, charges=(1.0, -1.0)):
+    """Two clouds beside each other with these velocities, and their mean colours in a mode."""
+    torch.manual_seed(2)
+    at = torch.rand((4000, 2), device=DEVICE) * 60.0
+    left, right = at + torch.tensor([130.0, 100.0], device=DEVICE), at + torch.tensor([310.0, 100.0], device=DEVICE)
+    velocity = torch.cat([torch.tensor(v, device=DEVICE).expand(4000, 2) for v in (first, second)])
+    store = particles(torch.cat([left, right]), velocity, torch.tensor(charges, device=DEVICE).repeat_interleave(4000))
+
+    def colors(key, window=WINDOW):
+        image = to_linear(draw(MODES[key], store, window))
+        return image[:window.width // 2].mean(dim=(0, 1)), image[window.width // 2:].mean(dim=(0, 1))
+    return colors
+
+
+@pytest.mark.parametrize("window", [WINDOW, ViewWindow(100.0, 50.0, 2.0, 640, 360)], ids=["out", "in"])
+def test_opposite_directions_have_opposite_hues(window):
+    right, left = blobs((100.0, 0.0), (-100.0, 0.0))("direction", window)
+    assert right[0] > 1.5 * right[1] and left[1] > 1.5 * left[0]            # red to the right, green or cyan to the left
+
+
+@pytest.mark.parametrize("window", [WINDOW, ViewWindow(100.0, 50.0, 2.0, 640, 360)], ids=["out", "in"])
+def test_opposite_charges_are_on_opposite_sides(window):
+    plus, minus = blobs((0.0, 0.0), (0.0, 0.0))("charge", window)
+    assert plus[0] > 2.0 * plus[2] and minus[2] > 2.0 * minus[0]            # orange and blue
+
+
+def test_fast_and_slow_particles_differ_and_so_do_calm_and_agitated_ones():
+    fast, slow = blobs((300.0, 0.0), (30.0, 0.0))("speed")
+    assert float((fast / fast.sum() - slow / slow.sum()).abs().max()) > 0.2 and fast @ LUMINANCE > 1.5 * (slow @ LUMINANCE)
+    torch.manual_seed(3)
+    pos = torch.rand((20_000, 2), device=DEVICE) * torch.tensor([320.0, 180.0], device=DEVICE) + torch.tensor([100.0, 50.0], device=DEVICE)
+    vel = torch.randn((20_000, 2), device=DEVICE) * torch.where(pos[:, :1] < 260.0, 100.0, 10.0) + 500.0
+    image = to_linear(draw(MODES["spread"], particles(pos, vel)))
+    hot, cold = image[:70].mean(dim=(0, 1)), image[90:].mean(dim=(0, 1))
+    assert float((hot / hot.sum() - cold / cold.sum()).abs().max()) > 0.2 and hot @ LUMINANCE > 1.2 * (cold @ LUMINANCE)
+
+
+@pytest.mark.parametrize("mode", HUES, ids=lambda mode: mode.key)
+@pytest.mark.parametrize("palette", range(len(PALETTES)), ids=[palette.name for palette in PALETTES])
+def test_the_brightness_is_that_of_the_density(mode, palette):
+    """Every hue, at every brightness, times the emphasis of the mode; and black stays black."""
+    shades = color_modes.shades(mode, COLORS.get(palette)).view(-1, color_modes.LEVELS)
+    light = to_linear(torch.stack([(shades >> shift) & 0xFF for shift in (0, 8, 16)], dim=-1) / 255.0)
+    y = light @ LUMINANCE
+    gain = torch.linspace(1.0, 1.0 + mode.emphasis, len(y), device=DEVICE)[:, None]
+    wanted = 1.0 - (1.0 - to_linear(torch.arange(256, device=DEVICE) / 255.0)) ** gain
+    assert float((y - wanted).abs().max()) < 0.01 and float(y[:, 0].max()) == 0.0
+
+
+@pytest.mark.parametrize("mode", HUES, ids=lambda mode: mode.key)
+def test_nothing_is_lit_where_nothing_is(mode):
+    store = crowd(500)
+    lit, there = draw(mode, store).amax(dim=2) > 0.0, KERNELS.splat_view(store.pos, store.num_active, WINDOW) > 0
+    assert torch.equal(lit, there)
+
+
+@pytest.mark.parametrize("mode", HUES, ids=lambda mode: mode.key)
+def test_cells_without_a_sampled_particle_have_a_hue(mode):
+    """The counts are those of all particles, the sums those of some."""
+    counts = torch.ones((8, 8), dtype=torch.int32, device=DEVICE)
+    sums = torch.zeros((SUMS[mode.sums], 8, 8), device=DEVICE)
+    image = DensityPicture().draw(counts, 1.0, COLORS.get(0), ViewState(), mode=mode, sums=sums)
+    assert (image & 0xFFFFFF).unique().numel() == 1 and int((image & 0xFFFFFF)[0, 0]) != 0
+
+
+# ---- which one is shown
+
+def shown(session):
+    engine = session.engine
+    return color_modes.in_use(session.view.color_by, engine.potential, engine.solver.has_field).key
+
+
+@pytest.mark.parametrize("solver,usual", [("pm", "density"), ("nbody", "speed")])
+def test_the_automatic_mode_follows_the_potential_both_ways(make_engine, solver, usual):
+    session = make_session(make_engine(100, solver))
+    seen = []
+    for potential in ("gravity", "coulomb", "gravity", "lennard_jones", "coulomb", "harmonic"):
+        session.set_potential(potential)
+        seen.append(shown(session))
+    assert seen == [usual, "charge", usual, usual, "charge", usual] and session.view.color_by == "auto"
+
+
+def test_a_picked_mode_stays_unless_it_makes_no_sense(make_engine):
+    session = make_session(make_engine(100))
+    commands.run(session, "color.charge")
+    assert session.view.color_by == "auto"
+    assert session.notices.current.text == "Show: charge: only with charges (Coulomb)"
+    commands.run(session, "color.direction")
+    for potential in ("coulomb", "gravity"):
+        session.set_potential(potential)
+        assert shown(session) == "direction"
+    session.set_potential("coulomb")
+    commands.run(session, "color.charge")
+    session.set_potential("gravity")
+    assert session.view.color_by == "auto" and session.notices.current.text == "Colours show the density (automatic)"
+
+
+def test_the_key_goes_through_what_there_is(make_engine):
+    session = make_session(make_engine(100))
+    session.view.show_potential = True
+
+    def around():
+        seen = []
+        for _ in MODES:
+            commands.run(session, "color_by_next")
+            seen.append(session.view.color_by)
+        return seen
+    assert around() == ["density", "speed", "direction", "spread", "auto"] and not session.view.show_potential
+    session.set_potential("coulomb")
+    assert around() == list(MODES)
+
+
+def test_a_potential_without_a_field_or_charges_is_drawn_in_every_mode(make_engine):
+    """The renderer draws whatever the view says, also a mode that makes no sense."""
+    engine = make_engine(500, "nbody")
+    renderer = MeshRenderer(engine.kernels, dataclasses.replace(TEST_SETTINGS, point_size=0))
+    camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, engine.universe_w, engine.universe_h)
+    counts = engine.kernels.splat_view(engine.pos, engine.num_active, renderer.window(camera)).clone()
+    for key in ("auto", *MODES):
+        view = dataclasses.replace(ViewState(), color_by=key)
+        image = renderer._density_image(counts.clone(), engine, camera, COLORS.get(0), view)
+        assert torch.equal((image & 0xFFFFFF) != 0, counts > 0), key

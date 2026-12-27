@@ -1,52 +1,79 @@
 """
-The picture of the particles: counts per render cell in, packed colours out.
+The picture of the particles: counts per render cell in, packed colours out. If the colours are to stand for more than the
+density (render.color_modes), the sums of what they stand for come along with the counts.
 """
+import math
 import time
 from collections.abc import Callable
 
 import torch
 
-from particle_mesh.render import footprint, tone
+from particle_mesh.kernels.interface import SUMS
+from particle_mesh.render import color_modes, footprint, tone
+from particle_mesh.render.color_modes import ColorMode
 from particle_mesh.render.exposure import AutoExposure, Measured
+from particle_mesh.render.follow import Follower, quantile_above, thinned
 from particle_mesh.view_state import ViewState
+
+# The share of the lit cells that do not exceed the end of the scale of a colour mode
+SCALE_QUANTILE = 0.98
 
 
 class DensityPicture:
     """Colours particle counts, with the exposure and the colour tables that go with them from frame to frame."""
 
     def __init__(self, clock: Callable[[], float] = time.perf_counter):
-        """clock: seconds, for the automatic exposure."""
+        """clock: seconds, for whatever adapts itself to the picture."""
         self.exposure = AutoExposure(clock)
+        self._clock = clock
         self._scene = None
         self._table = self._table_key = self._table_map = None
+        self._hue = None                # _HueScale of the colour mode, if it has one
 
-    def draw(self, counts: torch.Tensor, scale: float, color_map: torch.Tensor, view: ViewState,
-             scene: int = 0, point: float = 0.0) -> torch.Tensor:
+    def jump(self) -> None:
+        """What comes next has nothing to do with the last picture: take the next measurements as they are."""
+        self.exposure.jump()
+        if self._hue is not None:
+            self._hue.end.jump()
+
+    def draw(self, counts: torch.Tensor, scale: float, color_map: torch.Tensor, view: ViewState, scene: int = 0,
+             point: float = 0.0, mode: ColorMode = color_modes.MODES["density"], sums: torch.Tensor | None = None) -> torch.Tensor:
         """
         The packed RGBA8 image of integer counts, which are used up. scale: render cells per world unit. scene: another
         number means that these are other particles than in the last frame (engine.scene_version). point: the smallest dot
-        of a particle, a standard deviation in render cells; 0: one cell will do.
+        of a particle, a standard deviation in render cells; 0: one cell will do. mode: what the colours stand for, and
+        sums what it needs for that (kernels.splat_sums; used up as well), for a mode with a
+        `crowd` in larger cells (color_modes.crowd_window).
         """
+        first = self._scene is None
         if scene != self._scene:
             self._scene = scene
-            self.exposure.jump()
+            self.jump()
+        hue = self._hue_scale(mode, color_map)
+        greys = hue and hue.greys           # then only the brightness is taken from the density
         if scale > 1.0 or point > 0.0:
             u = footprint.spread(counts, scale, point)
+            if hue and not mode.crowd:
+                sums = torch.stack([footprint.spread(channel, scale, point) for channel in sums])
             # Lit: not by the outskirts of a dot alone
             top = self.exposure.follow(u, Measured(1.0, lit=tone.SMALLEST), view.auto_exposure)
             curve = tone.tone(top, view.exposure, view.contrast)
-            return tone.color_densities(u, self._table_for(tone.density_table, color_map, curve), curve.top)
-        share = scale ** 2                      # of a world unit squared, per cell
-        top = self.exposure.follow(counts, Measured(share, scatter=scatter(scale)), view.auto_exposure)
-        curve = tone.tone(top, view.exposure, view.contrast)
-        return tone.color_counts(counts, self._table_for(tone.count_table, color_map, curve, share))
+            image = tone.color_densities(u, self._table_for(tone.density_table, greys if hue else color_map, curve), curve.top)
+        else:
+            share = scale ** 2                      # of a world unit squared, per cell
+            top = self.exposure.follow(counts, Measured(share, scatter=scatter(scale)), view.auto_exposure)
+            curve = tone.tone(top, view.exposure, view.contrast)
+            image = tone.color_counts(counts, self._table_for(tone.count_table, greys if hue else color_map, curve, share))
+        return hue.color(image, sums, view.auto_exposure, wait=first) if hue else image
 
     @staticmethod
     def warm_up(color_map: torch.Tensor, view: ViewState) -> None:
         """Run each operation once on a tiny picture: torch loads the code of an operation when it is first used."""
-        for scale, point in ((1.0, 0.0), (0.5, 0.0), (1.0, 1.0)):
-            counts = torch.zeros((8, 8), dtype=torch.int32, device=color_map.device)
-            DensityPicture().draw(counts, scale, color_map, view, point=point)
+        for mode in color_modes.MODES.values():
+            for scale, point in ((1.0, 0.0), (0.5, 0.0), (1.0, 1.0)):
+                counts = torch.zeros((8, 8), dtype=torch.int32, device=color_map.device)
+                sums = torch.zeros((SUMS[mode.sums], 8, 8), device=color_map.device) if mode.sums else None
+                DensityPicture().draw(counts, scale, color_map, view, 0, point, mode, sums)
 
     def _table_for(self, make, color_map, *key):
         """make(color_map, *key), kept until one of them is another."""
@@ -54,6 +81,54 @@ class DensityPicture:
             self._table = make(color_map, *key)
             self._table_key, self._table_map = (make, key), color_map
         return self._table
+
+    def _hue_scale(self, mode, color_map):
+        """The _HueScale of a mode, kept until it or the palette is another."""
+        if not mode.sums:
+            self._hue = None
+        elif self._hue is None or self._hue.mode is not mode or self._hue.color_map is not color_map:
+            end = self._hue.end if self._hue is not None and self._hue.mode is mode else Follower(self._clock)
+            self._hue = _HueScale(mode, color_map, end)
+        return self._hue
+
+
+class _HueScale:
+    """The hues of a colour mode in a palette, and where their scale ends."""
+
+    def __init__(self, mode, color_map, end):
+        self.mode = mode
+        self.color_map = color_map
+        self.greys = color_modes.grey_map(color_map)
+        self.end = end                      # Follower of the logarithm to base 2 of the end of the scale
+        self._shades = color_modes.shades(mode, color_map)
+
+    def color(self, image, sums, automatic, wait):
+        """Give a grey picture the hues for these sums. As long as the scale is not known, that is that of `unknown`."""
+        mode, part = self.mode, thinned
+        if mode.crowd:
+            sums, part = torch.nn.functional.avg_pool2d(sums[None], 3, stride=1, padding=1)[0], lambda means: means
+        means = sums[:-1].div_(sums[-1])                # NaN where there are no particles
+        top = 1.0
+        if mode.amount is not None:
+            def measure():
+                amounts = mode.amount(part(means)).nan_to_num_(0.0)
+                return quantile_above(amounts, 0.0, SCALE_QUANTILE), lambda top: [math.log2(top)] if top > 0.0 else None
+            known = self.end.follow(measure, automatic, wait)
+            if known is None:
+                return self._shades[(image & 0xFF).add_(mode.unknown * color_modes.LEVELS)]
+            top = 2.0 ** known[0]
+        last = len(self._shades) // color_modes.LEVELS - 1
+        rows = mode.row(means, top).nan_to_num_(mode.unknown).clamp_(0, last)
+        if mode.crowd:
+            rows = _enlarged(rows, *image.shape)
+        return self._shades[(image & 0xFF).add_(rows.round_().int(), alpha=color_modes.LEVELS)]
+
+
+def _enlarged(picture, width, height):
+    """A picture with cells as large as they have to be to cover width x height, smoothly between their centres."""
+    size = -(-width // picture.shape[0])
+    whole = [cells * size for cells in picture.shape]
+    return torch.nn.functional.interpolate(picture[None, None], whole, mode="bilinear")[0, 0, :width, :height]
 
 
 def scatter(scale: float) -> float:

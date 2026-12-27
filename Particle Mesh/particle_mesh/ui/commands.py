@@ -9,6 +9,7 @@ from types import MappingProxyType
 
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS
 from particle_mesh.physics import registry
+from particle_mesh.render import color_modes
 from particle_mesh.render.palettes import PALETTES
 from particle_mesh.ui.session import Session
 
@@ -16,6 +17,7 @@ from particle_mesh.ui.session import Session
 ZOOM_STEP = 1.5
 
 MESH_ONLY = "Only with the mesh solver"
+CHARGES_ONLY = "Only with charges (Coulomb)"
 
 
 def always(session: Session) -> bool:
@@ -75,6 +77,17 @@ def _change_palette(step):
     return change
 
 
+def _color_mode_of(session, key):
+    """Whether the colours can stand for that now."""
+    mode = color_modes.MODES.get(key)
+    return mode is None or not mode.uses_charge or session.engine.potential.uses_charge
+
+
+def _next_color_mode(session):
+    keys = [key for key in (color_modes.AUTO, *color_modes.MODES) if _color_mode_of(session, key)]
+    session.color_by(keys[(keys.index(session.view.color_by) + 1) % len(keys)])
+
+
 def _show_density(session):
     session.view.show_potential = False
 
@@ -106,6 +119,12 @@ def _choices():
         yield Command(f"palette.{palette.name.lower()}", f"Colours: {palette.name}", "View",
                       "The colours from a few particles to many", run=lambda s, i=index: setattr(s.view, "palette", i),
                       active=lambda s, i=index: s.view.palette == i)
+    for key in (color_modes.AUTO, *color_modes.MODES):
+        mode = color_modes.MODES.get(key)
+        yield Command(f"color.{key}", f"Show: {mode.label.lower() if mode else 'automatic'}", "View",
+                      mode.help if mode else "Charges where there are any, the speed of a few particles, the density of many",
+                      run=lambda s, key=key: s.color_by(key), active=lambda s, key=key: s.view.color_by == key,
+                      enabled=lambda s, key=key: _color_mode_of(s, key), refusal=CHARGES_ONLY)
     for key, potential in registry.POTENTIALS.items():
         yield Command(f"potential.{key}", f"Force: {potential.label}", "Force", potential.help,
                       run=lambda s, key=key: s.set_potential(key),
@@ -119,7 +138,7 @@ def _choices():
         yield Command(f"charge.{name}", f"Paint: {sign}", "Brush", "What the brush paints when particles have charges",
                       run=lambda s, sign=sign: setattr(s.controls, "brush_charge", sign),
                       active=lambda s, sign=sign: s.controls.brush_charge == sign,
-                      enabled=lambda s: s.engine.potential.uses_charge, refusal="Only with charges (Coulomb)")
+                      enabled=lambda s: s.engine.potential.uses_charge, refusal=CHARGES_ONLY)
     for multiplier in PHYSICS_MULTIPLIERS:
         yield Command(f"physics.x{multiplier}", f"Physics x{multiplier}", "Resolution",
                       "Cells of the physics mesh, compared with the finest one: larger ones are faster",
@@ -156,6 +175,8 @@ def build() -> Mapping[str, Command]:
         Command("auto_exposure", "Automatic exposure", "View",
                 "Keep the densest places just below white. Off: keep the exposure as it is",
                 **_flip("view", "auto_exposure")),
+        Command("color_by_next", "Show something else", "View", "What the colours stand for: density, speed, direction, ...",
+                _next_color_mode),
         Command("palette_previous", "Previous colours", "View", "Another palette", _change_palette(-1)),
         Command("palette_next", "Next colours", "View", "Another palette", _change_palette(1)),
         Command("reset_view", "Reset View", "View", "Back to the middle of the world, at zoom 1", _reset_view),

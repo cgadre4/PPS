@@ -8,6 +8,7 @@ import torch
 
 from particle_mesh import kernels as K
 from particle_mesh.kernels import taichi_launch
+from particle_mesh.kernels.interface import SUMS
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
@@ -29,10 +30,11 @@ PM_KERNELS = {
     "smooth_kernel": [(True,), (False,)],
     "sort_keys_kernel": [()],
     "splat_view_kernel": [()],
+    "splat_sums_kernel": [(what,) for what in range(len(SUMS))],
     "column_conv": [()],                # on the 8192 mesh only
 }
 NBODY_KERNELS = {"nbody_accel_kernel": list(itertools.product(range(4), (True, False))), "mark_occupied_kernel": [()],
-                 "splat_view_kernel": [()]}
+                 "splat_view_kernel": [()], "splat_sums_kernel": PM_KERNELS["splat_sums_kernel"]}
 NOT_ON_CUDA = {"advance_kernel"}
 
 
@@ -92,4 +94,6 @@ def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
             eng.step(1e-3, window)
             eng.remove_particles(eng.universe_w / 2, eng.universe_h / 2, 50.0)
             eng.kernels.splat_view(eng.pos, eng.num_active, renderer.window(camera))
+            for what in SUMS:
+                eng.kernels.splat_sums(eng.particles, renderer.window(camera), what)
     assert compiled() == done

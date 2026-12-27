@@ -9,7 +9,7 @@ import torch
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.kernels.interface import ParticleKernels
 from particle_mesh.physics.engine import SimulationEngine
-from particle_mesh.render import footprint
+from particle_mesh.render import color_modes, footprint
 from particle_mesh.render.arrows import ForceArrows
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import colorize
@@ -51,7 +51,7 @@ class MeshRenderer:
             raise ValueError(f"render multiplier {multiplier!r}: use one of {RENDER_MULTIPLIERS}")
         if multiplier != self.render_multiplier:
             self._use_picture(dataclasses.replace(self.picture, cell=multiplier))
-            self._density.exposure.jump()
+            self._density.jump()
 
     def window(self, camera: SimulationCamera) -> ViewWindow:
         """The visible part of the world in this renderer's render cells. Pass it to engine.step, so that the step's own
@@ -108,12 +108,19 @@ class MeshRenderer:
     # Images are (picture.width, picture.height) packed RGBA8 int32 on the sim device: GGUI's [x, y] layout
 
     def _density_image(self, counts, engine, camera, color_map, view):
-        """The particle counts in colour. Overwrites counts."""
+        """The particles in colour. Overwrites counts."""
         point = self.settings.point_size
         if point == "auto":
             point = footprint.point_size(engine.num_active)
-        return self._density.draw(counts, self.window(camera).scale, color_map, view, engine.scene_version,
-                                  point / self.picture.cell)        # dots are as large with any render cells
+        window, sums = self.window(camera), None
+        mode = color_modes.in_use(view.color_by, engine.potential, engine.solver.has_field)
+        if mode.sums:
+            cells = window if not mode.crowd else color_modes.crowd_window(
+                mode, window, engine.live_count, self.settings.width * self.settings.height)        # as the start scenes
+            sums = self.kernels.splat_sums(engine.particles, cells, mode.sums, color_modes.stride(engine.num_active))
+        return self._density.draw(counts, window.scale, color_map, view, engine.scene_version,
+                                  point / self.picture.cell,        # dots are as large with any render cells
+                                  mode, sums)
 
     def _potential_image(self, engine, camera, color_map, view):
         """|phi| on a log scale. The solver keeps phi per unit strength; rescaling the (small) viewport is cheaper than

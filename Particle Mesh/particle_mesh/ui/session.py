@@ -10,6 +10,7 @@ from collections.abc import Callable
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.history import History
 from particle_mesh.physics.outcome import short
+from particle_mesh.render import color_modes
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
@@ -81,6 +82,19 @@ class Session:
         """Zoom about the middle of the scene: for the panel, where the cursor points at no place in it."""
         self.camera.zoom_around_mouse(*self.scene_centre, factor)
 
+    def color_by(self, key: str) -> None:
+        """What the colours of the particles stand for: a key of render.color_modes.MODES, or color_modes.AUTO."""
+        view, engine = self.view, self.engine
+        view.color_by, view.show_potential = key, False
+        mode = color_modes.in_use(key, engine.potential, engine.solver.has_field)
+        self.notices.say(f"Colours show the {mode.label.lower()}{' (automatic)' if key == color_modes.AUTO else ''}")
+
+    def _check_color_mode(self):
+        """Call when the force law may be another one: it may not have what the colours stand for."""
+        mode = color_modes.MODES.get(self.view.color_by)
+        if mode is not None and mode.uses_charge and not self.engine.potential.uses_charge:
+            self.color_by(color_modes.AUTO)
+
     # ------------------------------------------------------------------ edits, which can be undone
 
     def record(self, edit: str) -> None:
@@ -101,11 +115,13 @@ class Session:
             self.notices.say(f"Undone: {done.label} (back to {done.sim_time:.1f} s). Ctrl+Y brings it back")
         else:
             self.notices.say(f"Undone: {done.label}. Not enough memory for redo", "warning")
+        self._check_color_mode()
 
     def redo(self) -> None:
         self.gesture.cancel()
         done = self.history.redo()
         self.notices.say("Nothing to redo" if done is None else f"Redone: {done.label}")
+        self._check_color_mode()
 
     def clear(self) -> None:
         self.gesture.cancel()
@@ -129,6 +145,7 @@ class Session:
             self.gesture.cancel()
             self.record("another force")
             self.engine.set_potential(kind)
+            self._check_color_mode()
 
     # ------------------------------------------------------------------ what else takes more than an assignment
 

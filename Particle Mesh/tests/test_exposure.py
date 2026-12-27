@@ -6,7 +6,8 @@ import torch
 
 from particle_mesh.render import tone
 from particle_mesh.render.density import DensityPicture, scatter
-from particle_mesh.render.exposure import EVERY, MIN_CHANGE, AutoExposure, Measured, _bright
+from particle_mesh.render.exposure import MIN_CHANGE, AutoExposure, Measured, _bright
+from particle_mesh.render.follow import EVERY
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState, ViewWindow
 from support import DEVICE, VIEW

@@ -13,9 +13,10 @@ drift, park escapes, deposit for the next field solve, splat for the frame.
 """
 import taichi as ti
 
-from particle_mesh.kernels.interface import ALIVE_MIN, LATTICE_MARGIN, LJ_CORE, PARKED, PARKED_KEY, ROW_HEIGHT
+from particle_mesh.kernels.interface import ALIVE_MIN, LATTICE_MARGIN, LJ_CORE, PARKED, PARKED_KEY, ROW_HEIGHT, SUMS
 
 ndarray = ti.types.ndarray
+SPEED, VELOCITY, SPREAD, CHARGE = range(len(SUMS))         # `what` of splat_sums_kernel: the places in SUMS
 
 # Block-local deposit, for CUDA and particles sorted by tiles of at most MAX_LOCAL_TILE cells: BLOCK consecutive
 # particles sum their deposit into a patch of SIDE x SIDE cells in shared memory, in fixed point, and add every touched
@@ -431,3 +432,38 @@ def splat_view_kernel(
     for p in range(n):
         if pos[p, 0] >= ALIVE_MIN:
             _splat(counts, pos[p, 0], pos[p, 1], cam_x, cam_y, scale, view_w, view_h)
+
+
+@ti.kernel
+def splat_sums_kernel(
+    pos: ndarray(), vel: ndarray(), mass: ndarray(), sums: ndarray(), n: ti.i32, stride: ti.i32, cam_x: ti.f32,
+    cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32, what: ti.template()
+):
+    """
+    interface.ParticleKernels.splat_sums; n: how many particles are looked at. At 4K 0.23 ms for 1M particles on an
+    RTX 5090, whatever is added up; 2.5 (speed) to 4.7 ms (spread) for 100M, 1.2 to 1.8 with a stride of 4. Not part of the
+    fused particle pass, which every frame would pay for.
+    """
+    for k in range(n):
+        p = k * stride
+        x = ti.floor((pos[p, 0] - cam_x) * scale)
+        y = ti.floor((pos[p, 1] - cam_y) * scale)
+        if pos[p, 0] >= ALIVE_MIN and 0 <= x < view_w and 0 <= y < view_h:
+            i = ti.cast(x, ti.i32)
+            j = ti.cast(y, ti.i32)
+            vx = vel[p, 0]
+            vy = vel[p, 1]
+            if ti.static(what == SPEED):
+                ti.atomic_add(sums[0, i, j], ti.sqrt(vx * vx + vy * vy))
+                ti.atomic_add(sums[1, i, j], 1.0)
+            elif ti.static(what == CHARGE):
+                ti.atomic_add(sums[0, i, j], ti.cast(mass[p], ti.f32))
+                ti.atomic_add(sums[1, i, j], 1.0)
+            else:
+                ti.atomic_add(sums[0, i, j], vx)
+                ti.atomic_add(sums[1, i, j], vy)
+                if ti.static(what == SPREAD):
+                    ti.atomic_add(sums[2, i, j], vx * vx + vy * vy)
+                    ti.atomic_add(sums[3, i, j], 1.0)
+                else:
+                    ti.atomic_add(sums[2, i, j], 1.0)

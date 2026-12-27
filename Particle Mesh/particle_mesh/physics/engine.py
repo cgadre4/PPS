@@ -7,6 +7,7 @@ import torch
 
 from particle_mesh.kernels import Push, make_backend
 from particle_mesh.kernels.convolution import make_convolution
+from particle_mesh.kernels.interface import SUMS
 from particle_mesh.physics import registry, spawner
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.orbits import CHUNK, Disk, Orbits
@@ -302,7 +303,10 @@ class SimulationEngine:
         lattice = spawner.Lattice(self.grid.world_w, self.grid.world_h, self.grid.world_w)
         places, free = spawner.lattice_places(lattice, np.zeros((2, 1), dtype=np.int64), scratch, self.kernels)
         scratch.append_some(places, spawner.thermal_velocities(1, 1.0, self.device), self._new_masses(1), free, self._parks)
-        self.kernels.splat_view(scratch.pos, 1, ViewWindow(0.0, 0.0, 1.0, 1, 1))        # N-body frames launch it, too
+        pixel = ViewWindow(0.0, 0.0, 1.0, 1, 1)
+        self.kernels.splat_view(scratch.pos, 1, pixel)          # N-body frames launch it, too
+        for what in SUMS:
+            self.kernels.splat_sums(scratch, pixel, what)
 
     def precompute_kernel(self) -> None:
         """Build the PM field kernel for the present parameters now, in one go (N-body has none). For the start, another

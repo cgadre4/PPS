@@ -10,7 +10,8 @@ from particle_mesh.physics.history import History
 from particle_mesh.physics.strokes import Stroke
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.exposure import EVERY
+from particle_mesh.render.color_modes import MODES
+from particle_mesh.render.follow import EVERY
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState
 from support import DEVICE
@@ -126,6 +127,22 @@ class Scene:
             self.camera.zoom_around_mouse(100.0, 100.0, 0.7)
         self.drag_the_exposure()
 
+    def measure_every_color_mode(self):
+        """In dots and without: each mode begins a scale of its own, follows it and keeps it."""
+        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0 if self.zoom_in else 2)
+        self.zoom_in = not self.zoom_in
+        for mode in MODES.values():
+            if mode.uses_charge:
+                continue
+            self.view.color_by = mode.key
+            for _ in range(EVERY + 1):
+                self.renderer._density_image(self.step(), self.eng, self.camera, self.palettes.get(0), self.view)
+
+    def draw_charges(self):
+        if self.eng.potential_type != "coulomb":
+            self.eng.set_potential("coulomb")
+        self.draw()
+
     def zoom_with_arrows(self):
         self.zoom()
         self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera), self.palettes.get(0),
@@ -230,7 +247,8 @@ class Scene:
 @pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "zoom_deeper_and_draw", "draw_without_dots",
                                     "change_palette_and_draw", "zoom_with_arrows",
                                     "zoom_the_potential", "measure_the_exposure", "draw_a_new_scene",
-                                    "drag_the_exposure", "drag_the_exposure_zoomed_out", "paint", "paint_charges", "erase",
+                                    "drag_the_exposure", "drag_the_exposure_zoomed_out",
+                                    "measure_every_color_mode", "draw_charges", "paint", "paint_charges", "erase",
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",

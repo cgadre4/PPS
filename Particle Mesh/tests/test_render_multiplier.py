@@ -8,6 +8,7 @@ import torch
 
 from particle_mesh import kernels as K
 from particle_mesh.geometry import RENDER_MULTIPLIERS, ViewSpec
+from particle_mesh.physics.registry import POTENTIALS
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.arrows import VERTICES_PER_ARROW, ForceArrows
 from particle_mesh.render.camera import SimulationCamera
@@ -60,7 +61,7 @@ def _at_pixels(camera, pixels):
 @pytest.fixture
 def no_scene():
     """Stands for an engine whose scene is always the same. It has so many particles that they get no dots."""
-    return SimpleNamespace(scene_version=0, num_active=10 ** 6)
+    return SimpleNamespace(scene_version=0, num_active=10 ** 6, potential=POTENTIALS["gravity"], solver=SimpleNamespace(has_field=True))
 
 
 @pytest.mark.parametrize("automatic", [False, True])

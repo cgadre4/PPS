@@ -21,16 +21,21 @@ class Palette(NamedTuple):
     signed: bool = False        # its middle stands for 0
 
 
-def _oklch_to_srgb(lightness, chroma, hue):
-    """(n, 3) sRGB in 0..1 from OKLCH (arrays of n; hue in degrees), cut to what a screen can show."""
+def _oklch_to_linear(lightness, chroma, hue):
+    """(n, 3) linear sRGB from OKLCH (arrays of n; hue in degrees). Outside 0..1 where a screen cannot show it."""
     a, b = chroma * np.cos(np.radians(hue)), chroma * np.sin(np.radians(hue))
     # OKLab -> cone responses -> linear sRGB (Ottosson 2020)
     long = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3
     medium = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3
     short = (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3
-    linear = np.stack((4.0767416621 * long - 3.3077115913 * medium + 0.2309699292 * short,
+    return np.stack((4.0767416621 * long - 3.3077115913 * medium + 0.2309699292 * short,
                        -1.2684380046 * long + 2.6097574011 * medium - 0.3413193965 * short,
-                       -0.0041960863 * long - 0.7034186147 * medium + 1.7076147010 * short), axis=1).clip(0.0, 1.0)
+                       -0.0041960863 * long - 0.7034186147 * medium + 1.7076147010 * short), axis=1)
+
+
+def _oklch_to_srgb(lightness, chroma, hue):
+    """(n, 3) sRGB in 0..1 from OKLCH, cut to what a screen can show."""
+    linear = _oklch_to_linear(lightness, chroma, hue).clip(0.0, 1.0)
     return np.where(linear <= 0.0031308, 12.92 * linear, 1.055 * linear ** (1.0 / 2.4) - 0.055)
 
 
@@ -42,6 +47,20 @@ def _ramp(*knots, size=SIZE):
     around = at + np.linspace(-1.0, 1.0, 9)[:, None] * reach
     lightness, chroma, hue = (np.interp(around, places, values).mean(axis=0) for values in zip(*knots, strict=True))
     return (_oklch_to_srgb(lightness, chroma, hue) * 255.0).round().astype(np.uint8)
+
+
+def _wheel(lightness, limit):
+    """All hues at the same lightness, each as strong as a screen can show it, up to a chroma of `limit`."""
+    hues, reach = np.arange(SIZE) * 360.0 / SIZE, 8
+    chroma = np.zeros(SIZE)
+    for some in np.linspace(0.0, limit, 100):
+        light = _oklch_to_linear(np.full(SIZE, lightness), some, hues)
+        chroma = np.where(((light >= 0.0) & (light <= 1.0)).all(axis=1), some, chroma)
+
+    def around(values):
+        return np.stack([np.roll(values, shift) for shift in range(-reach, reach + 1)])
+    chroma = around(around(chroma).min(axis=0)).mean(axis=0)            # rounded off, and still within the limits
+    return (_oklch_to_srgb(lightness, chroma, hues) * 255.0).round().astype(np.uint8)
 
 
 PALETTES: tuple[Palette, ...] = (
@@ -64,9 +83,12 @@ DIVERGING = Palette("Diverging", np.concatenate((
     _ramp((.15, .01, 255), (.47, .15, 258), (.72, .13, 245), (.90, .05, 225), size=SIZE // 2)[::-1],
     _ramp((.15, .01, 50), (.47, .13, 45), (.72, .15, 60), (.90, .08, 80), size=SIZE // 2))), signed=True)
 
-# All hues at the same lightness. The last colour is followed by the first
-CYCLIC = Palette("Direction", (_oklch_to_srgb(*np.broadcast_arrays(.75, .12, np.arange(SIZE) * 360.0 / SIZE))
-                               * 255.0).round().astype(np.uint8))
+# Hues of the same two meanings that are to be combined with a brightness, so they are all equally light, and grey between
+SIGNED_HUES = Palette("Signed hues", _ramp((.70, .16, 252), (.72, .10, 250), (.75, .0, 250), (.75, .0, 60), (.75, .11, 58),
+                                           (.74, .16, 55)), signed=True)
+
+# The last colour is followed by the first
+CYCLIC = Palette("Direction", _wheel(.72, .17))
 
 
 def lightness(colors: np.ndarray) -> np.ndarray:

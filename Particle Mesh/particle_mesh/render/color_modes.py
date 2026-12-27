@@ -1,0 +1,155 @@
+"""
+What the colours of the particles can stand for, as a table. A new mode is a new row here (and, if it needs other sums of
+the particles, a row in kernels.interface.SUMS); it gets its command and its place in the panel by itself.
+
+In every mode the brightness of a place says how many particles there are, as in the density picture. All but "density"
+take the hue from what those particles have in common: a mean over the particles of a render cell, whose sums
+kernels.splat_sums makes. The hue is a row of a table of shades, the brightness its column.
+"""
+import math
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+
+import torch
+
+from particle_mesh.physics.registry import Potential
+from particle_mesh.render.colormap import pack, to_linear, to_srgb
+from particle_mesh.render.palettes import CYCLIC, SIGNED_HUES
+from particle_mesh.runtime.device import const_tensor
+from particle_mesh.view_state import ViewWindow
+
+AUTO = "auto"
+LEVELS = 256                    # brightnesses per hue: the sRGB grey with the same luminance
+HUES = 256                      # rows of the modes with a single number
+ANGLES, FRESHNESS = 128, 16     # those of the directions: hues, and steps from grey to the full hue
+# More particles than this are not needed for a mean: of larger scenes only every so many-th is looked at
+MAX_SAMPLES = 25_000_000
+# The part of the palette that stands for the slowest to the fastest: its ends have hardly any hue
+PALETTE_PART = 0.12, 0.75
+# The upper end is this much brighter than the lower one: dark yellow does not look like more than bright violet
+EMPHASIS = 1.5
+# A flow has its full hue from this part of the scale's end on
+FULL_FLOW = 0.4
+
+LUMINANCE = 0.2126, 0.7152, 0.0722      # of linear red, green and blue
+
+
+@dataclass(frozen=True)
+class ColorMode:
+    key: str
+    label: str
+    help: str
+    sums: str = ""              # which sums it needs, a key of kernels.interface.SUMS. "": it colours the density alone
+    # The means of a cell (channels, w, h), made from the sums -> the number that the scale measures. None: the scale is fixed
+    amount: Callable[[torch.Tensor], torch.Tensor] | None = None
+    # The means and the end of the scale -> the row of the shades, as float. NaN where there are no particles
+    row: Callable[[torch.Tensor, float], torch.Tensor] | None = None
+    # The palette -> the hues, (rows, 3) linear light. Only their ratios count
+    hues: Callable[[torch.Tensor], torch.Tensor] | None = None
+    unknown: int = HUES // 2    # the row of cells whose particles were all left out
+    emphasis: float = 0.0       # how much brighter the last row is than the first, relative to it
+    crowd: int = 0              # take the means over about this many particles, not over those of a single cell
+    uses_charge: bool = False   # only for potentials that do
+
+
+def _constant(ramp):
+    """(n, 3) linear light of a uint8 ramp, on the palette's device."""
+    return lambda color_map: to_linear(const_tensor(tuple(map(tuple, ramp.tolist())), color_map.device, torch.float32) / 255.0)
+
+
+def _palette_hues(color_map):
+    """The palette without its nearly black and nearly white ends."""
+    low, high = PALETTE_PART
+    at = torch.linspace(low * (len(color_map) - 1), high * (len(color_map) - 1), HUES, device=color_map.device)
+    lower = at.long().clamp_(max=len(color_map) - 2)
+    part = (at - lower)[:, None]
+    ramp = to_linear(color_map / 255.0)
+    return ramp[lower] * (1.0 - part) + ramp[lower + 1] * part
+
+
+def _flow_hues(color_map):
+    """For every direction FRESHNESS rows, from grey to the full hue, all with the same luminance."""
+    full = _constant(CYCLIC.ramp[::len(CYCLIC.ramp) // ANGLES])(color_map)[:, None]
+    grey = full @ const_tensor(LUMINANCE, color_map.device, torch.float32)[:, None]
+    fresh = torch.linspace(0.0, 1.0, FRESHNESS, device=color_map.device)[None, :, None]
+    return (grey + (full - grey) * fresh).view(-1, 3)
+
+
+def _flow_row(means, top):
+    x, y = means
+    angle = torch.atan2(y, x).mul_(ANGLES / (2.0 * torch.pi)).round_().remainder_(ANGLES)
+    fresh = torch.hypot(x, y).mul_((FRESHNESS - 1) / (FULL_FLOW * top)).clamp_(max=FRESHNESS - 1).round_()
+    return angle.mul_(FRESHNESS).add_(fresh)
+
+
+def _spread(means):
+    x, y, square = means
+    return (square - x * x - y * y).clamp_(min=0.0).sqrt_()
+
+
+def _table(*rows):
+    return MappingProxyType({row.key: row for row in rows})
+
+
+# In the order in which they are shown
+MODES: Mapping[str, ColorMode] = _table(
+    ColorMode("density", "Density", "How many particles there are"),
+    ColorMode("speed", "Speed", "How fast the particles are", "speed",
+              amount=lambda means: means[0], row=lambda means, top: means[0] * ((HUES - 1) / top), hues=_palette_hues,
+              emphasis=EMPHASIS),
+    ColorMode("direction", "Direction", "Where they move: a hue for every direction, grey where they do not agree or rest",
+              "velocity", amount=lambda means: torch.hypot(*means), row=_flow_row, hues=_flow_hues, unknown=0),
+    ColorMode("spread", "Spread", "How different the velocities at one place are: the temperature of the crowd", "spread",
+              amount=_spread, row=lambda means, top: _spread(means).mul_((HUES - 1) / top), hues=_palette_hues,
+              emphasis=EMPHASIS, crowd=12),
+    ColorMode("charge", "Charge", "Orange: positive, blue: negative, grey: as many of both", "charge",
+              row=lambda means, top: (means[0] + 1.0).mul_((HUES - 1) / 2.0), hues=_constant(SIGNED_HUES.ramp), uses_charge=True),
+)
+
+
+def in_use(choice: str, potential: Potential, has_field: bool) -> ColorMode:
+    """
+    The mode that a choice (ViewState.color_by) stands for. AUTO: the charge where there are charges, otherwise the density
+    with the mesh solver (has_field) and the speed with the exact one, whose few particles would all look the same. So does
+    a mode that this potential has not.
+    """
+    mode = MODES.get(choice)
+    if mode is not None and (potential.uses_charge or not mode.uses_charge):
+        return mode
+    return MODES["charge" if potential.uses_charge else "density" if has_field else "speed"]
+
+
+def stride(count: int) -> int:
+    """Every so many-th of `count` particles is looked at."""
+    return max(1, -(-count // MAX_SAMPLES))
+
+
+def crowd_window(mode: ColorMode, window: ViewWindow, count: int, area: float) -> ViewWindow:
+    """The window with larger cells, in each of which there are about mode.crowd of `count` particles that are strewn over
+    `area` world units squared. The first cell begins where that of the window does."""
+    size = max(1, round(math.sqrt(mode.crowd * area / max(count, 1)) * window.scale))
+    return window._replace(scale=window.scale / size, width=-(-window.width // size), height=-(-window.height // size))
+
+
+def shades(mode: ColorMode, color_map: torch.Tensor) -> torch.Tensor:
+    """
+    (rows * LEVELS,) packed colours: every hue of the mode with every luminance, those of the level times the emphasis. A
+    hue is darkened as it is, and lightened, once its strongest component is at its maximum, by adding white. So the
+    luminance is exact and nothing is cut off.
+    """
+    hue = mode.hues(color_map)
+    hue = hue / hue.amax(dim=1, keepdim=True)
+    own = (hue @ const_tensor(LUMINANCE, hue.device, torch.float32))[:, None]
+    wanted = to_linear(torch.arange(LEVELS, device=hue.device, dtype=torch.float32) / (LEVELS - 1))[None]
+    gain = torch.linspace(1.0, 1.0 + mode.emphasis, len(hue), device=hue.device)[:, None]
+    wanted = 1.0 - (1.0 - wanted) ** gain               # times the gain where it is dark, and never above white
+    dark = hue[:, None] * (wanted / own)[..., None]
+    light = 1.0 - (1.0 - hue[:, None]) * ((1.0 - wanted) / (1.0 - own).clamp(min=1e-6))[..., None]
+    return pack(to_srgb(torch.where((wanted <= own)[..., None], dark, light)) * 255.0).view(-1)
+
+
+def grey_map(color_map: torch.Tensor) -> torch.Tensor:
+    """The palette without its hues: greys with the luminance of its colours."""
+    light = to_linear(color_map / 255.0) @ const_tensor(LUMINANCE, color_map.device, torch.float32)
+    return (to_srgb(light) * 255.0)[:, None].expand(-1, 3)
