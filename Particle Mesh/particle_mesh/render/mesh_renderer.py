@@ -59,6 +59,14 @@ class MeshRenderer:
         particle pass draws the particles."""
         return camera.window(self.picture.width, self.picture.height, self.picture.cell)
 
+    def warm_up(self, engine: SimulationEngine, camera: SimulationCamera, color_map: torch.Tensor) -> None:
+        """Compute the potential view and the force arrows once, without drawing them: torch loads the code of each
+        operation when it is first used, which would hold up the first frame that shows them."""
+        view = engine.view
+        self._potential_image(engine, camera, color_map, view)
+        self._arrows.vertices(engine, self.window(camera), color_map, view.field_min_log, view.field_max_log)
+        self._view_grid = self._view_grid_key = None        # 66 MB at 4K, for a view that may never be opened
+
     # ------------------------------------------------------------------ caches
 
     def _counts_lut(self, color_map, min_log, max_log, scale, faintest):

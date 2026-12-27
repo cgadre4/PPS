@@ -1,0 +1,93 @@
+"""No first use of anything stalls a frame: warm_up() has compiled every kernel that the app can launch."""
+import importlib
+import itertools
+import pkgutil
+
+import pytest
+import torch
+
+from particle_mesh import kernels as K
+from particle_mesh.kernels import taichi_launch
+from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.colormap import Palettes
+from particle_mesh.render.mesh_renderer import MeshRenderer
+from particle_mesh.render.themes import THEMES
+from support import DEVICE
+
+pytestmark = [pytest.mark.machine,
+              pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
+                                 reason="elsewhere other kernels are used, or none")]
+
+GAS_MODELS, SPLATS = (0, 1, 2), (True, False)
+# Every Taichi kernel of the package, with the values its template arguments can take. A new kernel needs an entry here
+# and in a warm_up().
+PM_KERNELS = {
+    "advance_local_kernel": list(itertools.product(GAS_MODELS, SPLATS)),
+    "deposit_local_kernel": [()],
+    "park_disk_kernel": [()],
+    "smooth_kernel": [(True,), (False,)],
+    "sort_keys_kernel": [()],
+    "splat_view_kernel": [()],
+    "column_conv": [()],                # on the 8192 mesh only
+}
+NBODY_KERNELS = {"nbody_accel_kernel": list(itertools.product(range(4), (True, False)))}
+NOT_ON_CUDA = {"advance_kernel", "deposit_kernel"}
+
+
+def taichi_kernels():
+    """name -> kernel, for every @ti.kernel in the kernel modules."""
+    found = {}
+    for module in pkgutil.iter_modules(K.__path__):
+        if module.name.startswith("taichi_"):
+            members = vars(importlib.import_module(f"{K.__name__}.{module.name}"))
+            found |= {name: value for name, value in members.items() if hasattr(value, "_is_wrapped_kernel")}
+    return found
+
+
+@pytest.fixture
+def compiled(monkeypatch):
+    """What taichi_launch has compiled since the start of the test: a set of (kernel, templates)."""
+    monkeypatch.setattr(taichi_launch, "_COMPILED", set())
+    return lambda: taichi_launch._COMPILED
+
+
+def test_every_kernel_is_known():
+    assert set(taichi_kernels()) == {*PM_KERNELS, *NBODY_KERNELS, *NOT_ON_CUDA}
+
+
+@pytest.mark.parametrize("solver", ["pm", "nbody"])
+def test_warm_up_compiles_every_kernel(make_machine_engine, compiled, solver):
+    eng = make_machine_engine(100, solver)
+    eng.warm_up()
+    expected = dict(PM_KERNELS if solver == "pm" else NBODY_KERNELS)
+    if solver == "pm" and eng.pm_solver.convolution.name != "taichi":
+        del expected["column_conv"]
+    kernels = taichi_kernels()
+    assert compiled() == {(kernels[name], templates) for name, all_of_them in expected.items()
+                          for templates in all_of_them}
+    eng.set_physics_multiplier(2)       # the tiles of another mesh need no other variant
+    assert len(compiled()) == sum(map(len, expected.values()))
+
+
+def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
+    eng = make_machine_engine(2000)
+    settings = eng.settings
+    camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
+    renderer = MeshRenderer(eng.kernels, settings, overlap=True)
+    colors = Palettes(THEMES, eng.device).get(0)
+    eng.warm_up()
+    eng.precompute_kernel()
+    before = eng.pos[:2000].clone()
+    renderer.warm_up(eng, camera, colors)
+    assert eng.num_active == 2000 and torch.equal(eng.pos[:2000], before) and eng.step_count == 0
+    done = set(compiled())
+    eng.sort_interval = 1
+    for potential, gas in (("gravity", "none"), ("coulomb", "isothermal"), ("lennard_jones", "polytropic")):
+        eng.set_potential(potential)
+        eng.set_pressure_model(gas)
+        for window in (renderer.window(camera), None):
+            eng.add_galaxy(eng.universe_w / 2, eng.universe_h / 2, 100.0, count=100, vel_mult=1.0)
+            eng.step(1e-3, window)
+            eng.remove_particles(eng.universe_w / 2, eng.universe_h / 2, 50.0)
+            eng.kernels.splat_view(eng.pos, eng.num_active, renderer.window(camera))
+    assert compiled() == done

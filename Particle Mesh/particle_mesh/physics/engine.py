@@ -263,9 +263,14 @@ class SimulationEngine:
             particles.drop_parked()
 
     def warm_up(self) -> None:
-        """Compile the field solver's kernels now instead of in the first step (nothing to do for N-body)."""
+        """Compile every kernel that a step can launch now, instead of in the first step that needs it."""
         if self.solver_type == 'pm':
             self.pm_solver.convolution.warm_up()
+            self.kernels.warm_up(self.particles)
+        else:
+            self.nbody_solver.warm_up()
+        # torch loads the code of an operation when it is first used: here what only Lennard-Jones needs (30 ms)
+        Crowding(self.device).update(torch.zeros((), device=self.device), 1.0)
 
     def request_kernel_rebuild(self) -> None:
         """

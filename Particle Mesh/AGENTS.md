@@ -65,6 +65,7 @@ uv run python main.py              # from this folder
   - `test_resolution_controls.py`: the panel's resolution and FPS cap buttons through the real `App.frame`: announced in one frame, done in the next. The frame limiter with a scripted clock.
   - `test_upload_heap.py`: when the heap is held and when not, and that every failure releases what was created (fake Vulkan loader; one test with the real one).
   - `test_wheel.py` (Windows only): the WM_MOUSEWHEEL subclass hook on a plain ctypes-made window (notch counting, message chaining, detach on destroy).
+  - `test_warm_up.py` (CUDA only): every Taichi kernel is compiled before the first frame.
   - `test_layering.py`, `test_imports.py`, `test_cleanup.py`: package layering rules, import with no side effects, kernel layout and rebuild delay.
   - `test_tools.py`: `bench_frame.py` and `profile_field.py` still run (each in a subprocess), and the percentile they report.
   - `test_smoke.py`: the full app loop per mode, each in a subprocess via `tests/headless_main.py`.
@@ -290,6 +291,13 @@ The CPU does wait in a step that sorts (once per `SORT_INTERVAL`), when a brush 
   - **Reference/fallback:** the tiled PyTorch path (`_solve_torch`, `TILE_ELEMENTS` per tile).
   - `tests/test_nbody.py` checks that the two agree.
 - **Adding or changing a potential touches five places:** `potentials.py` (`attraction`, the force law the PM kernels are built from); `nbody_solver` (`_KINDS`, `_solve_torch`) plus `taichi_impl.nbody_accel_kernel` (N-body, same law as `attraction`); `engine.POTENTIALS` and, for a new parameter, `engine._physics_params`; the buttons/sliders in `ui/panel.py`. A parameter that merely scales the force goes into `potentials.strength` and `unit_params` as well.
+
+### No stall on first use
+
+`build_app(warm_up=True)` prepares everything a frame can need before the first one, about 1.2 s more at start-up (Taichi's cache warm). Otherwise the first use of gas pressure alone would hold up a frame for 200 ms.
+- `engine.warm_up()`: the FFT kernel and every specialisation of every particle kernel (`TaichiBackend.warm_up`), or the N-body kernels (`DirectNBodySolver.warm_up`). Also after a change of the mesh, where it finds nothing left to do.
+- `MeshRenderer.warm_up()`: the potential view and the force arrows once, undrawn, because torch loads an operation's code when it is first used.
+- A new kernel, template argument or view belongs in there. `tests/test_warm_up.py` fails for a kernel it does not know, and for one that is still uncompiled after `warm_up()`.
 
 ### Taichi initialisation order
 

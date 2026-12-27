@@ -7,13 +7,16 @@ particle store and the renderers.
 "torch":  pure PyTorch on the torch device (fused grid_sample CIC), one pass per task. Used for Intel XPU, where Taichi
           (Vulkan) cannot see torch memory.
 """
+from types import SimpleNamespace
+
 import taichi as ti
 import torch
 
+from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels import taichi_impl as KTI
 from particle_mesh.kernels import torch_impl as KT
 from particle_mesh.kernels.grid_ops import gaussian_smooth, neg_gradient, pressure_acceleration
-from particle_mesh.kernels.interface import Gas, ParticleKernels, Particles, Push
+from particle_mesh.kernels.interface import PARKED, Gas, ParticleKernels, Particles, Push
 from particle_mesh.kernels.taichi_launch import launch
 from particle_mesh.runtime.device import taichi_shares_memory
 from particle_mesh.view_state import ViewWindow
@@ -46,6 +49,9 @@ class TorchBackend:
 
     def __init__(self):
         self.release_buffers()
+
+    def warm_up(self, particles: Particles) -> None:
+        pass                        # nothing to compile
 
     def release_buffers(self) -> None:
         self._buffers = KT.Buffers()
@@ -102,6 +108,27 @@ class TaichiBackend:
 
     def release_buffers(self) -> None:
         pass                        # it keeps none
+
+    def warm_up(self, particles: Particles) -> None:
+        """Launch every kernel once, in every specialisation that a step or a frame can ask for, on one parked particle and
+        a mesh of one cell. A new kernel or template argument belongs in here."""
+        device = particles.pos.device
+
+        def cells():
+            return torch.zeros((1, 1), device=device)
+        parked = SimpleNamespace(
+            pos=torch.full((1, 2), PARKED, device=device), vel=torch.zeros((1, 2), device=device),
+            masses=torch.ones(1, dtype=torch.int8, device=device), num_active=1,
+            escaped=torch.zeros(1, dtype=torch.int32, device=device), grid=GridSpec(1, 1, 1.0), tile=particles.tile)
+        phi, density, window = cells(), cells(), ViewWindow(0.0, 0.0, 1.0, 1, 1)
+        for gas in (None, Gas(cells(), 1.0), Gas(cells(), 1.0, gamma=2.0)):
+            for view in (window, None):
+                self.advance(parked, phi, density, 1.0, Push(0.0), gas, view)
+        self.deposit(parked.pos, parked.masses, 1, density, 1.0, 1, parked.tile)
+        self.smooth(density, 1, torch.ones(1, device=device))
+        self.park_disk(parked, 0.0, 0.0, 1.0)
+        self.splat_view(parked.pos, 1, window)
+        self.sort_keys(parked.pos, 1, 1.0, 1, 1)
 
     def _uses_block_local(self, tile):
         if self._block_local is not None:

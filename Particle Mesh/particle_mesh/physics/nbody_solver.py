@@ -29,6 +29,14 @@ class DirectNBodySolver:
         # Fused Taichi kernel (AUDIT §8 F36) unless disabled; the tiled torch path is the fallback/reference
         self.use_taichi = use_taichi
 
+    def warm_up(self) -> None:
+        """Compile the kernel for every potential, with and without screening."""
+        if self.use_taichi:
+            pos, masses = torch.zeros((1, 2), device=self.device), torch.ones(1, dtype=torch.int8, device=self.device)
+            for kind in _KINDS.values():
+                for inv_range in (0.0, 1.0):
+                    nbody_accel(pos, masses, kind, 1.0, 1.0, 1.0, 1.0, 1.0, inv_range)
+
     def solve(self, pos: torch.Tensor, masses: torch.Tensor, potential_type: str,
               params: dict) -> tuple[torch.Tensor, torch.Tensor]:
         """

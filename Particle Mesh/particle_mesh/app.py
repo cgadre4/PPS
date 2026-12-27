@@ -175,11 +175,12 @@ def overlaps_frames(choice: bool | str, engine: SimulationEngine) -> bool:
 
 
 def build_app(settings: Settings, window_factory: WindowFactory | None = None,
-              engine_factory: Callable[[Settings], SimulationEngine] = SimulationEngine) -> App:
+              engine_factory: Callable[[Settings], SimulationEngine] = SimulationEngine, warm_up: bool = True) -> App:
     """
     Wires the app together: everything it makes gets its sizes and start values from `settings`. Requires
     bootstrap.init_taichi() first (the engine reads the active arch, CircleRenderer creates Taichi fields).
-    window_factory: ti.ui.Window by default. engine_factory(settings) makes the engine.
+    window_factory: ti.ui.Window by default. engine_factory(settings) makes the engine. warm_up: prepare everything a
+    frame can need, so that no first use of anything stalls; False starts sooner, for tests.
     """
     window_factory = window_factory or ti.ui.Window
     # Before the window, whose first uploads would otherwise go into that heap. Released by App.close, or at exit. The
@@ -194,7 +195,8 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
 
     engine = engine_factory(settings)
     bootstrap.print_status(engine)
-    engine.warm_up()
+    if warm_up:
+        engine.warm_up()
     engine.precompute_kernel()
 
     # Colour themes on the sim device; the active index is engine.color_theme (engine.view)
@@ -202,6 +204,8 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     camera = SimulationCamera(settings.width, settings.height, engine.universe_w, engine.universe_h)
     circle_renderer = CircleRenderer(settings.circle_buffer_size)
     mesh_renderer = MeshRenderer(engine.kernels, settings, overlap=overlaps_frames(settings.overlap_frames, engine))
+    if warm_up and engine.solver_type == "pm":
+        mesh_renderer.warm_up(engine, camera, palettes.get(engine.color_theme))
     # Brush, spawn, time-scale and panel state shared by input handling and the panel
     controls = Controls.from_settings(settings)
     panel = SimulationGUI(engine, camera, settings, palettes, controls, mesh_renderer)
@@ -214,11 +218,12 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     return app
 
 
-def main(settings: Settings | None = None, window_factory: WindowFactory | None = None) -> App:
-    """Run the app until its window closes. settings: default, this machine's (load_settings). Returns the App."""
+def main(settings: Settings | None = None, window_factory: WindowFactory | None = None, warm_up: bool = True) -> App:
+    """Run the app until its window closes. settings: default, this machine's (load_settings). warm_up: see build_app.
+    Returns the App."""
     settings = settings or load_settings()
     bootstrap.configure_torch_env()
     bootstrap.init_taichi(settings.taichi_backend)
-    app = build_app(settings, window_factory)
+    app = build_app(settings, window_factory, warm_up=warm_up)
     app.run()
     return app

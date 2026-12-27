@@ -55,6 +55,10 @@ class ParticleKernels(Protocol):
     name: str
     fused: bool     # advance() parks escapes, leaves the moved particles' density in `density` and draws `window`
 
+    def warm_up(self, particles: Particles) -> None:
+        """Compile whatever steps and frames with these particles (their device and tile size) can launch, so that no
+        frame has to. Costs next to nothing the second time. The particles are not touched."""
+
     def deposit(self, pos: torch.Tensor, mass: torch.Tensor, n: int, density: torch.Tensor, cell_size: float,
                 grid_w: int, tile: int | None = None) -> None:
         """Overwrite density[:, :grid_w] with the clamped CIC deposit. density is (H, W) or a wider (H, >= W) buffer
