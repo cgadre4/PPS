@@ -156,12 +156,15 @@ def gaussian_weights(sigma_cells: float, device: torch.device, stride: int = 1) 
 
 def gaussian_smooth(grid: torch.Tensor, weights: torch.Tensor, stride: int = 1) -> torch.Tensor:
     """
-    Separable smoothing of an (H, W) grid with symmetric 1D weights, as if the grid were surrounded by zeros (open
-    boundary: nothing wraps or leaks across an edge), onto an (H // stride, W // stride) grid. Non-negative weights keep
-    a non-negative grid non-negative.
+    Separable smoothing of an (H, W) grid, or of several at once (n, H, W), with symmetric 1D weights, as if the grid were
+    surrounded by zeros (open boundary: nothing wraps or leaks across an edge), onto (H // stride, W // stride) cells.
+    Non-negative weights keep a non-negative grid non-negative.
     Each pass treats its lines as a batch of 1D signals: 2.3 / 2.9 / 4.5 ms in total at 8192^2 for sigma 1.5 / 4 / 10
     cells on an RTX 5090, against 2.4 / 4.6 / 9.6 ms with conv2d. Columns first, so the result is row-major.
     """
     kernel, pad = weights.view(1, 1, -1), (len(weights) - stride) // 2
-    columns = torch.nn.functional.conv1d(grid.t()[:, None], kernel, stride=stride, padding=pad)[:, 0]
-    return torch.nn.functional.conv1d(columns.t()[:, None], kernel, stride=stride, padding=pad)[:, 0]
+    for _ in range(2):          # along the last axis but one, which becomes the last: twice gives the old order again
+        lines = grid.mT
+        smooth = torch.nn.functional.conv1d(lines.reshape(-1, 1, lines.shape[-1]), kernel, stride=stride, padding=pad)
+        grid = smooth.view(*lines.shape[:-1], -1)
+    return grid

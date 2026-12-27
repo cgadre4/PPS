@@ -38,14 +38,15 @@ class DensityPicture:
         if self._hue is not None:
             self._hue.end.jump()
 
-    def draw(self, counts: torch.Tensor, scale: float, color_map: torch.Tensor, view: ViewState, scene: int = 0,
+    def draw(self, counts: torch.Tensor | None, scale: float, color_map: torch.Tensor, view: ViewState, scene: int = 0,
              point: float = 0.0, mode: ColorMode = color_modes.MODES["density"], sums: torch.Tensor | None = None) -> torch.Tensor:
         """
         The packed RGBA8 image of integer counts, which are used up. scale: render cells per world unit. scene: another
         number means that these are other particles than in the last frame (engine.scene_version). point: the smallest dot
         of a particle, a standard deviation in render cells; 0: one cell will do. mode: what the colours stand for, and
-        sums what it needs for that (kernels.splat_sums; used up as well), for a mode with a
-        `crowd` in larger cells (color_modes.crowd_window).
+        sums what it needs for that (kernels.splat_sums; used up as well), for a mode with a `crowd` in larger cells
+        (color_modes.crowd_window). counts may be None if the last of the sums, their number, is about all the particles
+        in these same cells.
         """
         first = self._scene is None
         if scene != self._scene:
@@ -54,14 +55,15 @@ class DensityPicture:
         hue = self._hue_scale(mode, color_map)
         greys = hue and hue.greys           # then only the brightness is taken from the density
         if scale > 1.0 or point > 0.0:
-            u = footprint.spread(counts, scale, point)
             if hue and not mode.crowd:
-                sums = torch.stack([footprint.spread(channel, scale, point) for channel in sums])
+                sums = footprint.spread(sums, scale, point)
+            u = footprint.spread(counts, scale, point) if counts is not None else sums[-1].clone()
             # Lit: not by the outskirts of a dot alone
             top = self.exposure.follow(u, Measured(1.0, lit=tone.SMALLEST), view.auto_exposure)
             curve = tone.tone(top, view.exposure, view.contrast)
             image = tone.color_densities(u, self._table_for(tone.density_table, greys if hue else color_map, curve), curve.top)
         else:
+            counts = counts if counts is not None else sums[-1].int()
             share = scale ** 2                      # of a world unit squared, per cell
             top = self.exposure.follow(counts, Measured(share, scatter=scatter(scale)), view.auto_exposure)
             curve = tone.tone(top, view.exposure, view.contrast)

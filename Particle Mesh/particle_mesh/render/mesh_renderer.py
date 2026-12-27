@@ -117,8 +117,6 @@ class MeshRenderer:
         if view.show_potential:
             image, scale = self._potential_image(engine, camera, color_map, view), self._potential.scale
         else:
-            if counts is None:
-                counts = self.kernels.splat_view(engine.pos, engine.num_active, self.window(camera))
             image, scale = self._density_image(counts, engine, camera, color_map, view), self._density.scale
         width = max(round(EDGE_WIDTH * self.picture.screen_h / 2160 / self.picture.cell), 1)
         draw_mesh_edge(image, self.window(camera), engine.universe_w, engine.universe_h, width)
@@ -128,16 +126,20 @@ class MeshRenderer:
         return image
 
     def _density_image(self, counts, engine, camera, color_map, view):
-        """The particles in colour. Overwrites counts."""
+        """The particles in colour. Overwrites counts; None: they are counted here."""
         point = self.settings.point_size
         if point == "auto":
             point = footprint.point_size(engine.num_active)
-        window, sums = self.window(camera), None
+        window, sums, counted = self.window(camera), None, False
         mode = color_modes.in_use(view.color_by, engine.potential, engine.solver.has_field)
         if mode.sums:
             cells = window if not mode.crowd else color_modes.crowd_window(
                 mode, window, engine.live_count, self.settings.width * self.settings.height)        # as the start scenes
-            sums = self.kernels.splat_sums(engine.particles, cells, mode.sums, color_modes.stride(engine.num_active))
+            stride = color_modes.stride(engine.num_active)
+            sums = self.kernels.splat_sums(engine.particles, cells, mode.sums, stride)
+            counted = stride == 1 and not mode.crowd        # the last of the sums is what counts would be
+        if counts is None and not counted:
+            counts = self.kernels.splat_view(engine.pos, engine.num_active, window)
         return self._density.draw(counts, window.scale, color_map, view, engine.scene_version,
                                   point / self.picture.cell,        # dots are as large with any render cells
                                   mode, sums)

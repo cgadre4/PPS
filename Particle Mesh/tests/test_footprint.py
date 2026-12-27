@@ -81,6 +81,13 @@ def test_the_footprint_keeps_the_light_together():
     assert float(wide.max()) >= 3.0
 
 
+@pytest.mark.parametrize("scale", [1.0, 4.0])
+def test_pictures_spread_together_are_what_they_are_alone(scale):
+    torch.manual_seed(2)
+    several = torch.rand((3, 70, 50), device=DEVICE)
+    torch.testing.assert_close(spread(several, scale, 2.0), torch.stack([spread(one, scale, 2.0) for one in several]))
+
+
 def test_a_scene_of_many_is_drawn_without_dots(make_engine, monkeypatch):
     """The default view does not pay for them."""
     eng = make_engine(1000)

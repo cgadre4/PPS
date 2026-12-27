@@ -191,6 +191,23 @@ def test_the_key_goes_through_what_there_is(make_engine):
     assert around() == list(MODES)
 
 
+@pytest.mark.parametrize("point", [0, 2.0], ids=["pixels", "dots"])
+@pytest.mark.parametrize("key", MODES)
+def test_the_picture_is_the_same_whoever_counts(make_engine, monkeypatch, key, point):
+    """Without counts from the step, the sums of a mode serve as such: the particles are not counted twice."""
+    engine, images, splats = make_engine(500, "nbody"), [], []
+    camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, engine.universe_w, engine.universe_h)
+    splat = engine.kernels.splat_view
+    monkeypatch.setattr(engine.kernels, "splat_view", lambda *args: splats.append(1) or splat(*args))
+    for given in (True, False):
+        renderer = MeshRenderer(engine.kernels, dataclasses.replace(TEST_SETTINGS, point_size=point))
+        counts = splat(engine.pos, engine.num_active, renderer.window(camera)).clone() if given else None
+        images.append(renderer._density_image(counts, engine, camera, COLORS.get(0), ViewState(color_by=key)))
+    # Not equal: the order in which the GPU adds up velocities is another every time, and so is the rounding
+    assert float((images[0] != images[1]).float().mean()) < 1e-3
+    assert len(splats) == (key in ("density", "spread"))
+
+
 def test_a_potential_without_a_field_or_charges_is_drawn_in_every_mode(make_engine):
     """The renderer draws whatever the view says, also a mode that makes no sense."""
     engine = make_engine(500, "nbody")
