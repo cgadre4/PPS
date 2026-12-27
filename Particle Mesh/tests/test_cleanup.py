@@ -1,18 +1,21 @@
 """Checks for the cleanup/performance batch (AUDIT 3.1, 3.5, 3.6)."""
+import math
 import time
 
 import pytest
 import torch
 
+from particle_mesh.geometry import GridSpec
 from particle_mesh.physics import engine as E
+from particle_mesh.physics import potentials
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
+from particle_mesh.physics.potentials import PotentialsManager
 from support import DEVICE
 
 
 def test_kernels_are_half_spectrum_and_real_where_possible(make_engine):
     """AUDIT 3.1: kernels live in (padded) rfft2 layout, and all of them are real: the signed-offset sample grid is
     even (AUDIT §9)."""
-    import math
     eng = make_engine()
     s = eng.pot_manager.isolated_size
     for force_range in (100.0, math.inf):
@@ -20,6 +23,22 @@ def test_kernels_are_half_spectrum_and_real_where_possible(make_engine):
         for potential in ('gravity', 'coulomb', 'harmonic', 'lennard_jones'):
             K = eng.pot_manager.get_fourier_kernel(potential, params)
             assert K.shape == (s, s // 2 + 1) and not K.is_complex() and K.dtype == torch.float32
+
+
+@pytest.mark.parametrize("potential", ["gravity", "harmonic", "lennard_jones"])
+@pytest.mark.parametrize("chunk", [1, 1 << 22])
+def test_the_kernel_is_the_transform_of_the_whole_sampled_grid(potential, chunk, monkeypatch):
+    """It is built from a quarter of the grid and mirrored, in chunks of rows (chunk 1: one row at a time)."""
+    monkeypatch.setattr(potentials, "_SAMPLE_CHUNK", chunk)
+    pm = PotentialsManager(GridSpec(48, 64, 4.0), DEVICE)
+    params = dict(G=1.0, force_range=300.0, spring_k=1.0, epsilon=1.0, sigma=20.0, softening_length=1.5)
+    kernel = pm.get_fourier_kernel(potential, params)
+    offsets = pm._offsets(128)
+    assert offsets.abs().max() == 64 * 4.0
+    table, spacing = pm._radial_potential(potential, params, math.hypot(256.0, 256.0))
+    whole = torch.fft.rfft2(pm._sample_rows(table, spacing, offsets, offsets[None, :] ** 2).double())
+    assert whole.imag.abs().max() < 1e-6 * whole.real.abs().max()
+    assert kernel.shape == (128, 65) and (kernel - whole.real).abs().max() < 1e-6 * whole.real.abs().max()
 
 
 @pytest.mark.parametrize("potential", ["gravity", "harmonic", "lennard_jones", "coulomb"])
