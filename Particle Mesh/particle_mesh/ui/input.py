@@ -1,7 +1,7 @@
 """
 Keyboard and mouse handling: edge-detected keys, mouse gestures (GestureTracker), camera pan/zoom, brush resize, panel
 toggling, and the brush action (spawn / erase) for this frame. Zoom is the mouse wheel (towards the cursor; Taichi 1.7
-GGUI has no wheel events, so ui/wheel.py reads them from the Windows message loop), Ctrl+left drag, or the up/down
+GGUI has no wheel events, so ui/win32.py reads them from the Windows message loop), Ctrl+left drag, or the up/down
 arrows; brush size is Ctrl+right drag.
 """
 import enum
@@ -17,11 +17,16 @@ from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.ui.state import Controls
+from particle_mesh.ui.win32 import KeyPress
 from particle_mesh.view_state import ViewState
 
 # Every key/button the app reads
 DEFAULT_KEYS = (ti.ui.CTRL, 'p', 'f', 'r', 'm', ti.ui.SPACE, ti.ui.RIGHT, ti.ui.LEFT, ti.ui.UP, ti.ui.DOWN,
                 ti.ui.LMB, ti.ui.RMB, ti.ui.MMB)
+# What GGUI calls the keys it can report, and what the rest of the program calls them (ui.win32.KEY_NAMES)
+GGUI_KEYS = {**{letter: letter for letter in "abcdefghijklmnopqrstuvwxyz"}, ti.ui.UP: "up", ti.ui.DOWN: "down",
+             ti.ui.LEFT: "left", ti.ui.RIGHT: "right", ti.ui.SPACE: "space", ti.ui.RETURN: "enter", ti.ui.TAB: "tab",
+             ti.ui.BACKSPACE: "backspace", ti.ui.ESCAPE: "escape"}
 # Drag sensitivity: zoom / brush radius scale by exp(DRAG_RATE * vertical drag in window heights)
 DRAG_RATE = 5.0
 # Up/Down arrow zoom speed, ln(zoom factor) per second: 1.02x per frame at 120 FPS, now independent of the frame rate
@@ -54,6 +59,12 @@ class KeyEdges:
     def pressed(self, key: str) -> bool:
         """True only on the frame the key goes down."""
         return self.now[key] and not self.before[key]
+
+    def presses(self) -> list[KeyPress]:
+        """The keys that went down in this frame, as ui.win32.WindowHook.take_keys would report them: for windows without
+        such a hook. One that goes down and up between two frames is missed."""
+        ctrl, shift = self.now.get(ti.ui.CTRL, False), self.now.get(ti.ui.SHIFT, False)
+        return [KeyPress(GGUI_KEYS[key], ctrl, shift) for key in self.keys if key in GGUI_KEYS and self.pressed(key)]
 
 
 class Gesture(enum.Enum):
@@ -120,7 +131,7 @@ class InputController:
                  brush_radius: ParamSpec, keys: KeyEdges | None = None,
                  wheel: Callable[[], float] | None = None, clock: Callable[[], float] = time.perf_counter):
         """brush_radius: its range, in screen pixels. wheel: callable returning the wheel notches since
-        its last call (ui.wheel.WheelHook.take), or None. clock: seconds, for the frame-rate independent key zoom."""
+        its last call (ui.win32.WindowHook.take_wheel), or None. clock: seconds, for the frame-rate independent key zoom."""
         self.window = window
         self.keys = keys if keys is not None else KeyEdges(window, DEFAULT_KEYS)
         self.camera = camera

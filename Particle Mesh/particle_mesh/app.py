@@ -21,10 +21,10 @@ from particle_mesh.runtime import bootstrap
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.runtime.upload_heap import hold_upload_heap
 from particle_mesh.settings import Settings, load_settings
+from particle_mesh.ui import win32
 from particle_mesh.ui.input import InputController
 from particle_mesh.ui.panel import SimulationGUI
 from particle_mesh.ui.state import Controls, ResolutionRequest
-from particle_mesh.ui.wheel import attach_wheel
 from particle_mesh.view_state import ViewState
 
 WINDOW_TITLE = "PyTorch + Taichi Flexible Physical Sandbox"
@@ -193,8 +193,8 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     if upload_heap is not None:
         print(f"Upload heap: holding {upload_heap.held_bytes >> 20} MiB (display.HOLD_UPLOAD_HEAP)")
     window = window_factory(WINDOW_TITLE, (settings.width, settings.height), vsync=False, pos=(0, 0))
-    # Mouse wheel from the Windows message loop (GGUI has none); None elsewhere or if the window isn't found
-    wheel = attach_wheel(WINDOW_TITLE)
+    # Wheel, keys and text from the Windows message loop; None elsewhere or if the window isn't found
+    hook = win32.attach(WINDOW_TITLE)
     brush = BrushOverlay()
 
     engine = engine_factory(settings)
@@ -214,10 +214,10 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     controls = Controls.from_settings(settings)
     panel = SimulationGUI(engine, camera, settings, palettes, controls, view, mesh_renderer)
     controller = InputController(window, camera, settings.width, settings.height, settings.param("brush_radius"),
-                                 wheel=wheel.take if wheel is not None else None)
+                                 wheel=hook.take_wheel if hook is not None else None)
     app = App(window, engine, camera, palettes, controls, view, controller, panel, brush, circle_renderer, mesh_renderer,
               settings)
-    app.wheel = wheel
+    app.hook = hook
     app.upload_heap = upload_heap
     return app
 
