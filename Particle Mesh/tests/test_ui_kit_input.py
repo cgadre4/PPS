@@ -355,6 +355,17 @@ def test_a_mouse_click_takes_the_focus_away():
 # ---- scrolling
 
 
+def test_nothing_lights_up_while_the_wheel_turns():
+    d = Desk(room=180)
+    d.move(*d.ui.find("strength").centre())
+    assert d.ui.find("strength").hover
+    d.frame(wheel=-1)
+    assert not any(w.hover for w in d.inspector.widgets)
+    d.frame()                                                   # the mouse rests, but over another widget now
+    under = d.inspector.widget_at(*(v / d.ui.scale for v in d.at))
+    assert [w for w in d.inspector.widgets if w.hover] == [under] != [d.ui.find("strength")]
+
+
 def test_scrolling_hits_what_is_drawn():
     d = Desk(room=180)
     assert d.inspector.scroll_limit == pytest.approx(d.inspector.extent - 180, abs=1)

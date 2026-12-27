@@ -205,16 +205,16 @@ class Panel:
         height, width = self._image.shape[:2]
         return self._image, *self.box[:2], intersect(self.box, (0, 0, width, height)) or _NOWHERE
 
-    def _bounds(self, widget: Widget) -> Box | None:
-        """What the widget may paint; None if that is outside of the card."""
+    def _bounds(self, place: Rect) -> Box | None:
+        """What a widget at this place may paint; None if that is outside of the card."""
         _, left, top, room = self._target()
-        k, reach, r = self.scale, T.REACH, widget.rect
+        k, reach, r = self.scale, T.REACH, place
         return intersect(room, (int(left + (r.x - reach) * k), int(top + (r.y - reach) * k),
                                 int(left + (r.right + reach) * k) + 1, int(top + (r.bottom + reach) * k) + 1))
 
     def _draw(self, widget: Widget, part: Box | None = None) -> None:
         """The widget, or only what of it lies inside `part`."""
-        bounds = self._bounds(widget)
+        bounds = self._bounds(widget.rect)
         clip = intersect(bounds, part) if bounds and part else bounds
         if clip:
             image, left, top, _ = self._target()
@@ -228,14 +228,20 @@ class Panel:
             widget.shown = widget.look()
 
     def redraw(self, widget: Widget) -> None:
-        """Repaints the rectangle of one widget."""
+        """Repaints what of one widget has changed."""
         if self._image is None or self.stale:
             return
         if widget is self._bar:
             x0, y0, x1, y1 = self.box
             self._show((x1 - round(ScrollBar.ZONE * self.scale), y0, x1, y1))
             return
-        bounds = self._bounds(widget)
+        for place in widget.changed():
+            self._repaint(place)
+        widget.shown = widget.look()
+
+    def _repaint(self, place: Rect) -> None:
+        """The empty card inside `place` and a little around it, then all widgets that reach into that."""
+        bounds = self._bounds(place)
         if bounds is None:
             return
         x0, y0, x1, y1 = bounds
@@ -243,8 +249,10 @@ class Panel:
             self._view.content[y0:y1, x0:x1] = self._view.flat
         else:
             self._image[y0:y1, x0:x1] = self._clean_part(bounds)
-        for other in self.widgets:
-            self._draw(other, bounds)
+        near = place.inset(-2 * T.REACH - 2)                    # what is further away cannot reach into the bounds
+        for widget in self.widgets:
+            if widget.rect.overlaps(near):
+                self._draw(widget, bounds)
         if self._view:
             left, top = self.box[0], self.box[1] - self._view.offset
             self._show((left + x0, top + y0, left + x1, top + y1))

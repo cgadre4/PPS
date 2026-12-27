@@ -29,6 +29,32 @@ def premultiplied(color: Color) -> np.ndarray:
     return np.array([round(r * a), round(g * a), round(b * a), round(255 * a)], np.uint16)
 
 
+@functools.lru_cache(256)
+def color_table(color: Color) -> tuple[np.ndarray, np.ndarray]:
+    """For every coverage 0-255: (the premultiplied colour, its four bytes packed into a uint32; 255 minus its alpha)."""
+    ink = ((np.arange(256, dtype=np.uint16)[:, None] * premultiplied(color) + 127) // 255).astype(np.uint8)
+    return ink.view(np.uint32)[:, 0], 255 - ink[:, 3].astype(np.uint32)
+
+
+# Two of the four bytes of a packed pixel, each with 8 free bits above it
+_PAIR, _HALF, _ONE, _BYTE = np.uint32(0x00ff00ff), np.uint32(0x007f007f), np.uint32(0x00010001), np.uint32(8)
+_CHUNK = 16384              # pixels blended at a time, so that the scratch arrays stay in the cache
+
+
+def _faded(pair: np.ndarray, keep: np.ndarray) -> np.ndarray:
+    """pair * keep / 255, rounded, for both bytes at once: with n = pair * keep + 127, n // 255 is
+    (n + 1 + (n >> 8)) >> 8 for all n < 65535. Overwrites `pair`."""
+    pair *= keep
+    pair += _HALF
+    high = pair >> _BYTE
+    high &= _PAIR
+    pair += high
+    pair += _ONE
+    pair >>= _BYTE
+    pair &= _PAIR
+    return pair
+
+
 def _round_box_distance(w: int, h: int, r: float, margin: int = 0, drop: float = 0) -> np.ndarray:
     """Signed distance of the pixel centres to a w x h rounded rectangle, on an image with a margin around it. drop: how
     far the rectangle is moved down."""
@@ -88,6 +114,7 @@ class Painter:
     def __init__(self, surface: np.ndarray, clip: Box | None = None):
         """surface: (h, w, 4) uint8, premultiplied. Nothing is drawn outside `clip`."""
         self.surface = surface
+        self._packed = surface.view(np.uint32)[..., 0]
         self.clip = (0, 0, surface.shape[1], surface.shape[0])
         if clip:
             self.clip = intersect(self.clip, clip) or (0, 0, 0, 0)
@@ -111,10 +138,17 @@ class Painter:
         if box is None:
             return
         x0, y0, x1, y1 = box
-        part = coverage[y0 - y:y1 - y, x0 - x:x1 - x].astype(np.uint16)[..., None]
-        below = self.surface[y0:y1, x0:x1]
-        ink = (part * premultiplied(color) + 127) // 255
-        below[...] = ink + (below * (255 - ink[..., 3:4]) + 127) // 255
+        inks, keeps = color_table(color)
+        rows = max(1, _CHUNK // (x1 - x0))
+        for top in range(y0, y1, rows):
+            bottom = min(top + rows, y1)
+            part = coverage[top - y:bottom - y, x0 - x:x1 - x]
+            below, keep = self._packed[top:bottom, x0:x1], keeps.take(part)
+            out = _faded((below >> _BYTE) & _PAIR, keep)
+            out <<= _BYTE
+            out |= _faded(below & _PAIR, keep)
+            out += inks.take(part)
+            below[...] = out
 
     def blit(self, x: int, y: int, pixels: np.ndarray) -> None:
         """Lays a premultiplied RGBA8 image over the picture, its top left pixel at (x, y)."""
@@ -142,6 +176,12 @@ class Painter:
         self.mask(x, y + h - corner, coverage[-corner:], color)
         self.mask(x, y + corner, coverage[corner:-corner, :side], color)
         self.mask(x + w - side, y + corner, coverage[corner:-corner, -side:], color)
+
+    def upper_edge(self, x: int, y: int, w: int, h: int, color: Color, r: float, width: float) -> None:
+        """Light that falls on the upper edge of a card: its outline, fading out where the corners turn down."""
+        rows = min(math.ceil(max(r, width)) + 1, h)
+        fade = (1 - np.arange(rows, dtype=np.float32) / rows)[:, None]
+        self.mask(x, y, (round_rect_mask(w, h, r, width)[:rows] * fade).astype(np.uint8), color)
 
     def circle(self, cx: float, cy: float, r: float, color: Color) -> None:
         """A disk placed to an eighth of a pixel: a knob must glide, not hop."""

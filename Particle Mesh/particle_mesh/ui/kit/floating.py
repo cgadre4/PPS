@@ -20,7 +20,7 @@ class Floating:
         self.toasts, self.menu, self.tooltip = (Layer(name, width, height) for name in ("toasts", "menu", "tooltip"))
         self.overlay = Layer("overlay", width, height, fades=False)     # too large to fade on the CPU
         self.layers = self.toasts, self.menu, self.tooltip, self.overlay        # from the lowest to the topmost
-        self.toast_bottom = 96.0
+        self.toast_place = self.window.w / 2, self.window.h - 96.0       # (middle, lower edge) of the newest message
         self.messages: list[Toast] = []
         self._time = 0.0
         self._pointed: tuple[Widget | None, int] = (None, -1)       # what a tooltip would be about, and which part of it
@@ -49,8 +49,8 @@ class Floating:
     # ---- menu and overlay
 
     def open_menu(self, anchor: Rect, actions: Sequence[Action]) -> None:
-        self.close_tooltip()
-        self.menu.show([popovers.menu_panel(anchor, actions, self.window, self.pick)], self.scale)
+        self.close_tooltip(until_moved=True)
+        self.menu.show([popovers.menu_panel(anchor, actions, self.window, self.pick, self.scale)], self.scale)
 
     def pick(self, action: Action) -> None:
         """Closes the menu, then runs the action: it may open another one."""
@@ -66,7 +66,7 @@ class Floating:
 
     def open_overlay(self, groups: Sequence[tuple[str, Sequence[Action]]]) -> None:
         self.menu.hide()
-        self.close_tooltip()
+        self.close_tooltip(until_moved=True)
         self.overlay.show([popovers.overlay_panel(groups, self.window)], self.scale)
 
     # ---- toasts
@@ -90,8 +90,7 @@ class Floating:
 
     def _show_messages(self) -> None:
         if self.messages:
-            window = self.window
-            self.toasts.show(popovers.toast_panels(self.messages, window.w / 2, window.h - self.toast_bottom), self.scale)
+            self.toasts.show(popovers.toast_panels(self.messages, *self.toast_place, self.scale), self.scale)
         else:
             self.toasts.hide()
 
@@ -120,4 +119,5 @@ class Floating:
             self._used = True
             if tip := widget.tip():
                 panel = widget.panel.rect
-                self.tooltip.show([popovers.tooltip_panel(tip, widget.on_screen(), panel, self.window)], self.scale)
+                self.tooltip.show([popovers.tooltip_panel(tip, widget.on_screen(), panel, self.window, self.scale)],
+                                  self.scale)

@@ -20,7 +20,7 @@ from particle_mesh.ui.kit import fonts, icons, painter
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.layout import Column, Rect, Row
 from particle_mesh.ui.kit.model import SimpleAction, SimpleValue, format_number, parse_number
-from particle_mesh.ui.kit.painter import Painter
+from particle_mesh.ui.kit.painter import Painter, premultiplied
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.surface import Surface
 from particle_mesh.ui.kit.widgets.buttons import Button, IconButton, SectionHeader, Toggle, ToolButton
@@ -95,6 +95,19 @@ def test_nested_clips_and_blit():
     copy = blank()
     Painter(copy).blit(-5, 3, image)
     assert np.array_equal(copy[3:, :-5], image[:-3, 5:])
+
+
+def test_blending_rounds_as_the_plain_formula():
+    """The painter blends packed pixels, two channels at a time."""
+    rng = np.random.default_rng(1)
+    coverage = rng.integers(0, 256, (150, 256), np.uint8)
+    alpha = rng.integers(0, 256, (150, 256, 1))
+    before = np.concatenate((rng.integers(0, 256, (150, 256, 3)) * alpha // 255, alpha), 2).astype(np.uint8)
+    for color in (T.FILL_1, T.ACCENT, T.SHADE, T.TEXT, T.Color(255, 255, 255, 1.0)):
+        image = before.copy()
+        Painter(image).mask(0, 0, coverage, color)
+        ink = (coverage[..., None].astype(int) * premultiplied(color) + 127) // 255
+        assert np.array_equal(image, ink + (before * (255 - ink[..., 3:]) + 127) // 255)
 
 
 def test_drawing_stays_premultiplied():
@@ -279,6 +292,27 @@ def test_a_repaint_equals_painting_everything(name, scale):
         action.run()
         surface.panels[0].refresh()
         assert np.array_equal(surface.pixels, painted_whole(surface))
+
+
+@pytest.mark.parametrize("name", ["segments", "tiles", "swatches"])
+def test_a_choice_repaints_only_the_options_that_changed(name):
+    surface, widget = card_with(SAMPLES[name], 1.75)
+    panel = surface.panels[0]
+    panel.dirty = []
+
+    def repainted():
+        """How many pieces; the picture must be the same as with everything painted."""
+        panel.refresh()
+        pieces, panel.dirty = len(panel.dirty), []
+        assert np.array_equal(surface.pixels, painted_whole(surface))
+        return pieces
+    for hover, part, pieces in ((True, 0, 1), (True, 2, 2), (True, 2, 0), (True, -1, 1), (False, -1, 0)):
+        widget.hover, widget.part = hover, part
+        assert repainted() == pieces
+    widget.options[2].run()
+    assert repainted() == 2
+    widget.focused = True
+    assert repainted() == 1
 
 
 @pytest.mark.parametrize("name", [n for n, make in SAMPLES.items() if make(Rect(0, 0, 160, 32)).interactive

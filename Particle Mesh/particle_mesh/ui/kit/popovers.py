@@ -133,11 +133,12 @@ class MenuRow(Widget):
             self.pick(self.action)
 
 
-def menu_panel(anchor: Rect, actions: Sequence[Action], window: Rect, pick: Callable[[Action], None]) -> Panel:
+def menu_panel(anchor: Rect, actions: Sequence[Action], window: Rect, pick: Callable[[Action], None],
+               scale: float) -> Panel:
     """A menu under `anchor` (above it if there is more room), as wide as its texts need."""
     checks, icons = any(a.active() for a in actions), any(a.icon for a in actions)
-    texts = max((fonts.text_width(a.label, "body") + 28 * bool(a.shortcut) + fonts.text_width(a.shortcut, "caption")
-                 for a in actions), default=0)
+    texts = max((fonts.text_width(a.label, "body", scale) + 28 * bool(a.shortcut)
+                 + fonts.text_width(a.shortcut.split(", ")[0], "caption", scale) for a in actions), default=0)
     width = min(360.0, max(anchor.w, 176.0, texts + 40 + 24 * checks + 26 * icons))
     column, widgets, shown = Column(Rect(6, 6, width - 12, 0)), [], 0.0
     for i, action in enumerate(actions):
@@ -158,15 +159,16 @@ def menu_panel(anchor: Rect, actions: Sequence[Action], window: Rect, pick: Call
 # ---- tooltip
 
 
-def tooltip_panel(tip: Tip, target: Rect, card: Rect, window: Rect) -> Panel:
+def tooltip_panel(tip: Tip, target: Rect, card: Rect, window: Rect, scale: float) -> Panel:
     """Beside the card if that is tall (inspector, tool rail), else above or below it: a tooltip never covers the widgets
     around the one it explains. target: that widget, both on the screen."""
-    title = fonts.text_width(tip.title, "strong")
+    title = fonts.text_width(tip.title, "strong", scale)
     keys = Keycaps.width(tip.shortcut) + 16 if tip.shortcut else 0
     room = TIP_WIDTH - 2 * T.MD
-    lines = fonts.wrap(tip.help, "label", room) if tip.help else []
-    titles = fonts.wrap(tip.title, "strong", room - keys)
-    inner = min(room, max([title + keys, *(fonts.text_width(line, "label") for line in lines + titles)]) + 2)
+    lines = fonts.wrap(tip.help, "label", room, scale) if tip.help else []
+    titles = fonts.wrap(tip.title, "strong", room - keys, scale)
+    inner = min(room, max([title + keys, *(fonts.text_width(line, "label", scale) for line in lines),
+                           *(fonts.text_width(line, "strong", scale) for line in titles)]))
     column, widgets = Column(Rect(T.MD, 8, inner, 0)), []
     if tip.shortcut:
         widgets.append(Keycaps("keys", Rect(T.MD, 8, inner, 20), tip.shortcut))
@@ -195,14 +197,14 @@ class Toast(NamedTuple):
     until: float
 
 
-def toast_panels(toasts: Sequence[Toast], centre: float, bottom: float) -> list[Panel]:
+def toast_panels(toasts: Sequence[Toast], centre: float, bottom: float, scale: float) -> list[Panel]:
     """The messages one above the other, the newest at the bottom."""
     panels = []
     for toast in reversed(toasts):
-        lines = fonts.wrap(toast.text, "body", TOAST_WIDTH - 60)
+        lines = fonts.wrap(toast.text, "body", TOAST_WIDTH - 58, scale)
         if len(lines) > 3:
             lines = [*lines[:2], " ".join(lines[2:])]
-        w = min(TOAST_WIDTH, max(fonts.text_width(line, "body") for line in lines) + 62)
+        w = min(TOAST_WIDTH, max(fonts.text_width(line, "body", scale) for line in lines) + 58)
         h = 20 + 20 * len(lines)
         icon, color = _LEVELS[toast.level]
         column = Column(Rect(42, 10, w - 58, 0))

@@ -42,6 +42,7 @@ class Ui:
         self._grabbed: Widget | None = None     # the widget the left button went down on
         self._hot: Widget | None = None         # the one under the cursor that would react
         self._over = False                      # the cursor is over the UI
+        self._scrolled = False                  # the wheel moved a panel in this frame
         self._clicked: tuple[Widget | None, PointerState] = (None, self._pointer)       # the last press and its widget
         self._focused: Widget | None = None
         self._recent: Panel | None = None       # the panel used last: Tab starts there
@@ -78,6 +79,11 @@ class Ui:
         """A message at the bottom. level: info, ok, warning or error. The same text again only lasts longer."""
         self.floating.say(text, level, seconds)
 
+    def place_toasts(self, middle: float, bottom: float) -> None:
+        """Where the lower edge of the newest message goes, in logical pixels. After a resize it is the default again:
+        the middle of the window, 96 above its lower edge."""
+        self.floating.toast_place = middle, bottom
+
     def open_menu(self, anchor: Rect, actions: Sequence[Action]) -> None:
         """anchor: what it belongs to, in logical pixels of the screen (rect_of). model.DIVIDER between two actions draws
         a line."""
@@ -106,7 +112,7 @@ class Ui:
         """One frame of the mouse. True: the UI has it in this frame."""
         self._cards.settle()
         before, self._pointer = self._pointer, state
-        buttons, were = state[2:5], before[2:5]
+        buttons, were, scrolled = state[2:5], before[2:5], False
         x, y = state.x / self.scale, state.y / self.scale
         if self._grabbed:
             self._move_grabbed(x, y, state)
@@ -115,8 +121,12 @@ class Ui:
         elif not any(buttons):
             self._owner = None
         if state.wheel and self._owner != "canvas" and not self._grabbed and (panel := self._panel_at(x, y)):
-            panel.scroll_to(panel.scroll - state.wheel * T.WHEEL_STEP)
-        self._hover(x, y, moved=state[:2] != before[:2])
+            at = panel.scroll
+            panel.scroll_to(at - state.wheel * T.WHEEL_STEP)
+            scrolled = panel.scroll != at
+        moved = state[:2] != before[:2] or self._scrolled
+        self._scrolled = scrolled
+        self._hover(x, y, moved)
         return self._owner == "ui" or self._owner is None and self._over
 
     def _panel_at(self, x: float, y: float) -> Panel | None:
@@ -188,6 +198,10 @@ class Ui:
         panel, floating = self._panel_at(x, y), self.floating
         widget = panel.widget_at(x, y) if panel else None
         self._over = panel is not None or floating.overlay.open or floating.toast_at(x, y) is not None
+        if self._scrolled:                      # nothing lights up while the widgets fly by, only in the next frame
+            self._heat(None)
+            floating.point(None, self._pointer.time)
+            return
         if widget and (moved or widget is not self._hot):
             widget.point(*widget.panel.to_content(x, y))
         if moved or not floating.menu.open:     # in a menu the arrow keys move the light too: a resting mouse leaves it
@@ -212,7 +226,8 @@ class Ui:
         if self.floating.overlay.open:
             self.floating.overlay.hide()
             return []
-        if typing := next((p for p in self.panels if p.editor), None):
+        typing = next((p for p in self.panels if p.editor), None)
+        if typing and not self.floating.menu.open:
             self._type(typing, presses, text)
             return []
         return [press for press in presses if not self._key(press)]

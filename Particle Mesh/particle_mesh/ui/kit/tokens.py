@@ -23,8 +23,11 @@ FIELD = Color(10, 12, 17)                   # an open number field: opaque, it c
 FILL_1 = Color(255, 255, 255, 0.06)         # wells: segmented track, button
 FILL_2 = Color(255, 255, 255, 0.10)         # hover
 FILL_3 = Color(255, 255, 255, 0.17)         # selected, pressed
-HAIRLINE = Color(255, 255, 255, 0.10)
+HAIRLINE = Color(255, 255, 255, 0.09)
+EDGE_LIGHT = Color(255, 255, 255, 0.10)     # added along the upper edge of a card
+VEIL = Color(17, 19, 25, 0.62)              # over a picture that is switched off
 TRACK = Color(255, 255, 255, 0.18)
+HOME = Color(255, 255, 255, 0.34)           # the mark at a slider's default
 SHADE = Color(0, 0, 0, 0.35)                # the dark edge that lifts a knob off its track
 
 TEXT = Color(240, 242, 247)

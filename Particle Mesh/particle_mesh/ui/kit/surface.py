@@ -5,14 +5,13 @@ An image with cards on it. The fixed cards of the screen share one, because blen
 The panels paint straight into it. It lays the shadows and the empty cards under them, and it knows which rectangles
 changed since they were last taken.
 """
-import functools
 from collections.abc import Iterable
 
 import numpy as np
 
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import Dirty
-from particle_mesh.ui.kit.painter import Box, Painter, intersect, premultiplied, round_rect_mask, shadow_mask
+from particle_mesh.ui.kit.painter import Box, Painter, color_table, intersect, round_rect_mask, shadow_mask
 from particle_mesh.ui.kit.panel import Panel
 
 
@@ -30,13 +29,6 @@ def merged(boxes: Iterable[Box]) -> list[Box]:
 def _within(box: Box, origin: Box) -> tuple[slice, slice]:
     """Index of `box` in an array whose first pixel is the corner of `origin`."""
     return (slice(box[1] - origin[1], box[3] - origin[1]), slice(box[0] - origin[0], box[2] - origin[0]))
-
-
-@functools.lru_cache(16)
-def _card_colors(color: T.Color) -> np.ndarray:
-    """Packed premultiplied colour of the card for every coverage 0-255."""
-    coverage = np.arange(256, dtype=np.uint16)[:, None]
-    return ((coverage * premultiplied(color) + 127) // 255).astype(np.uint8).view(np.uint32)[:, 0]
 
 
 class Surface:
@@ -97,8 +89,10 @@ class Surface:
             if part := intersect(p.box, region):
                 r = p.radius * self.scale
                 coverage = round_rect_mask(*p.size, r)[_within(part, p.box)]
-                self._packed[_within(part, self.area)] += _card_colors(p.color)[coverage]
-                Painter(self.pixels, part).stroke(*p.box[:2], *p.size, T.HAIRLINE, r, max(1.0, .75 * self.scale))
+                self._packed[_within(part, self.area)] += color_table(p.color)[0][coverage]
+                painter, line = Painter(self.pixels, part), max(1.0, .75 * self.scale)
+                painter.stroke(*p.box[:2], *p.size, T.HAIRLINE, r, line)
+                painter.upper_edge(*p.box[:2], *p.size, T.EDGE_LIGHT, r, line)
                 p.paint(part)
         self._dirty.append(region)
 

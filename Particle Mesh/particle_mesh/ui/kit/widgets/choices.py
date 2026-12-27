@@ -40,8 +40,14 @@ class Choice(Widget):
         return any(option.enabled() for option in self.options)
 
     def state(self) -> Hashable:
-        return (self.part if self.hover or self.pressed else -1, self._down,
-                *((option.active(), option.enabled()) for option in self.options))
+        return tuple([self._look_of(i) for i in range(len(self.options))])
+
+    def changed(self) -> list[Rect]:
+        """Only the options concerned: a row of tiles is large, and the cursor crosses it often."""
+        if self.shown is None or self.look()[2:4] != self.shown[2:4]:      # focus, enabled: all of it
+            return [self.rect]
+        return [self.option_rect(i) for i, (now, before) in enumerate(zip(self.state(), self.shown[-1], strict=True))
+                if now != before]
 
     def tip(self) -> Tip | None:
         if self.part < 0:
@@ -49,11 +55,11 @@ class Choice(Widget):
         option = self.options[self.part]
         return Tip(option.label, option.help, option.shortcut) if option.help or option.shortcut or self.cut else None
 
-    def _look_of(self, i: int) -> tuple[bool, bool, bool]:
-        """(active, lit by the cursor, enabled) of option i."""
+    def _look_of(self, i: int) -> tuple[bool, bool, bool, bool]:
+        """(active, lit by the cursor, enabled, pressed) of option i."""
         option, on = self.options[i], self.options[i].enabled()
         lit = on and self.part == i and (self.hover or self.pressed) and self._down in (-1, i)
-        return option.active(), lit, on
+        return option.active(), lit, on, lit and self._down == i
 
     def point(self, x: float, y: float) -> None:
         self.part = self.option_at(x, y)
@@ -99,9 +105,10 @@ class Segmented(Choice):
         c.fill(self.rect, T.FILL_1, T.R_CTRL)
         for i, option in enumerate(self.options):
             box = self.option_rect(i)
-            active, lit, on = self._look_of(i)
+            active, lit, on, pressed = self._look_of(i)
             if active or lit:
-                c.fill(box, T.FILL_3 if active else T.FILL_1, T.R_SEG)
+                fill = T.FILL_3 if active and on else T.FILL_2 if pressed else T.FILL_1
+                c.fill(box, fill, T.R_SEG)
             self._draw_option(c, box, option, active, lit, on)
 
     def _draw_option(self, c: Ctx, box: Rect, option: Action, active: bool, lit: bool, on: bool) -> None:
@@ -150,7 +157,9 @@ class Swatches(Choice):
     def draw(self, c: Ctx) -> None:
         for i, ramp in enumerate(self.ramps):
             box = self.option_rect(i)
-            active, lit, _ = self._look_of(i)
+            active, lit, on, _ = self._look_of(i)
             if active or lit:
-                c.stroke(box.inset(-3), T.KNOB if active else T.TRACK, 9, 2)
+                c.stroke(box.inset(-3), T.KNOB_OFF if not on else T.KNOB if active else T.TRACK, 9, 2)
             c.gradient(box, ramp, 6)
+            if not on:
+                c.fill(box, T.VEIL, 6)

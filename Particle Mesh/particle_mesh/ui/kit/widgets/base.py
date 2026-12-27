@@ -131,6 +131,10 @@ class Widget:
         """Everything its appearance depends on."""
         return self.hover, self.pressed, self.focused, self.enabled(), self.state()
 
+    def changed(self) -> list[Rect]:
+        """The parts that look different from what was painted last (`shown`)."""
+        return [self.rect]
+
     def hit(self, x: float, y: float) -> bool:
         return self.rect.contains(x, y)
 

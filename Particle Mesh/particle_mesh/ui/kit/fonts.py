@@ -66,8 +66,11 @@ def text_mask(text: str, weight: str, px: int) -> tuple[np.ndarray, float, tuple
 
 
 @functools.lru_cache(2048)
-def text_width(text: str, role: str) -> float:
-    """Width in logical pixels, the same at every scale. For the layout: the drawn text can differ by a pixel or two."""
+def text_width(text: str, role: str, scale: float | None = None) -> float:
+    """Width in logical pixels as drawn at this scale. Without one: a measure that is the same at every scale, for a
+    layout that has room to spare, since letter widths are rounded and small text can turn out 8% wider."""
+    if scale is not None:
+        return text_mask(text, *pixels(role, scale))[1] / scale
     size, weight = tokens.TYPE[role]
     return _face(weight, _MEASURE)[0].getlength(text) * size / _MEASURE
 
@@ -99,12 +102,13 @@ def fit(text: str, weight: str, px: int, room: float) -> str:
     return text[:low].rstrip() + ELLIPSIS
 
 
-def wrap(text: str, role: str, room: float) -> list[str]:
-    """Lines of at most `room` logical pixels, broken between words. A longer word gets a line of its own."""
+def wrap(text: str, role: str, room: float, scale: float | None = None) -> list[str]:
+    """Lines of at most `room` logical pixels, broken between words. A longer word gets a line of its own.
+    scale: as in text_width."""
     lines = [""]
     for word in text.split():
         longer = f"{lines[-1]} {word}".strip()
-        if lines[-1] and text_width(longer, role) > room:
+        if lines[-1] and text_width(longer, role, scale) > room:
             lines.append(word)
         else:
             lines[-1] = longer

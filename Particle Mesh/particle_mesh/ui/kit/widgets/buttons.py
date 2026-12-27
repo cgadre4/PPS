@@ -62,7 +62,7 @@ class Button(Pressable):
         icon = self.action.icon
         room = w - 24 - 24 * bool(icon) - 22 * bool(self.trailing)
         if self.trailing:
-            c.icon(x + w - 16, cy, self.trailing, 16, color if self.hover or self.primary else T.TEXT_3, 2)
+            c.icon(x + w - 16, cy, self.trailing, 16, color if self.hover or self.primary or not on else T.TEXT_3, 2)
             left = x + 12
         else:
             left = x + 12 + max(0.0, (room - c.width(self.action.label, "body")) / 2)

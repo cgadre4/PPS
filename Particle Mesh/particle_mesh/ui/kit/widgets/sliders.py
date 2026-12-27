@@ -9,7 +9,7 @@ from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.model import Value
 from particle_mesh.ui.kit.widgets.base import Ctx, Widget
 
-KNOB = 7                        # radius
+KNOB, HALO = 7, 11.5            # radius of the knob, and of the glow round it under the cursor
 FINE = 0.1                      # speed of a drag with Shift
 KEY_STEP, KEY_STEP_FINE = 0.01, 0.001
 
@@ -32,7 +32,7 @@ class Slider(Widget):
     def track(self) -> tuple[float, float, float]:
         """(left end, width, centre line)."""
         x, y, w, h = self.rect
-        return x, w, y + h - 14
+        return x, w, y + h - 13
 
     def number_box(self) -> Rect:
         """Where a press opens the number for typing."""
@@ -79,10 +79,10 @@ class Slider(Widget):
             c.fill(Rect(low, y - 2, high - low, 4), T.ACCENT, 2)
         if zero is not None:
             c.fill(Rect(start - 1, y - 5, 2, 10), T.TEXT_3, 1)
-        if zero is None or abs(home - zero) > .01:
-            c.fill(Rect(self._at(home) - 1, y + 5, 2, 4), T.TRACK, 1)
+        if abs(self._at(home) - (knob if zero is None else start)) > 2 and abs(self._at(home) - knob) > KNOB:
+            c.fill(Rect(self._at(home) - 1, y + 5, 2, 5), T.HOME, 1)
         if on and (self.hover or self.pressed):
-            c.circle(knob, y, 12, T.ACCENT_SOFT_HOVER if self.pressed else T.ACCENT_SOFT)
+            c.circle(knob, y, HALO, T.ACCENT_SOFT_HOVER if self.pressed else T.ACCENT_SOFT)
         c.circle(knob, y, KNOB + .8, T.SHADE)
         c.circle(knob, y, KNOB, T.KNOB if on else T.KNOB_OFF)
 
