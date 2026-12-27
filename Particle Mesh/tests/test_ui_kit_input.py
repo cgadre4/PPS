@@ -17,6 +17,7 @@ from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.model import DIVIDER, SimpleAction, SimpleValue
 from particle_mesh.ui.kit.panel import Panel
+from particle_mesh.ui.kit.popovers import tooltip_panel
 from particle_mesh.ui.kit.ui import Ui, ui_scale
 from particle_mesh.ui.kit.widgets.buttons import Button, IconButton, SectionHeader, Toggle
 from particle_mesh.ui.kit.widgets.choices import Segmented
@@ -634,6 +635,20 @@ def test_a_layer_fades_in_and_ends_with_an_empty_image():
     assert gone.pixels.size == 0
     d.frame()
     assert d.ui.take_dirty() == []
+
+
+def test_a_long_path_is_shown_in_full():
+    d = Desk(1280, 900)
+    path = "C:/Users/Someone/Pictures/ParticleMesh/2026-12-27_a_galaxy_with_a_very_long_name_and_more.png"
+    d.ui.toast(f"Saved {path}")
+    d.bar.add(Text("path", Rect(4, 4, 60, 20), path))
+    d.frame()
+    tip = d.ui.find("path").tip()
+    card = tooltip_panel(tip, Rect(300, 300, 60, 20), d.bar.rect, d.ui.window, 1.0)
+    for panel in (d.ui.floating.toasts.panels[0], card):
+        lines = [w for w in panel.widgets if isinstance(w, Text)]
+        assert path in "".join(w.text for w in lines) and all(w.rect.right <= panel.rect.w for w in lines)
+        assert not any(w.cut for w in lines)
 
 
 def test_the_shortcut_overlay_closes_with_any_key_or_click():

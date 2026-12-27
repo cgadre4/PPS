@@ -152,6 +152,18 @@ def test_text_is_cut_with_dots_only_when_it_must():
     lines = fonts.wrap("Smooths the pull at very short range", "label", 90)
     assert len(lines) > 1 and " ".join(lines) == "Smooths the pull at very short range"
     assert max(fonts.text_width(line, "label") for line in lines) <= 90
+    assert fonts.fit("Polytropic", *font, 3) == ""              # no room even for the dots
+
+
+@pytest.mark.parametrize("scale", [None, 1.0, 1.75])
+def test_a_word_longer_than_the_line_is_broken(scale):
+    path = "C:/Users/Someone/Pictures/2026-12-27_a_galaxy_with_a_very_long_name.png"
+    for before in ("", "Saved to "):
+        lines = fonts.wrap(f"{before}{path} now", "body", 120, scale)
+        assert max(fonts.text_width(line, "body", scale) for line in lines) <= 120
+        assert "".join(lines).replace(" ", "") == f"{before}{path} now".replace(" ", "")
+        assert lines[0] == before.strip() or not before
+    assert fonts.wrap("WW i", "body", 5) == ["W", "W", "i"]     # one character at least
 
 
 def test_glyph_check_knows_the_fallback_font(fallback_font):
@@ -367,6 +379,29 @@ def test_a_change_from_outside_shows_up_in_refresh():
     assert len(surface.take()) == 1 and np.array_equal(surface.pixels, painted_whole(surface))
 
 
+def test_a_new_colour_ramp_shows_up_whatever_else_is_painted():
+    """Also if the same array is filled anew, or if a neighbour is repainted first and reaches into the bar."""
+    ramp, title = RAMP.copy(), ["Above it"]
+    surface = Surface("cards", 240, 140, 1.0)
+    surface.panels = [Panel("p", Rect(28, 28, 180, 80), [
+        Text("above", Rect(12, 8, 80, 16), lambda: title[0]),
+        ColorBar("bar", Rect(12, 26, 156, 44), lambda: ramp.copy(), "Particles", [(0, "0")])])]
+    surface.settle()
+    surface.take()
+    surface.panels[0].refresh()
+    assert surface.take() == []
+    ramp[:], title[0] = ramp[::-1].copy(), "Above"
+    surface.panels[0].refresh()
+    assert np.array_equal(surface.pixels, painted_whole(surface))
+
+
+@pytest.mark.parametrize("make", [
+    lambda v: Slider("w", Rect(12, 30, 100, 44), v), lambda v: InlineSlider("w", Rect(12, 30, 156, 32), v, 40)])
+def test_a_number_that_is_too_wide_is_cut(make):
+    surface, widget = card_with(lambda r: make(value(unit="thousand cells per second")), 1.0)
+    assert widget.cut and widget.cut[0].startswith("1.5 thousand")
+
+
 def test_cut_text_is_known_and_becomes_the_tooltip():
     _, widget = card_with(SAMPLES["text"], 1.0)
     assert widget.tip().title.endswith("whatever the font")
@@ -490,6 +525,8 @@ def test_numbers_as_typed_and_as_shown():
                          "1K": 1000, "": None, "abc": None, "1.2.3": None, "1,000.5": None, "5 cm": None, "-": None,
                          "1e999": None}.items():
         assert parse_number(text, "px") == number, text
+    for text, unit, number in (("5 km", "km", 5), ("5kkm", "km", 5000), ("3 M", "km", 3e6), ("0.5 1/s", "1/s", .5)):
+        assert parse_number(text, unit) == number, text         # units that begin like a suffix, or with a digit
     for number, text in {.64: "0.64", 8192: "8.19 k", 1.5e6: "1.5 M", 0: "0", -3000: "-3 k", 999.6: "1 k",
                          12: "12", 100e6: "100 M"}.items():
         assert format_number(number) == text

@@ -20,6 +20,7 @@ from particle_mesh.ui.kit.gallery_screen import WIDE, Sample, main_screen
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.ui import Ui
 from particle_mesh.ui.kit.widgets.readouts import Divider
+from particle_mesh.ui.kit.widgets.sliders import Slider
 
 SIZES = ((1600, 900), (1920, 1080), (2560, 1440), (2880, 1800), (3840, 2160))
 
@@ -58,6 +59,18 @@ def test_main_screen_fits_the_window(font, size):
         assert not [(a.key, b.key) for a, b in itertools.combinations(reacting, 2) if a.rect.overlaps(b.rect)]
     assert not [(a.name, b.name) for a, b in itertools.combinations(ui.panels, 2) if a.rect.overlaps(b.rect)]
     assert not cut_texts(ui.panels)
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (2560, 1440)], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_the_numbers_fit_at_both_ends_of_every_slider(font, size):
+    ui = screen(*size)
+    sliders = [w for p in ui.panels for w in p.widgets if isinstance(w, Slider)]
+    assert len(sliders) > 8
+    for end in (0, 1):
+        for slider in sliders:
+            slider.value.set(slider.value.from_unit(end))
+        ui.refresh(1)
+        assert not cut_texts(ui.panels)
 
 
 def test_the_longest_inspector_fits_or_scrolls():

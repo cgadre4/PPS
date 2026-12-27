@@ -53,8 +53,8 @@ class Action(Protocol):
 
 def parse_number(text: str, unit: str = "") -> float | None:
     """The number in "1.5k", "1,5", "+2e3" or "200 px" (with that unit), or None. A comma is a decimal point."""
-    match = _NUMBER.fullmatch(text)
-    if match is None or match[3].strip() not in ("", unit):
+    match = _NUMBER.fullmatch(text.strip().removesuffix(unit))      # first, or the k of "5 km" would be a thousand
+    if match is None or match[3].strip():
         return None
     suffix = "k" if match[2] == "K" else match[2]
     number = float(match[1].replace(",", ".")) * _SUFFIXES[suffix]

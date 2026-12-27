@@ -4,6 +4,7 @@ Fonts by weight, and cached coverage masks of the texts drawn with them.
 Segoe UI is read from the user's own Windows folder. It is licensed with Windows, so it is never copied anywhere. Where
 it is missing, Pillow's built-in Aileron takes over; it has one weight, so semibold is thickened by part of a pixel.
 """
+import bisect
 import functools
 import os
 
@@ -88,7 +89,8 @@ def has_glyph(char: str, weight: str) -> bool:
 
 
 def fit(text: str, weight: str, px: int, room: float) -> str:
-    """The text, or as much of its beginning as fits into `room` device pixels, with "..." after it."""
+    """The text, or as much of its beginning as fits into `room` device pixels, with "..." after it. Nothing if there
+    is not even room for the dots."""
     if text_mask(text, weight, px)[1] <= room:
         return text
     length = _face(weight, px)[0].getlength
@@ -99,14 +101,19 @@ def fit(text: str, weight: str, px: int, room: float) -> str:
             low = middle
         else:
             high = middle - 1
-    return text[:low].rstrip() + ELLIPSIS
+    return text[:low].rstrip() + ELLIPSIS if low or length(ELLIPSIS) <= room else ""
 
 
 def wrap(text: str, role: str, room: float, scale: float | None = None) -> list[str]:
-    """Lines of at most `room` logical pixels, broken between words. A longer word gets a line of its own.
-    scale: as in text_width."""
+    """Lines of at most `room` logical pixels, broken between words, and inside of one that is too long for a line, such
+    as the path of a file. scale: as in text_width."""
     lines = [""]
     for word in text.split():
+        while len(word) > 1 and text_width(word, role, scale) > room:
+            fits = 1 + bisect.bisect_left(range(2, len(word)), True,
+                                          key=lambda n, word=word: text_width(word[:n], role, scale) > room)
+            lines = [*filter(None, lines), word[:fits], ""]
+            word = word[fits:]
         longer = f"{lines[-1]} {word}".strip()
         if lines[-1] and text_width(longer, role, scale) > room:
             lines.append(word)

@@ -51,16 +51,16 @@ class Slider(Widget):
 
     def draw(self, c: Ctx) -> None:
         x, y, w, _ = self.rect
-        n = self._draw_number(c, y + 11)
+        n = self._draw_number(c, y + 11, w)
         c.text(x, y + 11, self.value.label, "label", self._label_color(), room=w - n - 8)
         self._draw_track(c)
 
     def _label_color(self) -> T.Color:
         return T.TEXT_OFF if not self.enabled() else T.TEXT if self.hover or self.pressed or self.focused else T.TEXT_2
 
-    def _draw_number(self, c: Ctx, cy: float) -> float:
+    def _draw_number(self, c: Ctx, cy: float, room: float) -> float:
         color = T.TEXT if self.enabled() else T.TEXT_OFF
-        return c.text(self.rect.right, cy, self.value.text(self.value.get()), "strong", color, "r")
+        return c.text(self.rect.right, cy, self.value.text(self.value.get()), "strong", color, "r", room)
 
     def _at(self, unit: float) -> float:
         x, w, _ = self.track()
@@ -124,7 +124,8 @@ class Slider(Widget):
 
     def key_down(self, press: KeyPress) -> bool:
         if press.key == "enter":
-            self.panel.edit(self.value, self.key, self.field_box())
+            if not press.repeat:
+                self.panel.edit(self.value, self.key, self.field_box())
         elif press.key in ("left", "right"):
             step = (KEY_STEP_FINE if press.shift else KEY_STEP) * (1 if press.key == "right" else -1)
             self._unit = self.value.to_unit(self.value.get())
@@ -158,7 +159,7 @@ class InlineSlider(Slider):
     def draw(self, c: Ctx) -> None:
         cy = self.rect.y + self.rect.h / 2
         c.text(self.rect.x, cy, self.value.label, "label", self._label_color())
-        self._draw_number(c, cy)
+        self._draw_number(c, cy, self.number_width + 6)         # the track ends 10 before the number's place
         self._draw_track(c)
 
 
