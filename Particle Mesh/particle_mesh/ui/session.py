@@ -16,7 +16,7 @@ from particle_mesh.render.legend import Legend
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.settings import Settings
-from particle_mesh.ui.gestures import GestureTracker
+from particle_mesh.ui.gestures import Gesture, GestureTracker
 from particle_mesh.ui.image_loader import ImageError, Images
 from particle_mesh.ui.notices import Notices
 from particle_mesh.ui.playback import Playback, next_speed
@@ -129,6 +129,13 @@ class Session:
 
     # ------------------------------------------------------------------ edits, which can be undone
 
+    def end_drag(self) -> bool:
+        """End a drag in the scene although its button is still down. Returns whether there was one. Call it before
+        anything that replaces the particles: what the end of a stroke does to the engine belongs to those of before."""
+        if self.gesture.owner is Gesture.ERASE:
+            self.engine.end_erasing()
+        return self.gesture.cancel()
+
     def record(self, edit: str) -> None:
         """Call before every change of the particles, with what it is about to do. If it cannot be undone, the user is
         told so, once."""
@@ -139,7 +146,7 @@ class Session:
                              f"{engine.snapshot_bytes / 1e9:.2g} GB", "warning")
 
     def undo(self) -> None:
-        self.gesture.cancel()           # or the button that is still down would go on painting
+        self.end_drag()                 # or the button that is still down would go on painting
         done = self.history.undo()
         if done is None:
             self.notices.say("Nothing to undo")
@@ -150,13 +157,13 @@ class Session:
         self._check_color_mode()
 
     def redo(self) -> None:
-        self.gesture.cancel()
+        self.end_drag()
         done = self.history.redo()
         self.notices.say("Nothing to redo" if done is None else f"Redone: {done.label}")
         self._check_color_mode()
 
     def clear(self) -> None:
-        self.gesture.cancel()
+        self.end_drag()
         if self.engine.num_active > 0:
             self.record("clear")
             self.engine.clear()
@@ -166,7 +173,7 @@ class Session:
 
     def restart(self) -> None:
         """The start scene again, with the present force law and parameters."""
-        self.gesture.cancel()
+        self.end_drag()
         self.record("restart")
         self.engine.restart()
         self.notices.say("Started again")
@@ -174,7 +181,7 @@ class Session:
     def set_potential(self, kind: str) -> None:
         """Another force law. An edit, because it gives every particle a new mass or charge."""
         if kind != self.engine.potential_type:
-            self.gesture.cancel()
+            self.end_drag()
             self.record("another force")
             self.engine.set_potential(kind)
             self._check_color_mode()
@@ -210,7 +217,7 @@ class Session:
     def cancel(self) -> None:
         """End the drag that is going on, or close the help. If there is neither, ask whether to quit, and quit if that
         has just been asked: nothing is saved, so one Esc too many must not close the app."""
-        if self.gesture.cancel():
+        if self.end_drag():
             self.notices.say("Cancelled")
         elif self.controls.help_open:
             self.controls.help_open = False

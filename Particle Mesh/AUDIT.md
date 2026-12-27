@@ -855,7 +855,7 @@ A pending resolution change → input (`InputController.process(session)` runs t
 
 The panel's resolution buttons only write a `ui.state.ResolutionRequest` into `Controls`. A mesh switch can block: an app that started at physics x2 or higher compiles the 8192 FFT kernel at its first switch to x1 (about 1 s from Taichi's disk cache, about 20 s the first time on a machine). So the next frame still shows the old mesh with the notice "Preparing the mesh...", and the frame after it starts by doing the switch (`App._change_resolution`), panel open or not. What came of it, or why it did not work, is a notice.
 
-The passes of a step and what differs between devices: AGENTS.md. The CPU does wait for the first sort on a mesh, when a brush stroke crosses the edge of the mesh, when a stroke or image no longer fits and parked particles have to make room, and for one-off work such as a kernel rebuild. `present` waits for the previous frame's copy, which is the pacing.
+The passes of a step and what differs between devices: AGENTS.md. The CPU does wait for the first sort of a scene (also after Restart) or on another mesh, when a brush stroke crosses the edge of the mesh, when a stroke or image no longer fits and parked particles have to make room, and for one-off work such as a kernel rebuild. `present` waits for the previous frame's copy, which is the pacing.
 
 - **`SimulationEngine`** is the single source of simulation state:
   - The particles are in `engine.particles`, a `ParticleStore`: preallocated `pos`/`vel` (`capacity() x 2`, float32) and `masses` (int8), of which the first `num_active` slots are in use. Every per-particle op must slice `[:num_active]`. `engine.pos` and the others forward to it.

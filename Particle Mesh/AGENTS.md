@@ -170,7 +170,7 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 
 ### Rules that are easy to break
 
-**Nothing in a frame waits for the GPU.** `.item()`, `bool(tensor)`, boolean masks, indexing with a 0-dim tensor and `torch.tensor(..., device=...)` all do; use scalars, `const_tensor`, `AsyncCounter`, `Readback`. Known exceptions: the first sort on a mesh, a stroke across the edge of the mesh, making room when the arrays are full, a kernel built at once.
+**Nothing in a frame waits for the GPU.** `.item()`, `bool(tensor)`, boolean masks, indexing with a 0-dim tensor and `torch.tensor(..., device=...)` all do; use scalars, `const_tensor`, `AsyncCounter`, `Readback`. Known exceptions: the first sort of a scene or on another mesh, a stroke across the edge of the mesh, making room when the arrays are full, a kernel built at once.
 
 **Never pass XPU tensors to Taichi kernels.** Taichi copies them to the host and back: 115 ms per step instead of 11.5 on the B390. Particle work goes through `engine.kernels`, frames and overlays through host buffers. The one exception is N-body (8 bytes per particle).
 

@@ -138,6 +138,25 @@ def test_the_crowding_goes_back_too(make_engine):
     assert float(engine.crowding._held) == before > 1.0
 
 
+@pytest.mark.parametrize("released", [True, False])
+def test_undo_of_an_erase_brings_the_crowding_back(brush, released):
+    """Also in the middle of the drag, whose end measures it anew. The force would jump up otherwise."""
+    session = brush()
+    engine = session.engine
+    engine.set_potential("lennard_jones")
+    engine.step(DT)
+    engine.crowding._held = torch.full_like(engine.crowding._held, 500.0)       # the scene was much denser once
+    brush(ti.ui.RMB)
+    brush(ti.ui.RMB)
+    if released:
+        brush()
+        assert float(engine.crowding._held) < 100.0
+    brush("u", *[ti.ui.RMB] * (not released))
+    assert float(engine.crowding._held) == 500.0
+    brush(*[ti.ui.RMB] * (not released))
+    assert float(engine.crowding._held) == 500.0
+
+
 def test_a_new_edit_ends_redo(make_engine):
     engine = make_engine(100)
     past = history(engine)

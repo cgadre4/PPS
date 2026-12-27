@@ -17,27 +17,12 @@ class KernelBuild:
         window squared, at most by this much (PotentialsManager.deconvolve); None: do not."""
         self.potential, self.params, self.deconvolved = potential, params, max_gain is not None
         self.kernel: torch.Tensor | None = None
-        self._stages = self._run(manager, scale, max_gain)
-
-    def _run(self, manager, scale, max_gain):
-        half = manager.isolated_size // 2 + 1
-        table = manager.radial_potential(self.potential, self.params)
-        rows = torch.empty((half, half), device=manager.device)
-        manager.sample_rows(table, rows, 0, half // 2)
-        yield
-        manager.sample_rows(table, rows, half // 2, half)
-        yield
-        kernel = manager.transform_columns(rows)
-        del rows
-        yield
-        kernel.mul_(scale)
-        if max_gain is not None:
-            manager.deconvolve(kernel, max_gain)
-        self.kernel = kernel
+        self._stages = _stages(manager, potential, params, scale, max_gain)
 
     def advance(self) -> bool:
         """Do the next stage. Returns whether that was the last one."""
-        next(self._stages, None)
+        if self.kernel is None:
+            self.kernel = next(self._stages)
         return self.kernel is not None
 
     def finish(self) -> torch.Tensor:
@@ -45,3 +30,22 @@ class KernelBuild:
         while not self.advance():
             pass
         return self.kernel
+
+
+def _stages(manager, potential, params, scale, max_gain):
+    """Yields None after each stage but the last, and then the kernel. Not a method: its frame would hold on to the
+    KernelBuild, and one that is dropped halfway would keep its grids (0.5 GB at 8192^2) until Python looks for cycles."""
+    half = manager.isolated_size // 2 + 1
+    table = manager.radial_potential(potential, params)
+    rows = torch.empty((half, half), device=manager.device)
+    manager.sample_rows(table, rows, 0, half // 2)
+    yield None
+    manager.sample_rows(table, rows, half // 2, half)
+    yield None
+    kernel = manager.transform_columns(rows)
+    del rows
+    yield None
+    kernel.mul_(scale)
+    if max_gain is not None:
+        manager.deconvolve(kernel, max_gain)
+    yield kernel

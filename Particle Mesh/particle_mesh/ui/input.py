@@ -79,7 +79,6 @@ class FrameIntent:
     spawn_count: int
     held: bool              # no button has gone down in this frame: the drag, if there is one, is not new
     seconds: float          # since the previous frame, at most MAX_KEY_DT
-    erase_ended: bool       # an erase stroke is over
     panel_number: int       # for Panel.render, from gestures.PanelGuard
 
 
@@ -135,6 +134,8 @@ class InputController:
         gesture_before = session.gesture.owner
         buttons = (ti.ui.LMB, ti.ui.RMB, ti.ui.MMB)
         started = session.gesture.update(*map(keys.held, buttons), ctrl_pressed, space_pressed, over_ui)
+        if gesture_before is Gesture.ERASE and (started or session.gesture.owner is not Gesture.ERASE):
+            session.engine.end_erasing()        # before any command: undo brings back what the engine knew then
         if started and on_arrow and not panel_was_open and keys.pressed(ti.ui.LMB):
             commands.run(session, "toggle_panel")       # a click on the "show panel" arrow
 
@@ -196,6 +197,5 @@ class InputController:
             spawn=gesture is Gesture.SPAWN and not over_ui, erase=gesture is Gesture.ERASE and not over_ui,
             spawn_count=max(1, int(math.pi * (controls.radius ** 2) * controls.spawn_density)),
             held=not started, seconds=dt,
-            erase_ended=gesture_before is Gesture.ERASE and (started or gesture is not Gesture.ERASE),
             panel_number=self.panel_guard.number,
         )

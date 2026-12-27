@@ -1,5 +1,7 @@
 """The Fourier kernels of the force laws: how they are stored, what they are the transform of, and when they are rebuilt."""
+import gc
 import math
+import weakref
 
 import pytest
 import torch
@@ -113,6 +115,23 @@ def test_another_potential_ends_a_build(make_engine):
     assert eng.pm_solver._build is not None
     eng.set_potential("harmonic")
     assert eng.pm_solver._build is None and eng.pm_solver.kernel_params == eng.potential.shape(eng.force_params)
+
+
+def test_a_build_that_is_dropped_halfway_is_gone_at_once(make_engine):
+    """With its grids, 0.5 GB on the desktop's mesh, while the next kernel is being built."""
+    eng = make_engine(1)
+    eng.precompute_kernel()
+    gc.disable()
+    try:
+        for end in (lambda: eng.set_potential("harmonic"), lambda: eng.set_physics_multiplier(2)):
+            eng.set_param("softening_length", eng.softening_length + 1.0)
+            eng.step(1e-4)
+            build = weakref.ref(eng.pm_solver._build)
+            assert build() is not None
+            end()
+            assert build() is None
+    finally:
+        gc.enable()
 
 
 def test_an_empty_scene_follows_too(make_engine):

@@ -53,6 +53,10 @@ class FakeEngine:
     def __init__(self, solver="pm"):
         self.solver = SimpleNamespace(has_field=solver == "pm")
         self.num_active = 0
+        self.erased = 0             # strokes that have ended
+
+    def end_erasing(self):
+        self.erased += 1
 
 
 class FakeClock:
@@ -295,10 +299,11 @@ def test_spawn_and_erase_respect_panel(rig):
 
 
 def test_a_stroke_knows_its_first_frame_and_its_end(rig):
-    """held: not the first frame of the press. erase_ended: once, after an erase stroke."""
+    """held: not the first frame of the press. The engine hears of the end of an erase stroke once."""
     def frame(*buttons):
+        before = rig.engine.erased
         intent = rig.frame(held=set(buttons), cursor=(0.5, 0.5))
-        return intent.spawn, intent.erase, intent.held, intent.erase_ended
+        return intent.spawn, intent.erase, intent.held, rig.engine.erased - before == 1
     frame()
     assert [frame(LMB) for _ in range(3)] == [(True, False, False, False), (True, False, True, False), (True, False, True, False)]
     assert not frame()[3]
@@ -306,6 +311,9 @@ def test_a_stroke_knows_its_first_frame_and_its_end(rig):
     assert frame()[3] and not frame()[3]
     frame(RMB)
     assert frame(LMB) == (True, False, False, True)         # one stroke right after the other
+    frame()
+    frame(RMB)
+    assert frame(RMB, ti.ui.ESCAPE) == (False, False, True, True) and not frame(RMB)[3] and not frame()[3]
 
 
 # ---- a gesture belongs to whoever got the press

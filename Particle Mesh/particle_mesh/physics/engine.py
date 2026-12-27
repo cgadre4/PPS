@@ -98,7 +98,7 @@ class SimulationEngine:
 
         # Re-sort particles by grid tile every N steps so CIC scatter/gather hit memory coherently (0 = off)
         self.sort_interval = settings.sort_interval
-        self._last_sort = -math.inf     # step_count when the last sort began; -inf: never, on this mesh
+        self._last_sort = -math.inf     # step_count when the last sort began; -inf: these particles never were, on this mesh
         self.step_count = 0
         self.sim_time = 0.0             # seconds simulated so far
         # Opt-in multi-rate PM: rebuild the field (deposit + FFT) every FIELD_INTERVAL steps; 1 = every step
@@ -280,8 +280,8 @@ class SimulationEngine:
             if particles.sorting:
                 self._finish_sort()
             elif self.step_count - self._last_sort >= self.sort_interval:
-                # The first sort on a mesh is worth waiting for: the order is of no use at all until then. Any other
-                # one is spread over two steps or more, half of its work in each, and never waits
+                # The first sort of a scene on a mesh is worth waiting for: the order is of no use at all until then. Any
+                # other one is spread over two steps or more, half of its work in each, and never waits
                 first = self._last_sort == -math.inf
                 self._last_sort = self.step_count
                 particles.begin_sort()
@@ -551,7 +551,7 @@ class SimulationEngine:
         generator = torch.Generator(self.device)
         generator.set_state(self._start)
         self._make_start(generator)
-        self._sort_soon()
+        self._last_sort = -math.inf             # they are in no order at all
 
     @property
     def snapshot_bytes(self) -> int:

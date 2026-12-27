@@ -24,8 +24,6 @@ class Painter:
             self._stroke = None
         if not intent.held:
             self._recorded = False      # another drag
-        if intent.erase_ended:
-            self.session.engine.end_erasing()
         if painting:
             self._paint(intent)
         elif intent.erase:

@@ -358,6 +358,27 @@ def test_a_sort_is_spread_over_steps(make_engine, monkeypatch):
     assert eng.live_count == eng.num_active == alive == 5200 - 8
 
 
+@pytest.mark.skipif(DEVICE.type != "cuda", reason="only here a sort has an event to poll")
+def test_the_first_sort_of_a_scene_is_waited_for(make_engine, monkeypatch):
+    """At the start and after a restart no more than one step goes over particles in no order."""
+    eng = make_engine(5000)
+    if not eng.kernels.fused:
+        pytest.skip("needs the fused kernels")
+    monkeypatch.setattr(particles, "record_event", lambda device: (torch.cuda.synchronize(), SlowEvent(2))[1])
+    eng.sort_interval = 50
+    eng.precompute_kernel()
+    sorts, take = [], eng.particles._take
+    monkeypatch.setattr(eng.particles, "_take", lambda order: sorts.append(1) or take(order))
+    for begin in (lambda: None, eng.restart):
+        begin()
+        del sorts[:]
+        eng.step(1e-4)
+        assert sorts and not eng.particles.sorting
+        for _ in range(5):
+            eng.step(1e-4)
+        assert len(sorts) == 1
+
+
 def test_step_returns_the_splat_of_the_moved_particles(make_engine):
     from particle_mesh.view_state import ViewWindow
     eng = make_engine(20000)
