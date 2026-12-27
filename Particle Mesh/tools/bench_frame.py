@@ -149,7 +149,8 @@ def bench_app(n, frames, settings, upload_heap):
     """Milliseconds of every App.frame (input, step, render, overlays, ImGui panel) on an offscreen window."""
     # Not read back: the frame is built and uploaded, but not drawn, which is where the measurement ends
     window = functools.partial(OffscreenWindow, read_back=False)
-    app = build_app(dataclasses.replace(settings, initial_particles=n, hold_upload_heap=upload_heap), window)
+    app = build_app(dataclasses.replace(settings, initial_particles=n, nbody_initial_particles=n, start_scene="rectangle",
+                                        hold_upload_heap=upload_heap), window)
     times = []
     for k in range(frames + 5):
         start = time.perf_counter()

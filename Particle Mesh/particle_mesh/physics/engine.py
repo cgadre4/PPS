@@ -1,3 +1,4 @@
+import functools
 import math
 from typing import NamedTuple
 
@@ -14,6 +15,7 @@ from particle_mesh.physics.particles import ParticleStore, SavedParticles
 from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential
+from particle_mesh.physics.scenes import START_SCENES, StartArea
 from particle_mesh.runtime.device import Readback, empty_cache, get_torch_device, random_state
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewWindow
@@ -60,7 +62,7 @@ class SimulationEngine:
     def __init__(self, settings: Settings, device: torch.device | None = None):
         """
         settings: a settings.Settings: the mesh, the capacities, the solver ('pm' or 'nbody'), the number of particles
-        to start with (N-body: at most NBODY_MAX_PARTICLES) and the start value of every parameter. device: where the
+        and the scene to start with, and the start value of every parameter. device: where the
         particles live and the solvers run; default: runtime.device.get_torch_device.
         """
         self.settings = settings
@@ -84,19 +86,12 @@ class SimulationEngine:
 
         # Particle State Tensors. Direct N-body is O(N^2) work per step: with the fused Taichi kernel ~25k is interactive
         # on the Arc B390 (10k ~5 ms, 20k ~8-10 ms, 40k ~30 ms); the tiled torch fallback is ~30-100x slower.
-        initial_particles = settings.initial_particles
-        cap = settings.nbody_max_particles
-        if self.solver_type == 'nbody' and initial_particles > cap:
-            print(f"[Warning] initial_particles ({initial_particles}) is extremely high for O(N^2) Direct N-Body mode.")
-            print(f"          Capping to NBODY_MAX_PARTICLES ({cap}) to prevent a hang or out-of-memory error.")
-            initial_particles = cap
-
-        # Particle-kernel backend: Taichi on shared memory (CUDA/CPU), pure PyTorch otherwise (Intel XPU)
         self.kernels = make_backend(self.device, settings.kernel_backend)
         self.particles = ParticleStore(self.capacity(), self.grid, self.device, self.kernels,
                                        sorts=self.solver_type == 'pm')
 
-        self._start = initial_particles, random_state(self.device)      # for restart()
+        self.orbits = Orbits(self.particles)    # new particles that wait for the next field to get their orbit speeds
+        self._start = random_state(self.device)         # for restart()
         self._make_start()
 
         # Re-sort particles by grid tile every N steps so CIC scatter/gather hit memory coherently (0 = off)
@@ -107,7 +102,6 @@ class SimulationEngine:
         # Opt-in multi-rate PM: rebuild the field (deposit + FFT) every FIELD_INTERVAL steps; 1 = every step
         self.field_interval = settings.field_interval
         self._field_dirty = True       # particles added/removed or kernel changed since the last field solve
-        self.orbits = Orbits(self.particles)    # new particles that wait for the next field to get their orbit speeds
 
         # What potentials with `crowded` (Lennard-Jones) divide their force by. Survives kernel rebuilds and, unless its tiles change, mesh changes;
         # starts again when the potential is selected, sigma changes or the scene is empty
@@ -118,12 +112,22 @@ class SimulationEngine:
         self._make_mesh()
 
     def _make_start(self, generator=None):
-        """Fill the empty arrays with the start scene."""
-        n = self._start[0]
-        spawner.start_rectangle(self.pos[:n], self.vel[:n], self.universe_w / 2.0, self.universe_h / 2.0,
-                                self.settings.width, self.settings.height, generator)
+        """Fill the empty arrays with the start scene (scenes.START_SCENES)."""
+        settings = self.settings
+        n = settings.initial_particles
+        if self.solver_type == 'nbody':
+            n = min(settings.nbody_initial_particles, self.capacity())
+        area = StartArea(self.universe_w / 2.0, self.universe_h / 2.0, settings.width, settings.height,
+                         functools.partial(self._circling_speed, n) if self.potential.orbits else None, generator)
+        self.orbits.disks.extend(START_SCENES[settings.start_scene](self.pos[:n], self.vel[:n], area))
         self.masses[:n] = self._new_masses(n, generator=generator)
         self.particles.num_active = n
+
+    def _circling_speed(self, count, distance):
+        """Of two bodies with count / 2 particles each that circle each other at this distance."""
+        potential, params = self.potential, self.force_params
+        pull = float(potential.attraction(params.unit(), torch.tensor(float(distance), dtype=torch.float64)))
+        return math.sqrt(max(0.0, pull * potential.strength(params, count) * count / 2 * distance / 2))
 
     # ------------------------------------------------------------------ the mesh
 
@@ -530,7 +534,7 @@ class SimulationEngine:
         """Back to the start scene, with exactly the same particles, but the present force law and parameters."""
         self.clear()
         generator = torch.Generator(self.device)
-        generator.set_state(self._start[1])
+        generator.set_state(self._start)
         self._make_start(generator)
         self._sort_soon()
 

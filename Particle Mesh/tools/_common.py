@@ -48,8 +48,9 @@ def particle_count(text, settings):
 
 
 def build_engine(n, args, settings):
-    """The startup scene with n particles and the options of add_scene_arguments."""
-    eng = E.SimulationEngine(dataclasses.replace(settings, initial_particles=n))
+    """The rectangle start scene with n particles and the options of add_scene_arguments."""
+    eng = E.SimulationEngine(dataclasses.replace(settings, initial_particles=n, nbody_initial_particles=n,
+                                                 start_scene="rectangle"))
     if args.force_range is not None:
         eng.gravity_range = args.force_range
     eng.set_pressure_model(args.pressure)

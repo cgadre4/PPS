@@ -113,7 +113,7 @@ class Orbits:
         self.strokes = [stroke for stroke in self.strokes if stroke.fresh or not stroke.ended]
 
     def _turn(self, disk, field):
-        """In pieces: the start scene can be as large as the arrays."""
+        """In pieces: a start scene (physics.scenes) can be as large as the arrays."""
         for start in range(disk.start, disk.end, CHUNK):
             part = slice(start, min(start + CHUNK, disk.end))
             pos = self._particles.pos[part]

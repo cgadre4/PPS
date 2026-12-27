@@ -11,7 +11,8 @@ from support import TEST_SETTINGS, make_engine
 from test_layering import MODULES
 
 SMALL = dataclasses.replace(TEST_SETTINGS, width=640, height=360, grid_w=512, grid_h=512, max_particles=5000,
-                            nbody_max_particles=300, initial_particles=2000, fps_target=50.0)
+                            nbody_max_particles=300, initial_particles=2000, nbody_initial_particles=2000,
+                            fps_target=50.0)
 
 
 class FakeWindow:

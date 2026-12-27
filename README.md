@@ -104,7 +104,8 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 | `display.FPS_CAP` | most frames per second; `0` is no limit, `null` is the same as `FPS_TARGET`. Every frame simulates the same time, so above `FPS_TARGET` the simulation also runs faster |
 | `display.HOLD_UPLOAD_HEAP` | `"auto"` fills about 200 MB of GPU memory that slow down the picture's upload otherwise, which about halves the frame time at 4K with a few million particles. Only with the particle mesh, on NVIDIA cards under Windows without Resizable BAR. Other programs cannot use that memory meanwhile; `false` turns it off |
 | `simulation.initial_particles`, `MAX_PARTICLES` | particles at the start, and at most |
-| `simulation.SOLVER` | `"pm"` (particle mesh) or `"nbody"` (exact, at most `NBODY_MAX_PARTICLES`) |
+| `simulation.START_SCENE` | `"two_disks"` (two galaxies that fall past each other) or `"rectangle"` (evenly filled) |
+| `simulation.SOLVER` | `"pm"` (particle mesh) or `"nbody"` (exact, at most `NBODY_MAX_PARTICLES`; starts with `NBODY_INITIAL_PARTICLES`) |
 | `simulation.UNDO_MEMORY_MB` | GPU memory that undo may use; 100 million particles need 1700 per level. `0`: no undo |
 | `simulation.PHYSICS_CELL_MULTIPLIER`, `RENDER_CELL_MULTIPLIER` | the resolution at the start, see above |
 | `sliders` | `[lowest, highest, start value]` of every slider |

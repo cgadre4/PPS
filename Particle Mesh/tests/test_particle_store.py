@@ -7,7 +7,7 @@ import torch
 from particle_mesh import kernels as K
 from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.interface import ALIVE_MIN, PARKED
-from particle_mesh.physics import spawner
+from particle_mesh.physics import scenes
 from particle_mesh.physics.particles import SORT_PATIENCE, ParticleStore
 from support import DEVICE, WORLD_H, WORLD_W, SlowEvent
 
@@ -33,16 +33,19 @@ def _park(store, rows):
 
 
 @pytest.mark.skipif(DEVICE.type == "cpu", reason="counts GPU memory")
-def test_the_start_scene_needs_no_second_copy():
+@pytest.mark.parametrize("scene,limit", [("rectangle", 1e5), ("two_disks", 1.5e6)])
+def test_the_start_scene_needs_no_second_copy(monkeypatch, scene, limit):
     """At 100M particles a copy to append would take 1.6 GB, which torch then keeps."""
     accelerator = getattr(torch, DEVICE.type)
     store = _store(capacity=1000000)
     accelerator.reset_peak_memory_stats()
     before = accelerator.memory_allocated()
-    spawner.start_rectangle(store.pos, store.vel, 500.0, 300.0, 100.0, 40.0)
-    assert accelerator.max_memory_allocated() - before < 1e5
-    low, high = store.pos.min(dim=0).values.tolist(), store.pos.max(dim=0).values.tolist()
-    assert low == pytest.approx([450.0, 280.0], abs=0.1) and high == pytest.approx([550.0, 320.0], abs=0.1)
+    monkeypatch.setattr(scenes, "CHUNK", 50000)
+    scenes.START_SCENES[scene](store.pos, store.vel, scenes.StartArea(500.0, 300.0, 100.0, 40.0, None))
+    assert accelerator.max_memory_allocated() - before < limit
+    if scene == "rectangle":
+        low, high = store.pos.min(dim=0).values.tolist(), store.pos.max(dim=0).values.tolist()
+        assert low == pytest.approx([450.0, 280.0], abs=0.1) and high == pytest.approx([550.0, 320.0], abs=0.1)
     assert store.pos.mean(dim=0).tolist() == pytest.approx([500.0, 300.0], abs=0.2)
     assert 4.9 < float(store.vel.abs().max()) <= 5.0
 

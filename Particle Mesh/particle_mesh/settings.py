@@ -191,6 +191,8 @@ class Settings:
     max_particles: int = option(4000000, "simulation", "MAX_PARTICLES", low=1)
     nbody_max_particles: int = option(25000, "simulation", "NBODY_MAX_PARTICLES", low=1)
     initial_particles: int = option(1000000, "simulation", "initial_particles", low=0)
+    nbody_initial_particles: int = option(8000, "simulation", "NBODY_INITIAL_PARTICLES", low=0)     # at most as many as fit
+    start_scene: str = option("two_disks", "simulation", "START_SCENE", choices=("two_disks", "rectangle"), cast=_lower)
     # The mesh at multiplier 1. The multipliers make the cells of the mesh and of the picture larger (see grid and view);
     # both can be changed while the app runs
     grid_w: int = option(2048, "simulation", "PHYSICS_GRID_W", low=16)

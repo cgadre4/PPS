@@ -107,7 +107,7 @@ class ScriptedGui:
 
 SETTINGS = dataclasses.replace(machine_settings(), solver=ARGS.solver)
 if ARGS.particles is not None:
-    SETTINGS = dataclasses.replace(SETTINGS, initial_particles=ARGS.particles)
+    SETTINGS = dataclasses.replace(SETTINGS, initial_particles=ARGS.particles, nbody_initial_particles=ARGS.particles)
 
 
 def build():

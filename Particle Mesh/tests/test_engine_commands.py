@@ -66,13 +66,12 @@ def test_unknown_solver_is_an_error(make_engine):
         make_engine(10, "tree")
 
 
-def test_nbody_startup_cap(make_engine, capsys):
-    n = TEST_SETTINGS.nbody_max_particles + 1
-    eng = make_engine(n, "nbody")
-    assert eng.num_active == TEST_SETTINGS.nbody_max_particles and eng.solver_type == "nbody"
-    out = capsys.readouterr().out
-    assert f"[Warning] initial_particles ({n}) is extremely high for O(N^2) Direct N-Body mode." in out
-    assert f"Capping to NBODY_MAX_PARTICLES ({TEST_SETTINGS.nbody_max_particles})" in out
+def test_nbody_starts_with_a_count_of_its_own(make_engine):
+    """The configured start is a million particles, which N-body cannot hold. It must leave room to paint."""
+    assert make_engine(50, "nbody", nbody_initial_particles=70).num_active == 70
+    engine = make_engine(50, "nbody", nbody_initial_particles=700, nbody_max_particles=300)     # at most as many as fit
+    assert engine.num_active == 300 == engine.capacity()
+    assert TEST_SETTINGS.nbody_initial_particles < TEST_SETTINGS.nbody_max_particles / 2
 
 
 def test_pm_has_no_cap(make_engine):

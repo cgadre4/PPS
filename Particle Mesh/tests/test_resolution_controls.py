@@ -117,7 +117,7 @@ def test_only_what_the_mesh_allows_is_offered(start):
 
 
 def test_nbody_has_no_resolution_section(start):
-    app, frame = start(solver="nbody", initial_particles=0)
+    app, frame = start(solver="nbody", nbody_initial_particles=0)
     buttons = []
     app.window.gui.checkbox = lambda label, value: buttons.append(label) or value
     assert "--- RESOLUTION ---" not in frame()
