@@ -1,0 +1,307 @@
+"""
+The whole UI: panels, popovers, and who gets the mouse and the keys.
+
+The press decides. A press on a card belongs to the UI until the buttons are up again, wherever the cursor goes, and a
+press on the canvas never becomes a UI gesture. The caller only learns "mine" or "not mine"; tools, pan and zoom are its
+own business.
+"""
+from collections.abc import Sequence
+
+from particle_mesh.ui.kit import tokens as T
+from particle_mesh.ui.kit.events import Dirty, KeyPress, PointerState, Touch
+from particle_mesh.ui.kit.floating import Floating
+from particle_mesh.ui.kit.layout import Rect
+from particle_mesh.ui.kit.model import Action
+from particle_mesh.ui.kit.panel import Panel
+from particle_mesh.ui.kit.surface import Surface
+from particle_mesh.ui.kit.widgets.base import Widget
+
+# Keys that put a character into the text of the same frame
+_PRINTING = {*"abcdefghijklmnopqrstuvwxyz0123456789", "space", "plus", "minus", "period"}
+
+
+def ui_scale(height: int, factor: float = 1.0) -> float:
+    """Device pixels per logical pixel for a window of this height. factor: the user's own."""
+    return max(1.0, height / 1080 * .875) * factor
+
+
+class Ui:
+    def __init__(self, width: int, height: int, scale: float | None = None):
+        """width, height: of the window in pixels. scale: default ui_scale(height)."""
+        self.panels: list[Panel] = []           # bottom to top; change the list as you like
+        self._start(width, height, scale)
+
+    def _start(self, width: int, height: int, scale: float | None) -> None:
+        self.width, self.height = width, height
+        self.scale = ui_scale(height) if scale is None else scale
+        self._cards = Surface("cards", width, height, self.scale)
+        self._cards.panels = self.panels
+        self.floating = Floating(width, height, self.scale)
+        self._pointer = PointerState(-1, -1)
+        self._owner: str | None = None          # of the buttons that are down: "ui" or "canvas"
+        self._grabbed: Widget | None = None     # the widget the left button went down on
+        self._hot: Widget | None = None         # the one under the cursor that would react
+        self._over = False                      # the cursor is over the UI
+        self._clicked: tuple[Widget | None, PointerState] = (None, self._pointer)       # the last press and its widget
+        self._focused: Widget | None = None
+        self._recent: Panel | None = None       # the panel used last: Tab starts there
+
+    def resize(self, width: int, height: int, scale: float | None = None) -> None:
+        """Another window size: popovers close, panels are painted again where they are. Give them new places."""
+        self._set_focus(None)
+        for panel in self.panels:
+            panel.close_editor()
+            panel.stale = True
+        self._start(width, height, scale)
+
+    @property
+    def window(self) -> Rect:
+        """In logical pixels."""
+        return self.floating.window
+
+    # ---- for the caller
+
+    def find(self, key: str) -> Widget:
+        """The widget with this key: in an open popover, else in the topmost panel that has one. KeyError if none has."""
+        self._cards.settle()
+        modal = self.floating.modal
+        for panel in (*(modal.panels if modal else ()), *reversed(self.panels)):
+            if panel.visible and (widget := panel.get(key)):
+                return widget
+        raise KeyError(key)
+
+    def rect_of(self, key: str) -> Rect:
+        """Where a widget is on the screen in logical pixels, such as the anchor of the menu it opens."""
+        return self.find(key).on_screen()
+
+    def toast(self, text: str, level: str = "info", seconds: float = T.Motion.TOAST) -> None:
+        """A message at the bottom. level: info, ok, warning or error. The same text again only lasts longer."""
+        self.floating.say(text, level, seconds)
+
+    def open_menu(self, anchor: Rect, actions: Sequence[Action]) -> None:
+        """anchor: what it belongs to, in logical pixels of the screen (rect_of). model.DIVIDER between two actions draws
+        a line."""
+        self.floating.open_menu(anchor, actions)
+
+    def open_overlay(self, groups: Sequence[tuple[str, Sequence[Action]]]) -> None:
+        """The keyboard shortcuts, in titled groups. Any key or click closes it."""
+        self.floating.open_overlay(groups)
+
+    def refresh(self, time: float) -> None:
+        """Once per frame: changes from outside, tooltips, toasts, fades."""
+        self._cards.settle()
+        for panel in self.panels:
+            if panel.visible:
+                panel.refresh()
+        self.floating.refresh(time, busy=self._owner is not None)
+
+    def take_dirty(self) -> list[Dirty]:
+        """The rectangles that changed since the last call, from the lowest layer to the topmost. The first one after the
+        start or a resize is all of "cards"."""
+        return self._cards.take() + self.floating.take()
+
+    # ---- mouse
+
+    def pointer(self, state: PointerState) -> bool:
+        """One frame of the mouse. True: the UI has it in this frame."""
+        self._cards.settle()
+        before, self._pointer = self._pointer, state
+        buttons, were = state[2:5], before[2:5]
+        x, y = state.x / self.scale, state.y / self.scale
+        if self._grabbed:
+            self._move_grabbed(x, y, state)
+        if any(buttons) and not any(a and b for a, b in zip(buttons, were, strict=True)):
+            self._owner = "ui" if self._press(x, y, state) else "canvas"
+        elif not any(buttons):
+            self._owner = None
+        if state.wheel and self._owner != "canvas" and not self._grabbed and (panel := self._panel_at(x, y)):
+            panel.scroll_to(panel.scroll - state.wheel * T.WHEEL_STEP)
+        self._hover(x, y, moved=state[:2] != before[:2])
+        return self._owner == "ui" or self._owner is None and self._over
+
+    def _panel_at(self, x: float, y: float) -> Panel | None:
+        """The card under the cursor. While a menu or the overlay is open, only that can be."""
+        modal = self.floating.modal
+        for panel in modal.panels if modal else reversed(self.panels):
+            if panel.visible and panel.contains(x, y):
+                return panel
+        return None
+
+    def _press(self, x: float, y: float, state: PointerState) -> bool:
+        """A button went down. Whether it belongs to the UI."""
+        floating = self.floating
+        floating.close_tooltip(until_moved=True)
+        self._set_focus(None)
+        panel = self._panel_at(x, y)
+        if floating.modal and (floating.overlay.open or not panel):
+            floating.modal.hide()
+            return True
+        widget = panel.widget_at(x, y) if panel else None
+        typed = self._end_typing(unless=widget)
+        if (message := floating.toast_at(x, y)) is not None:
+            floating.dismiss(message)
+            return True
+        if panel is None:
+            return typed                        # the click that ends typing is not also one on the canvas
+        if not floating.modal:
+            self._recent = panel
+        if state.left and widget and widget.panel and widget.interactive and widget.enabled():
+            self._grab(widget, x, y, state)
+        return True
+
+    def _grab(self, widget: Widget, x: float, y: float, state: PointerState) -> None:
+        last, at = self._clicked
+        double = last is widget and state.time - at.time < T.Motion.DOUBLE_CLICK \
+            and max(abs(state.x - at.x), abs(state.y - at.y)) <= T.DOUBLE_CLICK_REACH * self.scale
+        self._clicked = widget, state._replace(time=float("-inf")) if double else state
+        self._grabbed, widget.pressed = widget, True
+        widget.press(Touch(*widget.panel.to_content(x, y), state.shift, double))
+        self._update(widget)
+
+    def _move_grabbed(self, x: float, y: float, state: PointerState) -> None:
+        widget = self._grabbed
+        if widget.panel is None:                # its panel was laid out again meanwhile
+            self._grabbed = None
+            return
+        touch = Touch(*widget.panel.to_content(x, y), state.shift)
+        inside = widget.hit(touch.x, touch.y) and widget.panel.contains(x, y)
+        if state.left:
+            widget.pressed = widget.holds or inside
+            widget.drag(touch)
+        else:
+            self._grabbed, widget.pressed = None, False
+            widget.release(touch, inside and widget.enabled())
+        self._update(widget)
+
+    @staticmethod
+    def _update(widget: Widget) -> None:
+        """Repaints it if it changed, in the same frame, so that a drag feels tight."""
+        if widget.panel and widget.look() != widget.shown:
+            widget.panel.redraw(widget)
+
+    def _hover(self, x: float, y: float, moved: bool) -> None:
+        """Lights the widget under the cursor. While a button is down, only the one it holds."""
+        if self._owner is not None:
+            self._heat(self._grabbed)
+            return
+        self._cards.settle()                    # a click may have folded a section
+        panel, floating = self._panel_at(x, y), self.floating
+        widget = panel.widget_at(x, y) if panel else None
+        self._over = panel is not None or floating.overlay.open or floating.toast_at(x, y) is not None
+        if widget and (moved or widget is not self._hot):
+            widget.point(*widget.panel.to_content(x, y))
+        if moved or not floating.menu.open:     # in a menu the arrow keys move the light too: a resting mouse leaves it
+            self._heat(widget if widget and widget.interactive and widget.enabled() else None)
+        floating.point(widget, self._pointer.time)
+
+    def _heat(self, widget: Widget | None) -> None:
+        before, self._hot = self._hot, widget
+        if before is not None and before is not widget:
+            before.hover = False
+            self._update(before)
+        if widget is not None:
+            widget.hover = True
+            self._update(widget)
+
+    # ---- keys
+
+    def keys(self, presses: Sequence[KeyPress], text: str = "") -> list[KeyPress]:
+        """The keys that went down in this frame and what they typed. Returns the ones the UI has no use for."""
+        if not presses and not text:
+            return []
+        if self.floating.overlay.open:
+            self.floating.overlay.hide()
+            return []
+        if typing := next((p for p in self.panels if p.editor), None):
+            self._type(typing, presses, text)
+            return []
+        return [press for press in presses if not self._key(press)]
+
+    def _type(self, panel: Panel, presses: Sequence[KeyPress], text: str) -> None:
+        """Keys and characters come separately. Put together again in order, if they match; else the characters first."""
+        field = panel.editor
+        text = "".join(char for char in text if char.isprintable())
+        if sum(p.key in _PRINTING and not p.ctrl for p in presses) != len(text):
+            field.type(text)
+            text = ""
+        for press in presses:
+            if panel.editor is not field:       # Enter or Escape closed it
+                return
+            if press.key in _PRINTING and not press.ctrl:
+                field.type(text[:1])
+                text = text[1:]
+            else:
+                field.key_down(press)
+        self._update(field)
+
+    def _end_typing(self, unless: Widget | None) -> bool:
+        """A click elsewhere accepts the number, or leaves the value alone if it is none. Whether a field was open."""
+        for panel in self.panels:
+            if panel.editor and panel.editor is not unless:
+                if not panel.editor.accept():
+                    panel.close_editor()
+                return True
+        return False
+
+    def _key(self, press: KeyPress) -> bool:
+        """Whether the UI has used the key."""
+        if self.floating.menu.open:
+            self._menu_key(press.key)
+            return True
+        if press.key == "tab" and not press.ctrl:
+            return self._move_focus(-1 if press.shift else 1)
+        widget = self._with_focus()
+        if widget is None or press.ctrl:
+            return False
+        if press.key == "escape":
+            self._set_focus(None)
+            return True
+        used = widget.enabled() and widget.key_down(press)
+        self._update(widget)
+        return used
+
+    def _menu_key(self, key: str) -> None:
+        """A menu keeps all keys while it is open."""
+        menu = self.floating.menu.panel
+        if key == "escape":
+            self.floating.menu.hide()
+        elif key in ("enter", "space"):
+            if self._hot in menu.widgets:
+                self.floating.pick(self._hot.action)
+        elif row := self.floating.menu_row(key, self._hot):
+            self._heat(row)
+            menu.reveal(row)
+
+    # ---- focus
+
+    def _with_focus(self) -> Widget | None:
+        """The widget with the focus, found again by its key if its panel was laid out anew."""
+        widget = self._focused
+        if widget and widget.panel is None:
+            widget = self._focused = self._recent.get(widget.key) if self._recent else None
+        return widget if widget and widget.panel.visible and widget.panel in self.panels else None
+
+    def _set_focus(self, widget: Widget | None) -> None:
+        before, self._focused = self._with_focus(), widget
+        for w in (before, widget):
+            if w:
+                w.focused = w is widget
+                self._update(w)
+
+    def _move_focus(self, step: int) -> bool:
+        """To the next widget of the panel used last, from the focused one or else the one clicked last."""
+        def stops(panel: Panel) -> list[Widget]:
+            return [w for w in panel.widgets if w.interactive and w.enabled()]
+        panel = self._recent if self._recent in self.panels and self._recent.visible else None
+        panel = panel or next((p for p in self.panels if p.visible and stops(p)), None)
+        widgets = stops(panel) if panel else []
+        if not widgets:
+            return False
+        self._recent = panel
+        last = self._with_focus() or self._clicked[0]
+        keys = [w.key for w in widgets]
+        at = keys.index(last.key) if last and last.key in keys else -1 if step > 0 else 0
+        widget = widgets[(at + step) % len(widgets)]
+        panel.reveal(widget)
+        self._set_focus(widget)
+        return True
