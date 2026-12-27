@@ -12,12 +12,20 @@ no added latency.
 On CUDA the queued copies have a stream of their own. A 4K image takes over a millisecond to copy, and on the stream of the
 kernels the next step would have to wait for it.
 """
+from typing import NamedTuple
+
 import numpy as np
 import taichi as ti
 import torch
 
 from particle_mesh.render import ggui_present
 from particle_mesh.runtime.device import copy_stream, host_buffer, record_event
+
+
+class Stroke(NamedTuple):
+    """One of the ways in which the lines of a frame are drawn, over the ones before."""
+    width: float            # relative to the window height
+    color: ggui_present.Color
 
 
 class _Slot:
@@ -62,12 +70,12 @@ class _Slot:
 
 
 class FramePresenter:
-    def __init__(self, view_w: int, view_h: int, overlap: bool = False, line_width: float = 0.001):
-        """line_width: relative to the window height."""
+    def __init__(self, view_w: int, view_h: int, overlap: bool = False, strokes: tuple[Stroke, ...] = ()):
+        """strokes: how the lines are drawn: once with each of them, in this order."""
         self.view_w = view_w
         self.view_h = view_h
         self.overlap = overlap
-        self.line_width = line_width
+        self.strokes = strokes
         self._slots = []                # allocated by the first frame: 33 MB each at 4K
         self._submitted = 0             # frames since the last reset
         self._fallback = ggui_present.FallbackFields()
@@ -75,7 +83,7 @@ class FramePresenter:
     def submit(self, image: torch.Tensor, lines: torch.Tensor | None = None) -> None:
         """
         Queue a frame. image: (view_w, view_h) packed RGBA8 int32 on the sim device, GGUI [x, y] layout, y = 0 at the
-        bottom. lines: None, or (n, VERTEX_STRIDE) float32 vertices on the sim device, two per line. Both may be dropped
+        bottom. lines: None, or (n, VERTEX_STRIDE) float32 vertices on the sim device, two per line; their colours are not used. Both may be dropped
         right away, but not written to: with overlap the copy may not have started.
         """
         if not self._slots:
@@ -95,10 +103,10 @@ class FramePresenter:
             self._draw_lines(canvas, slot.lines.numpy())
 
     def _draw_lines(self, canvas, vertices):
-        if not ggui_present.draw_host_lines(canvas, vertices, self.line_width, per_vertex_color=True):
-            position = self._fallback.get("position", vertices[:, ggui_present.VERTEX_POSITION])
-            color = self._fallback.get("color", vertices[:, ggui_present.VERTEX_RGBA])
-            canvas.lines(position, self.line_width, per_vertex_color=color)
+        for width, color in self.strokes:
+            if not ggui_present.draw_host_lines(canvas, vertices, width, color):
+                position = self._fallback.get("position", vertices[:, ggui_present.VERTEX_POSITION])
+                canvas.lines(position, width, color=color)
 
     def reset(self) -> None:
         """Forget the queued frames, because nothing was drawn for a while: an outdated one must not flash up."""

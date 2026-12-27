@@ -125,17 +125,15 @@ def test_the_force_of_a_pair_on_every_mesh(make_engine, backend, potential, char
 def test_the_arrows_sample_the_new_mesh(make_engine):
     eng = make_engine(20000)
     window = ViewWindow(0.0, 0.0, VIEW.width / WORLD_W, VIEW.width, VIEW.height)
-    palette = torch.rand((9, 3), device=DEVICE) * 255.0
-
-    def vertices(arrows):
-        return arrows.vertices(eng, window, palette, 0.0, 3.0)
     arrows = ForceArrows(VIEW, TEST_SETTINGS)
     eng.step(1e-3)
-    vertices(arrows)
+    arrows.vertices(eng, window)
     for m in (4, 1, 2):
         eng.set_physics_multiplier(m)
         eng.step(1e-3)
-        assert torch.equal(vertices(arrows), vertices(ForceArrows(VIEW, TEST_SETTINGS)))
+        others = ForceArrows(VIEW, TEST_SETTINGS)
+        others.range = arrows.range
+        assert torch.equal(*(some.vertices(eng, window, automatic=False) for some in (arrows, others)))
 
 
 @BACKENDS

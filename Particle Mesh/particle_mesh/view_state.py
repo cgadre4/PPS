@@ -1,5 +1,5 @@
 """
-What the user has chosen to look at: view toggles, colour ranges and the palette (ViewState), and the part of the
+What the user has chosen to look at: view toggles, colours and exposure (ViewState), and the part of the
 world on screen (ViewWindow).
 The app owns the one ViewState. Input and panel write it, the renderers read it, and the physics knows nothing of it.
 """
@@ -26,8 +26,6 @@ class ViewState:
     exposure: float = 0.0           # stops: +1 shows the picture as if there were twice as many particles
     contrast: float = 1.0           # exponent of the curve from density to colour
     auto_exposure: bool = True      # follow the picture; otherwise the exposure and the ends of the colours stay as they are
-    field_min_log: float = 0.0
-    field_max_log: float = 3.0
     palette: int = 0            # index of the palette (render.palettes.Palettes)
     color_by: str = "auto"      # what the colours of the particles stand for: a key of render.color_modes.MODES, or "auto"
 

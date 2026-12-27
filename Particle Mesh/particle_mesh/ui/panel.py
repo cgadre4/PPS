@@ -129,9 +129,6 @@ class View(Section):
             session.zoom_by(2.0 ** new / camera.zoom)
         for command in ("zoom_in", "zoom_out", "reset_view"):
             button(gui, session, command)
-        if session.engine.solver.has_field:
-            for key in ("field_min_log", "field_max_log"):
-                param_slider(gui, session, key)
 
 
 class Force(Section):

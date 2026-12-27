@@ -11,15 +11,16 @@ from particle_mesh import app as A
 from particle_mesh.geometry import ViewSpec
 from particle_mesh.render import frame_presenter
 from particle_mesh.render import mesh_renderer as MR
-from particle_mesh.render.arrows import VERTICES_PER_ARROW, ForceArrows
+from particle_mesh.render.arrows import DARK, LENGTHS, LIGHT, VERTICES_PER_ARROW, ForceArrows, strokes
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.frame_presenter import FramePresenter
-from particle_mesh.render.palettes import Palettes
+from particle_mesh.render.frame_presenter import FramePresenter, Stroke
+from particle_mesh.render.palettes import Palettes, luminance
 from particle_mesh.runtime.device import copy_stream
 from particle_mesh.view_state import ViewState, ViewWindow
 from support import DEVICE, TEST_SETTINGS, make_session
 
 W, H = 6, 4
+STROKES = Stroke(0.5, (0.1, 0.1, 0.1)), Stroke(0.25, (0.9, 0.9, 0.9))
 
 
 class RecordingCanvas:
@@ -31,9 +32,9 @@ class RecordingCanvas:
         monkeypatch.setattr(ggui_present, "draw_host_image", lambda canvas, image: self.images.append(image.copy()))
         monkeypatch.setattr(ggui_present, "draw_host_lines", self._draw_lines)
 
-    def _draw_lines(self, canvas, vbo, width, color=None, per_vertex_color=False):
-        assert per_vertex_color
-        self.lines.append((vbo.copy(), width))
+    def _draw_lines(self, canvas, vbo, width, color, per_vertex_color=False):
+        assert not per_vertex_color
+        self.lines.append((vbo.copy(), width, color))
         return True
 
 
@@ -49,8 +50,8 @@ class PublicCanvas:
     def set_image(self, image):
         self.images.append(np.array(image))
 
-    def lines(self, vertices, width, per_vertex_color):
-        self.lines_drawn.append((vertices.to_numpy(), per_vertex_color.to_numpy(), width))
+    def lines(self, vertices, width, color):
+        self.lines_drawn.append((vertices.to_numpy(), color, width))
 
 
 def frame(k, device):
@@ -141,19 +142,20 @@ def test_the_copy_stream_changes_nothing_in_the_picture(make_engine, monkeypatch
         renderer = MR.MeshRenderer(eng.kernels, settings, overlap=True)
         for _ in range(2):
             renderer.render_particles(canvas, eng, camera, colors, view)
-    assert len(canvas.images) == len(canvas.lines) == 4 and canvas.images[0].any()
+    assert 2 * len(canvas.images) == len(canvas.lines) == 8 and canvas.images[0].any()
     assert all(np.array_equal(image, canvas.images[0]) for image in canvas.images[1:])
-    assert all(np.array_equal(vertices, canvas.lines[0][0]) for vertices, _ in canvas.lines[1:])
+    assert all(np.array_equal(vertices, canvas.lines[0][0]) for vertices, _, _ in canvas.lines[1:])
 
 
 @pytest.mark.parametrize("overlap", [False, True])
 def test_lines_belong_to_their_frame(make_engine, monkeypatch, overlap):
     canvas, device = RecordingCanvas(monkeypatch), make_engine().device
-    p = FramePresenter(W, H, overlap=overlap, line_width=0.25)
+    p = FramePresenter(W, H, overlap=overlap, strokes=STROKES)
     for k in range(6):                              # frames 1, 3 and 5 have lines
         shown(p, canvas, device, k, lines=torch.full((4, 12), float(k), device=device) if k % 2 else None)
-    assert [vbo[0, 0] for vbo, _ in canvas.lines] == ([1.0, 3.0] if overlap else [1.0, 3.0, 5.0])
-    assert all(vbo.shape == (4, 12) and width == 0.25 for vbo, width in canvas.lines)
+    assert [vbo[0, 0] for vbo, _, _ in canvas.lines] == ([1.0, 1.0, 3.0, 3.0] if overlap else [1.0, 1.0, 3.0, 3.0, 5.0, 5.0])
+    assert all(vbo.shape == (4, 12) for vbo, _, _ in canvas.lines)
+    assert [line[1:] for line in canvas.lines] == [*STROKES] * (len(canvas.lines) // 2)         # both, in their order
 
 
 def test_public_canvas_fallback(make_engine):
@@ -162,13 +164,12 @@ def test_public_canvas_fallback(make_engine):
     image = torch.randint(-2**31, 2**31 - 1, (W, H), dtype=torch.int32, generator=generator)
     vertices = torch.rand((8, 12), generator=generator)
     canvas = PublicCanvas()
-    p = FramePresenter(W, H, line_width=0.5)
+    p = FramePresenter(W, H, strokes=STROKES)
     p.submit(image.to(device), vertices.to(device))
     p.present(canvas)
     assert np.array_equal(canvas.images[0], image.numpy().view(np.uint8).reshape(W, H, 4)[..., :3])
-    (positions, colors, width), = canvas.lines_drawn
-    assert np.array_equal(positions, vertices[:, :2].numpy()) and np.array_equal(colors, vertices[:, 8:].numpy())
-    assert width == 0.5
+    assert [(width, color) for _, color, width in canvas.lines_drawn] == [*STROKES]
+    assert all(np.array_equal(positions, vertices[:, :2].numpy()) for positions, _, _ in canvas.lines_drawn)
 
 
 # ---------------------------------------------------------------------- arrows
@@ -184,41 +185,59 @@ def arrow_engine(make_engine, force):
     return eng
 
 
+def shafts(vertices, view):
+    """(shaft, wing, wing) of every arrow in screen pixels, (n, 3, 2), and their feet, (n, 2)."""
+    v = vertices.view(-1, VERTICES_PER_ARROW, 12).cpu()[..., :2] * torch.tensor([view.screen_w, view.screen_h])
+    return v[:, 1::2] - v[:, ::2], v[:, 0]
+
+
 def test_arrow_vertices(make_engine):
-    eng = arrow_engine(make_engine, (30.0, 40.0))
-    arrows = ForceArrows(ViewSpec(320, 160), TEST_SETTINGS)
+    eng, view = arrow_engine(make_engine, (30.0, 40.0)), ViewSpec(320, 160)
+    arrows = ForceArrows(view, TEST_SETTINGS)
     step = arrows.spacing
     # Render cells of 2 world units; the view starts 4 arrows left of the mesh, so those have no force
     window = ViewWindow(-4 * step * 2.0, 100.0, 0.5, 320, 160)
-    palette = torch.tensor([[i * 10.0, 100.0, 200.0 - i * 10.0] for i in range(9)], device=eng.device)
-    out = arrows.vertices(eng, window, palette, 1.0, 2.0)
+    out = arrows.vertices(eng, window)
     nx, ny = 320 // step, 160 // step
-    assert out.shape == (nx * ny * VERTICES_PER_ARROW, 12) and out.is_contiguous()
-    v = out.view(nx, ny, VERTICES_PER_ARROW, 12).cpu()
-    assert torch.equal(v[..., 2:8], torch.zeros_like(v[..., 2:8])) and (v[..., 11] == 1.0).all()
+    assert step == 40 and out.shape == (nx * ny * VERTICES_PER_ARROW, 12) and out.is_contiguous()
+    assert not out[:, 2:].any()
 
-    pixels = v[..., :2] * torch.tensor([320.0, 160.0])
+    lines, feet = shafts(out, view)
     foot = torch.stack(torch.meshgrid(*(torch.arange(n) * step + step // 2 for n in (nx, ny)), indexing="ij"), dim=-1)
-    assert torch.allclose(pixels[:, :, 0], foot.float(), atol=1e-3)
-    assert torch.allclose(pixels[:4], foot[:4, :, None].float().expand(-1, -1, VERTICES_PER_ARROW, -1), atol=1e-3)
-
-    # |force| = 50 between 10 and 100: 4/9 of the full length, along (0.6, 0.8)
-    length = (50.0 - 10.0) / 90.0 * TEST_SETTINGS.arrow_length_scale * step
-    shaft = pixels[4:, :, 1] - pixels[4:, :, 0]
+    assert torch.allclose(feet, foot.view(-1, 2).float(), atol=1e-3)
+    assert not lines[:4 * ny].any()                 # no force: a point, which GGUI does not draw
+    shaft, *wings = lines[4 * ny:].unbind(1)
+    # All forces are the same, so they are in the middle of the range. Along (0.6, 0.8)
+    length = sum(LENGTHS) / 2.0 * step
     assert torch.allclose(shaft, torch.tensor([0.6, 0.8]) * length, atol=2e-2)
-    for start in (2, 4):                            # wings: from the tip, head_size long, head_angle off the shaft
-        assert torch.allclose(pixels[4:, :, start], pixels[4:, :, 1], atol=1e-3)
-        wing = pixels[4:, :, start + 1] - pixels[4:, :, start]
+    for wing in wings:                              # head_size long, head_angle off the shaft
         assert torch.allclose(wing.norm(dim=-1), torch.tensor(length * TEST_SETTINGS.arrow_head_size), atol=2e-2)
         cos = -(wing * shaft).sum(-1) / wing.norm(dim=-1) / shaft.norm(dim=-1)
         assert torch.allclose(cos, torch.tensor(math.cos(TEST_SETTINGS.arrow_head_angle)), atol=1e-2)
-    assert not torch.allclose(pixels[4:, :, 3], pixels[4:, :, 5], atol=0.1)     # one wing on each side
+    assert not torch.allclose(wings[0], wings[1], atol=0.1)         # one on each side
 
-    # Colour on the log scale: log10(50.1) of the way from decade 1 to 2, over the 8 gradient steps
-    t = (math.log10(50.1) - 1.0) * 8.0
-    assert torch.allclose(v[4:, ..., 8], torch.tensor(t * 10.0 / 255.0), atol=1e-3)
-    assert torch.allclose(v[4:, ..., 9], torch.tensor(100.0 / 255.0), atol=1e-6)
-    assert torch.allclose(v[:4, ..., 8:11], palette[0].cpu() / 255.0, atol=1e-6)
+
+def test_the_longest_arrows_are_the_strongest_forces(make_engine):
+    """By the logarithm of the force, from the 5 % quantile to that of 95 %."""
+    eng, view = arrow_engine(make_engine, (0.0, 0.0)), ViewSpec(320, 160)
+    grid = eng.pm_solver.grid
+    x = torch.arange(grid.width, device=eng.device, dtype=torch.float32) / grid.width
+    eng.pm_solver.phi_scaled = -torch.exp(8.0 * x).expand(grid.height, -1).clone()          # the force grows by e^8
+    arrows = ForceArrows(view, TEST_SETTINGS)
+    out = arrows.vertices(eng, ViewWindow(100.0, 100.0, 320 / (eng.universe_w - 200.0), 320, 160))
+    length = shafts(out, view)[0][:, 0].norm(dim=-1).view(8, 4)[:, 0] / arrows.spacing
+    assert float(length.min()) == pytest.approx(LENGTHS[0], abs=0.01)
+    assert float(length.max()) == pytest.approx(LENGTHS[1], abs=0.01)
+    assert length.diff()[1:-1] == pytest.approx((LENGTHS[1] - LENGTHS[0]) / 7, abs=0.02)
+
+
+def test_the_uniform_field_is_shown_too(make_engine):
+    eng, view = arrow_engine(make_engine, (0.0, 0.0)), ViewSpec(320, 160)
+    window = ViewWindow(100.0, 100.0, 1.0, 320, 160)
+    assert ForceArrows(view, TEST_SETTINGS).vertices(eng, window) is None                   # no force at all
+    eng.uniform_gravity_mag, eng.uniform_gravity_angle = 50.0, 270.0
+    shaft = shafts(ForceArrows(view, TEST_SETTINGS).vertices(eng, window), view)[0][:, 0]
+    assert torch.allclose(shaft, torch.tensor([0.0, -sum(LENGTHS) / 2.0 * 40.0]), atol=1e-2)
 
 
 def test_arrows_follow_the_camera(make_engine):
@@ -228,24 +247,33 @@ def test_arrows_follow_the_camera(make_engine):
     s.phi_scaled = torch.zeros_like(s.phi_scaled)
     s.phi_scaled[:, s.grid.width // 2:] = -1.0          # a pull to the right at the middle column only
     arrows = ForceArrows(ViewSpec(320, 160), TEST_SETTINGS)
-    palette = torch.zeros((9, 3), device=eng.device)
     middle = eng.universe_w / 2.0
     # The first arrow column sits half a spacing right of the view's left edge
     at_middle = ViewWindow(middle - (arrows.spacing // 2 + 0.5) / 1e3, 1000.0, 1e3, 320, 160)
     away = at_middle._replace(cam_x=middle - 1000.0)
 
     def longest(window):
-        v = arrows.vertices(eng, window, palette, -3.0, -2.0).view(-1, VERTICES_PER_ARROW, 12)
-        return float((v[:, 1, 0] - v[:, 0, 0]).abs().max())
+        return float(shafts(arrows.vertices(eng, window), arrows.view)[0][:, 0].abs().max())
     assert longest(at_middle) > 0.0
     assert longest(away) == 0.0
     assert longest(at_middle) > 0.0
 
 
+def test_the_size_of_the_arrows_goes_with_the_screen(make_engine):
+    """And both of their colours are there to be seen, on black and on white (WCAG: at least 3 : 1)."""
+    assert [ForceArrows(ViewSpec(w, h, cell), TEST_SETTINGS).spacing * cell
+            for w, h, cell in ((3840, 2160, 1), (2880, 1800, 1), (1920, 1080, 1), (3840, 2160, 4))] == [72, 60, 40, 72]
+    assert ForceArrows(ViewSpec(100, 100, 64), TEST_SETTINGS).spacing == 1
+    for height, light, dark in ((2160, 2.4, 5.4), (1800, 2.0, 4.5), (1080, 1.75, 3.75)):
+        assert [stroke.width * height for stroke in strokes(height)] == pytest.approx([dark, light], abs=0.01)
+    assert [stroke.color for stroke in strokes(1080)] == [DARK, LIGHT]
+    y = [float(luminance(np.array([color]) * 255.0)[0]) for color in (LIGHT, DARK)]
+    assert (y[0] + 0.05) / 0.05 > 3.0 and 1.05 / (y[1] + 0.05) > 3.0 and (y[0] + 0.05) / (y[1] + 0.05) > 3.0
+
+
 def test_no_arrows_in_a_tiny_view(make_engine):
-    eng = make_engine()
-    tiny = ForceArrows(ViewSpec(TEST_SETTINGS.pixels_per_arrow - 1, 400), TEST_SETTINGS)
-    assert tiny.vertices(eng, ViewWindow(0.0, 0.0, 1.0, TEST_SETTINGS.pixels_per_arrow - 1, 400), None, 0.0, 1.0) is None
+    tiny = ForceArrows(ViewSpec(39, 400), TEST_SETTINGS)
+    assert tiny.vertices(make_engine(), ViewWindow(0.0, 0.0, 1.0, 39, 400)) is None
 
 
 # ---------------------------------------------------------------------- the app's frame

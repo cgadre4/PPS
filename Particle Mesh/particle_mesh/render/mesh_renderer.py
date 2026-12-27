@@ -10,7 +10,7 @@ from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.kernels.interface import ParticleKernels
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render import color_modes, footprint
-from particle_mesh.render.arrows import ForceArrows
+from particle_mesh.render.arrows import ForceArrows, strokes
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import ALPHA
 from particle_mesh.render.density import DensityPicture
@@ -38,8 +38,7 @@ class MeshRenderer:
         self.picture = picture              # its size in render cells
         self._view_grid = self._view_grid_key = None
         self._arrows = ForceArrows(picture, self.settings)
-        self._presenter = FramePresenter(picture.width, picture.height, self.overlap,
-                                         line_width=self.settings.arrow_width)
+        self._presenter = FramePresenter(picture.width, picture.height, self.overlap, strokes(picture.screen_h))
 
     @property
     def render_multiplier(self) -> int:
@@ -68,8 +67,9 @@ class MeshRenderer:
         if not engine.solver.has_field:
             return
         self._potential_image(engine, camera, color_map, view)
-        self._arrows.vertices(engine, self.window(camera), color_map, view.field_min_log, view.field_max_log)
-        self._potential = PotentialPicture()                # what it has just seen is not a picture to follow
+        self._arrows.vertices(engine, self.window(camera))
+        # What they have just seen is not a picture to follow
+        self._potential, self._arrows = PotentialPicture(), ForceArrows(self.picture, self.settings)
         self._view_grid = self._view_grid_key = None        # 66 MB at 4K, for a view that may never be opened
 
     # ------------------------------------------------------------------ caches
@@ -99,8 +99,7 @@ class MeshRenderer:
             image = self._density_image(counts, engine, camera, color_map, view)
         lines = None
         if view.show_field:
-            lines = self._arrows.vertices(engine, self.window(camera), color_map, view.field_min_log,
-                                          view.field_max_log)
+            lines = self._arrows.vertices(engine, self.window(camera), view.auto_exposure)
         self._presenter.submit(image, lines)
         self._presenter.present(canvas)
 

@@ -183,10 +183,8 @@ class Settings:
     fps_target: float = option(120.0, "display", "FPS_TARGET", low=1)               # a frame simulates 1 / FPS_TARGET s
     fps_cap: float | None = option(None, "display", "FPS_CAP", low=0, optional=float)   # 0: none; None: FPS_TARGET
     ui_width: float = option(0.15, "display", "ui_width", low=0, high=1)            # of the window's width
-    pixels_per_arrow: int = option(32, "display", "pixels_per_arrow", low=1)
-    arrow_width: float = option(0.0002, "display", "arrow_width", low=0)            # of the window's height
     arrow_length_scale: float = option(1.0, "display", "arrow_length_scale", low=0)
-    arrow_head_size: float = option(0.25, "display", "arrow_head_size", low=0)      # of the shaft
+    arrow_head_size: float = option(0.35, "display", "arrow_head_size", low=0)      # of the shaft
     arrow_head_angle: float = option(0.5, "display", "arrow_head_angle")            # radians
     # The radius of the smallest dot that stands for a particle, in screen pixels (render.footprint). 0: a single pixel
     point_size: float | str = option("auto", "display", "POINT_SIZE", low=0, high=10, cast=_lower, words=("auto",))
@@ -295,6 +293,10 @@ _REMOVED = {("display", "FONT_SIZE"): "delete the line", ("simulation", "TORCH_C
             ("simulation", "MIN_LOG_DENSITY"): "a single particle is always visible now",
             ("simulation", "MAX_LOG_DENSITY"): "the exposure is automatic now; the slider exposure adds to it",
             ("simulation", "ZOOM_INTENSITY_SCALE"): "zooming does not change the brightness any more",
+            ("display", "pixels_per_arrow"): "the distance of the arrows follows from the height of the window now",
+            ("display", "arrow_width"): "the width of the arrows follows from the height of the window now",
+            ("sliders", "field_min_log"): "the length of the arrows follows what is on the screen now",
+            ("sliders", "field_max_log"): "the length of the arrows follows what is on the screen now",
             ("sliders", "potential_min_log"): "the colours of the potential follow what is on the screen now",
             ("sliders", "potential_max_log"): "the colours of the potential follow what is on the screen now",
             ("sliders", "time_scale_log"): "use time_scale, which is the factor itself and not its logarithm",

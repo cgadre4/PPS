@@ -145,8 +145,14 @@ class Scene:
 
     def zoom_with_arrows(self):
         self.zoom()
-        self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera), self.palettes.get(0),
-                                       self.view.field_min_log, self.view.field_max_log)
+        self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera))
+
+    def measure_the_forces(self):
+        """In the frames of a measurement of what the arrows show, with a uniform field."""
+        self.eng.uniform_gravity_mag = 50.0
+        for _ in range(EVERY + 1):
+            self.step()
+            self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera))
 
     def zoom_the_potential(self):
         self.zoom()
@@ -163,15 +169,14 @@ class Scene:
         self.step()
 
     def refresh(self):
-        """A frame while paused: a painted disk gets its speeds, and the arrows follow a slider."""
+        """A frame while paused: a painted disk gets its speeds, and the arrows follow a slider of the forces."""
         self.eng.add_disk(*self.centre, 200.0, count=2000, vel_mult=1.0)
         self.eng.softening_length += 0.01
         self.eng.refresh(1e-3, need_field=True)
         window = self.renderer.window(self.camera)
         counts = self.eng.kernels.splat_view(self.eng.pos, self.eng.num_active, window)
         self.renderer._density_image(counts, self.eng, self.camera, self.palettes.get(0), self.view)
-        self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera), self.palettes.get(0),
-                                       self.view.field_min_log, self.view.field_max_log)
+        self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera))
 
     def refresh_with_pressure(self):
         self.eng.set_pressure_model("isothermal")
@@ -251,8 +256,9 @@ class Scene:
 
 
 @pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "zoom_deeper_and_draw", "draw_without_dots",
-                                    "change_palette_and_draw", "zoom_with_arrows",
-                                    "zoom_the_potential", "measure_the_potential", "measure_the_exposure", "draw_a_new_scene",
+                                    "change_palette_and_draw", "zoom_with_arrows", "measure_the_forces",
+                                    "zoom_the_potential", "measure_the_potential",
+                                    "measure_the_exposure", "draw_a_new_scene",
                                     "drag_the_exposure", "drag_the_exposure_zoomed_out",
                                     "measure_every_color_mode", "draw_charges", "paint", "paint_charges", "erase",
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",

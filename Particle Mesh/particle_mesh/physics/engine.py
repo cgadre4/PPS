@@ -155,6 +155,13 @@ class SimulationEngine:
         return self.nbody_solver if self.pm_solver is None else self.pm_solver
 
     @property
+    def uniform_acceleration(self) -> tuple[float, float]:
+        """What the uniform field does to every particle, whatever the potential."""
+        if self.uniform_gravity_mag <= 0:
+            return 0.0, 0.0
+        return self.pot_manager.get_uniform_gravity_forces(self.uniform_gravity_mag, self.uniform_gravity_angle)
+
+    @property
     def physics_multiplier(self) -> int:
         """How many times as large as configured the mesh's cells are."""
         return self._physics_multiplier
@@ -587,9 +594,7 @@ class SimulationEngine:
             return None
 
         # Uniform background gravity, folded into the kick of either solver
-        uniform = (0.0, 0.0)
-        if self.uniform_gravity_mag > 0:
-            uniform = self.pot_manager.get_uniform_gravity_forces(self.uniform_gravity_mag, self.uniform_gravity_angle)
+        uniform = self.uniform_acceleration
         # Exponential friction decay: stays in (0, 1] for any friction * dt, so it never flips a velocity's sign
         damping = math.exp(-self.friction * dt)
 

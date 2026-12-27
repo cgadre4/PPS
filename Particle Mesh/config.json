@@ -7,10 +7,8 @@
     "POINT_SIZE": "auto",
     "OVERLAP_FRAMES": "auto",
     "HOLD_UPLOAD_HEAP": "auto",
-    "pixels_per_arrow": 32,
-    "arrow_width": 0.0002,
     "arrow_length_scale": 1,
-    "arrow_head_size": 0.25,
+    "arrow_head_size": 0.35,
     "arrow_head_angle": 0.5,
     "ui_width": 0.15
   },
@@ -94,16 +92,6 @@
       0.4,
       2.5,
       1.0
-    ],
-    "field_min_log": [
-      -2.0,
-      10.0,
-      0.0
-    ],
-    "field_max_log": [
-      -2.0,
-      10.0,
-      3.0
     ],
     "spring_k": [
       0.001,

@@ -488,13 +488,6 @@ step("rescan images", 1, press={"Rescan Images"})
 for name in sorted(APP.session.images.files):
     step(f"spawn image {name}", 2, press={f"Spawn {name}"})
 
-# --- PM views: field colour ranges at the extremes
-if PM:
-    for lab in ("field_min_log", "field_max_log"):
-        step(f"{lab} min", 1, sliders={lab: "min"}, held={'p', 'f'})
-        step(f"{lab} max", 1, sliders={lab: "max"})
-    release()
-
 # --- every potential, with each potential's own sliders at both extremes
 OWN_SLIDERS = {p.key: list(p.params) for p in registry.POTENTIALS.values()}
 SHARED = ["gravity_range", "friction", "softening_length", "time_scale", "uniform_gravity_mag", "uniform_gravity_angle",
@@ -522,8 +515,8 @@ for kind in registry.POTENTIALS:
     if PM:                      # with the range that follows the picture, and with one that stays
         step(f"{kind}: potential view", FRAMES, press=click("view_potential"))
         frame_ok(f"{kind}: potential view")
-        step(f"{kind}: potential view, the colours stay", FRAMES, press=click("auto_exposure"))
-        step(f"{kind}: potential view off", 1, press=click("view_potential", "auto_exposure"))
+        step(f"{kind}: potential view and arrows, their ranges stay", FRAMES, press=click("auto_exposure", "arrows"))
+        step(f"{kind}: potential view off", 1, press=click("view_potential", "auto_exposure", "arrows"))
     if registry.POTENTIALS[kind].uses_charge:
         for charge in ("mixed", "minus", "plus"):       # ends with the default
             step(f"{kind}: paint {charge}", FRAMES, press=click(f"charge.{charge}"), held={LMB}, cursor=SCENE)
@@ -538,8 +531,10 @@ for kind in registry.POTENTIALS:
     step(f"{kind}: defaults", 1, sliders=dict.fromkeys(OWN_SLIDERS[kind] + SHARED, "default"))
     wait_rebuild(f"{kind}: defaults (rebuilt)")
 
+step("colours of the charge, and no charges any more", FRAMES, press=click("potential.gravity"))
 if APP.view.color_by != "auto":
     FAILURES.append("the colours stand for charges that are not there")
+step("charges again", FRAMES, press=click("potential.coulomb"))
 
 # --- gas pressure models with their sliders at the extremes (PM)
 if PM:

@@ -7,10 +7,10 @@ import pytest
 import torch
 
 from particle_mesh import kernels as K
-from particle_mesh.geometry import RENDER_MULTIPLIERS, ViewSpec
+from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.physics.registry import POTENTIALS
 from particle_mesh.render import mesh_renderer as MR
-from particle_mesh.render.arrows import VERTICES_PER_ARROW, ForceArrows
+from particle_mesh.render.arrows import VERTICES_PER_ARROW
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.ui.image_loader import load_image_particles
@@ -114,30 +114,29 @@ def test_things_are_drawn_where_the_cursor_put_them(make_engine, headless_canvas
 
 # ---------------------------------------------------------------------- arrows, images
 
-def test_the_arrows_stay_as_they_are_on_the_screen(make_engine, ramp):
+def test_the_arrows_stay_as_they_are_on_the_screen(make_engine):
     eng = make_engine(0)
     eng.load_particles_from_array(np.array([[WORLD_W / 2, WORLD_H / 2]], dtype=np.float32))
     eng.step(1e-6)
     camera, pixels = _camera(), torch.tensor([VIEW.screen_w, VIEW.screen_h], dtype=torch.float32)
-    drawn = []
+    drawn, follower = [], _renderer(1)._arrows.range                    # the same scale for all
     for multiplier in RENDER_MULTIPLIERS:
         renderer = _renderer(multiplier)
-        v = renderer._arrows.vertices(eng, renderer.window(camera), ramp, -4.0, -2.0)
+        renderer._arrows.range = follower
+        v = renderer._arrows.vertices(eng, renderer.window(camera), automatic=False)
         drawn.append(v.view(-1, VERTICES_PER_ARROW, 12)[..., :2].cpu() * pixels)
-    step = TEST_SETTINGS.pixels_per_arrow
+    step = _renderer(1)._arrows.spacing
+    assert step % max(RENDER_MULTIPLIERS) == 0          # otherwise they would be a little closer
     nx, ny = VIEW.screen_w // step, VIEW.screen_h // step
     for v in drawn:
         feet = v[:, 0].view(nx, ny, 2)
         assert torch.allclose(feet.diff(dim=0), torch.tensor([float(step), 0.0]), atol=1e-2)
         assert torch.allclose(feet.diff(dim=1), torch.tensor([0.0, float(step)]), atol=1e-2)
-        # Sampled at the middle of a cell, so up to 1.5 pixels apart, which matters close to the particle
+        # They begin in the middle of a cell, so up to 2 pixels apart, which matters close to the particle
         near = (feet.view(-1, 2) - pixels / 2).norm(dim=1) < 100.0
-        assert torch.allclose(v[~near], drawn[0][~near], atol=1.0)
+        assert torch.allclose(v[~near], drawn[0][~near], atol=2.5)
+        assert torch.allclose((v - v[:, :1])[~near], (drawn[0] - drawn[0][:, :1])[~near], atol=1.0)
     assert float((drawn[0][:, 1] - drawn[0][:, 0]).norm(dim=1).max()) > step / 2
-
-
-def test_a_wide_cell_still_has_an_arrow():
-    assert ForceArrows(ViewSpec(8, 8, 4), dataclasses.replace(TEST_SETTINGS, pixels_per_arrow=1)).spacing == 1
 
 
 def test_images_do_not_depend_on_the_render_cells(tmp_path):
@@ -177,7 +176,7 @@ def test_a_switch_shows_no_old_picture(make_engine, monkeypatch, ramp):
         assert np.array_equal(draw(), latest[-1])           # the first one shows itself
         assert canvas.images[-1].shape == (VIEW.screen_w // multiplier, VIEW.screen_h // multiplier)
         assert np.array_equal(draw(), latest[-2])           # and then one frame late again
-    assert len(canvas.lines) == len(canvas.images)
+    assert len(canvas.lines) == 2 * len(canvas.images)          # a light and a dark one
 
 
 def test_the_current_multiplier_changes_nothing():

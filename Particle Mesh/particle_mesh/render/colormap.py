@@ -1,5 +1,5 @@
 """
-Colour mapping: gradients through a palette, linear light, log normalisation and packed RGBA8 words.
+Colour mapping: gradients through a palette, linear light and packed RGBA8 words.
 A palette is an (n, 3) float tensor of sRGB colours, 0 to 255 (render.palettes).
 """
 import torch
@@ -27,12 +27,6 @@ def to_srgb(linear: torch.Tensor) -> torch.Tensor:
     """Linear light -> sRGB (0 to 1). What is brighter than the screen becomes 1."""
     linear = linear.clamp(0.0, 1.0)
     return torch.where(linear <= 0.0031308, 12.92 * linear, 1.055 * linear ** (1.0 / 2.4) - 0.055)
-
-
-def log_norm(values: torch.Tensor, min_log: float, max_log: float) -> torch.Tensor:
-    """log10(values + 0.1), scaled so that min_log..max_log becomes 0..1, and clamped to that."""
-    log_v = torch.log10(values + 0.1)
-    return ((log_v - min_log) / max(max_log - min_log, 1e-6)).clamp_(0.0, 1.0)
 
 
 def pack(rgb: torch.Tensor) -> torch.Tensor:

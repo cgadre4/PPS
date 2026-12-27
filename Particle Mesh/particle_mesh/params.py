@@ -104,7 +104,4 @@ PARAMS: Mapping[str, ParamSpec] = _table(
               help="Brighter or darker: at +1, half as many particles look the same"),
     ParamSpec("contrast", "view", "contrast", "Contrast", 0.4, 2.5, 1.0, scale="log",
               help="Above 1, only dense places are bright; below 1, thin ones are, too"),
-    # ---- the colour range of the force arrows
-    ParamSpec("field_min_log", "view", "field_min_log", "Field min (log)", -2.0, 10.0, 0.0),
-    ParamSpec("field_max_log", "view", "field_max_log", "Field max (log)", -2.0, 10.0, 3.0),
 )
