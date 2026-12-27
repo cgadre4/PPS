@@ -46,8 +46,8 @@ class DensityPicture:
         number means that these are other particles than in the last frame (engine.scene_version). point: the smallest dot
         of a particle, a standard deviation in render cells; 0: one cell will do. mode: what the colours stand for, and
         sums what it needs for that (kernels.splat_sums; used up as well), for a mode with a `crowd` in cells
-        crowd_cell times as large (color_modes.crowd_window). counts may be None if the last of the sums, their number, is about all the particles
-        in these same cells.
+        crowd_cell times as large (color_modes.crowd_window). counts may be None if the last of the sums, their number,
+        is about all the particles in these same cells.
         """
         first = self._scene is None
         if scene != self._scene:
@@ -125,7 +125,8 @@ class _HueScale:
         return self._shades[rows.mul_(color_modes.LEVELS).add_(color_modes.BAR_LEVEL)]
 
     def color(self, image, sums, crowd_cell, automatic, wait):
-        """Give a grey picture the hues for these sums, whose cells are crowd_cell times as large. As long as the scale is not known, that is that of `unknown`."""
+        """Give a grey picture the hues for these sums, whose cells are crowd_cell times as large. As long as the scale is
+        not known, that is that of `unknown`."""
         mode, part = self.mode, thinned
         if mode.crowd:
             sums, part = torch.nn.functional.avg_pool2d(sums[None], 3, stride=1, padding=1)[0], lambda means: means

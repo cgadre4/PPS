@@ -29,36 +29,46 @@ Up to 100 million particles (on an RTX 5090) that attract or repel each other: g
 Coulomb charges, with optional gas pressure. There are two solvers: a particle mesh for many particles, and exact
 pairwise forces for up to 25,000. The world has open edges: what leaves it is gone.
 
+| | |
+|---|---|
+| ![Two galaxies after their first meeting](docs/galaxies.jpg) | ![The same a little later, coloured by direction](docs/direction.jpg) |
+| 16 million particles: two galaxies have fallen past each other | A little later, coloured by the direction of motion |
+| ![The potential with contour lines and force arrows](docs/potential.jpg) | ![8,000 particles with exact forces](docs/exact.jpg) |
+| Their potential with contour lines, and the forces | 8,000 particles with exact forces, coloured by speed |
+
 ### Controls
 
-| Input | What it does |
+| Keys and mouse | What they do |
 |---|---|
-| Left button | click: one disk of particles. Hold or drag: spray more (Spray rate, disks per second) |
-| Right button | erase |
-| Wheel, Ctrl + left drag, up/down arrows | zoom, out until the whole world is in view |
-| Middle drag, Space + left drag | pan |
-| Ctrl + right drag | brush size |
-| Space | pause, and go on. You can paint and erase meanwhile |
-| N or . | one step |
-| - and + (or J and K) | slower, faster |
-| Ctrl + Z or U | undo: painting, erasing, an image, another force, clear, restart |
-| Ctrl + Y or Y | redo |
-| C | remove all particles |
-| T | start again with the same scene |
-| G | fit: show all particles |
-| R | reset the view |
-| P, F | potential view, force arrows (particle mesh only) |
-| V | what the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the density with the particle mesh, the speed with N-body |
-| Left/right arrows | colour palette |
-| E | automatic exposure: the densest places are just below white, and the colours of the potential cover what is on the screen. Off: both stay as they are |
-| M | show or hide the panel; twice puts it back at the left edge |
-| F1, H, ? | list of all keys |
-| Esc | end a drag; twice in a row: quit |
-| Ctrl + Q | quit |
+| Left button | **Paint**. Click: one disk of particles. Hold or drag: spray more (Spray rate, disks per second) |
+| Right button | **Erase**. All particles under the brush |
+| Middle drag, Space + left drag | **Pan** |
+| Wheel, Ctrl + left drag, Up/Down | **Zoom**. The wheel zooms towards the cursor. Out until the whole world is in view |
+| Ctrl + right drag | **Brush size** |
+| Space | **Pause**. Stop the time, or let it go on. You can paint and erase meanwhile |
+| N, . | **One step**. Pause, and go on by a single step |
+| -, J | **Slower**. Smaller time steps |
+| +, K | **Faster**. Larger time steps |
+| Ctrl+Z, U | **Undo**. Back to before the last edit: painting, erasing, an image, another force, clear, restart |
+| Ctrl+Y, Ctrl+Shift+Z, Y | **Redo**. Undo the undo |
+| C | **Clear**. Remove all particles |
+| T | **Restart**. The start scene again. The force and all settings stay |
+| P | **Potential**. The potential of the field as a landscape with contour lines (particle mesh only) |
+| F | **Force arrows**. Where the particles are being pulled, and how hard (particle mesh only) |
+| V | **Show something else**. What the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the density with the particle mesh, the speed with the exact solver |
+| E | **Automatic exposure**. The densest places are just below white, and the colours of the potential cover what is on the screen. Off: both stay as they are |
+| Left | **Previous colours**. Another palette |
+| Right | **Next colours**. Another palette |
+| G | **Fit**. Show all particles, as large as they can be |
+| R | **Reset View**. Back to the middle of the world, at zoom 1 |
+| M | **Panel**. Show or hide the panel. Twice puts it back at the left edge |
+| F1, H, ? | **Keys**. The list of all keys, in the panel |
+| Esc | **Cancel**. End a drag or close the help; twice in a row: quit |
+| Ctrl+Q | **Quit**. Close the program |
 
 The bar in the lower right corner shows the colours from the lowest to the highest value; the numbers are in the panel under
-VIEW. Everything else is in the panel, too: what the colours show, palettes, exposure and contrast, forces and their strength, time scale, drag, gas, spawning from an image, resolution and
-frame rate cap.
+VIEW. Everything else is in the panel, too: what the colours show, palettes, exposure and contrast, forces and their
+strength, time scale, drag, gas, spawning from an image, resolution and frame rate cap.
 
 What the brush paints depends on the force:
 
@@ -85,16 +95,16 @@ stay where they are.
   picture gets coarser. Its brightness stays the same, except that single particles look bigger. It works with the exact
   solver, too.
 
-Milliseconds per frame on an RTX 5090 with a 3840 x 2160 picture, gravity. They were measured without a visible window,
-so the real ones may differ. 8.3 ms are 120 frames per second.
+Milliseconds per frame on an RTX 5090 with a 3840 x 2160 picture, gravity, evenly filled start scene. They were measured
+without a visible window, so the real ones may differ. 8.3 ms are 120 frames per second.
 
 | Physics | Render | 1 million | 100 million |
 |---|---|---|---|
-| x1 | x1 | 9.8 | 17.8 |
-| x1 | x2 | 8.5 | 16.1 |
-| x2 | x1 | 5.3 | 11.6 |
-| x2 | x2 | 4.0 | 9.7 |
-| x4 | x1 | 5.1 | 8.5 |
+| x1 | x1 | 9.4 | 16.6 |
+| x1 | x2 | 8.4 | 15.2 |
+| x2 | x1 | 5.1 | 10.6 |
+| x2 | x2 | 4.1 | 9.0 |
+| x4 | x1 | 4.9 | 7.4 |
 
 ### Settings
 
@@ -122,6 +132,7 @@ what was measured and tried.
 
 ```bash
 cd "Particle Mesh"
-uv run pytest         # about a minute
+uv run pytest              # about a minute
+uv run pytest -m actions   # two minutes: everything a user can do, and 1,500 random actions
 uv run ruff check
 ```

@@ -2,6 +2,7 @@
 import ast
 import copy
 import inspect
+import pathlib
 
 import pytest
 
@@ -67,6 +68,12 @@ def test_the_help_lists_everything_once():
     assert len(lines) == len(GESTURES) + len({id_ for _, id_ in KEYMAP}) == len({what for _, what in lines})
     assert keymap.chord_text(Chord("z", ctrl=True, shift=True)) == "Ctrl+Shift+Z"
     assert keymap.chord_text(Chord("plus", shift=True)) == "+" and keymap.shortcut("zoom_in") == ""
+
+
+def test_the_readme_lists_the_same_keys():
+    readme = (pathlib.Path(__file__).parents[2] / "README.md").read_text(encoding="utf-8")
+    for keys, what in keymap.help_lines():
+        assert f"| {keys} | **{what}**" in readme
 
 
 # ---- running them
