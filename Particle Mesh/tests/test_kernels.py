@@ -27,7 +27,7 @@ def _inputs():
     mass = torch.randint(0, 2, (N,), dtype=torch.int8, generator=g) * 2 - 1
     phi = torch.zeros(H, 2 * W)
     phi[:, :W] = torch.randn(H, W, generator=g) * 0.5
-    gas = K.Gas(torch.rand(H, W, generator=g), 2.0, 1.4, 0.2)
+    gas = K.Gas(torch.rand(H, W, generator=g), CS, 2.0, 1.4, 0.2, 0.8, 1.05)
     return pos, mass, phi, gas
 
 

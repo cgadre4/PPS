@@ -19,11 +19,10 @@ pytestmark = [pytest.mark.machine,
               pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
                                  reason="elsewhere other kernels are used, or none")]
 
-GAS_MODELS, SPLATS = (0, 1, 2), (True, False)
 # Every Taichi kernel of the package, with the values its template arguments can take. A new kernel needs an entry here
 # and in a warm_up().
 PM_KERNELS = {
-    "advance_local_kernel": list(itertools.product(GAS_MODELS, SPLATS)),
+    "advance_local_kernel": list(itertools.product((True, False), (True, False))),
     "deposit_local_kernel": [()],
     "park_disk_kernel": [()],
     "smooth_kernel": [(True,), (False,)],

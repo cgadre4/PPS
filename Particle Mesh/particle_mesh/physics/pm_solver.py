@@ -10,6 +10,7 @@ The convolution works with the unit-strength force law (G = 1, spring_k = 1, eps
 the field (Potential.strength: G, the Coulomb constant, spring_k / N, epsilon) multiplies the gathered force instead, so
 changing it takes effect on the next step without rebuilding a kernel.
 """
+import math
 from collections.abc import Callable
 from typing import NamedTuple
 
@@ -24,6 +25,7 @@ from particle_mesh.kernels.grid_ops import (
     gaussian_weights,
     sample_gradient,
     sample_pressure,
+    smoothing_stride,
 )
 from particle_mesh.kernels.interface import Gas, ParticleKernels, Push
 from particle_mesh.physics.kernel_build import KernelBuild
@@ -38,13 +40,23 @@ from particle_mesh.view_state import ViewWindow
 CIC_DECONV_MAX_GAIN = 4.0
 # Gas pressure: the density used in the denominator is at least this many particles per cell
 PRESSURE_DENSITY_FLOOR = 0.05
+# The density is smoothed over at least this many times the distance that sound travels in a step. With less, small waves
+# grow from step to step until the gas blows itself apart. A polytropic gas gets room for denser places, where its sound
+# is faster
+SOUND_STEPS = 1.5
+POLYTROPIC_ROOM = 1.5
+MAX_SMOOTHING = 12.0            # cells: from here on the sound speed is limited instead
+# The density at which a polytropic gas has the sound speed that was asked for, times the mean density of the world. About
+# that of the start scene
+REFERENCE_DENSITY = 8.0
 
 
 class Pressure(NamedTuple):
-    """Gas pressure settings: P = strength * rho^gamma (AUDIT 2.9). model: a key of registry.GAS_MODELS. gamma only counts
-    for a model that uses it (1.4 = air, 1.67 = monatomic gas); for the others it is 1."""
+    """Gas pressure settings. model: a key of registry.GAS_MODELS. sound_speed: in units of the scene's typical speed
+    (Potential.speed_scale). gamma only counts for a model that uses it (1.4 = air, 1.67 = monatomic gas); for the others
+    it is 1."""
     model: str = 'none'
-    strength: float = 0.0
+    sound_speed: float = 0.0
     gamma: float = 1.0
 
     @property
@@ -53,7 +65,7 @@ class Pressure(NamedTuple):
 
     @property
     def active(self) -> bool:
-        return self.model != 'none' and self.strength > 1e-5
+        return self.model != 'none' and self.sound_speed > 0.0
 
 
 NO_PRESSURE = Pressure()
@@ -105,7 +117,9 @@ class ParticleMeshSolver:
         # Gas pressure
         self.gas = None                    # kernels.interface.Gas while pressure is on; kept by steps without a solve
         self._number = None                # Coulomb: |charge| deposit, on first use (density_grid holds the charge)
-        self._smooth_sigma = self._smooth_weights = None
+        self._smooth_key = self._smooth_weights = None      # the weights for (standard deviation in cells, stride)
+        self._smoothing = 0.0              # smoothing length of self.gas, in world units
+        self.sound_speed = (0.0, 0.0)      # of the gas in the last step, in world units: (used, asked for)
 
     @property
     def phi(self) -> torch.Tensor:
@@ -207,27 +221,61 @@ class ParticleMeshSolver:
         """What sample_forces needs to know about (M, 2) positions. Keep it for points that are sampled every frame."""
         return cic_corners(positions, self.grid.cell_size, self.grid.width, self.grid.height)
 
-    def sample_forces(self, corners: Corners, include_pressure: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
+    def gas_corners(self, positions: torch.Tensor) -> Corners | None:
+        """The same for the grid of the gas, or None without gas. It may be kept while gas.cell_size stays the same."""
+        if self.gas is None:
+            return None
+        rows, columns = self.gas.density.shape
+        return cic_corners(positions, self.gas.cell_size, columns, rows)
+
+    def sample_forces(self, corners: Corners, gas_corners: Corners | None = None) -> tuple[torch.Tensor, torch.Tensor]:
         """
         (ax, ay) of the field at the positions behind corners(), strength included: exactly what the particle pass of
-        either backend gives there, mesh edges included. For a unit charge if the potential uses charges. include_pressure adds the
-        gas pressure of the last step.
+        either backend gives there, mesh edges included. For a unit charge if the potential uses charges. gas_corners:
+        gas_corners() of the same positions, to add the gas pressure of the last step.
         """
         ax, ay = (a.mul_(self.strength) for a in sample_gradient(self.phi_scaled, corners))
-        if include_pressure and self.gas is not None:
-            px, py = sample_pressure(self.gas, corners, self.grid.cell_size)
+        if gas_corners is not None:
+            px, py = sample_pressure(self.gas, gas_corners)
             ax.add_(px)
             ay.add_(py)
         return ax, ay
 
-    def update_gas(self, particles: ParticleStore, potential: Potential, params: ForceParams, pressure: Pressure) -> None:
+    # ------------------------------------------------------------------ gas
+
+    def _smoothing_for(self, params, pressure, speed, dt):
+        """The smoothing length of a gas with this sound speed, in cells. In steps of a quarter octave, because the speed
+        follows the number of particles and every length has weights of its own."""
+        room = POLYTROPIC_ROOM if GAS_MODELS[pressure.model].uses_gamma else 1.0
+        cell = self.grid.cell_size
+        wanted = max(params.softening_length, cell, SOUND_STEPS * room * speed * dt) / cell
+        return min(2.0 ** (math.ceil(4.0 * math.log2(wanted) - 1e-6) / 4.0), MAX_SMOOTHING)
+
+    def _speed_wanted(self, particles, potential, params, pressure):
+        return pressure.sound_speed * potential.speed_scale(params, particles.live_count)
+
+    def _gas_law(self, particles, potential, params, pressure, dt):
+        """The scalars of the Gas for the present smoothing length, which limits the sound speed. Sets sound_speed."""
+        wanted = self._speed_wanted(particles, potential, params, pressure)
+        limit = self._smoothing / (SOUND_STEPS * dt) if dt > 0.0 else math.inf
+        used = min(wanted, limit)
+        self.sound_speed = used, wanted
+        # Where a polytropic gas is denser its sound is faster, by sqrt(gamma * cap) at most: up to the limit
+        return {"strength": used * used, "gamma": pressure.exponent,
+                "reference": REFERENCE_DENSITY * max(particles.live_count, 1) / (self.grid.world_w * self.grid.world_h),
+                "cap": max(1.0, (limit / used) ** 2) / pressure.exponent}
+
+    def update_gas(self, particles: ParticleStore, potential: Potential, params: ForceParams, pressure: Pressure,
+                   dt: float) -> None:
         """
-        Set self.gas for the particles as they are now: their number density, smoothed with a Gaussian in real space,
-        with zeros around the mesh, so that mass near one edge never leaks onto the other. Reads density_grid, so it has
-        to run after solve_field and before the particle pass overwrites that.
+        Set self.gas for the particles as they are now and a step of dt: their number density, smoothed with a Gaussian
+        in real space, with zeros around the mesh, so that mass near one edge never leaks onto the other. A long smoothing
+        length gets a coarser grid. Reads density_grid, so it has to run after solve_field and before the particle pass
+        overwrites that.
         """
         self.gas = None                     # release the previous density before the next one is allocated
-        if not pressure.active:
+        speed = self._speed_wanted(particles, potential, params, pressure) if pressure.active else 0.0
+        if speed <= 0.0:
             return
         number = self._row_pad
         if potential.uses_charge:
@@ -238,13 +286,16 @@ class ParticleMeshSolver:
             self.kernels.deposit(particles.pos, particles.masses[:n].abs(), n, self._number, self.grid.cell_size,
                                  self.grid.width, particles.tile)
             number = self._number
-        sigma = max(params.softening_length, self.grid.cell_size) / self.grid.cell_size
-        if self._smooth_sigma != sigma:
+        cell, sigma = self.grid.cell_size, self._smoothing_for(params, pressure, speed, dt)
+        stride = smoothing_stride(sigma, self.grid.width, self.grid.height)
+        if self._smooth_key != (sigma, stride):
             # Applied once per axis, so 1 / cell_size here turns counts per cell into a density per unit area
-            self._smooth_weights = gaussian_weights(sigma, self.device).div_(self.grid.cell_size)
-            self._smooth_sigma = sigma
-        self.gas = Gas(self.kernels.smooth(number, self.grid.width, self._smooth_weights), pressure.strength,
-                       pressure.exponent, PRESSURE_DENSITY_FLOOR / self.grid.cell_size ** 2)
+            self._smooth_weights = gaussian_weights(sigma, self.device, stride).div_(cell)
+            self._smooth_key = sigma, stride
+        self._smoothing = sigma * cell
+        density = self.kernels.smooth(number, self.grid.width, self._smooth_weights, stride)
+        self.gas = Gas(density, stride * cell, floor=PRESSURE_DENSITY_FLOOR / cell ** 2,
+                       **self._gas_law(particles, potential, params, pressure, dt))
 
     # ------------------------------------------------------------------ step
 
@@ -265,13 +316,13 @@ class ParticleMeshSolver:
             self.solve_field(particles, potential, params)
             if before_gather is not None:
                 before_gather(self)
-            self.update_gas(particles, potential, params, pressure)
+            self.update_gas(particles, potential, params, pressure, push.dt)
         else:
             self.strength = potential.strength(params, particles.live_count)
             if not pressure.active:
                 self.gas = None
             elif self.gas is not None:
-                self.gas = self.gas._replace(strength=pressure.strength, gamma=pressure.exponent)
+                self.gas = self.gas._replace(**self._gas_law(particles, potential, params, pressure, push.dt))
         counts = self.kernels.advance(particles, self.phi_pad, self._row_pad, self.grid.cell_size,
                                       push._replace(strength=self.strength, use_charge=potential.uses_charge),
                                       self.gas, window)

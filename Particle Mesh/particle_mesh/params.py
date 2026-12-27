@@ -78,10 +78,10 @@ PARAMS: Mapping[str, ParamSpec] = _table(
               help="Closer than this, forces fade out instead of growing without limit"),
     # ---- what else acts on the particles
     ParamSpec("friction", "engine", "friction", "Drag", 0.0, 5.0, 0.0, "1/s", help="Slows every particle down"),
-    ParamSpec("pressure", "engine", "pressure_strength", "Gas pressure", 0.01, 10000.0, 1.0,
+    ParamSpec("sound_speed", "engine", "sound_speed", "Sound speed", 0.05, 2.0, 0.5, "x typical speed", "log",
               help="How hard the gas pushes back when it is compressed"),
-    ParamSpec("polytropic_gamma", "engine", "gamma", "Gamma", 0.0, 3.0, 1.0,
-              help="How fast the pressure rises with the density"),
+    ParamSpec("polytropic_gamma", "engine", "gamma", "Gamma", 1.0, 3.0, 5.0 / 3.0,
+              help="How fast the pressure rises with the density: 1.67 for a gas of single atoms, 1.4 for air"),
     ParamSpec("uniform_gravity_mag", "engine", "uniform_gravity_mag", "Uniform field", 0.0, 10000.0, 0.0, "units/s^2",
               help="The same acceleration everywhere"),
     ParamSpec("uniform_gravity_angle", "engine", "uniform_gravity_angle", "Field angle", 0.0, 360.0, 270.0, "deg",

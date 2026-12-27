@@ -15,7 +15,7 @@ import torch
 from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels import taichi_impl as KTI
 from particle_mesh.kernels import torch_impl as KT
-from particle_mesh.kernels.grid_ops import gaussian_smooth, neg_gradient, pressure_acceleration
+from particle_mesh.kernels.grid_ops import gaussian_smooth, neg_gradient, pressure_acceleration, pressure_of
 from particle_mesh.kernels.interface import PARKED, Gas, ParticleKernels, Particles, Push
 from particle_mesh.kernels.taichi_launch import launch
 from particle_mesh.runtime.device import taichi_shares_memory
@@ -73,8 +73,8 @@ class TorchBackend:
                 grid_w: int, tile: int | None = None) -> None:
         KT.deposit(self._buffers, self._stencil_for(pos, n, cell_size, grid_w, density.shape[0]), mass, n, density)
 
-    def smooth(self, density: torch.Tensor, grid_w: int, weights: torch.Tensor) -> torch.Tensor:
-        return gaussian_smooth(density[:, :grid_w], weights)
+    def smooth(self, density: torch.Tensor, grid_w: int, weights: torch.Tensor, stride: int = 1) -> torch.Tensor:
+        return gaussian_smooth(density[:, :grid_w], weights, stride)
 
     def advance(self, particles: Particles, phi_pad: torch.Tensor, density: torch.Tensor, cell_size: float, push: Push,
                 gas: Gas | None = None, window: ViewWindow | None = None) -> torch.Tensor | None:
@@ -82,12 +82,15 @@ class TorchBackend:
         buffers = self._buffers
         fx, fy = buffers.force_grids(h, w, device)
         neg_gradient(phi_pad[:, :w], fx, fy, cell_size, prescaled=True)
-        accel_x = accel_y = None
+        stencil = self._stencil_for(particles.pos, n, cell_size, w, h)
+        pressure = None
         if gas is not None:
-            accel_x, accel_y = pressure_acceleration(gas, cell_size, *buffers.force_grids(h, w, device, "accel"))
-        KT.gather_integrate(buffers, self._stencil_for(particles.pos, n, cell_size, w, h), particles.pos,
-                            particles.vel, particles.masses, n, fx, fy, push.dt, push.damping, push.use_charge,
-                            push.strength, accel_x, accel_y, push.uniform)
+            gas_h, gas_w = gas.density.shape
+            pressure = (*pressure_acceleration(gas, *buffers.force_grids(gas_h, gas_w, device, "accel")),
+                        stencil if gas_w == w and gas_h == h
+                        else KT.cic_stencil(particles.pos, n, gas.cell_size, gas_w, gas_h))
+        KT.gather_integrate(buffers, stencil, particles.pos, particles.vel, particles.masses, n, fx, fy, push.dt,
+                            push.damping, push.use_charge, push.strength, pressure, push.uniform)
         self._stencil = None
 
     def splat_view(self, pos: torch.Tensor, n: int, window: ViewWindow) -> torch.Tensor:
@@ -121,7 +124,7 @@ class TaichiBackend:
             masses=torch.ones(1, dtype=torch.int8, device=device), num_active=1,
             escaped=torch.zeros(1, dtype=torch.int32, device=device), grid=GridSpec(1, 1, 1.0), tile=particles.tile)
         phi, density, window = cells(), cells(), ViewWindow(0.0, 0.0, 1.0, 1, 1)
-        for gas in (None, Gas(cells(), 1.0), Gas(cells(), 1.0, gamma=2.0)):
+        for gas in (None, Gas(cells(), 1.0, 1.0), Gas(cells(), 1.0, 1.0, gamma=2.0)):
             for view in (window, None):
                 self.advance(parked, phi, density, 1.0, Push(0.0), gas, view)
         self.deposit(parked.pos, parked.masses, 1, density, 1.0, 1, parked.tile)
@@ -150,11 +153,12 @@ class TaichiBackend:
         launch(KTI.park_disk_kernel, (particles.pos, particles.vel, particles.escaped), particles.num_active,
                (float(x), float(y), float(radius)))
 
-    def smooth(self, density: torch.Tensor, grid_w: int, weights: torch.Tensor) -> torch.Tensor:
-        rows, radius = density.shape[0], len(weights) // 2
-        for along_x in (True, False):
-            smoothed = torch.empty((rows, grid_w), device=density.device)
-            launch(KTI.smooth_kernel, (density, smoothed, weights), rows, (grid_w, radius), (along_x,))
+    def smooth(self, density: torch.Tensor, grid_w: int, weights: torch.Tensor, stride: int = 1) -> torch.Tensor:
+        grid_h, taps = density.shape[0], len(weights)
+        cols = grid_w // stride
+        for along_x, rows, size in ((True, grid_h, grid_w), (False, grid_h // stride, grid_h)):
+            smoothed = torch.empty((rows, cols), device=density.device)
+            launch(KTI.smooth_kernel, (density, smoothed, weights), rows, (cols, size, taps, stride), (along_x,))
             density = smoothed
         return density
 
@@ -173,10 +177,14 @@ class TaichiBackend:
                 gas: Gas | None = None, window: ViewWindow | None = None) -> torch.Tensor | None:
         w, h, device = particles.grid.width, particles.grid.height, phi_pad.device
         density[:, :w].zero_()
-        gas_model, rho, gas_scalars = KTI.NO_GAS, self._dummy(torch.float32, device), (0.0, 1.0, 0.0)
+        rho = pressure = self._dummy(torch.float32, device)
+        gas_scalars = (1, 1, 1.0, 0.0, 0.0)
         if gas is not None:
-            gas_model = KTI.ISOTHERMAL if gas.gamma == 1.0 else KTI.POLYTROPIC
-            rho, gas_scalars = gas.density, (gas.strength / (2.0 * cell_size), float(gas.gamma), float(gas.floor))
+            # The pressure is a grid of its own, because a power for each of the 12 cells that a particle reads took 8 ms
+            # more at 100M particles
+            rho, pressure = gas.density, pressure_of(gas, gas.density)
+            gas_scalars = (rho.shape[1], rho.shape[0], 1.0 / gas.cell_size, gas.strength / (2.0 * gas.cell_size),
+                           float(gas.floor))
         counts, view = self._dummy(torch.int32, device), (0.0, 0.0, 1.0, 1, 1)
         if window is not None:
             counts = torch.zeros((window.width, window.height), dtype=torch.int32, device=device)
@@ -189,8 +197,8 @@ class TaichiBackend:
         if self._uses_block_local(particles.tile):
             kernel = KTI.advance_local_kernel
             scalars += (particles.tile,)
-        launch(kernel, (particles.pos, particles.vel, particles.masses, phi_pad, rho, density, particles.escaped,
-                        counts), particles.num_active, scalars, (gas_model, window is not None))
+        launch(kernel, (particles.pos, particles.vel, particles.masses, phi_pad, rho, pressure, density,
+                        particles.escaped, counts), particles.num_active, scalars, (gas is not None, window is not None))
         return counts if window is not None else None
 
     def splat_view(self, pos: torch.Tensor, n: int, window: ViewWindow) -> torch.Tensor:

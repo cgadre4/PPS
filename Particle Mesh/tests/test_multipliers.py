@@ -145,12 +145,13 @@ def test_steps_go_on_whatever_is_switched_on(make_engine, backend, potential):
     eng = make_engine(20000, kernel_backend=backend, field_interval=4, sort_interval=3)
     eng.set_potential(potential)
     eng.set_pressure_model("isothermal")
-    eng.pressure_strength = 10.0
     for m in (1, 2, 8, 4, 1):
         eng.set_physics_multiplier(m)
         for _ in range(3):                                  # not a multiple of field_interval
             eng.step(1e-3)
-        assert eng.pm_solver.gas.density.shape == (eng.grid.height, eng.grid.width)
+        gas, grid = eng.pm_solver.gas, eng.grid
+        assert gas.density.shape == (grid.world_h / gas.cell_size, grid.world_w / gas.cell_size)
+        assert gas.cell_size in {m * grid.cell_size for m in (1, 2, 4)}
         eng.settle()
         assert eng.num_active == 20000 and bool(torch.isfinite(eng.vel[:20000]).all())
     vel = eng.vel[:20000].clone()

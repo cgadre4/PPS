@@ -130,6 +130,7 @@ class Scene:
     def drag_softening_with_pressure(self):
         self.eng.set_pressure_model("isothermal")
         self.eng.softening_length += 0.01
+        self.eng.pm_solver._smooth_key = None       # as if that were a new smoothing length every time
         self.step()
 
 

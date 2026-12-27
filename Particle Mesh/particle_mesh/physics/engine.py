@@ -34,7 +34,7 @@ class SimulationEngine:
     G: float                        # also the Coulomb constant
     gravity_range: float            # screening range; force_range_off or more: no screening
     friction: float
-    pressure_strength: float
+    sound_speed: float              # of the gas, in units of the scene's typical speed (Potential.speed_scale)
     gamma: float
     spring_k: float
     epsilon: float
@@ -323,6 +323,11 @@ class SimulationEngine:
             raise ValueError(f"Unknown pressure model: {model}")
         self.pressure_model = model
 
+    @property
+    def pressure(self) -> Pressure:
+        """The gas as it is set now."""
+        return Pressure(self.pressure_model, self.sound_speed, self.gamma)
+
     def capacity(self) -> int:
         """
         Maximum number of active particles for the current solver.
@@ -488,7 +493,7 @@ class SimulationEngine:
             self.potential,
             self.force_params,
             Push(dt, damping, uniform=uniform),
-            pressure=Pressure(self.pressure_model, self.pressure_strength, self.gamma),
+            pressure=self.pressure,
             recompute_field=recompute,
             before_gather=hook,
             window=window

@@ -106,11 +106,11 @@ def test_pressure_smoothing_does_not_wrap(make_engine):
     eng.G = 1e-6
     eng.softening_length = 4 * CS                                 # smoothing length: 4 cells
     eng.set_pressure_model('isothermal')
-    eng.pressure_strength = 1000.0
+    eng.sound_speed = 30.0 / math.sqrt(eng.G * n)
     eng.precompute_kernel()
     eng.step(1e-6)
-    grids = [torch.empty((GRID.height, GRID.width), device=eng.device) for _ in range(2)]
-    px, _ = pressure_acceleration(eng.pm_solver.gas, CS, *grids)
+    gas = eng.pm_solver.gas
+    px, _ = pressure_acceleration(gas, *(torch.empty_like(gas.density) for _ in range(2)))
     assert float(px[:, :8].abs().max()) > 0
     assert float(px[:, -8:].abs().max()) <= 1e-4 * float(px[:, :8].abs().max())
 
@@ -193,8 +193,9 @@ def test_screened_pm_matches_nbody(make_engine, potential, sep_cells, force_rang
 
 
 @pytest.mark.parametrize("backend", ["torch", "taichi"])
-@pytest.mark.parametrize("gamma", [None, 1.0, 1.67], ids=["no gas", "isothermal", "polytropic"])
-def test_sample_forces_matches_the_cic_gather(backend, gamma):
+@pytest.mark.parametrize("gamma,stride", [(None, 1), (1.0, 1), (1.67, 1), (1.67, 2)],
+                         ids=["no gas", "isothermal", "polytropic", "coarse gas"])
+def test_sample_forces_matches_the_cic_gather(backend, gamma, stride):
     """Spawn orbit speeds and arrows sample the field, and the gas pressure, exactly like the particle gather of both
     backends, including within half a cell of every mesh edge (clamped CIC, one-sided differences)."""
     kernels = K.TorchBackend() if backend == "torch" else K.TaichiBackend(block_local=False)
@@ -207,7 +208,7 @@ def test_sample_forces_matches_the_cic_gather(backend, gamma):
     solver.phi_scaled = phi_pad[:, :w]
     solver.strength = 0.7
     if gamma is not None:
-        solver.gas = K.Gas(torch.rand(h, w, generator=g), 2.0, gamma, 0.2)
+        solver.gas = K.Gas(torch.rand(h // stride, w // stride, generator=g), stride * cs, 2.0, gamma, 0.2, 0.7, 1.1)
     edges = torch.tensor([[0.1, 20.0], [0.9, 20.2], [w * cs - 0.1, 31.0], [w * cs - 0.9, 30.0], [50.0, 0.1],
                           [50.3, h * cs - 0.1], [0.2, 0.3], [w * cs - 0.2, h * cs - 0.3], [w * cs - 0.2, 0.3]])
     x = torch.cat((edges, torch.rand(2000, 2, generator=g) * torch.tensor([w * cs, h * cs])))
@@ -218,7 +219,7 @@ def test_sample_forces_matches_the_cic_gather(backend, gamma):
     kernels.advance(store, phi_pad, torch.zeros(h, 2 * w), cs, K.Push(dt, strength=solver.strength), solver.gas)
     assert int(store.escaped) == 0
     vel = store.vel / dt
-    ax, ay = solver.sample_forces(solver.corners(x), include_pressure=True)
+    ax, ay = solver.sample_forces(solver.corners(x), solver.gas_corners(x))
     assert (torch.stack((ax, ay), 1) - vel).abs().max() <= 1e-4     # the backends' own parity (test_kernels)
     assert float(vel[:len(edges)].abs().min()) > 0.0                    # the edge points do feel a force
 
@@ -249,7 +250,6 @@ def test_fft_padding_stays_zero(make_engine):
     eng = make_engine(20000)
     s = eng.pm_solver
     eng.set_pressure_model('isothermal')
-    eng.pressure_strength = 1.0
     for potential in ('gravity', 'coulomb', 'lennard_jones', 'gravity'):
         eng.set_potential(potential)
         for _ in range(2):

@@ -58,14 +58,15 @@ class ForceArrows:
         self._shape = torch.stack((from_x.view(-1), from_y.view(-1)))
 
     def _sample_points(self, engine, window):
-        """(solver.corners of the feet, (count, 1) mask of the feet on the mesh), cached while the camera and the mesh
-        stay the same."""
-        key = window, engine.grid_version
+        """(solver.corners and gas_corners of the feet, (count, 1) mask of the feet on the mesh), cached while the camera,
+        the mesh and the grid of the gas stay the same."""
+        solver = engine.pm_solver
+        key = window, engine.grid_version, solver.gas and solver.gas.cell_size
         if self._samples_key != key:
             world = (self._feet + 0.5) / window.scale       # the centre of the foot's render cell
             world[:, 0] += window.cam_x
             world[:, 1] += window.cam_y
-            self._samples = engine.pm_solver.corners(world), engine.particles.inside(world)[:, None]
+            self._samples = solver.corners(world), solver.gas_corners(world), engine.particles.inside(world)[:, None]
             self._samples_key = key
         return self._samples
 
@@ -80,8 +81,8 @@ class ForceArrows:
             return None
         if self._feet is None:
             self._build_constants(engine.device)
-        corners, inside = self._sample_points(engine, window)
-        accel = torch.stack(engine.pm_solver.sample_forces(corners, include_pressure=True), dim=1) * inside
+        corners, gas_corners, inside = self._sample_points(engine, window)
+        accel = torch.stack(engine.pm_solver.sample_forces(corners, gas_corners), dim=1) * inside
         size = accel.norm(dim=1)
         low, high = 10.0 ** min_log, 10.0 ** max_log
         fraction = ((size - low) / max(1e-5, high - low)).clamp_(0.0, 1.0)

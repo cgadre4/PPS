@@ -198,11 +198,13 @@ class SimulationGUI:
         # Universal Force Range (Yukawa screening)
         self._param(gui, "gravity_range")
 
-        # Gas pressure scaling
         if engine.solver.has_gas:
-            self._param(gui, "pressure")
+            self._param(gui, "sound_speed")
             if registry.GAS_MODELS[engine.pressure_model].uses_gamma:
                 self._param(gui, "polytropic_gamma")
+            used, wanted = engine.solver.sound_speed
+            if engine.pressure.active and used < wanted:
+                gui.text(f"Limited by the time step: {used:.0f} of {wanted:.0f} units/s")
 
         self._param(gui, "friction")
 

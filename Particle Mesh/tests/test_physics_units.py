@@ -52,7 +52,7 @@ def _clump(make_engine, n, radius, potential='gravity', mixed_charge=False):
     eng.G = 1e-6
     eng.friction = 0.0
     eng.pressure_model = 'isothermal'
-    eng.pressure_strength = 100.0
+    eng.sound_speed = 10.0 / math.sqrt(eng.G * n)         # 10 units/s, whatever n is
     eng.precompute_kernel()
     cx, cy = WORLD_W / 2.0, WORLD_H / 2.0
     g = torch.Generator(device=eng.device).manual_seed(3)

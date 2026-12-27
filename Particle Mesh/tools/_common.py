@@ -22,7 +22,6 @@ import torch
 
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS
 from particle_mesh.physics import engine as E
-from particle_mesh.physics.pm_solver import Pressure
 from particle_mesh.physics.registry import GAS_MODELS, POTENTIALS
 from particle_mesh.runtime.device import get_torch_device
 
@@ -70,11 +69,11 @@ def field_solve(eng):
     density. The particles are deposited by the first call only, except that Coulomb with pressure also needs their number
     density, which every call deposits."""
     solver, potential, params = eng.pm_solver, eng.potential, eng.force_params
-    pressure = Pressure(eng.pressure_model, eng.pressure_strength, eng.gamma)
+    dt = 1.0 / eng.settings.fps_target
 
     def solve():
         solver.solve_field(eng.particles, potential, params)
-        solver.update_gas(eng.particles, potential, params, pressure)
+        solver.update_gas(eng.particles, potential, params, eng.pressure, dt)
     return solve
 
 

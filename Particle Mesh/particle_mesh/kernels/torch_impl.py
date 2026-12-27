@@ -113,19 +113,22 @@ def _gather(buf, stencil):
 
 def gather_integrate(buffers: Buffers, stencil: CICStencil, pos: torch.Tensor, vel: torch.Tensor, mass: torch.Tensor,
                      num_active: int, force_x: torch.Tensor, force_y: torch.Tensor, dt: float, damping: float,
-                     use_charge: bool, strength: float, accel_x: torch.Tensor | None = None,
-                     accel_y: torch.Tensor | None = None, uniform_accel: tuple[float, float] = (0.0, 0.0)) -> None:
+                     use_charge: bool, strength: float,
+                     pressure: tuple[torch.Tensor, torch.Tensor, CICStencil] | None = None,
+                     uniform_accel: tuple[float, float] = (0.0, 0.0)) -> None:
     """Interpolate forces at the particles, kick and drift (semi-implicit Euler), in place.
-    force_x/force_y are scaled by `strength` and, with use_charge, by each particle's +/-1 charge; accel_x/accel_y
-    (optional grids: gas pressure) and uniform_accel (uniform gravity) are added without those factors."""
+    force_x/force_y are scaled by `strength` and, with use_charge, by each particle's +/-1 charge. pressure (the x and y
+    accelerations of the gas on a grid of its own, and the particles' stencil there) and uniform_accel (uniform gravity)
+    are added without those factors."""
     p = pos[:num_active]
     v = vel[:num_active]
     acc = _gather(buffers.padded_pair("forces", force_x, force_y), stencil)
     if use_charge:
         acc = acc * mass[:num_active].to(acc.dtype)
     v.add_(acc.t(), alpha=dt * strength)
-    if accel_x is not None:
-        v.add_(_gather(buffers.padded_pair("accel", accel_x, accel_y), stencil).t(), alpha=dt)
+    if pressure is not None:
+        accel_x, accel_y, gas_stencil = pressure
+        v.add_(_gather(buffers.padded_pair("accel", accel_x, accel_y), gas_stencil).t(), alpha=dt)
     if uniform_accel[0] != 0.0 or uniform_accel[1] != 0.0:
         v.add_(_const((uniform_accel[0] * dt, uniform_accel[1] * dt), v.device, v.dtype))
     v.mul_(damping)

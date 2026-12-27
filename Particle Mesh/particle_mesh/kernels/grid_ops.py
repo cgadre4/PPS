@@ -8,6 +8,10 @@ import torch
 
 from particle_mesh.kernels.interface import Gas
 
+# See smoothing_stride. Measured at 8192^2 (rms difference of the pressure acceleration at 1M, 16M and 100M particles,
+# whichever is largest): 3.7 % at 2.0, 2.8 % at 2.38 (one case of 3.1), 1 % at 3.75
+MIN_COARSE_SIGMA = 2.3
+
 
 def neg_gradient(src: torch.Tensor, out_x: torch.Tensor, out_y: torch.Tensor, cell_size: float,
                  prescaled: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
@@ -104,43 +108,60 @@ def sample_gradient(phi: torch.Tensor, corners: Corners) -> tuple[torch.Tensor, 
     return ((west - east) * corners.weight_x).sum(dim=0), ((south - north) * corners.weight_y).sum(dim=0)
 
 
-def pressure_acceleration(gas: Gas, cell_size: float, out_x: torch.Tensor,
-                          out_y: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """Writes the acceleration -grad(P) / rho of a kernels.interface.Gas into out_x / out_y (as for neg_gradient)."""
-    rho = gas.density
-    p = rho if gas.gamma == 1.0 else rho ** gas.gamma          # no pow pass when isothermal (AUDIT §8 F22)
+def pressure_of(gas: Gas, rho: torch.Tensor) -> torch.Tensor:
+    """P / strength of a Gas at the densities rho: rho itself if it is isothermal."""
+    if gas.gamma == 1.0:                    # no pow pass when isothermal (AUDIT §8 F22)
+        return rho
+    return rho * (rho / gas.reference).pow_(gas.gamma - 1.0).clamp_(max=gas.cap)
+
+
+def pressure_acceleration(gas: Gas, out_x: torch.Tensor, out_y: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Writes the acceleration -grad(P) / rho of a kernels.interface.Gas into out_x / out_y (as for neg_gradient), which
+    have the shape of its density."""
     # Differences of P / strength; strength / (2 dx) rides on the division by rho
-    neg_gradient(p, out_x, out_y, cell_size, prescaled=True)
-    divisor = rho.clamp(min=gas.floor).mul_(2.0 * cell_size / gas.strength)
+    neg_gradient(pressure_of(gas, gas.density), out_x, out_y, gas.cell_size, prescaled=True)
+    divisor = gas.density.clamp(min=gas.floor).mul_(2.0 * gas.cell_size / gas.strength)
     return out_x.div_(divisor), out_y.div_(divisor)
 
 
-def sample_pressure(gas: Gas, corners: Corners, cell_size: float) -> tuple[torch.Tensor, torch.Tensor]:
-    """The (x, y) components of pressure_acceleration at the positions behind `corners`, without the grids."""
-    west, east, south, north = _neighbours(gas.density, corners)
-    if gas.gamma != 1.0:
-        west, east, south, north = (rho ** gas.gamma for rho in (west, east, south, north))
-    scale = gas.strength / (2.0 * cell_size) / gas.density[corners.j, corners.i].clamp_(min=gas.floor)
+def sample_pressure(gas: Gas, corners: Corners) -> tuple[torch.Tensor, torch.Tensor]:
+    """The (x, y) components of pressure_acceleration at the positions behind `corners`, which are those of the gas's own
+    grid, without building the two grids."""
+    west, east, south, north = (pressure_of(gas, rho) for rho in _neighbours(gas.density, corners))
+    scale = gas.strength / (2.0 * gas.cell_size) / gas.density[corners.j, corners.i].clamp_(min=gas.floor)
     return (((west - east) * corners.weight_x * scale).sum(dim=0),
             ((south - north) * corners.weight_y * scale).sum(dim=0))
 
 
-def gaussian_weights(sigma_cells: float, device: torch.device) -> torch.Tensor:
-    """Normalised (2 r + 1,) weights of a Gaussian with standard deviation sigma_cells, cut at r = ceil(4 sigma).
-    Computed on the device: an upload would wait for the GPU, in every frame in which the softening slider moves."""
-    r = math.ceil(4.0 * sigma_cells)
-    x = torch.arange(-r, r + 1, dtype=torch.float64, device=device)
-    w = torch.exp(-0.5 * (x / sigma_cells) ** 2)
+def smoothing_stride(sigma_cells: float, grid_w: int, grid_h: int) -> int:
+    """How many cells of the mesh a cell of the smoothed density may span: 1, 2 or 4. With at least MIN_COARSE_SIGMA of
+    its cells per standard deviation, the pressure acceleration is within 3 % (rms) of the one on the full mesh."""
+    return next((m for m in (4, 2) if sigma_cells >= MIN_COARSE_SIGMA * m and grid_w % m == grid_h % m == 0), 1)
+
+
+def gaussian_weights(sigma_cells: float, device: torch.device, stride: int = 1) -> torch.Tensor:
+    """
+    Normalised weights of a Gaussian with standard deviation sigma_cells, cut at 4 of them, for smoothing onto a grid of
+    every stride-th cell (kernels.smooth). Taking differences over two cells of a coarse grid smooths as well, by a
+    variance of stride^2 / 3, so the Gaussian is narrower by what that is more than on the full grid: without that the
+    pressure was off by 2 to 3 times as much.
+    Computed on the device: an upload would wait for the GPU, in every frame in which the smoothing length changes.
+    """
+    sigma = math.sqrt(sigma_cells ** 2 - (stride ** 2 - 1) / 3.0)
+    count = 2 * math.ceil(4.0 * sigma) + stride % 2         # centred on a cell, or between two for an even stride
+    x = torch.arange(count, dtype=torch.float64, device=device) - (count - 1) / 2
+    w = torch.exp(-0.5 * (x / sigma) ** 2)
     return (w / w.sum()).to(torch.float32)
 
 
-def gaussian_smooth(grid: torch.Tensor, weights: torch.Tensor) -> torch.Tensor:
+def gaussian_smooth(grid: torch.Tensor, weights: torch.Tensor, stride: int = 1) -> torch.Tensor:
     """
     Separable smoothing of an (H, W) grid with symmetric 1D weights, as if the grid were surrounded by zeros (open
-    boundary: nothing wraps or leaks across an edge). Non-negative weights keep a non-negative grid non-negative.
+    boundary: nothing wraps or leaks across an edge), onto an (H // stride, W // stride) grid. Non-negative weights keep
+    a non-negative grid non-negative.
     Each pass treats its lines as a batch of 1D signals: 2.3 / 2.9 / 4.5 ms in total at 8192^2 for sigma 1.5 / 4 / 10
     cells on an RTX 5090, against 2.4 / 4.6 / 9.6 ms with conv2d. Columns first, so the result is row-major.
     """
-    kernel, pad = weights.view(1, 1, -1), len(weights) // 2
-    columns = torch.nn.functional.conv1d(grid.t()[:, None], kernel, padding=pad)[:, 0]
-    return torch.nn.functional.conv1d(columns.t()[:, None], kernel, padding=pad)[:, 0]
+    kernel, pad = weights.view(1, 1, -1), (len(weights) - stride) // 2
+    columns = torch.nn.functional.conv1d(grid.t()[:, None], kernel, stride=stride, padding=pad)[:, 0]
+    return torch.nn.functional.conv1d(columns.t()[:, None], kernel, stride=stride, padding=pad)[:, 0]

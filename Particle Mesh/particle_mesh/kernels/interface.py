@@ -7,6 +7,7 @@ and a compaction in every step, so a fused backend only moves it to (PARKED, PAR
 velocity. Every kernel skips parked particles, and the next sort or compaction (physics.particles.ParticleStore) drops
 them for good.
 """
+import math
 from typing import NamedTuple, Protocol
 
 import torch
@@ -31,12 +32,18 @@ class Push(NamedTuple):
 
 
 class Gas(NamedTuple):
-    """Gas pressure P = strength * rho^gamma, whose acceleration is -grad(P) / rho. It depends on neither the particles'
-    charge nor the field strength."""
-    density: torch.Tensor           # rho: contiguous (H, W) smoothed number density per unit area, >= 0
-    strength: float
+    """
+    Gas pressure P = strength * rho * min((rho / reference) ^ (gamma - 1), cap), whose acceleration is -grad(P) / rho. It
+    depends on neither the particles' charge nor the field strength. The density may lie on a coarser grid than the
+    physics mesh, which covers the same world with cells of a whole number of mesh cells.
+    """
+    density: torch.Tensor           # rho: contiguous (rows, columns), smoothed number density per unit area, >= 0
+    cell_size: float                # of the density's grid
+    strength: float                 # the square of the sound speed, for an isothermal gas and at the reference density
     gamma: float = 1.0              # 1: isothermal, which only depends on the density's profile, not on its amplitude
     floor: float = 0.0              # the rho divided by is at least this, which keeps nearly empty cells finite
+    reference: float = 1.0
+    cap: float = math.inf
 
 
 class Particles(Protocol):
@@ -69,9 +76,10 @@ class ParticleKernels(Protocol):
     def park_disk(self, particles: Particles, x: float, y: float, radius: float) -> None:
         """Fused backends only: park the live particles within radius of (x, y), and count them in particles.escaped."""
 
-    def smooth(self, density: torch.Tensor, grid_w: int, weights: torch.Tensor) -> torch.Tensor:
-        """density[:, :grid_w] smoothed along both axes with symmetric 1D weights (an odd number of them), as if zeros
-        surrounded the mesh. density is laid out as for deposit(). Returns a new contiguous (H, grid_w) grid."""
+    def smooth(self, density: torch.Tensor, grid_w: int, weights: torch.Tensor, stride: int = 1) -> torch.Tensor:
+        """density[:, :grid_w] smoothed along both axes with symmetric 1D weights (grid_ops.gaussian_weights for the same
+        stride), as if zeros surrounded the mesh. density is laid out as for deposit(). Returns a new contiguous
+        (H // stride, grid_w // stride) grid: the values at the centres of blocks of stride x stride cells."""
 
     def advance(self, particles: Particles, phi_pad: torch.Tensor, density: torch.Tensor, cell_size: float, push: Push,
                 gas: Gas | None = None, window: ViewWindow | None = None) -> torch.Tensor | None:

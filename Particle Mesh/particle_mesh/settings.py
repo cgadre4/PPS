@@ -290,7 +290,8 @@ for _name, _option in _OPTIONS.items():
     _SECTIONS[_option.section][_option.key] = _name         # section -> key -> Settings field (or slider)
 # Keys of older versions, and what a local config that still has one is told to do
 _REMOVED = {("display", "FONT_SIZE"): "delete the line", ("simulation", "TORCH_COMPILE"): "delete the line",
-            ("simulation", "RENDER_CELL_SIZE"): "use RENDER_CELL_MULTIPLIER"}
+            ("simulation", "RENDER_CELL_SIZE"): "use RENDER_CELL_MULTIPLIER",
+            ("sliders", "pressure"): "use sound_speed, which is relative to the typical speed of the scene"}
 
 
 def _suggestion(name, known):

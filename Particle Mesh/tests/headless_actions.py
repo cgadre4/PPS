@@ -424,10 +424,10 @@ for kind, button in POTENTIAL_BUTTONS.items():
 if PM:
     for button in ("Gas: Isothermal", "Gas: Polytropic"):
         step(button, FRAMES, press={button})
-        for lab in ("pressure", "polytropic_gamma"):
+        for lab in ("sound_speed", "polytropic_gamma"):
             for end in ("min", "max"):
                 step(f"{button}: {lab} {end}", FRAMES, sliders={lab: end}, held={LMB}, cursor=SCENE)
-    step("gas pressure P default", 1, sliders={"pressure": "default", "polytropic_gamma": "default"})
+    step("gas defaults", 1, sliders={"sound_speed": "default", "polytropic_gamma": "default"})
     step("Gas: None", FRAMES, press={"Gas: None"})
 
 # --- frame rate caps (the script does not throttle, so this only presses the buttons)
