@@ -22,7 +22,7 @@ def _pair_accel(make_engine, solver, potential, x0, x1, force_range=8192.0, **pa
     """x-acceleration of particle 0 (at x0) from particle 1 (at x1), both at rest, after one tiny step."""
     eng = make_engine(2, solver)
     eng.potential_type = potential
-    eng.G = params.get('G', 1.0)
+    eng.G = eng.coulomb = params.get('G', 1.0)
     eng.spring_k = params.get('spring_k', 0.1)
     eng.epsilon = params.get('epsilon', 1000.0)
     eng.sigma = params.get('sigma', 40.0)

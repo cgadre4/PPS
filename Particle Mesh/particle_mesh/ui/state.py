@@ -27,6 +27,7 @@ class Controls:
     spawn_density: float    # spawned particles per screen pixel^2
     log_time: float         # log10 of the time-scale multiplier
     fps_cap: float          # frames per second at most; 0: as many as possible
+    brush_charge: str = "+"  # what the brush paints under a potential that uses charges: one of registry.CHARGES
     ui_open: bool = True    # panel visible
     resolution: ResolutionRequest = field(default_factory=ResolutionRequest)
 

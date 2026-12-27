@@ -137,7 +137,7 @@ def _pair_velocity(eng, centre, **params):
     return eng.vel[0, 0].item()
 
 
-@pytest.mark.parametrize("potential,name", [("gravity", "G"), ("coulomb", "G"), ("harmonic", "spring_k")])
+@pytest.mark.parametrize("potential,name", [("gravity", "G"), ("coulomb", "coulomb"), ("harmonic", "spring_k")])
 @pytest.mark.parametrize("field_interval", [1, 2])
 def test_strength_acts_on_the_next_step_without_a_rebuild(make_engine, centre, potential, name, field_interval):
     """G, the Coulomb constant and spring_k scale the gathered force: no kernel rebuild, no delay, and they act

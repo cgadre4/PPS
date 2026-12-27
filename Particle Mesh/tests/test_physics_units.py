@@ -11,7 +11,7 @@ def _pair_accel(make_engine, solver, potential, sep, q=(1, 1), G=1.0, spring_k=0
     """Acceleration of the left particle of a pair after one tiny step from rest."""
     eng = make_engine(2, solver)
     eng.potential_type = potential
-    eng.G = G
+    eng.G = eng.coulomb = G
     eng.spring_k = spring_k
     eng.gravity_range = 8192.0
     eng.friction = 0.0
@@ -49,7 +49,7 @@ def test_pm_matches_nbody_harmonic(make_engine):
 def _clump(make_engine, n, radius, potential='gravity', mixed_charge=False):
     eng = make_engine(0)
     eng.potential_type = potential
-    eng.G = 1e-6
+    eng.G = eng.coulomb = 1e-6
     eng.friction = 0.0
     eng.pressure_model = 'isothermal'
     eng.sound_speed = 10.0 / math.sqrt(eng.G * n)         # 10 units/s, whatever n is

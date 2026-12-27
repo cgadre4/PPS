@@ -111,10 +111,14 @@ POTENTIALS: Mapping[str, Potential] = _table(
         "coulomb", "Coulomb", "Electric charges: equal ones repel, opposite ones attract each other",
         attraction=lambda p, d: _inverse_distance(-p.coulomb, p, d),    # the solvers multiply by the target's charge
         strength=lambda p, n: p.coulomb,
-        taichi_kind=1, params=("gravity",), uses_charge=True,
+        taichi_kind=1, params=("coulomb",), uses_charge=True,
         thermal_speed=lambda p, n: 0.1 * math.sqrt(p.coulomb * n),
         speed_scale=lambda p, n: math.sqrt(p.coulomb * n)),
 )
+
+
+# What the brush paints under a potential that uses charges: all positive, all negative, or each at random
+CHARGES = ("+", "-", "mixed")
 
 
 @dataclass(frozen=True)

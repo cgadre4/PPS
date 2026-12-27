@@ -105,7 +105,8 @@ class Scene:
     def paint_charges(self):
         if self.eng.potential_type != "coulomb":
             self.eng.set_potential("coulomb")
-        self.paint()
+        self.eng.add_galaxy(*self.centre, 200.0, count=2000, vel_mult=1.0, charge="mixed")
+        self.step()
 
     def sort_while_the_gpu_is_behind(self):
         """Three steps, a sort due in every one. Whatever was under way, one of them finishes or begins a sort and the last

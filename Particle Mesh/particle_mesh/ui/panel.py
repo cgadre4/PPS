@@ -238,6 +238,12 @@ class SimulationGUI:
         self._param(gui, "spawn_velocity")
         self._param(gui, "spawn_density")
 
+        if engine.potential.uses_charge:
+            gui.text(f"Brush charge: {controls.brush_charge}")
+            for charge in registry.CHARGES:
+                if gui.button(f"Paint: {charge}"):
+                    controls.brush_charge = charge
+
         spawn_type_text = "Uniform Disk" if engine.uniform_spawn else "Dense Core"
         gui.text(f"Spawn Mode: {spawn_type_text}")
         if gui.button("Toggle Spawn Mode"):

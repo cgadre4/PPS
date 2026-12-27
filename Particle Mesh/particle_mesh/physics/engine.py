@@ -31,7 +31,8 @@ class SimulationEngine:
     around to the opposite edge), and forces come from an isolated (zero-padded) field solve with no periodic images.
     """
     # The parameters: those of params.PARAMS whose owner is the engine. They start with the settings' values
-    G: float                        # also the Coulomb constant
+    G: float
+    coulomb: float
     gravity_range: float            # screening range; force_range_off or more: no screening
     friction: float
     sound_speed: float              # of the gas, in units of the scene's typical speed (Potential.speed_scale)
@@ -334,19 +335,18 @@ class SimulationEngine:
         """
         return self.settings.nbody_capacity if self.solver_type == 'nbody' else self.settings.max_particles
 
-    def _new_masses(self, count):
-        """
-        Masses for newly spawned particles: 1, or a random charge of +/-1 if the potential uses charges.
-        """
-        if self.potential.uses_charge:
+    def _new_masses(self, count, charge="mixed"):
+        """Masses for newly spawned particles: 1, or, if the potential uses charges, one of registry.CHARGES."""
+        if self.potential.uses_charge and charge == "mixed":
             return torch.randint(0, 2, (count,), device=self.device, dtype=torch.int8) * 2 - 1
-        return torch.ones(count, device=self.device, dtype=torch.int8)
+        sign = -1 if self.potential.uses_charge and charge == "-" else 1
+        return torch.full((count,), sign, device=self.device, dtype=torch.int8)
 
     @property
     def force_params(self) -> ForceParams:
         """The parameters of the force laws as they are now."""
         off = self.gravity_range >= self.force_range_off
-        return ForceParams(gravity=self.G, coulomb=self.G, spring_k=self.spring_k, epsilon=self.epsilon, sigma=self.sigma,
+        return ForceParams(gravity=self.G, coulomb=self.coulomb, spring_k=self.spring_k, epsilon=self.epsilon, sigma=self.sigma,
                            softening_length=self.softening_length,
                            force_range=math.inf if off else self.gravity_range)
 
@@ -381,9 +381,12 @@ class SimulationEngine:
         return self.particles.free_slots(self.capacity(), wanted)
 
     def add_galaxy(self, world_x: float, world_y: float, world_radius: float, count: int = 5000,
-                   vel_mult: float = 0.0) -> None:
+                   vel_mult: float = 0.0, charge: str = "+") -> None:
         """Spawn a disk of particles. vel_mult: for a potential with orbits a multiple of the circular orbit speed,
-        which each particle gets in the next step (see _pending_orbits); for the others of Potential.thermal_speed."""
+        which each particle gets in the next step (see _pending_orbits); for the others of Potential.thermal_speed.
+        charge: one of registry.CHARGES, for a potential that uses them."""
+        if charge not in registry.CHARGES:
+            raise ValueError(f"Unknown charge {charge!r}: use one of {registry.CHARGES}")
         count = self._free_slots(int(count))
         if count <= 0:
             return
@@ -401,7 +404,7 @@ class SimulationEngine:
             if count == 0:
                 return
 
-        start, end = self.particles.append(new_pos, new_vel, self._new_masses(count))
+        start, end = self.particles.append(new_pos, new_vel, self._new_masses(count, charge))
         self._field_dirty = True
         if potential.orbits and vel_mult != 0.0:        # once the field has been measured
             self._pending_orbits.append((start, end, world_x, world_y, vel_mult))

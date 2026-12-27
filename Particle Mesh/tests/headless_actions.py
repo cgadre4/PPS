@@ -411,6 +411,9 @@ for kind, button in POTENTIAL_BUTTONS.items():
     step(f"potential {kind}", FRAMES, press={button})
     step(f"{kind}: spawn", FRAMES, held={LMB}, cursor=SCENE)
     step(f"{kind}: erase", 1, held={RMB}, cursor=SCENE)
+    if registry.POTENTIALS[kind].uses_charge:
+        for charge in (*registry.CHARGES[::-1],):       # ends with the default
+            step(f"{kind}: paint {charge}", FRAMES, press={f"Paint: {charge}"}, held={LMB}, cursor=SCENE)
     for lab in OWN_SLIDERS[kind] + SHARED:
         for end in ("min", "max"):
             step(f"{kind}: {lab} {end}", 1, sliders={lab: end})

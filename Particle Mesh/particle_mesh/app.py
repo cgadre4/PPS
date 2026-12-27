@@ -120,7 +120,7 @@ class App:
         intent = self.controller.process(engine, view, self.palettes, controls, self.panel.ui_w)
         if intent.spawn:
             engine.add_galaxy(intent.world_x, intent.world_y, intent.world_radius, count=intent.spawn_count,
-                              vel_mult=controls.spawn_vel)
+                              vel_mult=controls.spawn_vel, charge=controls.brush_charge)
         if intent.erase:
             engine.remove_particles(intent.world_x, intent.world_y, intent.world_radius)
 

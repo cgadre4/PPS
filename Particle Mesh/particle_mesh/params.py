@@ -72,6 +72,8 @@ PARAMS: Mapping[str, ParamSpec] = _table(
               help="Lennard-Jones: how strongly neighbours hold on to each other"),
     ParamSpec("sigma", "engine", "sigma", "Sigma", 5.0, 200.0, 40.0, "units", shapes_kernel=True,
               help="Lennard-Jones: the size of a particle. The mesh needs about 20 cells to resolve it"),
+    ParamSpec("coulomb", "engine", "coulomb", "Coulomb constant", 0.01, 1000.0, 5.0, scale="log",
+              help="Strength of the forces between charges"),
     ParamSpec("gravity_range", "engine", "gravity_range", "Force range", 1.0, 8192.0, 8192.0, "units", "log",
               shapes_kernel=True, top_text="off", help="Forces fade out over this distance. Off: they reach everywhere"),
     ParamSpec("softening_length", "engine", "softening_length", "Softening", 0.1, 10.0, 1.5, "units", shapes_kernel=True,
