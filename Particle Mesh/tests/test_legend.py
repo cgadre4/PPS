@@ -1,0 +1,125 @@
+"""The legend: its numbers are those that the colours were made with, and its bar has the colours of the picture."""
+import math
+
+import pytest
+import torch
+
+from particle_mesh.geometry import ViewSpec
+from particle_mesh.kernels.interface import SUMS
+from particle_mesh.render import color_modes
+from particle_mesh.render.density import DensityPicture
+from particle_mesh.render.legend import EDGE_COLOR, Legend, LegendBar, number
+from particle_mesh.render.mesh_renderer import MeshRenderer
+from particle_mesh.render.palettes import Palettes
+from particle_mesh.render.potential import PotentialPicture
+from particle_mesh.view_state import ViewState
+from support import DEVICE, TEST_SETTINGS, make_session
+from test_controls import FakeImGui
+
+COLORS = Palettes(DEVICE).get(0)
+
+
+def test_numbers_are_short():
+    assert [number(v) for v in (0.0, 1.0, 293.4, 12345.0, 0.012345, -2.5, 1.5e9, 99.96)] == [
+        "0", "1", "293", "12,300", "0.0123", "-2.5", "1.5e+09", "100"]
+    assert Legend("Density", "particles per pixel", 1.0, 293.0, "log").text == "Density: 1 to 293 particles per pixel"
+
+
+@pytest.mark.parametrize("screen,cell,length,thickness", [((3840, 2160), 1, 560, 28), ((3840, 2160), 4, 140, 7),
+                                                          ((1920, 1080), 1, 280, 14)])
+def test_the_bar_is_as_large_on_every_screen(screen, cell, length, thickness):
+    view = ViewSpec(*screen, cell)
+    image = torch.zeros((view.width, view.height), dtype=torch.int32)
+    picture = DensityPicture()
+    picture.draw(torch.ones((8, 8), dtype=torch.int32), 1.0, COLORS.cpu(), ViewState())
+    LegendBar(view).draw(image, picture.scale)
+    lit = (image != 0) & (image != EDGE_COLOR)
+    x, y = lit.any(dim=1).nonzero().view(-1), lit.any(dim=0).nonzero().view(-1)
+    assert (len(x), len(y)) == (length, thickness) and lit.sum() == length * thickness
+    assert x[0] > view.width / 2 and view.width - x[-1] == y[0] + 1         # in the lower right corner
+
+
+def test_the_density_bar_has_the_colours_of_the_picture():
+    counts = torch.tensor([1, 1, 1, 10, 100, 100], dtype=torch.int32, device=DEVICE).repeat(64, 16)
+    picture = DensityPicture()
+    image = picture.draw(counts.clone(), 1.0, COLORS, ViewState(auto_exposure=True))
+    legend, colors = picture.scale.legend, picture.scale.colors(201)
+    assert (legend.low, legend.high, legend.scale) == (1.0, pytest.approx(100.0, rel=0.05), "log")
+
+    def bytes_of(packed):
+        return packed.cpu().view(-1, 1).view(torch.uint8).int()
+    for count in (1, 10, 100):
+        at = min(200, round(200 * math.log(count) / math.log(legend.high)))
+        shown = image[counts == count][:1]
+        assert (bytes_of(colors[at:at + 1]) - bytes_of(shown)).abs().max() <= 2
+
+
+@pytest.mark.parametrize("key", [key for key, mode in color_modes.MODES.items() if mode.sums])
+def test_every_mode_has_a_bar(key):
+    mode = color_modes.MODES[key]
+    picture = DensityPicture()
+    counts = torch.full((64, 64), 4, dtype=torch.int32, device=DEVICE)
+    sums = torch.full((SUMS[mode.sums], 64, 64), 12.0, device=DEVICE)
+    sums[-1] = 4.0                                      # a mean of 3
+    if key == "spread":
+        sums[-2] = 4.0 * (9.0 + 9.0 + 25.0)
+    picture.draw(counts, 1.0, COLORS, ViewState(), mode=mode, sums=sums)
+    legend, colors = picture.scale.legend, picture.scale.colors(64)
+    assert legend.quantity == mode.label and legend.unit and colors.shape == (64,) and len(colors.unique()) > 30
+    assert (legend.low, legend.high) == pytest.approx({"speed": (0.0, 3.0), "spread": (0.0, 5.0), "direction": (0.0, 360.0),
+                                                       "charge": (-1.0, 1.0)}[key])
+
+
+@pytest.mark.parametrize("low,high,signed,ends", [(-10.0, -2.0, False, (-10.0, -2.0)), (-4.0, 8.0, True, (-8.0, 8.0)),
+                                                  (2.0, 8.0, True, (2.0, 8.0)), (-8.0, -2.0, True, (-8.0, -2.0))])
+def test_the_bar_of_the_potential(low, high, signed, ends):
+    phi = torch.linspace(low, high, 400, device=DEVICE)[:, None].repeat(1, 100)
+    picture = PotentialPicture()
+    image = picture.draw(phi, COLORS, signed)
+    legend, colors = picture.scale.legend, picture.scale.colors(101)
+    assert (legend.low, legend.high) == pytest.approx(ends, abs=0.02 * (high - low))
+    place = min(range(400), key=lambda k: abs(low + (high - low) * k / 399 - (ends[0] + 0.3 * (ends[1] - ends[0]))))
+    near = image[max(place - 6, 0):place + 7].cpu().unique()        # some of them lie under a contour line
+    bar = {c & 0xFF for c in colors[28:33].tolist()}
+    assert any(abs((c & 0xFF) - b) <= 6 for c in near.tolist() for b in bar)
+
+
+def test_no_arrow_starts_on_the_bar(make_engine):
+    engine = make_engine(5000)
+    engine.precompute_kernel()
+    engine.step(1e-3)
+    renderer, camera = MeshRenderer(engine.kernels, TEST_SETTINGS), make_session(engine).camera
+    lines = renderer._arrows.vertices(engine, renderer.window(camera)).view(-1, 6, 12)[..., :2].cpu()
+    feet = lines[:, 0] * torch.tensor([renderer.picture.width, renderer.picture.height])
+    there = (lines[:, 1] != lines[:, 0]).any(dim=1)
+    x, y = renderer._bar.around
+    on_it = (feet[:, 0] > x.start) & (feet[:, 0] < x.stop) & (feet[:, 1] < y.stop)
+    assert there[~on_it].any() and not there[on_it].any() and on_it.any()
+
+
+def test_a_flat_potential_has_no_legend():
+    picture = PotentialPicture()
+    picture.draw(torch.zeros((100, 100), device=DEVICE), COLORS)
+    assert picture.scale is None
+
+
+def test_the_panel_says_what_the_colours_stand_for(make_engine):
+    from particle_mesh.ui.panel import Panel
+    engine = make_engine(5000)
+    renderer = MeshRenderer(engine.kernels, TEST_SETTINGS)
+    session = make_session(engine, renderer=renderer)
+    engine.precompute_kernel()
+
+    def texts():
+        gui = FakeImGui({})
+        Panel().render(gui, session)
+        return gui.texts
+    assert not any(" to " in line and "zoom 1" in line for line in texts())
+    renderer._image(engine, session.camera, COLORS, session.view)
+    assert session.legend.text in texts() and session.legend.text.endswith("particles per pixel at zoom 1")
+    session.view.show_potential = True
+    engine.refresh(1e-3, need_field=True)
+    renderer._image(engine, session.camera, COLORS, session.view)
+    assert session.legend.quantity == "Potential"
+    renderer.reset()
+    assert session.legend is None

@@ -12,6 +12,7 @@ from particle_mesh.physics.history import History
 from particle_mesh.physics.outcome import short
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import EASE_SECONDS, SimulationCamera
+from particle_mesh.render.legend import Legend
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.settings import Settings
@@ -72,6 +73,11 @@ class Session:
             setattr(self._owners[spec.owner], spec.attribute, spec.clamp(float(value)))
 
     # ------------------------------------------------------------------ the view
+
+    @property
+    def legend(self) -> Legend | None:
+        """What the colours of the last picture stand for. None: there is no picture, or it is not known yet."""
+        return self.renderer.legend
 
     def _aim(self):
         """The camera, looking at the middle of what the panel leaves free."""

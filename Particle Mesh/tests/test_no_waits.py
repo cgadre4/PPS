@@ -79,7 +79,7 @@ class Scene:
     def draw(self):
         """Everything of a density frame up to GGUI's hand-off, which has to wait for the frame before."""
         colors = self.palettes.get(self.palette)
-        image = self.renderer._density_image(self.step(), self.eng, self.camera, colors, self.view)
+        image = self.renderer._image(self.eng, self.camera, colors, self.view, self.step())
         self.renderer._presenter.submit(image)
 
     def zoom(self):

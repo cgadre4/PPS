@@ -87,6 +87,12 @@ def count_light(color_map: torch.Tensor, curve: Tone, share: float, floor: float
     return light
 
 
+def bar(color_map: torch.Tensor, curve: Tone, length: int) -> torch.Tensor:
+    """(length,) packed colours of 1 to curve.top particles per world unit squared, evenly in the logarithm."""
+    u = torch.linspace(0.0, math.log2(curve.top), length, device=color_map.device).exp2_()
+    return pack(to_srgb(_light(to_linear(color_map / 255.0), curve, u)) * 255.0)
+
+
 def color_counts(counts: torch.Tensor, table: torch.Tensor) -> torch.Tensor:
     """Packed colours of integer counts through a table with an entry for each. Overwrites counts."""
     return table[counts.clamp_(max=len(table) - 1)]

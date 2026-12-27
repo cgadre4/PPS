@@ -29,6 +29,8 @@ MAX_SAMPLES = 25_000_000
 PALETTE_PART = 0.12, 0.75
 # The upper end is this much brighter than the lower one: dark yellow does not look like more than bright violet
 EMPHASIS = 1.5
+# The brightness of the legend's bar
+BAR_LEVEL = 120
 # A flow has its full hue from this part of the scale's end on
 FULL_FLOW = 0.4
 
@@ -47,6 +49,10 @@ class ColorMode:
     row: Callable[[torch.Tensor, float], torch.Tensor] | None = None
     # The palette -> the hues, (rows, 3) linear light. Only their ratios count
     hues: Callable[[torch.Tensor], torch.Tensor] | None = None
+    # For the legend: what the ends of the scale are, given its upper end, in which unit, and the row at 0 to 1 between them
+    ends: Callable[[float], tuple[float, float]] = lambda top: (0.0, top)
+    unit: str = ""
+    bar: Callable[[torch.Tensor], torch.Tensor] = lambda at: at * (HUES - 1)
     unknown: int = HUES // 2    # the row of cells whose particles were all left out
     emphasis: float = 0.0       # how much brighter the last row is than the first, relative to it
     crowd: int = 0              # take the means over about this many particles, not over those of a single cell
@@ -83,6 +89,11 @@ def _flow_row(means, top):
     return angle.mul_(FRESHNESS).add_(fresh)
 
 
+def _flow_bar(at):
+    """The full hue of the directions from 0 to 360 degrees."""
+    return at.mul(ANGLES).round_().remainder_(ANGLES).mul_(FRESHNESS).add_(FRESHNESS - 1)
+
+
 def _spread(means):
     x, y, square = means
     return (square - x * x - y * y).clamp_(min=0.0).sqrt_()
@@ -94,17 +105,19 @@ def _table(*rows):
 
 # In the order in which they are shown
 MODES: Mapping[str, ColorMode] = _table(
-    ColorMode("density", "Density", "How many particles there are"),
+    ColorMode("density", "Density", "How many particles there are", unit="particles per pixel at zoom 1"),
     ColorMode("speed", "Speed", "How fast the particles are", "speed",
               amount=lambda means: means[0], row=lambda means, top: means[0] * ((HUES - 1) / top), hues=_palette_hues,
-              emphasis=EMPHASIS),
+              unit="units per second", emphasis=EMPHASIS),
     ColorMode("direction", "Direction", "Where they move: a hue for every direction, grey where they do not agree or rest",
-              "velocity", amount=lambda means: torch.hypot(*means), row=_flow_row, hues=_flow_hues, unknown=0),
+              "velocity", amount=lambda means: torch.hypot(*means), row=_flow_row, hues=_flow_hues,
+              ends=lambda top: (0.0, 360.0), unit="degrees, counterclockwise from the right", bar=_flow_bar, unknown=0),
     ColorMode("spread", "Spread", "How different the velocities at one place are: the temperature of the crowd", "spread",
               amount=_spread, row=lambda means, top: _spread(means).mul_((HUES - 1) / top), hues=_palette_hues,
-              emphasis=EMPHASIS, crowd=12),
+              unit="units per second", emphasis=EMPHASIS, crowd=12),
     ColorMode("charge", "Charge", "Orange: positive, blue: negative, grey: as many of both", "charge",
-              row=lambda means, top: (means[0] + 1.0).mul_((HUES - 1) / 2.0), hues=_constant(SIGNED_HUES.ramp), uses_charge=True),
+              row=lambda means, top: (means[0] + 1.0).mul_((HUES - 1) / 2.0), hues=_constant(SIGNED_HUES.ramp),
+              ends=lambda top: (-1.0, 1.0), unit="charge per particle", uses_charge=True),
 )
 
 

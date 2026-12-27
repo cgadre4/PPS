@@ -118,6 +118,7 @@ class View(Section):
         camera = session.camera
         choice(gui, session, ["view_density", "view_potential", "arrows"])
         choice(gui, session, [f"color.{key}" for key in (color_modes.AUTO, *color_modes.MODES)])
+        gui.text(session.legend.text if session.legend else "")
         choice(gui, session, [f"palette.{palette.name.lower()}" for palette in PALETTES])
         choice(gui, session, ["auto_exposure"])
         param_slider(gui, session, "exposure")

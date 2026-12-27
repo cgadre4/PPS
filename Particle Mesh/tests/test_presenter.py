@@ -17,7 +17,7 @@ from particle_mesh.render.frame_presenter import FramePresenter, Stroke
 from particle_mesh.render.palettes import Palettes, luminance
 from particle_mesh.runtime.device import copy_stream
 from particle_mesh.view_state import ViewState, ViewWindow
-from support import DEVICE, TEST_SETTINGS, make_session
+from support import DEVICE, TEST_SETTINGS, make_session, without_legend
 
 W, H = 6, 4
 STROKES = Stroke(0.5, (0.1, 0.1, 0.1)), Stroke(0.25, (0.9, 0.9, 0.9))
@@ -326,7 +326,7 @@ def check_frames(eng, monkeypatch, overlap):
         app.frame()
         r = app.mesh_renderer
         counts = splat(eng.pos, eng.num_active, r.window(app.camera))
-        image = r._density_image(counts, eng, app.camera, app.palettes.get(app.view.palette), app.view).cpu().numpy()
+        image = r._image(eng, app.camera, app.palettes.get(app.view.palette), app.view, counts).cpu().numpy()
         size = r.picture.width, r.picture.height
         reference.append(np.ascontiguousarray(image).view(np.uint8).reshape(*size, 4)[..., :3])
     assert not separate_splats
@@ -350,7 +350,7 @@ def test_app_forgets_queued_frames_when_the_universe_empties(make_engine):
     eng.vel[:10] = 0.0
     eng.num_active = 10
     app.frame()
-    lit = (canvas.images[-1] > 0).any(axis=-1)
+    lit = (without_legend(canvas.images[-1]) > 0).any(axis=-1)
     assert 0 < lit.sum() < 20 ** 2                  # the dot of the new particles, not the 5000 of the queued frame
 
 

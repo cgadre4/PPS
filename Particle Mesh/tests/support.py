@@ -52,7 +52,8 @@ def make_session(engine, settings=TEST_SETTINGS, camera=None, renderer=None, pal
     from particle_mesh.ui.session import Session
     from particle_mesh.ui.state import Controls
     camera = camera or SimulationCamera(settings.width, settings.height, settings.grid.world_w, settings.grid.world_h)
-    renderer = renderer or SimpleNamespace(picture=settings.view, render_multiplier=settings.render_multiplier)
+    renderer = renderer or SimpleNamespace(picture=settings.view, render_multiplier=settings.render_multiplier,
+                                           legend=None)
     palettes = palettes or SimpleNamespace(names=["one", "two", "three"], cycle=lambda index, step=1: (index + step) % 3)
     return Session(engine, camera, Controls.from_settings(settings), ViewState.from_settings(settings), palettes, renderer,
                    settings, **{"images": Images(scan=lambda: []), **options})
@@ -72,6 +73,14 @@ def force_params(**values):
 def force_law(potential, distance, params):
     """The acceleration towards a unit source, as an exact number."""
     return float(POTENTIALS[potential].attraction(params, torch.tensor(float(distance), dtype=torch.float64)))
+
+
+def without_legend(frame):
+    """A frame as a NumPy array, [x, y, colour], black where the legend is."""
+    frame = frame.copy()
+    width, height = frame.shape[:2]
+    frame[width - int(0.3 * height):, :int(0.045 * height)] = 0
+    return frame
 
 
 def lit_fraction(image):

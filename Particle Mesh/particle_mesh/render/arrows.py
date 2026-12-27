@@ -49,10 +49,12 @@ class ForceArrows:
     defeat the overlapped frames.
     """
 
-    def __init__(self, view: ViewSpec, settings: Settings, clock: Callable[[], float] = time.perf_counter):
+    def __init__(self, view: ViewSpec, settings: Settings, clock: Callable[[], float] = time.perf_counter,
+                 avoid: tuple[slice, slice] | None = None):
         """view: the picture's size (geometry.ViewSpec). settings: the arrows' shape. clock: seconds, for the range of
-        forces that follows the picture."""
+        forces that follows the picture. avoid: render cells along x and y that no arrow starts in or close to."""
         self.view = view
+        self.avoid = avoid
         # In render cells, but as far apart on the screen whatever their size
         self.spacing = max(1, round(_pixels(SPACING, view.screen_h) / view.cell))
         self.length_scale = settings.arrow_length_scale
@@ -62,6 +64,7 @@ class ForceArrows:
         self.range = Follower(clock, time_constant=TIME_CONSTANT)       # of the logarithms to base 2 of the forces
         self._scene = None
         self._feet = None               # (count, 2): the render cells the arrows start in
+        self._free = None               # (count,): there may be an arrow
         self._zero_length = None        # their vertices, (count, VERTICES_PER_ARROW, VERTEX_STRIDE)
         self._shape = None              # (2, 2 * VERTICES_PER_ARROW): shaft (x, y) -> offsets of the vertices
         self._samples = None            # where to sample the forces: see _sample_points
@@ -72,6 +75,11 @@ class ForceArrows:
         self._feet = torch.cartesian_prod(*(
             torch.arange(half, half + size // self.spacing * self.spacing, self.spacing, device=device,
                          dtype=torch.float32) for size in (self.view.width, self.view.height)))
+        self._free = torch.ones(self.count, dtype=torch.bool, device=device)
+        if self.avoid is not None:
+            near = [(place > cells.start - half) & (place < cells.stop + half)
+                    for place, cells in zip(self._feet.unbind(1), self.avoid, strict=True)]
+            self._free = ~(near[0] & near[1])
         view = torch.tensor([self.view.width, self.view.height], device=device)
         self._zero_length = torch.zeros((self.count, VERTICES_PER_ARROW, VERTEX_STRIDE), device=device)
         self._zero_length[..., VERTEX_POSITION] = (self._feet / view)[:, None]
@@ -86,7 +94,7 @@ class ForceArrows:
         self._shape = torch.stack((from_x.view(-1), from_y.view(-1)))
 
     def _sample_points(self, engine, window):
-        """(solver.corners and gas_corners of the feet, (count,) mask of the feet on the mesh), cached while the camera,
+        """(solver.corners and gas_corners of the feet, (count,) mask of those with an arrow), cached while the camera,
         the mesh and the grid of the gas stay the same."""
         solver = engine.pm_solver
         key = window, engine.grid_version, solver.gas and solver.gas.cell_size
@@ -94,7 +102,8 @@ class ForceArrows:
             world = (self._feet + 0.5) / window.scale       # the centre of the foot's render cell
             world[:, 0] += window.cam_x
             world[:, 1] += window.cam_y
-            self._samples = solver.corners(world), solver.gas_corners(world), engine.particles.inside(world)
+            self._samples = (solver.corners(world), solver.gas_corners(world),
+                             engine.particles.inside(world).logical_and_(self._free))
             self._samples_key = key
         return self._samples
 

@@ -13,6 +13,7 @@ from particle_mesh.render import color_modes, footprint, tone
 from particle_mesh.render.color_modes import ColorMode
 from particle_mesh.render.exposure import AutoExposure, Measured
 from particle_mesh.render.follow import Follower, quantile_above, thinned
+from particle_mesh.render.legend import ColorScale, Legend
 from particle_mesh.view_state import ViewState
 
 # The share of the lit cells that do not exceed the end of the scale of a colour mode
@@ -25,6 +26,7 @@ class DensityPicture:
     def __init__(self, clock: Callable[[], float] = time.perf_counter):
         """clock: seconds, for whatever adapts itself to the picture."""
         self.exposure = AutoExposure(clock)
+        self.scale: ColorScale | None = None    # that of the last picture. None: not known yet
         self._clock = clock
         self._scene = None
         self._table = self._table_key = self._table_map = None
@@ -64,7 +66,13 @@ class DensityPicture:
             top = self.exposure.follow(counts, Measured(share, scatter=scatter(scale)), view.auto_exposure)
             curve = tone.tone(top, view.exposure, view.contrast)
             image = tone.color_counts(counts, self._table_for(tone.count_table, greys if hue else color_map, curve, share))
-        return hue.color(image, sums, view.auto_exposure, wait=first) if hue else image
+        if hue:
+            image = hue.color(image, sums, view.auto_exposure, wait=first)
+            self.scale = hue.scale
+        else:
+            self.scale = ColorScale(Legend(mode.label, mode.unit, 1.0, curve.top, "log"),
+                                    lambda length: tone.bar(color_map, curve, length), curve, color_map)
+        return image
 
     @staticmethod
     def warm_up(color_map: torch.Tensor, view: ViewState) -> None:
@@ -73,7 +81,10 @@ class DensityPicture:
             for scale, point in ((1.0, 0.0), (0.5, 0.0), (1.0, 1.0)):
                 counts = torch.zeros((8, 8), dtype=torch.int32, device=color_map.device)
                 sums = torch.zeros((SUMS[mode.sums], 8, 8), device=color_map.device) if mode.sums else None
-                DensityPicture().draw(counts, scale, color_map, view, 0, point, mode, sums)
+                picture = DensityPicture()
+                picture.draw(counts, scale, color_map, view, 0, point, mode, sums)
+                if picture.scale is not None:
+                    picture.scale.colors(8)
 
     def _table_for(self, make, color_map, *key):
         """make(color_map, *key), kept until one of them is another."""
@@ -101,6 +112,14 @@ class _HueScale:
         self.greys = color_modes.grey_map(color_map)
         self.end = end                      # Follower of the logarithm to base 2 of the end of the scale
         self._shades = color_modes.shades(mode, color_map)
+        self.scale = None if mode.amount else self._scale_to(1.0)
+
+    def _scale_to(self, top):
+        return ColorScale(Legend(self.mode.label, self.mode.unit, *self.mode.ends(top)), self._bar, self.mode.key, self.color_map)
+
+    def _bar(self, length):
+        rows = self.mode.bar(torch.linspace(0.0, 1.0, length, device=self._shades.device)).round_().int()
+        return self._shades[rows.mul_(color_modes.LEVELS).add_(color_modes.BAR_LEVEL)]
 
     def color(self, image, sums, automatic, wait):
         """Give a grey picture the hues for these sums. As long as the scale is not known, that is that of `unknown`."""
@@ -117,6 +136,7 @@ class _HueScale:
             if known is None:
                 return self._shades[(image & 0xFF).add_(mode.unknown * color_modes.LEVELS)]
             top = 2.0 ** known[0]
+            self.scale = self._scale_to(top)
         last = len(self._shades) // color_modes.LEVELS - 1
         rows = mode.row(means, top).nan_to_num_(mode.unknown).clamp_(0, last)
         if mode.crowd:

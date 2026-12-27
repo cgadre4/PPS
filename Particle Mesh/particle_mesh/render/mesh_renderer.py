@@ -15,6 +15,7 @@ from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import ALPHA
 from particle_mesh.render.density import DensityPicture
 from particle_mesh.render.frame_presenter import FramePresenter
+from particle_mesh.render.legend import Legend, LegendBar
 from particle_mesh.render.potential import PotentialPicture
 from particle_mesh.render.viewport import build_view_grid, cells_on_mesh, draw_mesh_edge, sample_view
 from particle_mesh.settings import Settings
@@ -32,6 +33,7 @@ class MeshRenderer:
         self.overlap = overlap
         self._density = DensityPicture()
         self._potential = PotentialPicture()
+        self.legend: Legend | None = None       # what the colours of the last picture stand for, if that is known
         self._use_picture(settings.view)
 
     def _use_picture(self, picture):
@@ -39,7 +41,8 @@ class MeshRenderer:
         dropped, so the next one shows itself."""
         self.picture = picture              # its size in render cells
         self._view_grid = self._view_grid_key = None
-        self._arrows = ForceArrows(picture, self.settings)
+        self._bar = LegendBar(picture)
+        self._arrows = ForceArrows(picture, self.settings, avoid=self._bar.around)
         self._presenter = FramePresenter(picture.width, picture.height, self.overlap, strokes(picture.screen_h))
 
     @property
@@ -69,9 +72,11 @@ class MeshRenderer:
         if not engine.solver.has_field:
             return
         self._potential_image(engine, camera, color_map, view)
+        if self._potential.scale is not None:
+            self._potential.scale.colors(8)
         self._arrows.vertices(engine, self.window(camera))
         # What they have just seen is not a picture to follow
-        self._potential, self._arrows = PotentialPicture(), ForceArrows(self.picture, self.settings)
+        self._potential, self._arrows = PotentialPicture(), ForceArrows(self.picture, self.settings, avoid=self._bar.around)
         self._view_grid = self._view_grid_key = None        # 66 MB at 4K, for a view that may never be opened
 
     # ------------------------------------------------------------------ caches
@@ -93,14 +98,7 @@ class MeshRenderer:
         particles per render cell, if engine.step(dt, window) returned them (they are used up); otherwise they are
         counted here.
         """
-        if view.show_potential:
-            image = self._potential_image(engine, camera, color_map, view)
-        else:
-            if counts is None:
-                counts = self.kernels.splat_view(engine.pos, engine.num_active, self.window(camera))
-            image = self._density_image(counts, engine, camera, color_map, view)
-        width = max(round(EDGE_WIDTH * self.picture.screen_h / 2160 / self.picture.cell), 1)
-        draw_mesh_edge(image, self.window(camera), engine.universe_w, engine.universe_h, width)
+        image = self._image(engine, camera, color_map, view, counts)
         lines = None
         if view.show_field:
             lines = self._arrows.vertices(engine, self.window(camera), view.auto_exposure)
@@ -109,9 +107,25 @@ class MeshRenderer:
 
     def reset(self) -> None:
         """Call for a frame without particles, so that the next one does not start with an old picture."""
+        self.legend = None
         self._presenter.reset()
 
     # Images are (picture.width, picture.height) packed RGBA8 int32 on the sim device: GGUI's [x, y] layout
+
+    def _image(self, engine, camera, color_map, view, counts=None):
+        """All but the arrows: the particles or the potential, the edge of the mesh and the legend."""
+        if view.show_potential:
+            image, scale = self._potential_image(engine, camera, color_map, view), self._potential.scale
+        else:
+            if counts is None:
+                counts = self.kernels.splat_view(engine.pos, engine.num_active, self.window(camera))
+            image, scale = self._density_image(counts, engine, camera, color_map, view), self._density.scale
+        width = max(round(EDGE_WIDTH * self.picture.screen_h / 2160 / self.picture.cell), 1)
+        draw_mesh_edge(image, self.window(camera), engine.universe_w, engine.universe_h, width)
+        self.legend = scale and scale.legend
+        if scale is not None:
+            self._bar.draw(image, scale)
+        return image
 
     def _density_image(self, counts, engine, camera, color_map, view):
         """The particles in colour. Overwrites counts."""

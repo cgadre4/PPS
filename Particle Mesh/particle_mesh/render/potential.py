@@ -10,6 +10,7 @@ import torch
 
 from particle_mesh.render.colormap import ALPHA, gradient, pack, to_linear, to_srgb
 from particle_mesh.render.follow import Follower
+from particle_mesh.render.legend import ColorScale, Legend
 from particle_mesh.render.palettes import DIVERGING
 from particle_mesh.runtime.device import const_tensor
 
@@ -32,6 +33,7 @@ class PotentialPicture:
         # The lowest and the highest potential in the picture, but for CLIPPED
         self.range = Follower(clock, octave=lambda ends: ends[1] - ends[0],
                               time_constant=TIME_CONSTANT)
+        self.scale: ColorScale | None = None    # that of the last picture. None: the potential is the same everywhere
         self._scene = None
         self._table = self._table_key = self._table_map = None
 
@@ -52,6 +54,7 @@ class PotentialPicture:
             ends = torch.stack((values[round(CLIPPED * last)], values[round((1.0 - CLIPPED) * last)]))
             return ends, lambda ends: ends if ends[1] > ends[0] else None
         ends = self.range.follow(measure, automatic, wait=True) if min(phi.shape) > STEP else self.range.values
+        self.scale = None
         if ends is None:
             return torch.full(phi.shape, ALPHA, dtype=torch.int32, device=phi.device)         # the same everywhere: black
         # 0 to 1 along the colours: upwards for charges, down into the wells for everything else
@@ -61,7 +64,18 @@ class PotentialPicture:
         # On one side of zero there is no other colour, not even for the few cells beyond the range
         lowest, highest = (0.5 if signed and ends[0] > 0.0 else 0.0), (0.5 if signed and ends[1] < 0.0 else 1.0)
         index = at.clamp_(lowest, highest).mul_(COLORS - 1).round_().add_(lines.mul_(SHADES - 1).round_(), alpha=COLORS)
-        return self._table_for(color_map, signed)[index.int()]
+        table = self._table_for(color_map, signed)
+        # The bar has the lowest potential on the left, and of two halves only those that there are
+        if signed:
+            low, high = max(first, ends[0]) if lowest else first, min(last, ends[1]) if highest < 1.0 else last
+            start, end = lowest, highest
+        else:
+            low, high, start, end = last, first, 1.0, 0.0
+
+        def colors(length):
+            return table[torch.linspace(start, end, length, device=table.device).mul_(COLORS - 1).round_().int()]
+        self.scale = ColorScale(Legend("Potential", "(units per second)\u00b2", low, high), colors, (signed, start, end), color_map)
+        return table[index.int()]
 
     def _table_for(self, color_map, signed):
         """The colours, once for each shade of a line."""
