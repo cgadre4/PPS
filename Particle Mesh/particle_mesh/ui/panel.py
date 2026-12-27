@@ -8,6 +8,7 @@ import taichi as ti
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.physics import registry
 from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.physics.spawner import crystal_count
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.mesh_renderer import MeshRenderer
@@ -237,6 +238,9 @@ class SimulationGUI:
         # The others: of their thermal speed.
         self._param(gui, "spawn_velocity")
         self._param(gui, "spawn_density")
+        if engine.potential.crowded:
+            places = crystal_count(controls.radius / self.camera.zoom, engine.crystal_spacing)
+            gui.text(f"A stamp is a crystal of about {places} (whatever the density)")
 
         if engine.potential.uses_charge:
             gui.text(f"Brush charge: {controls.brush_charge}")

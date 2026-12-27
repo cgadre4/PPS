@@ -18,7 +18,11 @@ Grid layout: physics grids are (H, W) row-major, indexed [j, i]; flat index = j 
 """
 import torch
 
+from particle_mesh.kernels.interface import LATTICE_MARGIN, ROW_HEIGHT
 from particle_mesh.runtime.device import const_tensor as _const
+
+# Particles per chunk of mark_occupied (bounds the temporaries, int64 indices among them)
+_MARK_CHUNK = 1 << 22
 
 
 class Buffers:
@@ -151,6 +155,23 @@ def splat_view(pos: torch.Tensor, num_active: int, cam_x: float, cam_y: float, s
     flat = gx.mul_(view_h + 2).add_(gy).to(torch.int64)        # exact in float32 below 2^24 cells
     counts = torch.bincount(flat, minlength=(view_w + 2) * (view_h + 2))
     return counts.view(view_w + 2, view_h + 2)[1:-1, 1:-1]
+
+
+def mark_occupied(pos: torch.Tensor, num_active: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
+    """interface.ParticleKernels.mark_occupied: counts the particles that are that close to each site."""
+    rows, cols = occupied.shape
+    height = spacing * ROW_HEIGHT
+    for p in pos[:num_active].split(_MARK_CHUNK):
+        v = p[:, 1] / height - 0.5
+        for row in (0, 1):
+            j = v.floor() + row
+            u = p[:, 0] / spacing - LATTICE_MARGIN - 0.5 * j.remainder(2.0)
+            for column in (0, 1):
+                i = u.floor() + column
+                near = ((u - i) * spacing) ** 2 + ((v - j) * height) ** 2 < reach * reach
+                near &= (i >= 0) & (i < cols) & (j >= 0) & (j < rows)
+                site = j.clamp(0, rows - 1).long() * cols + i.clamp(0, cols - 1).long()
+                occupied.view(-1).index_add_(0, site, near.to(occupied.dtype))
 
 
 def sort_keys(pos: torch.Tensor, num_active: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:

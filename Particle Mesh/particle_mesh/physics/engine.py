@@ -5,6 +5,7 @@ import torch
 
 from particle_mesh.kernels import Push, make_backend
 from particle_mesh.kernels.convolution import make_convolution
+from particle_mesh.kernels.interface import ALIVE_MIN
 from particle_mesh.physics import registry, spawner
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.particles import ParticleStore
@@ -99,6 +100,8 @@ class SimulationEngine:
         # Freshly spawned disks (of potentials with orbits) waiting for their orbit speeds: (start, end, centre_x, centre_y, vel_mult).
         # Applied inside step() from that step's own field, so spawning needs no second solve (AUDIT §8 F04).
         self._pending_orbits = []
+
+        self._lattice = None           # spawner.Lattice of the present brush stroke, for potentials with `crowded`
 
         # What potentials with `crowded` (Lennard-Jones) divide their force by. Survives kernel rebuilds and, unless its tiles change, mesh changes;
         # starts again when the potential is selected, sigma changes or the scene is empty
@@ -271,8 +274,13 @@ class SimulationEngine:
             self.kernels.warm_up(self.particles)
         else:
             self.nbody_solver.warm_up()
-        # torch loads the code of an operation when it is first used: here what only crowded potentials need (30 ms)
+        # torch loads the code of an operation when it is first used: here what only crowded potentials and their brush
+        # need (30 ms and more). The brush's pass over the particles belongs to it, also in N-body mode
         Crowding(self.device).update(torch.zeros((), device=self.device), 1.0)
+        scratch = ParticleStore(2, self.grid, self.device, self.kernels)
+        lattice = spawner.Lattice(self.grid.world_w, self.grid.world_h, self.grid.world_w)
+        places, free = spawner.lattice_places(lattice, np.zeros((2, 1), dtype=np.int64), scratch, self.kernels)
+        scratch.append_some(places, spawner.thermal_velocities(1, 1.0, self.device), self._new_masses(1), free, self._parks)
 
     def precompute_kernel(self) -> None:
         """Build the PM field kernel for the present parameters now, in one go (N-body has none). For the start, another
@@ -353,8 +361,9 @@ class SimulationEngine:
     def _apply_pending_orbits(self, sample):
         """Give every pending spawned disk its orbit speeds; sample(start, end) returns the field (ax, ay) there."""
         for start, end, world_x, world_y, vel_mult in self._pending_orbits:
-            self.vel[start:end] = spawner.orbital_velocities(self.pos[start:end], *sample(start, end),
-                                                             world_x, world_y, vel_mult)
+            pos = self.pos[start:end]
+            speeds = spawner.orbital_velocities(pos, *sample(start, end), world_x, world_y, vel_mult)
+            self.vel[start:end] = speeds * (pos[:, :1] >= ALIVE_MIN)        # those off the mesh are parked and stay at rest
         self._pending_orbits.clear()
 
     def _field_at(self, start, end):
@@ -381,33 +390,62 @@ class SimulationEngine:
         return self.particles.free_slots(self.capacity(), wanted)
 
     def add_galaxy(self, world_x: float, world_y: float, world_radius: float, count: int = 5000,
-                   vel_mult: float = 0.0, charge: str = "+") -> None:
-        """Spawn a disk of particles. vel_mult: for a potential with orbits a multiple of the circular orbit speed,
-        which each particle gets in the next step (see _pending_orbits); for the others of Potential.thermal_speed.
-        charge: one of registry.CHARGES, for a potential that uses them."""
+                   vel_mult: float = 0.0, charge: str = "+", held: bool = False) -> None:
+        """
+        Spawn a disk of particles. vel_mult: for a potential with orbits a multiple of the circular orbit speed, which
+        each particle gets in the next step (see _pending_orbits); for the others of Potential.thermal_speed. charge: one
+        of registry.CHARGES, for a potential that uses them.
+        With a crowded potential the disk becomes a piece of crystal, which has as many particles as there is room for,
+        whatever count is. held: the call belongs to the same brush stroke as the one before, so it only adds the places
+        that the brush has not covered yet. The others ignore it.
+        """
         if charge not in registry.CHARGES:
             raise ValueError(f"Unknown charge {charge!r}: use one of {registry.CHARGES}")
-        count = self._free_slots(int(count))
-        if count <= 0:
+        particles, potential = self.particles, self.potential
+        if not particles.reaches_mesh(world_x, world_y, world_radius):
+            return
+        if potential.crowded:
+            new_pos, wanted = self._crystal(world_x, world_y, world_radius, held)
+        else:
+            new_pos = spawner.disk(self._free_slots(int(count)), world_x, world_y, world_radius, self.uniform_spawn,
+                                   self.device)
+            # What would lie outside the mesh is not wanted. Only looked for if the brush reaches over an edge
+            wanted = None if particles.contains_disk(world_x, world_y, world_radius) else particles.inside(new_pos)
+        count = len(new_pos)
+        if count == 0:
             return
 
-        new_pos = spawner.disk(count, world_x, world_y, world_radius, self.uniform_spawn, self.device)
-        potential = self.potential
         new_vel = spawner.thermal_velocities(
             count, potential.thermal_speed(self.force_params, self.live_count + count) * vel_mult, self.device)
-        # Spawns outside the physics mesh would be deleted on the next step anyway. Counting them waits for the GPU, so
-        # only look for them if the brush reaches over an edge.
-        if not self.particles.contains_disk(world_x, world_y, world_radius):
-            inside = self.particles.inside(new_pos)
-            new_pos, new_vel = new_pos[inside], new_vel[inside]
-            count = len(new_pos)
-            if count == 0:
-                return
-
-        start, end = self.particles.append(new_pos, new_vel, self._new_masses(count, charge))
+        new_masses = self._new_masses(count, charge)
+        if wanted is None:
+            start, end = particles.append(new_pos, new_vel, new_masses)
+        else:
+            start, end = particles.append_some(new_pos, new_vel, new_masses, wanted, park=self._parks)
+        if start == end:
+            return
         self._field_dirty = True
         if potential.orbits and vel_mult != 0.0:        # once the field has been measured
             self._pending_orbits.append((start, end, world_x, world_y, vel_mult))
+
+    @property
+    def crystal_spacing(self) -> float:
+        """Distance between neighbours in the crystals that crowded potentials are painted as."""
+        return spawner.LJ_DISTANCE * self.sigma
+
+    def _crystal(self, world_x, world_y, world_radius, held):
+        """Positions for a piece of crystal in a disk, and which of them are free (None: there are none at all)."""
+        if self._lattice is None or not held or self._lattice.spacing != self.crystal_spacing:
+            self._lattice = spawner.Lattice(self.universe_w, self.universe_h, self.crystal_spacing)
+        sites = self._lattice.take(world_x, world_y, world_radius)
+        sites = sites[:, :self._free_slots(sites.shape[1])]
+        if sites.shape[1] == 0:
+            return torch.empty((0, 2), device=self.device), None
+        return spawner.lattice_places(self._lattice, sites, self.particles, self.kernels)
+
+    def end_erasing(self) -> None:
+        """Call when an erase stroke has ended. The scene may be less crowded now, so that is measured again."""
+        self.crowding.reset()
 
     def remove_particles(self, world_x: float, world_y: float, world_radius: float) -> None:
         """Erase the particles in a disk. With fused PM steps they are parked, which never waits for the GPU; num_active

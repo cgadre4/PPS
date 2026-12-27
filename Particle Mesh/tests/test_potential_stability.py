@@ -1,5 +1,6 @@
 """Every potential keeps its particles, and what makes that true for Lennard-Jones: the force held constant inside the
 core (kernels.interface.LJ_CORE) and the crowding that dense scenes divide it by (physics.potentials.Crowding)."""
+import itertools
 import math
 
 import pytest
@@ -10,7 +11,7 @@ from particle_mesh.kernels.interface import LJ_CORE
 from particle_mesh.physics.nbody_solver import own_tile_count
 from particle_mesh.physics.potentials import Crowding
 from particle_mesh.physics.registry import POTENTIALS
-from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, force_params
+from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, dense_disk, force_params
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2
@@ -28,6 +29,8 @@ def _scene(make_engine, name, potential):
     eng.set_potential(potential)
     if name == "brush":
         eng.add_galaxy(CX, CY, BRUSH_RADIUS, count=BRUSH_COUNT, vel_mult=1.0)
+    elif name == "disk":
+        dense_disk(eng, CX, CY, BRUSH_RADIUS, BRUSH_COUNT)
     return eng
 
 
@@ -36,8 +39,8 @@ def _finite(eng):
     return bool(torch.isfinite(eng.pos[:n]).all() and torch.isfinite(eng.vel[:n]).all())
 
 
-@pytest.mark.parametrize("potential", POTENTIALS)
-@pytest.mark.parametrize("scene", ["start", "brush", "nbody"])
+@pytest.mark.parametrize("scene,potential", [*itertools.product(["start", "brush", "nbody"], POTENTIALS),
+                                             ("disk", "lennard_jones")])
 def test_a_second_of_every_potential_keeps_the_particles(make_engine, scene, potential):
     eng = _scene(make_engine, scene, potential)
     before = eng.num_active
@@ -122,7 +125,7 @@ def _sync():
 def test_what_resets_the_crowding(make_engine, solver, count):
     eng = make_engine(0, solver)
     eng.set_potential("lennard_jones")
-    eng.add_galaxy(CX, CY, 200.0, count=count, vel_mult=0.0)
+    dense_disk(eng, CX, CY, 200.0, count)
     eng.step(1e-6)
     dense = _held(eng)
     assert dense > 10.0
@@ -148,7 +151,7 @@ def test_painting_after_erasing_everything(make_engine, solver, start, count, so
     step after the erase is one that sorts, so it drops them all and solves for no field."""
     def paint(eng):
         torch.manual_seed(5)
-        eng.add_galaxy(CX, CY, BRUSH_RADIUS, count=count, vel_mult=1.0)
+        dense_disk(eng, CX, CY, BRUSH_RADIUS, count)
         for _ in range(3):
             eng.step(DT)
         eng.settle()

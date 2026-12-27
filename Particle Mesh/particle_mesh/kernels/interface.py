@@ -19,6 +19,11 @@ PARKED = -1.0e6         # both coordinates of a particle that left the mesh and 
 ALIVE_MIN = -5.0e5      # x >= ALIVE_MIN: a live particle (false for NaN too)
 PARKED_KEY = 32767      # sort key of parked particles: the largest int16, shared with no live particle
 
+# The hexagonal lattice that crystals are painted on (physics.spawner.Lattice): site (row, column) lies at
+# x = (column + LATTICE_MARGIN + row % 2 / 2) * spacing and y = (row + 1/2) * ROW_HEIGHT * spacing
+LATTICE_MARGIN = 0.25
+ROW_HEIGHT = 0.75 ** 0.5
+
 LJ_CORE = 0.9           # Lennard-Jones: closer than this many sigma, the force stays what it is there
 
 
@@ -75,6 +80,10 @@ class ParticleKernels(Protocol):
 
     def park_disk(self, particles: Particles, x: float, y: float, radius: float) -> None:
         """Fused backends only: park the live particles within radius of (x, y), and count them in particles.escaped."""
+
+    def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
+        """Set occupied[row, column] (int32) to something above 0 for every site of the lattice (see LATTICE_MARGIN; spacing:
+        at least 1.2 times the reach) that a live particle is closer to than `reach`. Leaves the others as they are."""
 
     def smooth(self, density: torch.Tensor, grid_w: int, weights: torch.Tensor, stride: int = 1) -> torch.Tensor:
         """density[:, :grid_w] smoothed along both axes with symmetric 1D weights (grid_ops.gaussian_weights for the same

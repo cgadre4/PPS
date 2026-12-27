@@ -15,7 +15,7 @@ import torch
 from torch.autograd.graph import increment_version
 
 from particle_mesh.geometry import GridSpec
-from particle_mesh.kernels.interface import ALIVE_MIN, PARKED_KEY, ParticleKernels
+from particle_mesh.kernels.interface import ALIVE_MIN, PARKED, PARKED_KEY, ParticleKernels
 from particle_mesh.runtime.device import AsyncCounter, const_tensor, host_buffer, record_event
 
 MAX_TILES = 1 << 16         # sort keys are int16
@@ -86,6 +86,10 @@ class ParticleStore:
         size = const_tensor(self.size, positions.device, positions.dtype)
         return ((positions >= 0) & (positions < size)).all(dim=1)
 
+    def reaches_mesh(self, x: float, y: float, radius: float) -> bool:
+        """Whether any point of a disk is on the mesh."""
+        return math.hypot(x - min(max(x, 0.0), self.size[0]), y - min(max(y, 0.0), self.size[1])) < radius
+
     def contains_disk(self, x: float, y: float, radius: float) -> bool:
         """Whether every point of a disk is on the mesh, with a cell to spare for float32 rounding. Known without asking
         the GPU, unlike inside()."""
@@ -113,6 +117,17 @@ class ParticleStore:
         self.masses[start:end] = masses
         self.num_active = end
         return start, end
+
+    def append_some(self, pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, wanted: torch.Tensor,
+                    park: bool) -> tuple[int, int]:
+        """append(), but only of those whose `wanted` (bool, (len(pos),)) is true. How many that are is known on the device
+        only. park: add the others as parked particles, which waits for nothing; only for particles that a fused pass
+        advances. Otherwise they are left out, at the price of one sync."""
+        if not park:
+            return self.append(pos[wanted], vel[wanted], masses[wanted])
+        self.escaped.add_((~wanted).sum())
+        wanted = wanted[:, None]
+        return self.append(torch.where(wanted, pos, PARKED), vel * wanted, masses)
 
     # ------------------------------------------------------------------ removing and reordering
 

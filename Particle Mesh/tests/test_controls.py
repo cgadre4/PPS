@@ -194,6 +194,20 @@ def test_spawn_and_erase_respect_panel(rig):
     assert not rig.frame(held={ti.ui.RMB, ti.ui.CTRL}, cursor=(0.5, 0.5)).erase      # Ctrl steers the brush size
 
 
+def test_a_stroke_knows_its_first_frame_and_its_end(rig):
+    """held: not the first frame of the press. erase_ended: once, after an erase stroke."""
+    def frame(*buttons):
+        intent = rig.frame(held=set(buttons), cursor=(0.5, 0.5))
+        return intent.spawn, intent.erase, intent.held, intent.erase_ended
+    frame()
+    assert [frame(LMB) for _ in range(3)] == [(True, False, False, False), (True, False, True, False), (True, False, True, False)]
+    assert not frame()[3]
+    assert [frame(RMB) for _ in range(2)] == [(False, True, False, False), (False, True, True, False)]
+    assert frame()[3] and not frame()[3]
+    frame(RMB)
+    assert frame(LMB) == (True, False, False, True)         # one stroke right after the other
+
+
 # ---- a gesture belongs to whoever got the press
 
 LMB, RMB, MMB, CTRL, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SPACE

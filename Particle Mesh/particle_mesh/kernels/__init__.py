@@ -93,6 +93,9 @@ class TorchBackend:
                             push.damping, push.use_charge, push.strength, pressure, push.uniform)
         self._stencil = None
 
+    def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
+        KT.mark_occupied(pos, n, spacing, reach, occupied)
+
     def splat_view(self, pos: torch.Tensor, n: int, window: ViewWindow) -> torch.Tensor:
         return KT.splat_view(pos, n, *window)
 
@@ -152,6 +155,9 @@ class TaichiBackend:
     def park_disk(self, particles: Particles, x: float, y: float, radius: float) -> None:
         launch(KTI.park_disk_kernel, (particles.pos, particles.vel, particles.escaped), particles.num_active,
                (float(x), float(y), float(radius)))
+
+    def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
+        launch(KTI.mark_occupied_kernel, (pos, occupied), n, (*occupied.shape, float(spacing), float(reach)))
 
     def smooth(self, density: torch.Tensor, grid_w: int, weights: torch.Tensor, stride: int = 1) -> torch.Tensor:
         grid_h, taps = density.shape[0], len(weights)

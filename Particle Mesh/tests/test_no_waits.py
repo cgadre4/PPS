@@ -128,6 +128,19 @@ class Scene:
             self.eng.set_potential("lennard_jones")
         self.step()
 
+    def paint_over_the_edge(self):
+        self.eng.add_galaxy(10.0, self.centre[1], 200.0, count=2000, vel_mult=1.0)
+        self.step()
+
+    def lennard_jones_stroke(self):
+        """A drag: every frame offers places that are new, some of them taken by the particles of the scene."""
+        self.lennard_jones()
+        self.dragged = getattr(self, "dragged", 0.0) + 50.0
+        self.eng.add_galaxy(self.centre[0] - 500.0 + self.dragged, self.centre[1], 150.0, vel_mult=1.0, held=True)
+        self.step()
+        self.eng.end_erasing()
+        self.step()
+
     def drag_softening_with_pressure(self):
         self.eng.set_pressure_model("isothermal")
         self.eng.softening_length += 0.01
@@ -138,7 +151,8 @@ class Scene:
 @pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "change_theme_and_draw", "zoom_with_arrows",
                                     "zoom_the_potential", "paint", "paint_charges", "erase",
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",
-                                    "lennard_jones", "drag_softening_with_pressure"])
+                                    "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
+                                    "drag_softening_with_pressure"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 

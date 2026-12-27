@@ -120,9 +120,11 @@ class App:
         intent = self.controller.process(engine, view, self.palettes, controls, self.panel.ui_w)
         if intent.spawn:
             engine.add_galaxy(intent.world_x, intent.world_y, intent.world_radius, count=intent.spawn_count,
-                              vel_mult=controls.spawn_vel, charge=controls.brush_charge)
+                              vel_mult=controls.spawn_vel, charge=controls.brush_charge, held=intent.held)
         if intent.erase:
             engine.remove_particles(intent.world_x, intent.world_y, intent.world_radius)
+        if intent.erase_ended:
+            engine.end_erasing()
 
         # The PM step can draw the particles in the same pass that moves them (counts is None if it did not)
         window = self.mesh_renderer.window(self.camera) if has_field and not view.show_potential else None

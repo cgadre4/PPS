@@ -24,13 +24,14 @@ pytestmark = [pytest.mark.machine,
 PM_KERNELS = {
     "advance_local_kernel": list(itertools.product((True, False), (True, False))),
     "deposit_local_kernel": [()],
+    "mark_occupied_kernel": [()],
     "park_disk_kernel": [()],
     "smooth_kernel": [(True,), (False,)],
     "sort_keys_kernel": [()],
     "splat_view_kernel": [()],
     "column_conv": [()],                # on the 8192 mesh only
 }
-NBODY_KERNELS = {"nbody_accel_kernel": list(itertools.product(range(4), (True, False)))}
+NBODY_KERNELS = {"nbody_accel_kernel": list(itertools.product(range(4), (True, False))), "mark_occupied_kernel": [()]}
 NOT_ON_CUDA = {"advance_kernel", "deposit_kernel"}
 
 

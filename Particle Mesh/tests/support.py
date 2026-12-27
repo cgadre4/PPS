@@ -11,6 +11,7 @@ import math
 
 import torch
 
+from particle_mesh.physics import spawner
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.registry import POTENTIALS, ForceParams
 from particle_mesh.runtime.device import get_torch_device
@@ -38,6 +39,11 @@ def make_engine(n=0, solver='pm', settings=TEST_SETTINGS, device=None, **overrid
     eng.uniform_gravity_mag = 0.0
     eng.sort_interval = 0
     return eng
+
+
+def dense_disk(eng, x, y, radius, count):
+    """Add count particles at rest in a disk, whatever the potential: the brush paints crystals for Lennard-Jones."""
+    eng.load_particles_from_array(spawner.disk(count, x, y, radius, False, eng.device).cpu().numpy())
 
 
 def force_params(**values):

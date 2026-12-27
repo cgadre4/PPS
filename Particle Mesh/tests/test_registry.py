@@ -109,9 +109,11 @@ def test_a_spring_disk_turns_whether_or_not_it_is_flushed(make_engine, solver):
 def test_the_others_start_with_a_gentle_temperature(make_engine, kind):
     engine = make_engine(0)
     engine.set_potential(kind)
+    engine.sigma = 3.0                              # a crystal of 28,000
     engine.add_galaxy(WORLD_W / 2, WORLD_H / 2, 300.0, count=20000, vel_mult=2.0)
-    v = engine.vel[:20000]
-    expected = 2.0 * engine.potential.thermal_speed(engine.force_params, 20000)
+    assert engine.num_active >= 20000
+    v = engine.vel[:engine.num_active]
+    expected = 2.0 * engine.potential.thermal_speed(engine.force_params, engine.num_active)
     assert float((v * v).sum(1).mean().sqrt()) == pytest.approx(expected, rel=0.02)
     assert float(v.mean(0).abs().max()) < 0.03 * expected
 

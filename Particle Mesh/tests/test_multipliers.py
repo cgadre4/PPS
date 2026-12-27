@@ -9,7 +9,7 @@ import torch
 from particle_mesh.physics import engine as E
 from particle_mesh.render.arrows import ForceArrows
 from particle_mesh.view_state import ViewWindow
-from support import DEVICE, GRID, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W, machine_settings
+from support import DEVICE, GRID, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W, dense_disk, machine_settings
 
 MULTIPLIERS = GRID.multipliers()
 BACKENDS = pytest.mark.parametrize("backend", ["auto", "torch"])
@@ -162,7 +162,7 @@ def test_steps_go_on_whatever_is_switched_on(make_engine, backend, potential):
 def test_the_crowding_is_kept(make_engine):
     eng = make_engine(0)
     eng.set_potential("lennard_jones")
-    eng.add_galaxy(WORLD_W / 2, WORLD_H / 2, 200.0, count=100000)
+    dense_disk(eng, WORLD_W / 2, WORLD_H / 2, 200.0, 100000)
     eng.step(1e-6)
     held = float(eng.crowding._held)
     eng.set_physics_multiplier(2)

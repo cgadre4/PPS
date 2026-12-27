@@ -111,6 +111,8 @@ class FrameIntent:
     spawn: bool
     erase: bool
     spawn_count: int
+    held: bool              # the brush was already at work in the previous frame of this press
+    erase_ended: bool       # an erase stroke is over
 
 
 class InputController:
@@ -156,6 +158,7 @@ class InputController:
         panel_was_open = controls.ui_open
         on_arrow = mouse_norm[0] <= ARROW_MAX_X and mouse_norm[1] >= ARROW_MIN_Y
         over_ui = mouse_norm[0] <= ui_w if panel_was_open else on_arrow
+        gesture_before = self.gesture.owner
         started = self.gesture.update(keys.held(ti.ui.LMB), keys.held(ti.ui.RMB), keys.held(ti.ui.MMB), ctrl_pressed,
                                       space_pressed, over_ui)
         gesture = self.gesture.owner
@@ -223,4 +226,5 @@ class InputController:
             # A brush drag that crosses the panel pauses there: the user cannot see what it does
             spawn=gesture is Gesture.SPAWN and not over_ui, erase=gesture is Gesture.ERASE and not over_ui,
             spawn_count=max(1, int(math.pi * (controls.radius ** 2) * controls.spawn_density)),
+            held=not started, erase_ended=gesture_before is Gesture.ERASE and (started or gesture is not Gesture.ERASE),
         )

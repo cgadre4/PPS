@@ -44,8 +44,19 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | M | show or hide the panel |
 | Esc | quit |
 
-Everything else is in the panel: forces and their strength, time scale, friction, gas pressure, spawning from an image,
-resolution and frame rate cap.
+Everything else is in the panel: forces and their strength, time scale, drag, gas, spawning from an image, resolution and
+frame rate cap.
+
+What the brush paints depends on the force:
+
+- **Gravity, springs:** a disk that turns and holds its size (Spawn velocity 1).
+- **Coulomb:** positive charges, which push each other apart. The panel's Paint buttons switch to negative or mixed ones.
+- **Lennard-Jones:** a piece of crystal, about 40 particles with the default brush, wherever there is room. A held brush
+  fills every place once.
+
+**Gas** pushes back when it is compressed. Its sound speed is relative to how fast things move in the scene, so 0.5 does
+something visible with a hundred thousand particles and with a hundred million. A sound that is too fast for the time step is
+slowed down, and the panel says so.
 
 ### Resolution
 
