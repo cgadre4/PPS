@@ -9,6 +9,7 @@ from types import MappingProxyType
 
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS
 from particle_mesh.physics import registry
+from particle_mesh.render.palettes import PALETTES
 from particle_mesh.ui.session import Session
 
 # Zoom factor of the zoom_in and zoom_out commands
@@ -100,7 +101,11 @@ def _ask_for(kind, multiplier):
 
 
 def _choices():
-    """A row for every row of the tables of potentials, gas models, charges and cell sizes."""
+    """A row for every row of the tables of palettes, potentials, gas models, charges and cell sizes."""
+    for index, palette in enumerate(PALETTES):
+        yield Command(f"palette.{palette.name.lower()}", f"Colours: {palette.name}", "View",
+                      "The colours from a few particles to many", run=lambda s, i=index: setattr(s.view, "palette", i),
+                      active=lambda s, i=index: s.view.palette == i)
     for key, potential in registry.POTENTIALS.items():
         yield Command(f"potential.{key}", f"Force: {potential.label}", "Force", potential.help,
                       run=lambda s, key=key: s.set_potential(key),

@@ -145,7 +145,7 @@ def test_every_section_draws_and_everything_is_somewhere(session):
             seen |= set(gui.labels)
     if engine.solver.has_field:
         assert set(PARAMS) <= seen
-        assert {command.label for command in COMMANDS.values()} - seen == {"Panel", "Cancel"}
+        assert {command.label for command in COMMANDS.values()} - seen == {"Panel", "Cancel", "Previous colours", "Next colours"}
     for section in panel.SECTIONS:
         gui = RecordingGui()
         if section.visible(session):

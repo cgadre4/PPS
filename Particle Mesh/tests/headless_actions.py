@@ -49,6 +49,7 @@ from particle_mesh.app import build_app
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.kernels.interface import PARKED
 from particle_mesh.physics import registry
+from particle_mesh.render.palettes import PALETTES
 from particle_mesh.ui.commands import COMMANDS
 from support import lit_fraction, machine_settings
 
@@ -441,13 +442,15 @@ step("palette right", 1, held={RIGHT})
 release()
 step("palette left", 1, held={LEFT})
 release()
-step("previous palette button", 1, press=click("palette_previous"))
 step("list of keys", 1, press=click("help"))
 step("list of keys away", 1, press=click("help"))
 if PM:
     step("potential in the panel", 1, press=click("view_potential", "arrows"))
     step("density in the panel", 1, press=click("view_density", "arrows"))
-step("next palette button", 1, press=click("palette_next"))
+for index in reversed(range(len(PALETTES))):
+    step(f"colours: {PALETTES[index].name}", FRAMES, press=click(f"palette.{PALETTES[index].name.lower()}"))
+    if APP.view.palette != index:
+        FAILURES.append(f"the palette is not {PALETTES[index].name}")
 step("exposure stays (E)", 1, held={'e'})
 release()
 for lab in ("exposure", "contrast"):

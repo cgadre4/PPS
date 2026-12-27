@@ -54,7 +54,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Esc | end a drag; twice in a row: quit |
 | Ctrl + Q | quit |
 
-Everything else is in the panel: exposure and contrast, forces and their strength, time scale, drag, gas, spawning from an image, resolution and
+Everything else is in the panel: colours, exposure and contrast, forces and their strength, time scale, drag, gas, spawning from an image, resolution and
 frame rate cap.
 
 What the brush paints depends on the force:
