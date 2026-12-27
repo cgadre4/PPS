@@ -202,6 +202,7 @@ def test_text_contrast_over_the_worst_canvas(canvas):
         assert contrast(text, layers, canvas) >= 4.5, (text, layers, contrast(text, layers, canvas))
     for layers in ((T.SURFACE,), (T.POPOVER,), (T.SURFACE, T.FILL_1)):
         assert contrast(T.TEXT_OFF, layers, canvas) >= 3, (layers, contrast(T.TEXT_OFF, layers, canvas))
+    assert contrast(T.TEXT_3, (T.SURFACE, T.FILL_1, T.FILL_1), canvas) >= 3     # the active one of a row that is off
 
 
 @pytest.mark.parametrize("flag", ["hover", "pressed"])

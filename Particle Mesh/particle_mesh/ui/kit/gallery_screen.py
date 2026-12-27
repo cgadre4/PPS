@@ -26,12 +26,6 @@ FORCES = {"gravity": ("Gravity", "gravity", "Everything pulls on everything, lik
           "coulomb": ("Coulomb", "coulomb", "Equal charges push apart, opposite ones attract."),
           "spring": ("Springs", "spring", "The pull grows with the distance."),
           "molecular": ("Molecular", "lj", "Lennard-Jones: a soft pull, and a hard core.")}
-FORCE_VALUES = {
-    "gravity": [SimpleValue("Strength", .64, .01, 100, "How hard particles pull on each other.", log=True)],
-    "coulomb": [SimpleValue("Strength", 5, .01, 1000, "How strongly charges act on each other.", log=True)],
-    "spring": [SimpleValue("Stiffness", .1, .001, 10, "How fast the pull grows with the distance.", log=True)],
-    "molecular": [SimpleValue("Depth", 1000, 1, 5000, "How strongly neighbours hold together.", log=True),
-                  SimpleValue("Size", 40, 5, 200, "Distance at which they start to push apart.", unit="cells")]}
 TOOLS = {"disk": "Galaxy", "spray": "Spray", "erase": "Erase", "attract": "Attract", "repel": "Repel", "swirl": "Swirl",
          "throw": "Throw"}
 SCENES = {"Spiral disk": "disk", "Galaxy collision": "swirl", "Cold collapse": "attract", "Ring": "gravity",
@@ -52,6 +46,12 @@ class Sample:
         self.playing, self.arrows, self.auto, self.help = True, False, True, False
         self.picked = {"force": "gravity", "gas": "Isothermal", "map": "Ember", "tool": "disk", "view": "Density",
                        "physics": "8192", "display": "Full", "scene": "Galaxy collision", "charge": "Mixed"}
+        self.forces = {
+            "gravity": [SimpleValue("Strength", .64, .01, 100, "How hard particles pull on each other.", log=True)],
+            "coulomb": [SimpleValue("Strength", 5, .01, 1000, "How strongly charges act on each other.", log=True)],
+            "spring": [SimpleValue("Stiffness", .1, .001, 10, "How fast the pull grows with the distance.", log=True)],
+            "molecular": [SimpleValue("Depth", 1000, 1, 5000, "How strongly neighbours hold together.", log=True),
+                          SimpleValue("Size", 40, 5, 200, "Distance at which they start to push apart.", unit="cells")]}
         self.zoom = 100.0
         self.count = "16.0 M"
         self.ramps = ramps()
@@ -107,7 +107,7 @@ def _inspector(panel: Panel, state: Sample) -> list[Widget]:
     if header("force", "Force"):
         tiles = [state.option("force", key, *text[:1], help=text[2], icon=text[1]) for key, text in FORCES.items()]
         widgets.append(IconTiles("force.kind", place.take(64, gap=9), tiles))
-        for value in FORCE_VALUES[state.picked["force"]]:
+        for value in state.forces[state.picked["force"]]:
             slider(f"force.{value.label.lower()}", value)
         slider("force.softening", state.softening)
         slider("force.range", state.range)
@@ -182,7 +182,9 @@ def main_screen(ui: Ui, state: Sample) -> list[Panel]:
     transport += [_line(row, "transport.line1"), *_icons(row, act("restart", "Restart", "restart", "T")),
                   IconButton("play", row.take(36, 36), pause, primary=True),
                   *_icons(row, act("step", "Single step", "step", "N"))]
-    transport += [_line(row, "transport.line2"), InlineSlider("speed", row.take(252, T.CTRL_H), state.speed, 40)]
+    transport.append(_line(row, "transport.line2"))
+    row.skip(6)                                 # a text has no margin of its own, as the icons have
+    transport.append(InlineSlider("speed", row.take(246, T.CTRL_H), state.speed, 36))
     width = row.x + 14
     # centred on what is left of the inspector, where the scene is
     middle = max(panels[0].rect.right + 12, round((right - width) / 2) + 20)
@@ -195,7 +197,7 @@ def main_screen(ui: Ui, state: Sample) -> list[Panel]:
                     SimpleAction("inspector", "Panel", "Shows or hides the settings.", "panel", "M",
                                  lambda: setattr(inspector, "visible", not inspector.visible),
                                  active_when=lambda: inspector.visible), size=34)]
-    panels.append(Panel("view", Rect(right, m, INSPECTOR - 96, BAR), look))
+    panels.append(Panel("view", Rect(right, m, INSPECTOR - 84 - T.SM, BAR), look))
     row = Row(Rect(7, 0, 0, BAR), 2)
     panels.append(Panel("window", Rect(window.w - m - 84, m, 84, BAR), _icons(
         row, act("minimise", "Minimise", "minimise"), act("quit", "Quit", "close", "Ctrl+Q"), size=34)))
@@ -234,7 +236,7 @@ def main_screen(ui: Ui, state: Sample) -> list[Panel]:
     row, legend = Row(Rect(8, 0, 0, DOCK), 2), []
     if window.w >= WIDE:
         row.skip(10)
-        legend = [ColorBar("ramp", row.take(168, 44, gap=8), lambda: state.ramps[state.picked["map"]], 
+        legend = [ColorBar("ramp", row.take(168, 44, gap=8), lambda: state.ramps[state.picked["map"]],
                            "Particles per pixel", [(0, "0"), (.5, "10"), (1, "87")]), _line(row, "legend.line", 32)]
     legend += [*_icons(row, act("zoom.out", "Zoom out", "minus", "Down")),
                Text("zoom", row.take(46), lambda: f"{state.zoom:.0f}%", "strong", align="c"),

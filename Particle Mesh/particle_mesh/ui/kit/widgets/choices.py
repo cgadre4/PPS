@@ -111,8 +111,14 @@ class Segmented(Choice):
                 c.fill(box, fill, T.R_SEG)
             self._draw_option(c, box, option, active, lit, on)
 
+    @staticmethod
+    def _ink(active: bool, lit: bool, on: bool) -> T.Color:
+        if not on:
+            return T.TEXT_3 if active else T.TEXT_OFF       # the active one stands on a lighter ground
+        return T.TEXT if active or lit else T.TEXT_2
+
     def _draw_option(self, c: Ctx, box: Rect, option: Action, active: bool, lit: bool, on: bool) -> None:
-        color = T.TEXT_OFF if not on else T.TEXT if active or lit else T.TEXT_2
+        color = self._ink(active, lit, on)
         c.text(*box.centre, option.label, "strong" if active else "body", color, "c", room=box.w - 6)
 
 
@@ -120,8 +126,7 @@ class IconTiles(Segmented):
     """The same with an icon over each text, for the choices that change everything."""
 
     def _draw_option(self, c: Ctx, box: Rect, option: Action, active: bool, lit: bool, on: bool) -> None:
-        x, y = box.centre
-        color = T.TEXT_OFF if not on else T.TEXT if active or lit else T.TEXT_2
+        (x, y), color = box.centre, self._ink(active, lit, on)
         c.icon(x, y - 8, option.icon, 23, T.ACCENT if active and on else color)
         c.text(x, box.bottom - 13, option.label, "caption", color, "c", room=box.w - 4)
 
