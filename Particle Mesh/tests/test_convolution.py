@@ -7,6 +7,7 @@ from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels import taichi_launch
 from particle_mesh.kernels.convolution import TaichiConvolution, TorchConvolution, make_convolution
 from particle_mesh.kernels.grid_ops import neg_gradient
+from particle_mesh.physics.kernel_build import KernelBuild
 from particle_mesh.physics.potentials import PotentialsManager
 from particle_mesh.physics.registry import POTENTIALS
 from support import DEVICE, force_params, machine_settings, make_engine
@@ -22,7 +23,7 @@ DEVICES = sorted({'cpu', DEVICE.type})
 def _kernel(w, h, device, potential):
     """The potential's kernel with the inverse FFT's 1 / S^2 folded in, as the solver hands it over."""
     manager = PotentialsManager(GridSpec(w, h, 1.0), device)
-    return manager.get_fourier_kernel(POTENTIALS[potential], PARAMS).mul_(1.0 / manager.isolated_size ** 2)
+    return KernelBuild(manager, POTENTIALS[potential], PARAMS, 1.0 / manager.isolated_size ** 2).finish()
 
 
 def _density(w, h, device):

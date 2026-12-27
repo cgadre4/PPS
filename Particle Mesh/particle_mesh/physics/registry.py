@@ -25,7 +25,7 @@ class ForceParams(NamedTuple):
     force_range: float              # screening range; math.inf: no screening
 
     def unit(self) -> "ForceParams":
-        """With all strengths 1: the shape of the force law, which the Fourier kernel is built from."""
+        """With all strengths 1."""
         return self._replace(gravity=1.0, coulomb=1.0, spring_k=1.0, epsilon=1.0)
 
 
@@ -46,8 +46,13 @@ class Potential:
     speed_scale: Callable[[ForceParams, int], float]    # a typical speed of a scene of this many particles
     uses_charge: bool = False       # the masses are charges of +1 and -1
     crowded: bool = False           # divide the force by potentials.Crowding
-    deconvolve: bool = True         # undo the smoothing of deposit and gather (PotentialsManager.cic_deconvolution)
+    deconvolve: bool = True         # undo the smoothing of deposit and gather (PotentialsManager.deconvolve)
     orbits: bool = False            # painted disks turn at the circular speed, times the spawn velocity
+
+    def shape(self, params: ForceParams) -> ForceParams:
+        """What the Fourier kernel is built from: params with all strengths, and sigma if the law has none, set to 1. A
+        kernel is up to date as long as this has not changed."""
+        return params.unit() if "sigma" in self.params else params.unit()._replace(sigma=1.0)
 
 
 def _softened(params, d):

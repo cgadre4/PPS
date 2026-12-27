@@ -1,13 +1,12 @@
 """The Fourier kernels of the force laws: how they are stored, what they are the transform of, and when they are rebuilt."""
 import math
-import time
 
 import pytest
 import torch
 
 from particle_mesh.geometry import GridSpec
-from particle_mesh.physics import engine as E
 from particle_mesh.physics import potentials
+from particle_mesh.physics.kernel_build import KernelBuild
 from particle_mesh.physics.potentials import PotentialsManager
 from particle_mesh.physics.registry import POTENTIALS
 from support import DEVICE, force_params
@@ -21,7 +20,7 @@ def test_kernels_are_half_spectrum_and_real_where_possible(make_engine):
     for force_range in (100.0, math.inf):
         params = force_params(force_range=force_range)
         for potential in POTENTIALS.values():
-            K = eng.pot_manager.get_fourier_kernel(potential, params)
+            K = KernelBuild(eng.pot_manager, potential, params).finish()
             assert K.shape == (s, s // 2 + 1) and not K.is_complex() and K.dtype == torch.float32
 
 
@@ -32,29 +31,94 @@ def test_the_kernel_is_the_transform_of_the_whole_sampled_grid(potential, chunk,
     monkeypatch.setattr(potentials, "_SAMPLE_CHUNK", chunk)
     pm = PotentialsManager(GridSpec(48, 64, 4.0), DEVICE)
     params, potential = force_params(force_range=300.0, sigma=20.0).unit(), POTENTIALS[potential]
-    kernel = pm.get_fourier_kernel(potential, params)
+    kernel = KernelBuild(pm, potential, params).finish()
     offsets = pm._offsets(128)
     assert offsets.abs().max() == 64 * 4.0
-    table, spacing = pm._radial_potential(potential, params, math.hypot(256.0, 256.0))
-    whole = torch.fft.rfft2(pm._sample_rows(table, spacing, offsets, offsets[None, :] ** 2).double())
+    whole = torch.fft.rfft2(pm._interpolate(pm.radial_potential(potential, params), offsets, offsets[None, :] ** 2).double())
     assert whole.imag.abs().max() < 1e-6 * whole.real.abs().max()
     assert kernel.shape == (128, 65) and (kernel - whole.real).abs().max() < 1e-6 * whole.real.abs().max()
 
 
-def test_slider_kernel_rebuild_is_debounced(make_engine, centre):
-    """AUDIT 3.6: a slider change rebuilds the kernel only after it has been still for KERNEL_REBUILD_DELAY."""
+# ---- following a slider
+
+def _depth(eng):
+    return float(eng.pm_solver.phi.min())
+
+
+def test_a_changed_parameter_acts_after_four_steps(make_engine, centre):
+    """One stage of building the kernel per step; until the last one the old kernel stays in use."""
     eng = make_engine(1)
     eng.precompute_kernel()
     eng.pos[0] = torch.tensor(centre)
     before = eng.pm_solver.kernel_version
     eng.step(1e-4)
-    depth = float(eng.pm_solver.phi.min())
-    eng.softening_length *= 4.0
-    eng.request_kernel_rebuild()
+    depth = _depth(eng)
+    eng.set_param("softening_length", 6.0)
+    for _ in range(3):
+        eng.step(1e-4)
+        assert eng.pm_solver.kernel_version == before and _depth(eng) == pytest.approx(depth, rel=1e-3)
     eng.step(1e-4)
-    assert eng.pm_solver.kernel_version == before                       # still dragging: no rebuild yet
-    assert float(eng.pm_solver.phi.min()) == pytest.approx(depth, rel=1e-3)
-    time.sleep(E.KERNEL_REBUILD_DELAY + 0.05)
+    assert eng.pm_solver.kernel_version == before + 1 and eng.pm_solver.kernel_params.softening_length == 6.0
+    assert _depth(eng) > depth + 1e-3 * abs(depth)          # the softer well is shallower
+    for _ in range(6):
+        eng.step(1e-4)
+    assert eng.pm_solver.kernel_version == before + 1       # and that was all
+
+
+def _kernel(eng):
+    """The one in use, as the convolution keeps it."""
+    return eng.pm_solver.convolution._kernel
+
+
+@pytest.mark.parametrize("potential", ["gravity", "lennard_jones"])
+def test_a_kernel_built_in_stages_is_the_same(make_engine, potential):
+    staged, at_once = make_engine(1), make_engine(1)
+    for eng in (staged, at_once):
+        eng.set_potential(potential)
+        eng.precompute_kernel()
+        eng.set_param("gravity_range", 700.0)
+        eng.set_param("sigma", 90.0)
+    for _ in range(4):
+        staged.step(1e-4)
+    at_once.precompute_kernel()
+    assert staged.pm_solver.kernel_version == at_once.pm_solver.kernel_version
+    assert torch.equal(_kernel(staged), _kernel(at_once))
+
+
+def test_a_drag_ends_with_the_last_value(make_engine):
+    eng = make_engine(1)
+    eng.precompute_kernel()
+    before = eng.pm_solver.kernel_version
+    for k in range(10):
+        eng.set_param("gravity_range", 100.0 + k)
+        eng.step(1e-4)
+    assert eng.pm_solver.kernel_version == before + 2       # shown while it is dragged
+    for _ in range(8):
+        eng.step(1e-4)
+    assert eng.pm_solver.kernel_params.force_range == 109.0
+    # Whatever the potential does not depend on needs no kernel
+    version = eng.pm_solver.kernel_version
+    for key in ("sigma", "gravity", "epsilon", "friction"):
+        eng.set_param(key, 7.0)
+    for _ in range(5):
+        eng.step(1e-4)
+    assert eng.pm_solver.kernel_version == version
+
+
+def test_another_potential_ends_a_build(make_engine):
+    eng = make_engine(1)
+    eng.precompute_kernel()
+    eng.set_param("softening_length", 9.0)
     eng.step(1e-4)
-    assert eng.pm_solver.kernel_version == before + 1
-    assert float(eng.pm_solver.phi.min()) > depth + 1e-3 * abs(depth)   # the softer well is shallower
+    assert eng.pm_solver._build is not None
+    eng.set_potential("harmonic")
+    assert eng.pm_solver._build is None and eng.pm_solver.kernel_params == eng.potential.shape(eng.force_params)
+
+
+def test_an_empty_scene_follows_too(make_engine):
+    eng = make_engine(0)
+    eng.precompute_kernel()
+    eng.set_param("softening_length", 9.0)
+    for _ in range(4):
+        eng.step(1e-4)
+    assert eng.pm_solver.kernel_params.softening_length == 9.0

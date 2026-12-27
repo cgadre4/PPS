@@ -26,6 +26,7 @@ from particle_mesh.kernels.grid_ops import (
     sample_pressure,
 )
 from particle_mesh.kernels.interface import Gas, ParticleKernels, Push
+from particle_mesh.physics.kernel_build import KernelBuild
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import GAS_MODELS, ForceParams, Potential
@@ -72,7 +73,7 @@ class ParticleMeshSolver:
         self.crowding = crowding
         self.convolution = convolution or make_convolution(grid, device)
         # Divide the kernel by the (capped) CIC window squared (deposit + gather smoothing); see
-        # PotentialsManager.cic_deconvolution. Toggling it applies on the next solve.
+        # PotentialsManager.deconvolve. Toggling it applies on the next solve.
         self.cic_deconvolve = cic_deconvolve
 
         # Every solve is isolated (open boundary): zero-padded square FFT of side S (potentials.PotentialsManager)
@@ -95,7 +96,8 @@ class ParticleMeshSolver:
         # What the convolution's kernel was built for: (potential's key, deconvolved). kernel_version counts the builds.
         self._kernel_key = None
         self.kernel_version = 0
-        self.kernel_sigma = None           # the Lennard-Jones sigma it was built with
+        self.kernel_params: ForceParams | None = None      # of the kernel in use: Potential.shape
+        self._build: KernelBuild | None = None              # the next kernel, while it is being built
 
         # Gas pressure
         self.gas = None                    # kernels.interface.Gas while pressure is on; kept by steps without a solve
@@ -112,23 +114,44 @@ class ParticleMeshSolver:
     def _deconvolves(self, potential):
         return self.cic_deconvolve and potential.deconvolve
 
-    def effective_kernel(self, potential: Potential, params: ForceParams) -> torch.Tensor:
-        """The (S, S // 2 + 1) kernel the convolution multiplies with: the unit-strength force law, times the inverse
-        FFT's 1 / S^2 and the central difference's 1 / (2 dx), times the CIC deconvolution where it applies."""
-        kernel = self.pot_manager.get_fourier_kernel(potential, params.unit())
-        kernel.mul_(1.0 / (self.grid.isolated_size ** 2) / self.phi_unit)
-        if self._deconvolves(potential):
-            kernel.mul_(self.pot_manager.cic_deconvolution(CIC_DECONV_MAX_GAIN))
-        return kernel
+    def _new_build(self, potential, params):
+        """The kernel the convolution multiplies with: the unit-strength force law, times the inverse FFT's 1 / S^2 and
+        the central difference's 1 / (2 dx), times the CIC deconvolution where it applies."""
+        return KernelBuild(self.pot_manager, potential, potential.shape(params),
+                           1.0 / (self.grid.isolated_size ** 2) / self.phi_unit,
+                           CIC_DECONV_MAX_GAIN if self._deconvolves(potential) else None)
 
-    def update_kernel(self, potential: Potential, params: ForceParams) -> None:
-        """Rebuild the convolution kernel. Needed when a parameter of the force law's shape changes (force range,
-        softening, sigma); a new potential or cic_deconvolve value is picked up by the next solve."""
-        self.convolution.set_kernel(self.effective_kernel(potential, params))
-        self.kernel_sigma = params.sigma
-        self._kernel_key = (potential.key, self._deconvolves(potential))
+    def effective_kernel(self, potential: Potential, params: ForceParams) -> torch.Tensor:
+        """The (S, S // 2 + 1) kernel that update_kernel gives the convolution."""
+        return self._new_build(potential, params).finish()
+
+    def _use_kernel(self, build):
+        self._build = None
+        self.convolution.set_kernel(build.finish())
+        self.kernel_params = build.params
+        self._kernel_key = (build.potential.key, build.deconvolved)
         self.kernel_version += 1
         self.field_valid = False
+
+    def update_kernel(self, potential: Potential, params: ForceParams) -> None:
+        """Rebuild the convolution kernel at once, whatever is being built. The next solve does it by itself if the
+        potential or cic_deconvolve has changed, but not for a parameter of the force law's shape."""
+        self._build = None
+        self._use_kernel(self._new_build(potential, params))
+
+    def advance_kernel(self, potential: Potential, params: ForceParams) -> bool:
+        """
+        Follow the parameters of the force law's shape (force range, softening, sigma) without a long step: call it once
+        per frame. It does one stage of building the next kernel, if that is needed, and returns whether the kernel has
+        been replaced. Until then the old one stays in use. A change during a build waits for the next one, which takes
+        the values of its first frame, so a dragged slider shows its effect every few frames.
+        """
+        if self._build is None and self._kernel_is_current(potential) and self.kernel_params != potential.shape(params):
+            self._build = self._new_build(potential, params)
+        if self._build is None or not self._build.advance():
+            return False
+        self._use_kernel(self._build)
+        return True
 
     def _kernel_is_current(self, potential):
         return self._kernel_key == (potential.key, self._deconvolves(potential))
@@ -166,7 +189,7 @@ class ParticleMeshSolver:
         if potential.crowded and self.crowding is not None:
             # With the sigma of the kernel in use: while its slider moves, the engine's is ahead of it. A tile is a whole
             # number of cells, so on a coarse mesh it can be much larger than sigma
-            cells = max(1, round(self.kernel_sigma / self.grid.cell_size))
+            cells = max(1, round(self.kernel_params.sigma / self.grid.cell_size))
             self.phi_scaled.div_(self.crowding.update(self._own_tile_count(cells), cells * self.grid.cell_size))
         self.field_valid = True
 

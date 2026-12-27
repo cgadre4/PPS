@@ -27,7 +27,7 @@ def test_set_potential_rebuilds_kernel(make_engine):
     before = eng.pm_solver.kernel_version
     eng.set_potential("harmonic")
     assert eng.pm_solver.kernel_version == before + 1
-    assert eng._field_dirty and eng._kernel_dirty_since is None
+    assert eng._field_dirty
 
 
 def test_set_potential_rejects_unknown(make_engine):
@@ -35,6 +35,20 @@ def test_set_potential_rejects_unknown(make_engine):
     with pytest.raises(ValueError):
         eng.set_potential("magnetism")
     assert eng.potential_type == "gravity"
+
+
+@pytest.mark.parametrize("solver", ["pm", "nbody"])
+def test_set_param(make_engine, solver):
+    eng = make_engine(10, solver)
+    spec = TEST_SETTINGS.param("gravity_range")
+    assert eng.set_param("gravity_range", 300) == 300.0 == eng.gravity_range
+    assert type(eng.gravity_range) is float
+    assert eng.set_param("gravity_range", 1e9) == spec.high and eng.force_params.force_range == float("inf")
+    assert eng.set_param("friction", -1.0) == 0.0 == eng.friction
+    for key, value in (("brush_radius", 100.0), ("no_such", 1.0), ("gravity", float("nan")), ("gravity", float("inf"))):
+        with pytest.raises(ValueError):
+            eng.set_param(key, value)
+    assert eng.G == TEST_SETTINGS.param("gravity").default
 
 
 def test_pressure_model(make_engine):

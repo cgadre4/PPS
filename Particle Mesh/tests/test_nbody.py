@@ -39,11 +39,9 @@ def test_nbody_mode_builds_nothing_of_the_pm_solver(make_engine, centre):
     eng.warm_up()
     for potential in POTENTIALS:
         eng.set_potential(potential)
-        eng.request_kernel_rebuild()
-        eng._kernel_dirty_since -= 1.0                       # the slider has been still long enough
+        eng.set_param("softening_length", 2.0 + eng.num_active / 1e4)
         eng.add_galaxy(*centre, 200.0, count=500, vel_mult=1.0)
         eng.step(1e-3)
-        assert eng._kernel_dirty_since is None
     before = eng.num_active
     eng.remove_particles(*centre, 50.0)
     eng.settle()

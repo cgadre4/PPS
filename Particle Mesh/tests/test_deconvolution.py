@@ -5,9 +5,10 @@ import math
 import pytest
 import torch
 
+from particle_mesh.physics.kernel_build import KernelBuild
 from particle_mesh.physics.pm_solver import CIC_DECONV_MAX_GAIN
 from particle_mesh.physics.registry import POTENTIALS
-from support import CS, TEST_SETTINGS, WORLD_H, WORLD_W, force_law, make_engine
+from support import CS, DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, force_law, make_engine
 
 CX, CY = WORLD_W / 2.0, WORLD_H / 2.0
 
@@ -60,9 +61,9 @@ def test_deconvolution_is_on_by_default_and_reaches_the_solver(eng):
 
 
 def test_deconvolution_window_is_capped(eng):
-    d = eng.pot_manager.cic_deconvolution(CIC_DECONV_MAX_GAIN)
     s = eng.pot_manager.isolated_size
-    assert d.shape == (s, s // 2 + 1) and d.dtype == torch.float32
+    d = torch.ones((s, s // 2 + 1), device=DEVICE)
+    eng.pot_manager.deconvolve(d, CIC_DECONV_MAX_GAIN)
     assert d[0, 0].item() == pytest.approx(1.0)
     assert float(d.max()) == pytest.approx(CIC_DECONV_MAX_GAIN)
     # Below the cap it is 1 / (sinc^2(f_x) sinc^2(f_y))^2: at a quarter of the Nyquist frequency on one axis
@@ -106,7 +107,7 @@ def test_lennard_jones_kernel_is_not_deconvolved(eng):
     params = eng.force_params.unit()
     scale = 1.0 / s.grid.isolated_size ** 2 / s.phi_unit
     for potential in POTENTIALS.values():
-        plain = eng.pot_manager.get_fourier_kernel(potential, params).mul_(scale)
+        plain = KernelBuild(eng.pot_manager, potential, params, scale).finish()
         assert torch.allclose(s.effective_kernel(potential, params), plain) == (potential.key == 'lennard_jones')
 
 

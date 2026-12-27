@@ -1,5 +1,4 @@
 import math
-import time
 
 import numpy as np
 import torch
@@ -16,8 +15,6 @@ from particle_mesh.runtime.device import empty_cache, get_torch_device
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import VIEW_FIELDS, ViewState, ViewWindow
 
-# Slider-driven kernel rebuilds wait until the value has been still this long (seconds)
-KERNEL_REBUILD_DELAY = 0.15
 # Steps between clean-ups of particles that left the mesh, when no sort does it (SORT_INTERVAL 0)
 PARKED_CLEANUP_INTERVAL = 50
 
@@ -102,8 +99,6 @@ class SimulationEngine:
         self.sort_interval = settings.sort_interval
         self._last_sort = -math.inf     # step_count when the last sort began; -inf: never, on this mesh
         self.step_count = 0
-        # Pending slider-driven kernel rebuild (see request_kernel_rebuild)
-        self._kernel_dirty_since = None
         # Opt-in multi-rate PM: rebuild the field (deposit + FFT) every FIELD_INTERVAL steps; 1 = every step
         self.field_interval = settings.field_interval
         self._field_dirty = True       # particles added/removed or kernel changed since the last field solve
@@ -280,23 +275,31 @@ class SimulationEngine:
         # torch loads the code of an operation when it is first used: here what only crowded potentials need (30 ms)
         Crowding(self.device).update(torch.zeros((), device=self.device), 1.0)
 
-    def request_kernel_rebuild(self) -> None:
-        """
-        Debounced kernel rebuild for slider drags (AUDIT 3.6): the rebuild happens in step() once the parameter
-        has been unchanged for KERNEL_REBUILD_DELAY seconds, instead of every frame while dragging (a rebuild is a
-        full-grid FFT). Only for parameters that shape the force law: force range, softening, sigma. G, the Coulomb
-        constant, spring_k and epsilon just scale the field (Potential.strength) and act on the next step.
-        """
-        self._kernel_dirty_since = time.perf_counter()
-
     def precompute_kernel(self) -> None:
-        """Rebuild the PM field kernel now, after a change to the force law's shape (N-body has none to rebuild)."""
-        self._kernel_dirty_since = None
+        """Build the PM field kernel for the present parameters now, in one go (N-body has none). For the start, another
+        potential or another mesh; steps follow a parameter that changes by themselves."""
         if self.solver_type == 'pm':
             self._field_dirty = True
             self.pm_solver.update_kernel(self.potential, self.force_params)
 
+    def _follow_parameters(self):
+        """One stage of building the next kernel, if the shape of the force law has changed. Call it once per frame."""
+        if self.solver_type == 'pm' and self.pm_solver.advance_kernel(self.potential, self.force_params):
+            self._field_dirty = True
+
     # ------------------------------------------------------------------ commands (called by the GUI panel)
+
+    def set_param(self, key: str, value: float) -> float:
+        """Set a parameter of params.PARAMS that belongs to the engine, clamped to its configured range. It acts on the
+        next step, or, if it changes the shape of the force law, within a few. Returns what was set."""
+        spec = self.settings.params.get(key)
+        if spec is None or spec.owner != "engine":
+            raise ValueError(f"The engine has no parameter {key!r}")
+        if not math.isfinite(value):
+            raise ValueError(f"{key}: must be a finite number, not {value!r}")
+        value = spec.clamp(float(value))
+        setattr(self, spec.attribute, value)
+        return value
 
     @property
     def potential(self) -> Potential:
@@ -360,8 +363,6 @@ class SimulationEngine:
         about to be reordered or erased before the next step (the normal path reuses the step's field)."""
         if not self._pending_orbits:
             return
-        if self._kernel_dirty_since is not None:
-            self.precompute_kernel()   # apply a pending slider change so the speeds match it
         if self.solver_type == 'nbody':
             n = self.num_active
             ax, ay = self.nbody_solver.solve(self.pos[:n], self.masses[:n], self.potential, self.force_params)
@@ -437,8 +438,7 @@ class SimulationEngine:
         wants to draw the particles. Returns their counts per render cell, (window.width, window.height), when the
         step's own particle pass could draw them (PM with fused kernels), else None: use kernels.splat_view then.
         """
-        if self._kernel_dirty_since is not None and time.perf_counter() - self._kernel_dirty_since >= KERNEL_REBUILD_DELAY:
-            self.precompute_kernel()
+        self._follow_parameters()
         if self.num_active == 0:
             self.crowding.reset()
             return None

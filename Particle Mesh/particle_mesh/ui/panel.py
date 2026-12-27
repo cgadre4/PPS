@@ -84,9 +84,10 @@ class SimulationGUI:
             new = spec.low if new < (low + high) / 2 else spec.high     # an end means the end, not nearly
         elif spec.scale == "log":
             new = 10.0 ** new
-        setattr(owner, spec.attribute, spec.clamp(new))
-        if spec.shapes_kernel:
-            self.engine.request_kernel_rebuild()
+        if spec.owner == "engine":
+            self.engine.set_param(key, new)
+        else:
+            setattr(owner, spec.attribute, spec.clamp(new))
 
     def _scene_centre(self):
         """Screen pixel at the centre of the scene area, right of the panel (the panel is open while it draws)."""

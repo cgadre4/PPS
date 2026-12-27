@@ -435,18 +435,18 @@ def test_panel_zoom_slider_and_buttons(make_engine):
 
 
 def test_panel_in_lennard_jones_mode(make_engine):
-    """It says when a dense scene weakens the force, and only sigma asks for a new kernel."""
+    """It says when a dense scene weakens the force."""
     gui, _ = _panel(make_engine)
     engine = gui.engine
     engine.set_potential("lennard_jones")
     imgui = FakeImGui({"epsilon": 3.0})
     gui.render(imgui, 60.0)
-    assert engine.epsilon == pytest.approx(1000.0) and engine._kernel_dirty_since is None
+    assert engine.epsilon == pytest.approx(1000.0)
     assert not any("Dense scene" in line for line in imgui.texts)
     engine.crowding._seen.value = 190
     imgui = FakeImGui({"sigma": 80.0})
     gui.render(imgui, 60.0)
-    assert engine._kernel_dirty_since is not None
+    assert engine.sigma == 80.0
     assert "Dense scene: force divided by 190" in imgui.texts
 
 
@@ -468,8 +468,7 @@ def test_untouched_panel_zoom_slider_never_drifts(make_engine):
 
 
 def test_untouched_sliders_never_drift(make_engine):
-    """Every value is one that float32 cannot hold, and stays exactly that until its slider moves; nor does an untouched
-    slider ask for a new kernel."""
+    """Every value is one that float32 cannot hold, and stays exactly that until its slider moves."""
     gui, _ = _panel(make_engine)
     engine = gui.engine
     engine.pressure_model = "polytropic"
@@ -485,7 +484,6 @@ def test_untouched_sliders_never_drift(make_engine):
             seen |= set(imgui.sliders)
     assert seen == {*PARAMS, "Zoom (log2)"}
     assert [getattr(target, name) for target, name in targets] == [1.1] * len(targets)
-    assert engine._kernel_dirty_since is None
 
 
 def test_the_panel_shows_what_the_engine_has(make_engine):
@@ -498,9 +496,8 @@ def test_the_panel_shows_what_the_engine_has(make_engine):
     assert (engine.G, engine.friction, engine.softening_length) == (7.7, 0.3, 2.2)
     gui.render(Float32Gui({"gravity": 0.5, "friction": 0.25}), 60.0)
     assert (engine.G, engine.friction, engine.softening_length) == (10 ** 0.5, 0.25, 2.2)
-    assert engine._kernel_dirty_since is None
     gui.render(Float32Gui({"softening_length": 3.0}), 60.0)
-    assert engine.softening_length == 3.0 and engine._kernel_dirty_since is not None
+    assert engine.softening_length == 3.0
 
 
 @pytest.mark.parametrize("key", ["gravity_range", "brush_radius", "friction"])

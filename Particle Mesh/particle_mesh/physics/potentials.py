@@ -1,15 +1,14 @@
 import math
-from collections.abc import Callable
 
 import torch
 
 from particle_mesh.geometry import GridSpec
 from particle_mesh.physics.registry import ForceParams, Potential
-from particle_mesh.runtime.device import AsyncCounter
+from particle_mesh.runtime.device import AsyncCounter, host_buffer
 
 # Radial potential tables are integrated on this many samples per physics cell
 _TABLE_SAMPLES_PER_CELL = 16
-# Elements per chunk when sampling a radial table onto a grid (bounds the int64 index temporaries)
+# Elements per chunk of the work on a whole kernel (bounds the temporaries, int64 indices among them)
 _SAMPLE_CHUNK = 1 << 22
 
 
@@ -64,23 +63,20 @@ class PotentialsManager:
         # reaches equally far along both axes (Hockney & Eastwood's free-space convolution).
         self.isolated_size = grid.isolated_size
 
-    def padded_axes(self, fn: Callable[[torch.Tensor], torch.Tensor]) -> torch.Tensor:
-        """A separable factor on the padded (S, S//2 + 1) rfft2 layout: fn(frequency in cycles per cell) evaluated
-        per axis (float64), then the outer product row (S, 1) x column (1, S//2 + 1) as a float32 grid."""
-        s = self.isolated_size
-        fy = fn(torch.fft.fftfreq(s, device=self.device, dtype=torch.float64)).to(torch.float32)
-        fx = fn(torch.fft.rfftfreq(s, device=self.device, dtype=torch.float64)).to(torch.float32)
-        return fy[:, None] * fx[None, :]
-
-    def cic_deconvolution(self, max_gain: float = math.inf) -> torch.Tensor:
+    def deconvolve(self, kernel: torch.Tensor, max_gain: float = math.inf) -> None:
         """
-        1 / W(k)^2 in the padded kernel's rfft2 layout, W = sinc^2(f_x) sinc^2(f_y) the Fourier transform of the CIC
+        Multiply a kernel, in place, by 1 / W(k)^2, W = sinc^2(f_x) sinc^2(f_y) the Fourier transform of the CIC
         assignment (f in cycles per cell; torch.sinc is sin(pi f) / (pi f); bin m of the padded grid is f = m / S).
         The deposit and the gather each smooth the field by W, so dividing the kernel by W^2 undoes both (Hockney &
         Eastwood; Gadget's PM does the same). Gain 1 at k = 0, (pi/2)^4 ~ 6.1 at the Nyquist frequency of one
-        axis, ~37 at the corner; clamped to max_gain. Not cached: it is only needed while the kernel is rebuilt.
+        axis, ~37 at the corner; clamped to max_gain.
         """
-        return self.padded_axes(lambda f: torch.sinc(f).pow(-4)).clamp_(max=max_gain)
+        s = self.isolated_size
+        fy, fx = (torch.sinc(f(s, device=self.device, dtype=torch.float64)).pow(-4).to(torch.float32)
+                  for f in (torch.fft.fftfreq, torch.fft.rfftfreq))
+        rows = max(1, _SAMPLE_CHUNK // s)
+        for part, factor in zip(kernel.split(rows), fy.split(rows), strict=True):
+            part.mul_((factor[:, None] * fx).clamp_(max=max_gain))
 
     def _offsets(self, n):
         """Signed offsets of the cells of a padded FFT axis of n cells from cell 0 (i > n/2 wraps to i - n, the
@@ -88,49 +84,56 @@ class PotentialsManager:
         i = torch.arange(n, device=self.device, dtype=torch.float32)
         return torch.where(i > n / 2.0, i - n, i) * self.cell_size
 
-    def _radial_potential(self, potential, params, r_max):
+    def radial_potential(self, potential: Potential, params: ForceParams) -> tuple[torch.Tensor, float]:
         """
-        V(d) = -integral_d^r_max a(s) ds on a fine radial table (float64 on the CPU, trapezoid rule), so that
-        a = -dV/dd reproduces the N-body force law. V is zero at r_max: large constant offsets would cost float32
-        precision in phi. Returns (float32 table on the device, sample spacing).
+        V(d) = -integral_d^r_max a(s) ds on a fine radial table that covers the padded grid (float64, trapezoid rule), so
+        that a = -dV/dd reproduces the N-body force law. V is zero at r_max: large constant offsets would cost float32
+        precision in phi. Returns (float32 table on the device, sample spacing). Summed on the CPU, 1 to 2 ms, because
+        cumsum on CUDA rounds differently every time, and uploaded from pinned memory, which does not wait for the GPU.
         """
         h = self.cell_size / _TABLE_SAMPLES_PER_CELL
+        r_max = self.cell_size * math.hypot(self.isolated_size / 2, self.isolated_size / 2)
         d = torch.arange(int(math.ceil(r_max / h)) + 2, dtype=torch.float64) * h
         a = potential.attraction(params, d)
-        cum = torch.cat([torch.zeros(1, dtype=torch.float64), torch.cumsum((a[1:] + a[:-1]) * (0.5 * h), 0)])
-        return (cum - cum[-1]).to(device=self.device, dtype=torch.float32), h
+        cum = torch.nn.functional.pad(torch.cumsum((a[1:] + a[:-1]) * (0.5 * h), 0), (1, 0))
+        table = host_buffer(len(cum), torch.float32).copy_(cum - cum[-1])
+        return table.to(self.device, non_blocking=self.device.type == "cuda"), h
 
-    def _sample_rows(self, table, spacing, dy, dx_squared):
+    def _interpolate(self, table, dy, dx_squared):
         """The radial table, linearly interpolated at the distance of every cell of the rows dy: (len(dy), S)."""
+        values, spacing = table
         u = torch.sqrt(dy[:, None] ** 2 + dx_squared).div_(spacing)
         i0 = u.floor()
         frac = u.sub_(i0)
         i0 = i0.long()
-        v0 = table[i0]
-        return v0.add_(table[i0 + 1].sub_(v0).mul_(frac))
+        v0 = values[i0]
+        return v0.add_(values[i0 + 1].sub_(v0).mul_(frac))
 
-    def get_fourier_kernel(self, potential: Potential, params: ForceParams) -> torch.Tensor:
-        """
-        The interaction kernel in Fourier space, per unit source mass per cell: rfft2 of the real-space potential V of
-        the force law (Potential.attraction), sampled at the signed-offset distance of every cell of the padded (S, S)
-        grid (S = isolated_size) from cell (0, 0). Layout (S, S//2 + 1), real float32. Free-space convolution (Hockney &
-        Eastwood): no k = 0 removal, the full sum is the physics.
+    # The kernel in Fourier space, per unit source mass per cell: rfft2 of the real-space potential V of the force law
+    # (Potential.attraction), sampled at the signed-offset distance of every cell of the padded (S, S) grid
+    # (S = isolated_size) from cell (0, 0). Layout (S, S//2 + 1), real float32. Free-space convolution (Hockney &
+    # Eastwood): no k = 0 removal, the full sum is the physics.
+    #
+    # V is even along both axes (V[i] = V[S - i]), and so the transform along each of them is real and even again. Hence
+    # only the rows 0..S/2 are sampled, only real parts are kept (half the kernel's memory, and a real x complex multiply
+    # per step), and the other half of the result is a mirror image. In chunks, which also bounds the memory: 0.9 GB
+    # instead of the 3.2 of one rfft2 at S = 16384, and 13 ms instead of 20.
 
-        V is even along both axes (V[i] = V[S - i]), and so the transform along each of them is real and even again.
-        Hence only the rows 0..S/2 are sampled, only real parts are kept (half the kernel's memory, and a real x complex
-        multiply per step), and the other half of the result is a mirror image. In chunks, which also bounds the memory:
-        0.9 GB instead of the 3.2 of one rfft2 at S = 16384, and 13 ms instead of 20.
-        """
+    def sample_rows(self, table: tuple[torch.Tensor, float], along_x: torch.Tensor, start: int, end: int) -> None:
+        """Rows start:end of the sampled grid, transformed along x, into the (S//2 + 1, S//2 + 1) grid along_x. table: of
+        radial_potential."""
+        offsets = self._offsets(self.isolated_size)
+        dx_squared = offsets[None, :] ** 2
+        chunk = max(1, _SAMPLE_CHUNK // self.isolated_size)
+        for j in range(start, end, chunk):
+            stop = min(j + chunk, end)
+            along_x[j:stop] = torch.fft.rfft(self._interpolate(table, offsets[j:stop], dx_squared), dim=1).real
+
+    def transform_columns(self, along_x: torch.Tensor) -> torch.Tensor:
+        """The kernel from all the rows of sample_rows."""
         s = self.isolated_size
         half = s // 2 + 1
-        offsets = self._offsets(s)
-        dy, dx_squared = offsets[:half], offsets[None, :] ** 2
-        table, spacing = self._radial_potential(potential, params, self.cell_size * math.hypot(s / 2, s / 2))
         chunk = max(1, _SAMPLE_CHUNK // s)
-        along_x = torch.empty((half, half), device=self.device)             # (y, kx)
-        for j in range(0, half, chunk):
-            samples = self._sample_rows(table, spacing, dy[j:j + chunk], dx_squared)
-            along_x[j:j + chunk] = torch.fft.rfft(samples, dim=1).real
         kernel = torch.empty((s, half), device=self.device)                 # (ky, kx)
         for i in range(0, half, chunk):
             columns = along_x[:, i:i + chunk].t()

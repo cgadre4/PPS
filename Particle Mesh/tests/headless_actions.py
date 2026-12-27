@@ -49,7 +49,6 @@ from _offscreen import SCENE, OffscreenWindow
 from particle_mesh.app import build_app
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.kernels.interface import PARKED
-from particle_mesh.physics import engine as E
 from particle_mesh.physics import registry
 from support import lit_fraction, machine_settings
 
@@ -399,12 +398,13 @@ POTENTIAL_BUTTONS = {p.key: f"Force: {p.label}" for p in registry.POTENTIALS.val
 OWN_SLIDERS = {p.key: list(p.params) for p in registry.POTENTIALS.values()}
 SHARED = ["gravity_range", "friction", "softening_length", "time_scale_log", "uniform_gravity_mag", "uniform_gravity_angle",
           "spawn_velocity", "spawn_density"]
-REBUILD = int(math.ceil(E.KERNEL_REBUILD_DELAY * ENG.settings.fps_target)) + 2   # frames until a debounced rebuild runs
 
 
 def wait_rebuild(label):
-    time.sleep(E.KERNEL_REBUILD_DELAY + 0.02)
-    step(label, 2)
+    """Long enough for the kernel that is being built and the one after it (physics.kernel_build)."""
+    step(label, 8)
+    if ENG.pm_solver is not None and ENG.pm_solver.kernel_params != ENG.potential.shape(ENG.force_params):
+        FAILURES.append(f"{label}: the kernel does not follow the parameters")
 
 
 for kind, button in POTENTIAL_BUTTONS.items():

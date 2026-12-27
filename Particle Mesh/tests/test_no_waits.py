@@ -140,6 +140,21 @@ def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 
 
+def test_no_stage_of_a_kernel_build_waits(make_machine_engine, queue_work):
+    """Every fourth step of a drag does the same stage (physics.kernel_build)."""
+    scene = Scene(make_machine_engine(20000))
+    for _ in range(4):
+        scene.drag_softening_with_pressure()
+    version, waited = scene.eng.pm_solver.kernel_version, []
+    for _ in range(8):
+        torch.cuda.synchronize()
+        event = queue_work()
+        scene.drag_softening_with_pressure()
+        waited.append(event.query())
+    assert scene.eng.pm_solver.kernel_version == version + 2
+    assert not any(all(waited[stage::4]) for stage in range(4)), waited
+
+
 def test_nbody_lennard_jones_solve_does_not_wait(make_machine_engine, queue_work):
     """The solve with its crowding, and the poll. Not the whole step: in N-body that counts the escapes, one sync."""
     eng = make_machine_engine(5000, "nbody")
