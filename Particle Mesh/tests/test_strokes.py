@@ -8,6 +8,7 @@ import torch
 
 from particle_mesh.kernels.interface import ALIVE_MIN
 from particle_mesh.physics import particles as P
+from particle_mesh.physics.outcome import Outcome
 from particle_mesh.physics.strokes import NBODY_SHARE, Stroke
 from particle_mesh.ui.input import InputController
 from particle_mesh.ui.painter import Painter
@@ -84,16 +85,16 @@ def test_what_came_of_it(make_engine):
     engine = make_engine(100, "nbody")
     capacity = engine.capacity()
     stroke = Stroke(engine, RADIUS, 10**6)
-    assert stroke.begin(CX, CY) == (capacity // 20, capacity // 20, "")
-    assert stroke.spray(CX, CY, 0.2) == (0, 0, "")
+    assert stroke.begin(CX, CY) == Outcome(capacity // 20, capacity // 20)
+    assert stroke.spray(CX, CY, 0.2) == Outcome(0, 0)
     engine.num_active = capacity - 10
     for done in (10, 0):
         outcome = stroke.spray(CX, CY, 10.0)
         assert outcome.done == done < outcome.requested
         assert outcome.reason == f"Full: {capacity:,} of {capacity:,}. Erase or clear to add more"
     engine.clear()
-    assert engine.add_disk(-500.0, CY, 100.0, count=7) == (7, 0, "Outside the mesh: nothing added")
-    assert Stroke(engine, 100.0, 7).begin(-500.0, CY).reason == "Outside the mesh: nothing added"
+    assert engine.add_disk(-500.0, CY, 100.0, count=7) == Outcome(7, 0, "Outside the mesh")
+    assert Stroke(engine, 100.0, 7).begin(-500.0, CY).reason == "Outside the mesh"
     assert engine.num_active == 0
 
 

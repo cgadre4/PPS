@@ -571,7 +571,7 @@ def test_the_panel_says_what_a_command_did(make_engine):
 
 def test_images_are_offered_by_name(make_engine):
     files, loaded = ["b.png"], []
-    images = Images(browse=lambda: ("C:/x/c.png", "c.png"), scan=lambda: list(files), load=lambda path, *a: loaded.append(path))
+    images = Images(browse=lambda: ("C:/x/c.png", "c.png"), scan=lambda: list(files), load=lambda path, *a: loaded.append(path) or [])
     session, render = _panel(make_engine, images=images)
     render(FakeImGui({}, press={"Spawn b.png", "Browse Image (Explorer)..."}))
     files[:] = ["a.png", "c.png"]

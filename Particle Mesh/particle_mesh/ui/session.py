@@ -3,17 +3,19 @@ Everything the user can see, set and ask for, in one object. It knows neither a 
 (ui.input), the panel (ui.panel) and scripts all work on a Session, mostly through the table of commands (ui.commands).
 """
 import math
+import os
 import time
 from collections.abc import Callable
 
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.history import History
+from particle_mesh.physics.outcome import short
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.settings import Settings
 from particle_mesh.ui.gestures import GestureTracker
-from particle_mesh.ui.image_loader import Images
+from particle_mesh.ui.image_loader import ImageError, Images
 from particle_mesh.ui.notices import Notices
 from particle_mesh.ui.playback import Playback, next_speed
 from particle_mesh.ui.state import Controls
@@ -139,12 +141,22 @@ class Session:
 
     def spawn_image(self, path: str) -> None:
         """Add the particles that a picture stands for, as large as the window shows it."""
-        camera, engine = self.camera, self.engine
-        points = self.images.load(path, camera.cam_x, camera.cam_y, camera.zoom, self.controls.spawn_density, camera.width,
-                                  camera.height, engine.universe_w, engine.universe_h)
-        if points is not None:
-            self.record("image")
-            engine.load_particles_from_array(points)
+        camera, engine, name = self.camera, self.engine, os.path.basename(path)
+        try:
+            points = self.images.load(path, camera.cam_x, camera.cam_y, camera.zoom, self.controls.spawn_density,
+                                      camera.width, camera.height, engine.universe_w, engine.universe_h)
+        except ImageError as error:
+            self.notices.say(f"{name} cannot be read: {error}", "error", seconds=8.0)
+            return
+        if len(points) == 0:
+            self.notices.say(f"{name}: no particles. It is too dark, or beside the mesh", "warning")
+            return
+        self.record("image")
+        outcome = engine.load_particles_from_array(points)
+        if outcome.reason:
+            self.notices.say(f"{name}: {outcome.reason}", "warning")
+        else:
+            self.notices.say(f"{name}: {short(outcome.done)} particles")
 
     def cancel(self) -> None:
         """End the drag that is going on, or close the help. If there is neither, ask whether to quit, and quit if that

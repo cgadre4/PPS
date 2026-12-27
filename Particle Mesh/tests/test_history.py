@@ -232,10 +232,10 @@ def test_undo_is_off_is_said_once(make_engine):
 
 
 def test_an_image_can_be_undone(make_engine):
-    points = [np.full((50, 2), 1000.0, dtype=np.float32), None]
+    points = [np.full((50, 2), 1000.0, dtype=np.float32), np.empty((0, 2), dtype=np.float32)]
     session = make_session(make_engine(100), images=Images(scan=lambda: [], load=lambda *a: points.pop(0)))
     session.spawn_image("a.png")
-    session.spawn_image("broken.png")               # not an edit
+    session.spawn_image("dark.png")                 # not an edit
     assert session.engine.num_active == 150 and session.history.depths == (1, 0)
     session.undo()
     assert session.engine.num_active == 100

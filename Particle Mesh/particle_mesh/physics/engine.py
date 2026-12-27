@@ -9,21 +9,17 @@ from particle_mesh.kernels.convolution import make_convolution
 from particle_mesh.physics import registry, spawner
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.orbits import CHUNK, Disk, Orbits
-from particle_mesh.physics.outcome import OUTSIDE, Outcome, full
+from particle_mesh.physics.outcome import NOTHING_THERE, OUTSIDE, Outcome, full, short
 from particle_mesh.physics.particles import ParticleStore, SavedParticles
 from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential
-from particle_mesh.runtime.device import empty_cache, get_torch_device, random_state
+from particle_mesh.runtime.device import Readback, empty_cache, get_torch_device, random_state
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewWindow
 
 # Steps between clean-ups of particles that left the mesh, when no sort does it (SORT_INTERVAL 0)
 PARKED_CLEANUP_INTERVAL = 50
-
-
-class MeshError(RuntimeError):
-    """The physics mesh could not be changed. The engine goes on with the one it had."""
 
 
 class Snapshot(NamedTuple):
@@ -157,27 +153,29 @@ class SimulationEngine:
         """How many times as large as configured the mesh's cells are."""
         return self._physics_multiplier
 
-    def set_physics_multiplier(self, multiplier: int) -> None:
+    def set_physics_multiplier(self, multiplier: int) -> Outcome:
         """
         Make the cells of the physics mesh `multiplier` times as large as configured (one of base_grid.multipliers(),
         else ValueError). The world and the particles stay as they are. It acts at once: building a kernel takes a few
         hundredths of a second, compiling the FFT kernel of the 8192^2 mesh for the first time a second or more. If the
-        new mesh cannot be made, for lack of memory, the old one is restored and MeshError raised.
+        new mesh cannot be made, for lack of memory, the old one is restored. The outcome's `done` is the multiplier in use,
+        and its reason says why it is not the one asked for.
         """
         if multiplier not in self.base_grid.multipliers():
             raise ValueError(f"physics multiplier {multiplier!r}: use one of {self.base_grid.multipliers()}")
         old = self._physics_multiplier
         if multiplier == old:
-            return
+            return Outcome(multiplier, old)
         self._flush_pending_orbits()            # while the mesh they were spawned on is still there
         problem = self._try_mesh(multiplier)
-        if problem is not None:
-            # Not in an except block: the traceback would keep the tensors of the half-made solver alive meanwhile
-            self._release_mesh()
-            empty_cache(self.device)
-            self._use_mesh(old)
-            grid = self.base_grid.coarsened(multiplier)
-            raise MeshError(f"no {grid.width} x {grid.height} mesh: {problem}")
+        if problem is None:
+            return Outcome(multiplier, multiplier)
+        # Not in an except block: the traceback would keep the tensors of the half-made solver alive meanwhile
+        self._release_mesh()
+        empty_cache(self.device)
+        self._use_mesh(old)
+        grid = self.base_grid.coarsened(multiplier)
+        return Outcome(multiplier, old, f"No {grid.width} x {grid.height} mesh: {problem}")
 
     def _try_mesh(self, multiplier):
         """_use_mesh, but returns what went wrong, or None. Of the exception only the message is kept."""
@@ -439,13 +437,14 @@ class SimulationEngine:
 
     def add_places(self, lattice: spawner.Lattice, sites: np.ndarray, vel_mult: float = 0.0, charge: str = "+") -> Outcome:
         """Add the particles of a crystal at the sites that Lattice.take returned, where there is room for them. How many
-        that are only the GPU knows, so `done` counts them all."""
+        that are only the GPU knows: the outcome has them `arriving`."""
         wanted = sites.shape[1]
         room = self.free_slots(wanted) if wanted else 0
-        if room > 0:
-            pos, free = spawner.lattice_places(lattice, sites[:, :room], self.particles, self.kernels)
-            self.spawn(pos, vel_mult, charge, free)
-        return Outcome(wanted, room, "" if room == wanted else full(self.num_active, self.capacity()))
+        if room == 0:
+            return Outcome(wanted, 0, full(self.num_active, self.capacity()) if wanted else "")
+        pos, free = spawner.lattice_places(lattice, sites[:, :room], self.particles, self.kernels)
+        self.spawn(pos, vel_mult, charge, free)
+        return Outcome(wanted, -1, "" if room == wanted else full(self.num_active, self.capacity()), Readback(free.sum()))
 
     def spawn(self, pos: torch.Tensor, vel_mult: float = 0.0, charge: str = "+",
               wanted: torch.Tensor | None = None) -> tuple[int, int]:
@@ -481,33 +480,43 @@ class SimulationEngine:
         """Call when an erase stroke has ended. The scene may be less crowded now, so that is measured again."""
         self.crowding.reset()
 
-    def remove_particles(self, world_x: float, world_y: float, world_radius: float) -> None:
+    def remove_particles(self, world_x: float, world_y: float, world_radius: float) -> Outcome:
         """Erase the particles in a disk. With fused PM steps they are parked, which never waits for the GPU; num_active
-        then still counts them until the next sort (live_count does not)."""
+        then still counts them until the next sort (live_count does not), and `done` is -1."""
         if self.num_active == 0:
-            return
+            return Outcome(0, 0, NOTHING_THERE)
+        if not self.particles.reaches_mesh(world_x, world_y, world_radius):
+            return Outcome(0, 0, OUTSIDE)
         self._flush_pending_orbits()   # a compaction would invalidate their index ranges, and parked ones have no speed
         if self._parks:
             self.particles.park_disk(world_x, world_y, world_radius)
             self._field_dirty = True
-            return
-        p = self.pos[:self.num_active]
+            return Outcome(-1, -1)
+        before, p = self.num_active, self.pos[:self.num_active]
         dx = p[:, 0] - float(world_x)
         dy = p[:, 1] - float(world_y)
         if self.particles.keep(dx.mul_(dx).add_(dy.mul_(dy)) > float(world_radius) ** 2):
             self._field_dirty = True
+        return Outcome(before - self.num_active, before - self.num_active)
 
-    def load_particles_from_array(self, np_coords: np.ndarray | None) -> None:
-        """
-        Seeds particle coordinates from a NumPy array.
-        """
-        if np_coords is None or len(np_coords) == 0:
-            return
-        coords = torch.from_numpy(np_coords[:self.free_slots(len(np_coords))]).to(self.device)
-        coords = coords[self.particles.inside(coords)]
-        if len(coords) == 0:
-            return
-        self._add(coords, torch.zeros_like(coords), self._new_masses(len(coords)))
+    def load_particles_from_array(self, points: np.ndarray) -> Outcome:
+        """Add particles at rest at (n, 2) world positions. Those outside the mesh are left out. If the others do not all
+        fit, a random choice of them is added, so that they still show the whole picture."""
+        if len(points) == 0:
+            return Outcome(0, 0)
+        pos = torch.from_numpy(points).to(self.device)
+        pos = pos[self.particles.inside(pos)]
+        wanted = len(pos)
+        if wanted == 0:
+            return Outcome(len(points), 0, OUTSIDE)
+        room = self.free_slots(wanted)
+        if room == 0:
+            return Outcome(wanted, 0, full(self.num_active, self.capacity()))
+        if room < wanted:
+            pos = pos[torch.randperm(wanted, device=self.device)[:room]]
+        self._add(pos, torch.zeros_like(pos), self._new_masses(room))
+        return Outcome(wanted, room, "" if room == wanted else
+                       f"{short(room)} of {short(wanted)} points, thinned out to fit")
 
     def clear(self) -> None:
         """Remove all particles, and start the time again."""

@@ -7,7 +7,7 @@ import pytest
 from particle_mesh import app as A
 from particle_mesh.app import build_app
 from particle_mesh.geometry import ViewSpec
-from particle_mesh.physics import engine as E
+from particle_mesh.physics.outcome import Outcome
 from support import GRID, TEST_SETTINGS
 from test_controls import FakeImGui, FakeWindow
 from test_presenter import PublicCanvas
@@ -93,17 +93,18 @@ def test_it_does_not_wait_for_a_hidden_panel(start):
 def test_the_panel_says_why_a_mesh_cannot_be_had(start, monkeypatch):
     app, frame = start(physics_multiplier=2)
 
-    def refuse(multiplier):
-        raise E.MeshError("no 2048 x 2048 mesh: not enough memory")
-    monkeypatch.setattr(app.engine, "set_physics_multiplier", refuse)
+    monkeypatch.setattr(app.engine, "set_physics_multiplier",
+                        lambda multiplier: Outcome(multiplier, 2, "No 2048 x 2048 mesh: not enough memory"))
     frame("Physics x1", "Render x2")
     frame()
-    reason = "Not changed: no 2048 x 2048 mesh: not enough memory"
+    reason = "Not changed. No 2048 x 2048 mesh: not enough memory"
     assert reason in frame() and reason in frame()
     assert _sizes(app) == (2, 2)                    # the other request is granted all the same
     monkeypatch.undo()
     frame("Physics x1")
-    assert reason not in frame() and reason not in frame() and _sizes(app) == (1, 2)
+    frame()
+    texts = frame()
+    assert reason not in texts and "Physics mesh 2048 x 2048" in texts and _sizes(app) == (1, 2)
 
 
 def test_only_what_the_mesh_allows_is_offered(start):

@@ -13,7 +13,6 @@ class ResolutionRequest:
     physics: int | None = None      # the wanted multiplier; None: leave it
     render: int | None = None
     announced: bool = False         # a frame with the notice is being drawn, or has been
-    problem: str = ""               # why the last one could not be granted
 
     @property
     def pending(self) -> bool:

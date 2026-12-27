@@ -132,6 +132,20 @@ class AsyncCounter:
         self._event = None
 
 
+class Readback:
+    """One value of an integer tensor of the device, for whoever can wait a few frames for it instead of for the GPU."""
+
+    def __init__(self, source: torch.Tensor):
+        """source: 0-dim. It is copied now, so it may be overwritten."""
+        self._host = host_buffer((), source.dtype)
+        self._host.copy_(source, non_blocking=self._host.is_pinned())
+        self._event = record_event(source.device)
+
+    def poll(self) -> int | None:
+        """The value, or None as long as it has not arrived."""
+        return int(self._host) if self._event is None or self._event.query() else None
+
+
 def const_tensor(values: tuple, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
     """Small constant tensor, created once per (values, device, dtype). Creating it per call costs a host->device
     copy and an implicit queue sync on every step (AUDIT §8 F07)."""

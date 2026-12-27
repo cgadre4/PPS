@@ -73,7 +73,7 @@ class Stroke:
         """`count` particles, or the crystal's places, along the way to (x, y)."""
         engine, reaches = self.engine, self.engine.particles.reaches_mesh
         if not (reaches(x, y, self.radius) or reaches(*self._at, self.radius)):
-            return Outcome(count, 0, OUTSIDE)
+            return Outcome(count, 0, OUTSIDE if count else "")
         if engine.potential.crowded:
             return self._add_places(x, y)
         if count == 0:

@@ -62,7 +62,11 @@ def test_a_held_brush_offers_every_place_once(make_engine):
     """Whatever has moved away since: a crystal that melts under the brush is not refilled."""
     eng = _lj(make_engine)
     stroke = Stroke(eng, 150.0, 70000)
-    assert stroke.begin(CX, CY) == (eng.num_active, eng.num_active, "")
+    outcome = stroke.begin(CX, CY)
+    assert outcome[:3] == (eng.num_active, -1, "")
+    if DEVICE.type != "cpu":
+        torch.cuda.synchronize() if DEVICE.type == "cuda" else torch.xpu.synchronize()
+    assert outcome.arriving.poll() == eng.num_active
     first = eng.num_active
     eng.pos[:first] += 1000.0
     for _ in range(3):

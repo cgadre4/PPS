@@ -10,7 +10,7 @@ from collections.abc import Callable
 
 import taichi as ti
 
-from particle_mesh.physics.engine import MeshError, SimulationEngine
+from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.circle_renderer import CircleRenderer
 from particle_mesh.render.colormap import Palettes
@@ -91,13 +91,13 @@ class App:
         if not request.announced:
             request.announced = True
             return
-        self.controls.resolution = done = ResolutionRequest()
+        self.controls.resolution = ResolutionRequest()
         if request.physics is not None:
-            try:
-                self.engine.set_physics_multiplier(request.physics)
-            except MeshError as error:
-                print(f"[Mesh] {error}")
-                done.problem = f"Not changed: {error}"
+            outcome, grid = self.engine.set_physics_multiplier(request.physics), self.engine.grid
+            if outcome.reason:
+                self.session.notices.say(f"Not changed. {outcome.reason}", "error", seconds=8.0)
+            else:
+                self.session.notices.say(f"Physics mesh {grid.width} x {grid.height}")
         if request.render is not None:
             self.mesh_renderer.set_render_multiplier(request.render)
 

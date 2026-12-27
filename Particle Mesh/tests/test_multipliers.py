@@ -251,8 +251,7 @@ def test_running_out_of_memory_brings_the_old_mesh_back(make_engine, monkeypatch
         hog = torch.zeros(300 * MB, dtype=torch.int8, device=device)
         raise torch.OutOfMemoryError(f"no room for {hog.shape}")
     monkeypatch.setattr(E, "make_convolution", fails_when_coarse)
-    with pytest.raises(E.MeshError, match="^no 1024 x 1024 mesh: not enough memory$"):
-        eng.set_physics_multiplier(2)
+    assert eng.set_physics_multiplier(2) == (2, 1, "No 1024 x 1024 mesh: not enough memory", None)
     assert restored[0] <= released[0] + MB < memory         # nothing half-made is left when the old mesh comes back
     assert eng.physics_multiplier == 1 and eng.grid == GRID == eng.particles.grid == eng.pm_solver.grid
     assert _same_state(eng, before)
@@ -271,8 +270,8 @@ def test_an_fft_kernel_that_cannot_run_keeps_the_mesh(make_engine, monkeypatch):
     make = E.make_convolution
     monkeypatch.setattr(E, "make_convolution",
                         lambda grid, device, choice: make(grid, device, "auto" if grid == GRID else choice))
-    with pytest.raises(E.MeshError, match="FFT_KERNEL"):
-        eng.set_physics_multiplier(2)
+    outcome = eng.set_physics_multiplier(2)
+    assert outcome.done == 1 and "FFT_KERNEL" in outcome.reason
     eng.step(1e-3)
     assert eng.grid == GRID and eng.num_active == 1000
 
