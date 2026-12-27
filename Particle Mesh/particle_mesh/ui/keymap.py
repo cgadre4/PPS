@@ -29,6 +29,7 @@ KEYMAP: tuple[tuple[Chord, str], ...] = (
     (Chord("t"), "restart"),
     (Chord("p"), "view_potential"),
     (Chord("f"), "arrows"),
+    (Chord("e"), "auto_exposure"),
     (Chord("left"), "palette_previous"),
     (Chord("right"), "palette_next"),
     (Chord("r"), "reset_view"),

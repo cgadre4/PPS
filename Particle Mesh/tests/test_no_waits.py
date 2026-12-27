@@ -8,6 +8,7 @@ from particle_mesh.physics.history import History
 from particle_mesh.physics.strokes import Stroke
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.exposure import EVERY
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState
 from support import DEVICE
@@ -75,7 +76,7 @@ class Scene:
     def draw(self):
         """Everything of a density frame up to GGUI's hand-off, which has to wait for the frame before."""
         colors = self.palettes.get(self.palette)
-        image = self.renderer._density_image(self.step(), self.camera, colors)
+        image = self.renderer._density_image(self.step(), self.eng, self.camera, colors, self.view)
         self.renderer._presenter.submit(image)
 
     def zoom(self):
@@ -89,6 +90,29 @@ class Scene:
     def change_palette_and_draw(self):
         self.palette = self.palettes.cycle(self.palette)
         self.draw()
+
+    def measure_the_exposure(self):
+        """In one of these frames a measurement begins, in another it is collected."""
+        for _ in range(EVERY + 1):
+            self.renderer._density_image(self.step(), self.eng, self.camera, self.palettes.get(0), self.view)
+
+    def draw_a_new_scene(self):
+        """The exposure jumps to the next measurement."""
+        self.eng.clear()
+        self.eng.add_disk(*self.centre, 200.0, count=2000)
+        self.draw()
+
+    def drag_the_exposure(self):
+        """Another colour table in every frame."""
+        self.view.exposure = (self.view.exposure + 0.1) % 2.0
+        self.view.contrast = 1.0 + self.view.exposure / 10.0
+        self.draw()
+
+    def drag_the_exposure_zoomed_out(self):
+        """And one that averages."""
+        if self.camera.zoom == 1.0:
+            self.camera.zoom_around_mouse(100.0, 100.0, 0.7)
+        self.drag_the_exposure()
 
     def zoom_with_arrows(self):
         self.zoom()
@@ -110,7 +134,7 @@ class Scene:
         self.eng.refresh(1e-3, need_field=True)
         window = self.renderer.window(self.camera)
         counts = self.eng.kernels.splat_view(self.eng.pos, self.eng.num_active, window)
-        self.renderer._density_image(counts, self.camera, self.palettes.get(0))
+        self.renderer._density_image(counts, self.eng, self.camera, self.palettes.get(0), self.view)
         self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera), self.palettes.get(0),
                                        self.view.field_min_log, self.view.field_max_log)
 
@@ -192,7 +216,8 @@ class Scene:
 
 
 @pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "change_palette_and_draw", "zoom_with_arrows",
-                                    "zoom_the_potential", "paint", "paint_charges", "erase",
+                                    "zoom_the_potential", "measure_the_exposure", "draw_a_new_scene",
+                                    "drag_the_exposure", "drag_the_exposure_zoomed_out", "paint", "paint_charges", "erase",
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",

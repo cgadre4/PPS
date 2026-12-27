@@ -200,9 +200,6 @@ class Settings:
     physics_cell_size: float = option(4.0, "simulation", "PHYSICS_CELL_SIZE", low=0.001)
     physics_multiplier: int = option(1, "simulation", "PHYSICS_CELL_MULTIPLIER", choices=PHYSICS_MULTIPLIERS, cast=_whole)
     render_multiplier: int = option(1, "simulation", "RENDER_CELL_MULTIPLIER", choices=RENDER_MULTIPLIERS, cast=_whole)
-    zoom_intensity_scale: float = option(0.01, "simulation", "ZOOM_INTENSITY_SCALE")
-    min_log_density: float = option(0.0, "simulation", "MIN_LOG_DENSITY")
-    max_log_density: float = option(3.0, "simulation", "MAX_LOG_DENSITY")
     taichi_backend: str | None = option(None, "simulation", "TAICHI_BACKEND",
                                         choices=(None, "cuda", "vulkan", "opengl", "cpu"), cast=_lower)
     kernel_backend: str = option("auto", "simulation", "KERNEL_BACKEND", choices=("auto", "torch", "taichi"), cast=_lower)
@@ -294,6 +291,9 @@ for _name, _option in _OPTIONS.items():
 # Keys of older versions, and what a local config that still has one is told to do
 _REMOVED = {("display", "FONT_SIZE"): "delete the line", ("simulation", "TORCH_COMPILE"): "delete the line",
             ("simulation", "RENDER_CELL_SIZE"): "use RENDER_CELL_MULTIPLIER",
+            ("simulation", "MIN_LOG_DENSITY"): "a single particle is always visible now",
+            ("simulation", "MAX_LOG_DENSITY"): "the exposure is automatic now; the slider exposure adds to it",
+            ("simulation", "ZOOM_INTENSITY_SCALE"): "zooming does not change the brightness any more",
             ("sliders", "time_scale_log"): "use time_scale, which is the factor itself and not its logarithm",
             ("sliders", "pressure"): "use sound_speed, which is relative to the typical speed of the scene"}
 

@@ -48,12 +48,13 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | R | reset the view |
 | P, F | potential view, force arrows (particle mesh only) |
 | Left/right arrows | colour palette |
+| E | automatic exposure: the densest places are just below white. Off: the exposure stays as it is |
 | M | show or hide the panel; twice puts it back at the left edge |
 | F1, H, ? | list of all keys |
 | Esc | end a drag; twice in a row: quit |
 | Ctrl + Q | quit |
 
-Everything else is in the panel: forces and their strength, time scale, drag, gas, spawning from an image, resolution and
+Everything else is in the panel: exposure and contrast, forces and their strength, time scale, drag, gas, spawning from an image, resolution and
 frame rate cap.
 
 What the brush paints depends on the force:
@@ -78,8 +79,7 @@ stay where they are.
   distance out, so clumps come out softer; forces over longer distances stay the same. Lennard-Jones needs a sigma of
   about 20 cells. The default sigma of 40 gives that up to x2 on the desktop, and only 10 cells at x1 on the laptop.
 - **Render x1, x2, x4** makes the cells of the picture that many screen pixels wide. It changes only what you see: the
-  picture gets coarser. Single particles look bigger, so a thinly spread scene also looks much brighter; dense parts
-  keep their brightness.
+  picture gets coarser. Its brightness stays the same, except that single particles look bigger.
 
 Milliseconds per frame on an RTX 5090 with a 3840 x 2160 picture, gravity. They were measured without a visible window,
 so the real ones may differ. 8.3 ms are 120 frames per second.

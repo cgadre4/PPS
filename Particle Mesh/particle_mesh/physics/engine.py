@@ -71,6 +71,7 @@ class SimulationEngine:
         self.grid = settings.grid               # the mesh in use: see set_physics_multiplier
         self._physics_multiplier = settings.physics_multiplier
         self.grid_version = 0                   # counts the changes of the mesh, for caches that depend on it
+        self.scene_version = 0                  # counts how often all particles were replaced at once: another scene to see
 
         # Solver & Mode Settings
         self.solver_type = settings.solver
@@ -345,6 +346,7 @@ class SimulationEngine:
         self.potential_type = kind
         self.crowding.reset()
         self.masses[:self.num_active] = self._new_masses(self.num_active)
+        self.scene_version += 1
         self.precompute_kernel()
 
     def set_pressure_model(self, model: str) -> None:
@@ -527,6 +529,7 @@ class SimulationEngine:
         self.orbits.forget()
         self.particles.clear()
         self.crowding.reset()
+        self.scene_version += 1
         self.sim_time = 0.0
         self._field_dirty = True
 
@@ -554,6 +557,7 @@ class SimulationEngine:
         self.orbits.forget()
         self.orbits.disks.extend(snapshot.disks)
         self.crowding.restore(snapshot.crowding)
+        self.scene_version += 1
         self.sim_time = snapshot.sim_time
         self._field_dirty = True
         if snapshot.potential != self.potential_type:

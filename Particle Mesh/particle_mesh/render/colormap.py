@@ -56,10 +56,8 @@ def color_lut(color_map: torch.Tensor) -> torch.Tensor:
     return lut
 
 
-def colorize(values: torch.Tensor, color_map: torch.Tensor, min_log: float, max_log: float, scale: float,
-             faintest: float = 0.0) -> torch.Tensor:
-    """Float values (any shape) -> packed RGBA8 int32 of the same shape via log10 of values * scale; zero/empty -> black.
-    faintest: what is not empty is coloured as if its scaled value were at least this."""
-    idx = (log_norm((values * scale).clamp_(min=faintest), min_log, max_log) * 255.0).round_().to(torch.int64)
+def colorize(values: torch.Tensor, color_map: torch.Tensor, min_log: float, max_log: float) -> torch.Tensor:
+    """Float values (any shape) -> packed RGBA8 int32 of the same shape via their log10; zero/empty -> black."""
+    idx = (log_norm(values, min_log, max_log) * 255.0).round_().to(torch.int64)
     idx = torch.where(values > 0, idx, 256)
     return color_lut(color_map)[idx]

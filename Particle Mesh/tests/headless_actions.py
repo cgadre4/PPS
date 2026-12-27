@@ -448,6 +448,14 @@ if PM:
     step("potential in the panel", 1, press=click("view_potential", "arrows"))
     step("density in the panel", 1, press=click("view_density", "arrows"))
 step("next palette button", 1, press=click("palette_next"))
+step("exposure stays (E)", 1, held={'e'})
+release()
+for lab in ("exposure", "contrast"):
+    for end in ("min", "max", "default"):
+        step(f"{lab} {end}", FRAMES, sliders={lab: end})
+step("automatic exposure", FRAMES, press=click("auto_exposure"))
+if not APP.view.auto_exposure:
+    FAILURES.append("the exposure is not automatic again")
 step("hide panel (M)", 1, held={'m'})
 release()
 step("spawn with panel hidden", FRAMES, held={LMB}, cursor=(0.1, 0.5))

@@ -99,6 +99,11 @@ PARAMS: Mapping[str, ParamSpec] = _table(
               help="Particles that the brush paints per screen pixel"),
     ParamSpec("spawn_rate", "controls", "spawn_rate", "Spray rate", 0.5, 20.0, 2.0, "disks/s", "log",
               help="What a brush that is held down or moved adds. A click always adds one disk"),
+    # ---- the picture of the particles
+    ParamSpec("exposure", "view", "exposure", "Exposure", -4.0, 4.0, 0.0, "EV",
+              help="Brighter or darker: at +1, half as many particles look the same"),
+    ParamSpec("contrast", "view", "contrast", "Contrast", 0.4, 2.5, 1.0, scale="log",
+              help="Above 1, only dense places are bright; below 1, thin ones are, too"),
     # ---- the colour ranges of the potential view and of the force arrows
     ParamSpec("potential_min_log", "view", "pot_min_log", "Potential min (log)", -2.0, 10.0, 2.0),
     ParamSpec("potential_max_log", "view", "pot_max_log", "Potential max (log)", -2.0, 15.0, 6.0),

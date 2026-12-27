@@ -289,6 +289,7 @@ def check_frames(eng, monkeypatch, overlap):
     equals a separate splat of the moved particles. Overlapped, it appears one frame later."""
     canvas = PublicCanvas()
     app = make_app(eng, canvas, overlap)
+    app.view.auto_exposure = False          # the reference is one more picture for it to follow
     reference, separate_splats = [], []
     splat = eng.kernels.splat_view
     if eng.kernels.fused:
@@ -297,7 +298,7 @@ def check_frames(eng, monkeypatch, overlap):
         app.frame()
         r = app.mesh_renderer
         counts = splat(eng.pos, eng.num_active, r.window(app.camera))
-        image = r._density_image(counts, app.camera, app.palettes.get(app.view.palette)).cpu().numpy()
+        image = r._density_image(counts, eng, app.camera, app.palettes.get(app.view.palette), app.view).cpu().numpy()
         size = r.picture.width, r.picture.height
         reference.append(np.ascontiguousarray(image).view(np.uint8).reshape(*size, 4)[..., :3])
     assert not separate_splats

@@ -1,10 +1,9 @@
-"""How counts and speeds become colours: the lookup table of the PM picture, and the reference for the N-body circles."""
+"""How counts and speeds become colours: the potential view, and the reference for the N-body circles."""
 import pytest
 import torch
 
-from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.colormap import colorize
-from support import TEST_SETTINGS
+from support import DEVICE
 
 
 def reference_nbody_colors(engine, color_map):
@@ -26,17 +25,11 @@ def reference_nbody_colors(engine, color_map):
     return color_map[idx_lower] * (1.0 - weight) + color_map[idx_upper] * weight
 
 
-def test_count_lut_matches_colorize(make_engine):
-    eng = make_engine()
-    renderer = MR.MeshRenderer(eng.kernels, TEST_SETTINGS)
-    cmap = torch.tensor([[i * 30, 255 - i * 25, (i * 77) % 256] for i in range(9)], dtype=torch.float32,
-                        device=eng.device)
-    for curve in ((0.0, 3.0, 1.0, 1.0), (0.0, 3.0, 1.2 / 16.0, 1.2)):       # scale, faintest: multipliers 1 and 4
-        lut = renderer._counts_lut(cmap, *curve)
-        counts = torch.arange(lut.shape[0] + 5, device=eng.device)
-        via_lut = lut[counts.clamp(max=lut.shape[0] - 1)]
-        via_float = colorize(counts.to(torch.float32), cmap, *curve)
-        assert torch.equal(via_lut, via_float)
+def test_values_become_colours_by_their_logarithm():
+    grey = torch.arange(256.0, device=DEVICE)[:, None].expand(256, 3)
+    values = torch.tensor([0.0, 1.0, 10.0, 100.0, 1e3, 1e5], device=DEVICE)
+    red = colorize(values, grey, 1.0, 3.0) & 0xFF
+    assert red.tolist() == [0, 0, 1, 128, 255, 255]         # log10(value + 0.1), and nothing for nothing
 
 
 @pytest.mark.parametrize("potential", ["gravity", "coulomb"])

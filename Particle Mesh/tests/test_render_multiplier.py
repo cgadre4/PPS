@@ -1,6 +1,6 @@
 """The cell size of the picture at run time: larger render cells show the same scene in the same place, as bright as before."""
 import dataclasses
-import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -11,10 +11,12 @@ from particle_mesh.geometry import RENDER_MULTIPLIERS, ViewSpec
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.arrows import VERTICES_PER_ARROW, ForceArrows
 from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.palettes import Palettes
 from particle_mesh.ui.image_loader import load_image_particles
 from particle_mesh.view_state import ViewState
 from support import DEVICE, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W
 from test_presenter import RecordingCanvas
+from test_tone import brightness
 
 EACH = pytest.mark.parametrize("multiplier", RENDER_MULTIPLIERS)
 
@@ -38,11 +40,14 @@ def _renderer(multiplier, overlap=False, **settings):
     return renderer
 
 
-def _image(renderer, positions, camera, palette):
-    """(red, green) of the density picture of these positions, per render cell."""
+def _image(renderer, eng, positions, camera):
+    """The brightness of the density picture of these positions, per render cell."""
     counts = renderer.kernels.splat_view(positions, len(positions), renderer.window(camera))
-    image = renderer._density_image(counts, camera, palette)
-    return (image & 0xFF).cpu(), (image >> 8 & 0xFF).cpu()
+    return brightness(renderer._density_image(counts, eng, camera, Palettes(DEVICE).get(0), ViewState())).cpu()
+
+
+def _fixed_exposure(renderer, top):
+    renderer._density.exposure = SimpleNamespace(follow=lambda *_: top, jump=lambda: None)
 
 
 def _at_pixels(camera, pixels):
@@ -52,47 +57,40 @@ def _at_pixels(camera, pixels):
 
 # ---------------------------------------------------------------------- the picture
 
-@pytest.mark.parametrize("float_path", [False, True])
-def test_a_patch_keeps_its_brightness(ramp, float_path):
-    """16 particles per screen pixel, whether counts are coloured through the table or one by one."""
-    camera = _camera(1.5)
+@pytest.fixture
+def no_scene():
+    """Stands for an engine whose scene is always the same."""
+    return SimpleNamespace(scene_version=0)
+
+
+@pytest.mark.parametrize("automatic", [False, True])
+@pytest.mark.parametrize("per_pixel, tolerance", [(1, 0.10), (4, 0.10), (16, 0.10), (0.5, 0.20)])
+def test_a_patch_keeps_its_brightness(no_scene, per_pixel, tolerance, automatic):
+    """With the same exposure, and with the one that each picture gets by itself. Where most pixels are empty, large cells
+    are a little brighter: single particles must not vanish in them (tone.FLOOR)."""
+    camera, size = _camera(), 512
     generator = torch.Generator().manual_seed(1)
-    size = 256
-    positions = _at_pixels(camera, 1000.0 + torch.rand((16 * size * size, 2), generator=generator) * size)
+    positions = _at_pixels(camera, 1000.0 + torch.rand((int(per_pixel * size * size), 2), generator=generator) * size)
     means = []
     for multiplier in RENDER_MULTIPLIERS:
-        # A curve that ends at 10^7.5 particles per pixel needs too long a table
-        renderer = _renderer(multiplier, max_log_density=7.5 if float_path else 3.0)
+        renderer = _renderer(multiplier)
+        if not automatic:
+            _fixed_exposure(renderer, 50.0)
+        light = _image(renderer, no_scene, positions, camera)
         patch = slice(1000 // multiplier, (1000 + size) // multiplier)
-        red, green = _image(renderer, positions, camera, ramp)
-        assert (renderer._count_lut is None) == float_path
-        assert int((green > 0).sum()) == (size // multiplier) ** 2 == int((green[patch, patch] > 0).sum())
-        means.append(float(red[patch, patch].float().mean()))
-    assert means == pytest.approx([means[0]] * 3, rel=0.10)
-    assert means[0] == pytest.approx(math.log10(16.0) / (7.5 if float_path else 3.0) * 255.0, rel=0.05)
-
-
-@pytest.mark.parametrize("zoom", [1.0, 40.0])
-@EACH
-def test_a_lone_particle_stays_visible(ramp, multiplier, zoom):
-    camera = _camera(zoom)
-    position = _at_pixels(camera, torch.tensor([[1234.5, 777.5]]))
-    finest = _image(_renderer(1), position, camera, ramp)[0].max()
-    red, green = _image(_renderer(multiplier), position, camera, ramp)
-    assert (green > 0).nonzero().tolist() == [[1234 // multiplier, 777 // multiplier]]
-    assert red.max() >= finest > 0
+        means.append(float(light[patch, patch].mean()))
+    assert means == pytest.approx([means[0]] * 3, rel=tolerance)
 
 
 @EACH
-def test_the_colour_stands_for_particles_per_pixel(ramp, multiplier):
-    """From one per pixel on, on the plain log10 curve, which is all there is at multiplier 1. More are never darker."""
+def test_a_lone_particle_stays_visible(no_scene, multiplier):
+    """In the darkest exposure that a picture gets by itself."""
+    camera = _camera()
     renderer = _renderer(multiplier)
-    lut = renderer._counts_lut(ramp, 0.0, 3.0, 1.0 / multiplier ** 2, 1.0).cpu() & 0xFF
-    assert (lut[1:].diff() >= 0).all() and int(lut[-1]) == 255
-    counts = torch.arange(1.0, len(lut)) / multiplier ** 2
-    plain = (torch.log10(counts + 0.1) / 3.0).clamp(0.0, 1.0) * 255.0
-    # The index is rounded (0.5) and the ramp's red cut to a whole number (1)
-    assert (lut[1:] - plain).abs()[multiplier ** 2 - 1:].max() <= 1.5
+    _fixed_exposure(renderer, 1000.0)
+    light = _image(renderer, no_scene, _at_pixels(camera, torch.tensor([[1234.5, 777.5]])), camera)
+    assert light.nonzero().tolist() == [[1234 // multiplier, 777 // multiplier]]
+    assert light.max() >= (0.10 if multiplier == 1 else 0.05)           # 3 : 1 and 2 : 1 to the black around it
 
 
 @EACH
@@ -160,14 +158,14 @@ def test_a_switch_shows_no_old_picture(make_engine, monkeypatch, ramp):
     """Overlapped frames appear one frame late. The one that is waiting when the size changes never does."""
     canvas = RecordingCanvas(monkeypatch)
     eng = make_engine(5000)
-    view = ViewState(show_field=True)
+    view = ViewState(show_field=True, auto_exposure=False)
     camera, renderer = _camera(), _renderer(1, overlap=True)
     latest = []
 
     def draw():
         counts = eng.step(1e-2, renderer.window(camera))
         separate = eng.kernels.splat_view(eng.pos, eng.num_active, renderer.window(camera))
-        latest.append(renderer._density_image(separate, camera, ramp).cpu().numpy().view(np.uint32))
+        latest.append(renderer._density_image(separate, eng, camera, ramp, view).cpu().numpy().view(np.uint32))
         renderer.render_pm(canvas, eng, camera, ramp, view, counts)
         return canvas.images[-1]
     draw()
@@ -196,7 +194,7 @@ def test_the_current_multiplier_changes_nothing():
 def test_twenty_switches_leave_no_memory_behind(make_engine, headless_canvas, ramp):
     _, canvas = headless_canvas
     eng = make_engine(5000)
-    view = ViewState(show_field=True)
+    view = ViewState(show_field=True, auto_exposure=False)
     camera, renderer = _camera(), _renderer(1, overlap=True)
 
     def round_trip():

@@ -28,9 +28,6 @@
     "PHYSICS_CELL_SIZE": 4.0,
     "PHYSICS_CELL_MULTIPLIER": 1,
     "RENDER_CELL_MULTIPLIER": 1,
-    "ZOOM_INTENSITY_SCALE": 0.01,
-    "MIN_LOG_DENSITY": 0.0,
-    "MAX_LOG_DENSITY": 3.0,
     "SOLVER": "pm",
     "initial_particles": 1000000,
     "NBODY_INITIAL_PARTICLES": 8000,
@@ -86,6 +83,16 @@
       0.5,
       20.0,
       2.0
+    ],
+    "exposure": [
+      -4.0,
+      4.0,
+      0.0
+    ],
+    "contrast": [
+      0.4,
+      2.5,
+      1.0
     ],
     "potential_min_log": [
       -2.0,
