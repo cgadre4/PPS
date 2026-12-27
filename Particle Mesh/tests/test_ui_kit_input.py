@@ -1,6 +1,6 @@
 """
-The UI kit with a scripted mouse, keyboard and clock: who gets a press, what the widgets do with it, typing, scrolling and
-popovers. No window and no GPU; test_ui_kit.py says how to run it without the shared set-up.
+The UI kit with a scripted mouse, keyboard and clock: who gets a press, what the widgets do with it, typing, scrolling
+and popovers. No window and no GPU; test_ui_kit.py says how to run it without the shared set-up.
 """
 import itertools
 import os
@@ -43,14 +43,15 @@ class Desk:
         self.inspector = Panel("inspector", Rect(16, 16, 268, room), build=self._inspector, fit=True)
         self.bar = Panel("bar", Rect(300, 400, 300, 48), [
             InlineSlider("size", Rect(12, 8, 180, 32), self.size, 50),
-            IconButton("clear", Rect(200, 6, 36, 36), self.action("clear", icon="trash", shortcut="C", help="All of it.")),
+            IconButton("clear", Rect(200, 6, 36, 36), self.action("clear", icon="trash", shortcut="C", help="All.")),
             IconButton("off", Rect(244, 6, 36, 36), self.action("off", icon="undo", enabled_when=lambda: False))])
         self.ui.panels += [self.inspector, self.bar]
         self.ui.refresh(self.time)
         self.ui.take_dirty()
 
     def action(self, name, **kwargs):
-        return SimpleAction(**{"id": name, "label": name.capitalize(), "command": lambda: self.ran.append(name)} | kwargs)
+        usual = {"id": name, "label": name.capitalize(), "command": lambda: self.ran.append(name)}
+        return SimpleAction(**usual | kwargs)
 
     def _flip(self):
         self.on = not self.on
@@ -76,8 +77,8 @@ class Desk:
         """One frame. Returns whether the UI had the mouse."""
         self.time += dt
         x, y = self.at
-        mine = self.ui.pointer(PointerState(x, y, "l" in self.held, "r" in self.held, "m" in self.held, ctrl, self.shift,
-                                            wheel, self.time))
+        mine = self.ui.pointer(PointerState(x, y, "l" in self.held, "r" in self.held, "m" in self.held, ctrl,
+                                            self.shift, wheel, self.time))
         self.ui.refresh(self.time)
         return mine
 
@@ -230,7 +231,7 @@ def test_a_double_click_sets_the_default():
     d.let_go()
     assert d.exposure.get() == 0
     d.frame(dt=1)
-    for x in (.9, .7):                                          # two quick presses in different places are no double click
+    for x in (.9, .7):                                          # two quick presses in different places: no double click
         d.hold(at=d.on_track("exposure", x))
         d.let_go()
     assert d.exposure.get() == pytest.approx(1.6, abs=.05)
@@ -454,7 +455,8 @@ def test_the_changes_rebuild_the_picture_on_a_random_walk():
     spots = [w.key for w in d.inspector.widgets + d.bar.widgets]
     for i in range(300):
         what = rng.random()
-        if what < .3 and (widget := next((p.get(k) for k in [rng.choice(spots)] for p in d.ui.panels if p.get(k)), None)):
+        spot = rng.choice(spots)
+        if what < .3 and (widget := next((p.get(spot) for p in d.ui.panels if p.get(spot)), None)):
             d.move(*widget.centre())
         elif what < .6:
             d.held = rng.choice(("", "l", "l", "r"))

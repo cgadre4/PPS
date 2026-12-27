@@ -1,6 +1,6 @@
 """
-The mock-up of the main screen at the usual window sizes: nothing overlaps, sticks out or is cut short, with Segoe UI and
-without. No window and no GPU; test_ui_kit.py says how to run it without the shared set-up.
+The mock-up of the main screen at the usual window sizes: nothing overlaps, sticks out or is cut short, with Segoe UI
+and without. No window and no GPU; test_ui_kit.py says how to run it without the shared set-up.
 """
 import itertools
 import os

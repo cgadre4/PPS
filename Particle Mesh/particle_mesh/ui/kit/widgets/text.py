@@ -135,7 +135,8 @@ class NumberField(Widget):
         stops = [c.width(self.text[:i], "strong") for i in range(len(self.text) + 1)]
         length = stops[-1]
         # right-aligned like the number it replaces; a text that is too long shows the part with the caret
-        left = x + 8 + room - length if length <= room else x + 8 - max(0.0, min(stops[self.caret] - room, length - room))
+        hidden = max(0.0, min(stops[self.caret] - room, length - room))
+        left = x + 8 + (room - length if length <= room else -hidden)
         self._stops = [left + s for s in stops]
         low, high = sorted((self._stops[self.caret], self._stops[self.anchor]))
         inside = c.p.clipped((round(c.x(x + 4)), round(c.y(y)), round(c.x(x + w - 4)), round(c.y(y + h))))

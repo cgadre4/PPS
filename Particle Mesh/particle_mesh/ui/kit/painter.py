@@ -31,7 +31,7 @@ def premultiplied(color: Color) -> np.ndarray:
 
 @functools.lru_cache(256)
 def color_table(color: Color) -> tuple[np.ndarray, np.ndarray]:
-    """For every coverage 0-255: (the premultiplied colour, its four bytes packed into a uint32; 255 minus its alpha)."""
+    """For every coverage 0-255: (the premultiplied colour, its four bytes packed in a uint32; 255 minus its alpha)."""
     ink = ((np.arange(256, dtype=np.uint16)[:, None] * premultiplied(color) + 127) // 255).astype(np.uint8)
     return ink.view(np.uint32)[:, 0], 255 - ink[:, 3].astype(np.uint32)
 

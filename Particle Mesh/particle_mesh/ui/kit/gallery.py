@@ -63,9 +63,11 @@ def _rows() -> dict[str, tuple[float, Callable[[str, Rect, bool, bool], Widget]]
         "Button": (32, lambda k, r, a, e: Button(k, r._replace(w=150), _action(a, e))),
         "Menu button": (32, lambda k, r, a, e: Button(k, r._replace(w=180), _action(a, e, "Galaxy collision", ""),
                                                       trailing="chevron")),
-        "Main button": (32, lambda k, r, a, e: Button(k, r._replace(w=150), _action(a, e, "Start", "play"), primary=True)),
+        "Main button": (32, lambda k, r, a, e: Button(k, r._replace(w=150), _action(a, e, "Start", "play"),
+                                                      primary=True)),
         "Icon button": (36, lambda k, r, a, e: IconButton(k, r._replace(w=36), _action(a, e, icon="camera"))),
-        "Round button": (36, lambda k, r, a, e: IconButton(k, r._replace(w=36), _action(a, e, icon="pause"), primary=True)),
+        "Round button": (36, lambda k, r, a, e: IconButton(k, r._replace(w=36), _action(a, e, icon="pause"),
+                                                           primary=True)),
         "Tool button": (44, lambda k, r, a, e: ToolButton(k, r._replace(w=44), _action(a, e, icon="disk", key="1"))),
         "Dial": (52, lambda k, r, a, e: Dial(k, r._replace(w=52), angle, enabled=lambda: e)),
         "Section": (36, lambda k, r, a, e: SectionHeader(k, r, "Uniform field", "Off")),
@@ -98,14 +100,15 @@ def widget_sheet(ui: Ui) -> list[Panel]:
     fields[1].text, fields[1].wrong, fields[1].caret, fields[1].anchor = "1.5.2", True, 5, 5
     widgets += [
         Text("rest", Rect(T.XL, y, NAMES, 44), "Readouts", "label", T.TEXT_3), *fields,
-        ColorBar("bar", Rect(x, y, cell, 44), ramps()["Ember"], "Particles per pixel", [(0, "0"), (.5, "10"), (1, "87")],
-                 "log scale"),
+        ColorBar("bar", Rect(x, y, cell, 44), ramps()["Ember"], "Particles per pixel",
+                 [(0, "0"), (.5, "10"), (1, "87")], "log scale"),
         Meter("meter", Rect(columns[1], y + 10, cell, 4), .16), Meter("full", Rect(columns[1], y + 28, cell, 4), .95),
         Sparkline("line", Rect(columns[2], y + 4, cell, 36), lambda: 5 + 3 * np.sin(np.arange(60) / 4), 0, 10),
         Keycaps("keys", Rect(columns[3], y, 130, 44), "Ctrl+Z, U"),
         Text("cut", Rect(columns[3] + 145, y, 105, 44), "A text that is too long", "body", T.TEXT_2)]
     names, step = list(icons.ICONS), (card.w - 2 * T.XL) / len(icons.ICONS)
-    widgets += [Glyph(f"icon {name}", Rect(T.XL + i * step, y + 62, 22, 22), name, T.TEXT_2) for i, name in enumerate(names)]
+    widgets += [Glyph(f"icon {name}", Rect(T.XL + i * step, y + 62, 22, 22), name, T.TEXT_2)
+                for i, name in enumerate(names)]
     return [Panel("sheet", card, widgets, fit=True, foot=16)]
 
 
@@ -140,7 +143,8 @@ def pages(width: int, height: int) -> dict[str, Ui]:
 
 
 def main(arguments: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="python -m particle_mesh.ui.kit.gallery", description="Pictures of the UI kit.")
+    parser = argparse.ArgumentParser(prog="python -m particle_mesh.ui.kit.gallery",
+                                     description="Pictures of the UI kit.")
     parser.add_argument("out", help="name of the picture of the main screen; the others are put next to it")
     parser.add_argument("--size", default="3840x2160", help="pixels, default 3840x2160")
     parser.add_argument("--fallback-font", action="store_true", help="as on a machine without Segoe UI")

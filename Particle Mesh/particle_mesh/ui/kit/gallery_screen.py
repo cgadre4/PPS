@@ -1,6 +1,6 @@
 """
-A mock-up of the simulator's main screen, to judge the kit at its real job. Everything on it works, but on sample values:
-nothing here knows the simulator. The real screens will be `ui/screens/`.
+A mock-up of the simulator's main screen, to judge the kit at its real job. Everything on it works, but on sample
+values: nothing here knows the simulator. The real screens will be `ui/screens/`.
 """
 import numpy as np
 
@@ -56,8 +56,8 @@ class Sample:
         self.count = "16.0 M"
         self.ramps = ramps()
         self.speed = SimpleValue("Speed", 1, .01, 10, "How fast simulated time runs.", log=True, form="{:.2g}x")
-        self.softening = SimpleValue("Softening", 1.5, .1, 10, "Smooths the pull at very short range. Raise it if dense "
-                                     "cores look noisy.", unit="cells")
+        self.softening = SimpleValue("Softening", 1.5, .1, 10, "Smooths the pull at very short range. Raise it if "
+                                     "dense cores look noisy.", unit="cells")
         self.range = Reach("Range", 8192, 1, 8192, "Distance at which the force fades out.", log=True, unit="cells")
         self.drag = SimpleValue("Drag", 0, 0, 5, "Slows particles down over time.", unit="1/s", form="{:.2f}")
         self.sound = SimpleValue("Sound speed", .5, .05, 2, "How hard dense gas pushes back.", log=True)
@@ -67,7 +67,7 @@ class Sample:
                                     default=0)
         self.size = SimpleValue("Size", 200, 10, 1000, "Brush diameter on the screen.", log=True, unit="px",
                                 form="{:.0f}")
-        self.spin = SimpleValue("Spin", 1, -2, 2, "Orbit speed. 1 is a stable disk, a negative one turns the other way.",
+        self.spin = SimpleValue("Spin", 1, -2, 2, "Orbit speed. 1 is a stable disk, below 0 it turns the other way.",
                                 form="{:+.1f}x")
         self.frames = 17.6 + np.cumsum(np.random.default_rng(3).normal(0, .5, 48)) * .3
 
@@ -82,7 +82,8 @@ class Sample:
     def options(self, group: str, *names: str) -> list[SimpleAction]:
         return [self.option(group, name) for name in names]
 
-    def switch(self, name: str, label: str, help: str = "", icon: str | None = None, shortcut: str = "") -> SimpleAction:
+    def switch(self, name: str, label: str, help: str = "", icon: str | None = None,
+               shortcut: str = "") -> SimpleAction:
         """An action that turns the attribute `name` on and off."""
         return SimpleAction(name, label, help, icon, shortcut, lambda: setattr(self, name, not getattr(self, name)),
                             active_when=lambda: getattr(self, name))
@@ -115,9 +116,10 @@ def _inspector(panel: Panel, state: Sample) -> list[Widget]:
         widgets.append(Segmented("gas.kind", place.take(T.CTRL_H, gap=8),
                                  state.options("gas", "None", "Isothermal", "Polytropic")))
         slider("gas.sound", state.sound, enabled=lambda: state.picked["gas"] != "None")
-    if header("field", "Uniform field", lambda: "Off" if state.field.get() == 0 else state.field.text(state.field.get())):
+    if header("field", "Uniform field", lambda: state.field.text(state.field.get()) if state.field.get() else "Off"):
         dial, rest = place.take(T.ROW + 8, gap=4).split_left(52, 18)
-        widgets += [Dial("field.angle", dial, state.angle), Slider("field.strength", rest.split_top(T.ROW)[0], state.field)]
+        widgets += [Dial("field.angle", dial, state.angle),
+                    Slider("field.strength", rest.split_top(T.ROW)[0], state.field)]
     if header("look", "Appearance", lambda: state.picked["map"]):
         place.skip(3)
         maps = [state.option("map", name) for name in state.ramps]
@@ -155,13 +157,15 @@ def main_screen(ui: Ui, state: Sample) -> list[Panel]:
 
     def scenes() -> None:
         ui.open_menu(ui.rect_of("scene"), [
-            *(state.option("scene", name, icon=icon, shortcut=f"Alt+{i}") for i, (name, icon) in enumerate(SCENES.items(), 1)),
+            *(state.option("scene", name, icon=icon, shortcut=f"Alt+{i}")
+              for i, (name, icon) in enumerate(SCENES.items(), 1)),
             DIVIDER, act("open", "Open...", "open", "Ctrl+O"), act("save", "Save", "save", "Ctrl+S"),
             act("image", "Particles from an image...", "image"), DIVIDER, act("dice", "Surprise me", "dice")])
 
     title = fonts.text_width("Particle Mesh", "title") + 4
     row = Row(Rect(12, 0, 0, BAR), 2)
-    scene = [Glyph("logo", row.take(26, 26, gap=10), "logo", T.ACCENT), Text("name", row.take(title), "Particle Mesh", "title"),
+    scene = [Glyph("logo", row.take(26, 26, gap=10), "logo", T.ACCENT),
+             Text("name", row.take(title), "Particle Mesh", "title"),
              _line(row, "scene.line"), Button("scene", row.take(158, T.CTRL_H), SimpleAction(
                  "scene", state.picked["scene"], "Scenes to start from.", command=scenes), trailing="chevron")]
     panels = [Panel("scene", Rect(m, m, row.x + 6, BAR), scene)]
@@ -197,8 +201,8 @@ def main_screen(ui: Ui, state: Sample) -> list[Panel]:
         row, act("minimise", "Minimise", "minimise"), act("quit", "Quit", "close", "Ctrl+Q"), size=34)))
 
     top = m + BAR + T.MD
-    inspector = Panel("inspector", Rect(right, top, INSPECTOR, window.h - top - m), build=lambda p: _inspector(p, state),
-                      structure=lambda: state.picked["force"], fit=True)
+    inspector = Panel("inspector", Rect(right, top, INSPECTOR, window.h - top - m),
+                      build=lambda p: _inspector(p, state), structure=lambda: state.picked["force"], fit=True)
     panels.append(inspector)
 
     column = Column(Rect(8, 8, 44, 0), 4)
@@ -208,7 +212,8 @@ def main_screen(ui: Ui, state: Sample) -> list[Panel]:
 
     row = Row(Rect(14, 0, 0, DOCK), 8)
     options = [Glyph("tool.icon", row.take(22, 22), lambda: state.picked["tool"], T.ACCENT),
-               Text("tool.name", row.take(50), lambda: TOOLS[state.picked["tool"]], "strong"), _line(row, "options.line1", 32),
+               Text("tool.name", row.take(50), lambda: TOOLS[state.picked["tool"]], "strong"),
+               _line(row, "options.line1", 32),
                InlineSlider("size", row.take(196, T.CTRL_H), state.size, 48), _line(row, "options.line2", 32),
                InlineSlider("spin", row.take(178, T.CTRL_H), state.spin, 40)]
     width = row.x + 8
@@ -219,7 +224,7 @@ def main_screen(ui: Ui, state: Sample) -> list[Panel]:
     of = fonts.text_width("16.0 M", "title") + 10
     status = [Text("count", Rect(16, 9, of, 24), lambda: state.count, "title"),
               Text("capacity", Rect(16 + of, 10, 168 - of, 24), "of 100 M", "label", T.TEXT_2),
-              Meter("fill", Rect(16, 41, 160, 4), .16, tip=Tip("Particles", "At most 100 M fit into the memory set aside.")),
+              Meter("fill", Rect(16, 41, 160, 4), .16, tip=Tip("Particles", "At most 100 M fit into the memory.")),
               Divider("status.line", Rect(192, 14, 1, 32)), Text("fps", Rect(208, 9, 48, 22), "57 fps", "strong"),
               Text("ms", Rect(256, 10, 52, 21), "17.6 ms", "caption", T.TEXT_2, "r"),
               Sparkline("frames", Rect(208, 32, 100, 18), lambda: state.frames, 12, 24, tip=Tip("Time per frame",
@@ -229,11 +234,12 @@ def main_screen(ui: Ui, state: Sample) -> list[Panel]:
     row, legend = Row(Rect(8, 0, 0, DOCK), 2), []
     if window.w >= WIDE:
         row.skip(10)
-        legend = [ColorBar("ramp", row.take(168, 44, gap=8), lambda: state.ramps[state.picked["map"]], "Particles per pixel",
-                           [(0, "0"), (.5, "10"), (1, "87")]), _line(row, "legend.line", 32)]
+        legend = [ColorBar("ramp", row.take(168, 44, gap=8), lambda: state.ramps[state.picked["map"]], 
+                           "Particles per pixel", [(0, "0"), (.5, "10"), (1, "87")]), _line(row, "legend.line", 32)]
     legend += [*_icons(row, act("zoom.out", "Zoom out", "minus", "Down")),
                Text("zoom", row.take(46), lambda: f"{state.zoom:.0f}%", "strong", align="c"),
-               *_icons(row, act("zoom.in", "Zoom in", "plus", "Up"), act("fit", "Fit", "fit", "G", "Shows all particles."))]
+               *_icons(row, act("zoom.in", "Zoom in", "plus", "Up"),
+                        act("fit", "Fit", "fit", "G", "Shows all particles."))]
     width = row.x + 6
     panels.append(Panel("legend", Rect(right - T.MD - width, low, width, DOCK), legend))
     return panels

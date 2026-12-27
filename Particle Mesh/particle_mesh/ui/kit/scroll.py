@@ -1,6 +1,6 @@
 """
-Scrolling for a panel that is higher than its card. The widgets are painted once into an image of the full height, on the
-flat colour of the card. The card then gets a copy of the visible part, so a scroll step paints no widget.
+Scrolling for a panel that is higher than its card. The widgets are painted once into an image of the full height, on
+the flat colour of the card. The card then gets a copy of the visible part, so a scroll step paints no widget.
 """
 from __future__ import annotations
 

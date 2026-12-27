@@ -1,5 +1,5 @@
-"""Everything that is pressed once: buttons, switches and the headers that fold a section. They act when the mouse button
-goes up over them, so a press can still be taken back by moving away."""
+"""Everything that is pressed once: buttons, switches and the headers that fold a section. They act when the mouse
+button goes up over them, so a press can still be taken back by moving away."""
 from collections.abc import Callable, Hashable
 
 from particle_mesh.ui.kit import tokens as T
@@ -55,7 +55,8 @@ class Button(Pressable):
         cy, on = y + h / 2, self.enabled()
         color = T.TEXT if on else T.TEXT_OFF
         if self.primary and on:
-            c.fill(self.rect, T.ACCENT_PRESSED if self.pressed else T.ACCENT_HOVER if self.hover else T.ACCENT, T.R_CTRL)
+            fill = T.ACCENT_PRESSED if self.pressed else T.ACCENT_HOVER if self.hover else T.ACCENT
+            c.fill(self.rect, fill, T.R_CTRL)
             color = T.ON_ACCENT
         else:
             c.fill(self.rect, T.FILL_3 if self.pressed else T.FILL_2 if self.hover and on else T.FILL_1, T.R_CTRL)

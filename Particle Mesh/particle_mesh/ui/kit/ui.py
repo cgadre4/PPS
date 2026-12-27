@@ -63,7 +63,7 @@ class Ui:
     # ---- for the caller
 
     def find(self, key: str) -> Widget:
-        """The widget with this key: in an open popover, else in the topmost panel that has one. KeyError if none has."""
+        """The widget with this key: in an open popover, else in the topmost panel that has one. KeyError if none."""
         self._cards.settle()
         modal = self.floating.modal
         for panel in (*(modal.panels if modal else ()), *reversed(self.panels)):
@@ -85,8 +85,8 @@ class Ui:
         self.floating.toast_place = middle, bottom
 
     def open_menu(self, anchor: Rect, actions: Sequence[Action]) -> None:
-        """anchor: what it belongs to, in logical pixels of the screen (rect_of). model.DIVIDER between two actions draws
-        a line."""
+        """anchor: what it belongs to, in logical pixels of the screen (rect_of). model.DIVIDER between two actions
+        draws a line."""
         self.floating.open_menu(anchor, actions)
 
     def open_overlay(self, groups: Sequence[tuple[str, Sequence[Action]]]) -> None:
@@ -102,8 +102,8 @@ class Ui:
         self.floating.refresh(time, busy=self._owner is not None)
 
     def take_dirty(self) -> list[Dirty]:
-        """The rectangles that changed since the last call, from the lowest layer to the topmost. The first one after the
-        start or a resize is all of "cards"."""
+        """The rectangles that changed since the last call, from the lowest layer to the topmost. The first one after
+        the start or a resize is all of "cards"."""
         return self._cards.take() + self.floating.take()
 
     # ---- mouse
@@ -233,7 +233,7 @@ class Ui:
         return [press for press in presses if not self._key(press)]
 
     def _type(self, panel: Panel, presses: Sequence[KeyPress], text: str) -> None:
-        """Keys and characters come separately. Put together again in order, if they match; else the characters first."""
+        """Keys and characters come separately. Put together in order if they match, else the characters first."""
         field = panel.editor
         text = "".join(char for char in text if char.isprintable())
         if sum(p.key in _PRINTING and not p.ctrl for p in presses) != len(text):

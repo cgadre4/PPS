@@ -22,7 +22,7 @@ class Slider(Widget):
     def __init__(self, key: str, rect: Rect, value: Value, *, enabled: Callable[[], bool] | None = None):
         super().__init__(key, rect, Tip(value.label, value.help), enabled)
         self.value = value
-        self._grip: tuple[float, float, bool] | None = None     # x, track position there, Shift: where the drag counts from
+        self._grip: tuple[float, float, bool] | None = None     # where the drag counts from: x, track position, Shift
         self._unit = 0.0                                        # track position of the running drag
         self._typing = False                                    # the press was on the number
 

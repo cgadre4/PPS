@@ -1,8 +1,8 @@
 """
 A floating card with widgets on it.
 
-It paints into the image of the Surface it is shown on. One widget at a time is repainted: the empty card under it is put
-back, then it and its neighbours are drawn again inside that rectangle, which gives the same pixels as painting
+It paints into the image of the Surface it is shown on. One widget at a time is repainted: the empty card under it is
+put back, then it and its neighbours are drawn again inside that rectangle, which gives the same pixels as painting
 everything. A panel that is higher than its card paints its widgets into a Viewport, which shows a part of them.
 """
 from collections.abc import Callable, Hashable, Sequence
@@ -165,7 +165,7 @@ class Panel:
         self._clean = np.zeros((*self.size[::-1], 4), np.uint8)
         self._view = self._bar = None
         height = round(self.extent * scale)
-        if self.fit and height > self.size[1] + 1:              # the edges are rounded: one pixel is no reason to scroll
+        if self.fit and height > self.size[1] + 1:              # the edges are rounded: no scrolling for one pixel
             self._view = Viewport(self.size, height, scale, self.radius * scale, self.color)
             self._view.offset = min(offset, self._view.limit)
             self._bar = ScrollBar(self)

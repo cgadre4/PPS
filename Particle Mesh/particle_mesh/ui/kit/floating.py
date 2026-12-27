@@ -1,4 +1,4 @@
-"""The four layers above the cards and when they come and go: one menu, one tooltip, the toasts together, one overlay."""
+"""The four layers above the cards and when they come and go: a menu, a tooltip, all toasts, an overlay."""
 from collections.abc import Sequence
 
 from particle_mesh.ui.kit import popovers
@@ -23,7 +23,7 @@ class Floating:
         self.toast_place = self.window.w / 2, self.window.h - 96.0       # (middle, lower edge) of the newest message
         self.messages: list[Toast] = []
         self._time = 0.0
-        self._pointed: tuple[Widget | None, int] = (None, -1)       # what a tooltip would be about, and which part of it
+        self._pointed: tuple[Widget | None, int] = (None, -1)       # what a tooltip would be about, which part of it
         self._since = self._closed = _NEVER                         # when that began, when the last tooltip went
         self._used = False                                          # no tooltip until the cursor is over something else
 

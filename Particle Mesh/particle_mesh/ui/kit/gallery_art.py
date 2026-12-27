@@ -79,7 +79,8 @@ def canvas(width: int, height: int, positions: np.ndarray, ramp: np.ndarray, zoo
     index = (level.clip(0, 1) * (len(ramp) - 1)).astype(np.uint8)
     picture = ramp[index] * np.minimum(level * 6, 1)[..., None] + np.array(BACKGROUND) * (1 - np.minimum(level * 6, 1))[
         ..., None]
-    return np.asarray(Image.fromarray(picture.astype(np.uint8)).resize((width, height), Image.Resampling.BICUBIC)).copy()
+    image = Image.fromarray(picture.astype(np.uint8))
+    return np.asarray(image.resize((width, height), Image.Resampling.BICUBIC)).copy()
 
 
 def lay_over(picture: np.ndarray, ui: Ui, dirty: list[Dirty], glass: bool = True) -> np.ndarray:

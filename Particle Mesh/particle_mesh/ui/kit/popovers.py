@@ -1,6 +1,6 @@
 """
-What floats above the cards: menu, tooltip, toasts and the shortcut overlay. Each is a layer with an image of its own that
-fades in and out. The functions here say what is on them and where they go; ui.py decides when.
+What floats above the cards: menu, tooltip, toasts and the shortcut overlay. Each is a layer with an image of its own
+that fades in and out. The functions here say what is on them and where they go; ui.py decides when.
 """
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
@@ -160,8 +160,8 @@ def menu_panel(anchor: Rect, actions: Sequence[Action], window: Rect, pick: Call
 
 
 def tooltip_panel(tip: Tip, target: Rect, card: Rect, window: Rect, scale: float) -> Panel:
-    """Beside the card if that is tall (inspector, tool rail), else above or below it: a tooltip never covers the widgets
-    around the one it explains. target: that widget, both on the screen."""
+    """Beside the card if that is tall (inspector, tool rail), else above or below it: a tooltip never covers the
+    widgets around the one it explains. target: that widget, both on the screen."""
     title = fonts.text_width(tip.title, "strong", scale)
     keys = Keycaps.width(tip.shortcut) + 16 if tip.shortcut else 0
     room = TIP_WIDTH - 2 * T.MD
@@ -188,7 +188,8 @@ def tooltip_panel(tip: Tip, target: Rect, card: Rect, window: Rect, scale: float
 
 # ---- toasts
 
-_LEVELS = {"info": ("info", T.ACCENT), "ok": ("check", T.OK), "warning": ("warning", T.WARN), "error": ("error", T.DANGER)}
+_LEVELS = {"info": ("info", T.ACCENT), "ok": ("check", T.OK), "warning": ("warning", T.WARN),
+           "error": ("error", T.DANGER)}
 
 
 class Toast(NamedTuple):

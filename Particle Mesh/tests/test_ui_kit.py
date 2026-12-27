@@ -46,6 +46,16 @@ def fallback_font():
 # ---- what the kit may use
 
 
+def test_no_line_is_longer_than_120_characters():
+    """Ruff knows the limit, but the project does not switch that check on."""
+    paths = [os.path.join(root, f) for root, _, files in os.walk(KIT_DIR) for f in files if f.endswith(".py")]
+    tests = os.path.dirname(os.path.abspath(__file__))
+    paths += [os.path.join(tests, f) for f in os.listdir(tests) if f.startswith("test_ui_kit")]
+    for path in paths:
+        with open(path, encoding="utf-8") as file:
+            assert not [i for i, line in enumerate(file, 1) if len(line.rstrip("\n")) > 120], path
+
+
 def test_imports_only_numpy_pillow_and_itself():
     allowed = {"numpy", "PIL"} | set(sys.stdlib_module_names)
     files = glob.glob(os.path.join(KIT_DIR, "**", "*.py"), recursive=True)
@@ -243,7 +253,8 @@ SAMPLES = {
     "segments": lambda r: Segmented("w", r, options(3)),
     "tiles": lambda r: IconTiles("w", r._replace(h=62), options(3)),
     "swatches": lambda r: Swatches("w", r._replace(h=Swatches.height(5)), options(5), [RAMP] * 5),
-    "colour bar": lambda r: ColorBar("w", r._replace(h=44), RAMP, "Particles", [(0, "0"), (.5, "10"), (1, "87")], "log"),
+    "colour bar": lambda r: ColorBar("w", r._replace(h=44), RAMP, "Particles",
+                                     [(0, "0"), (.5, "10"), (1, "87")], "log"),
     "meter": lambda r: Meter("w", r._replace(h=4), .95),
     "sparkline": lambda r: Sparkline("w", r, lambda: [3, 5, 2, 8, 6, 6, 1], 0, 10),
     "text": lambda r: Text("w", r, "Too long a text for this place by far, whatever the font", "label"),

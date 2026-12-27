@@ -1,4 +1,4 @@
-"""What goes into the UI (pointer and keys of one frame) and what comes out of it (rectangles of pixels that changed)."""
+"""What goes into the UI (pointer and keys of one frame) and what comes out of it (rectangles of changed pixels)."""
 from typing import NamedTuple
 
 import numpy as np
@@ -36,7 +36,7 @@ class Dirty(NamedTuple):
 
 
 class Touch(NamedTuple):
-    """The left button on a widget. x and y in the panel's logical pixels, possibly outside the widget while dragging."""
+    """The left button on a widget. x and y in the panel's logical pixels, perhaps outside the widget in a drag."""
     x: float
     y: float
     shift: bool = False
