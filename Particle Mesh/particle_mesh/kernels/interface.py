@@ -78,6 +78,9 @@ class ParticleKernels(Protocol):
         tile: the particles are more or less sorted by tiles of this many cells (ParticleStore.tile), which a backend
         may use to go faster."""
 
+    def add_deposit(self, pos: torch.Tensor, mass: torch.Tensor, density: torch.Tensor, cell_size: float, grid_w: int) -> None:
+        """Fused backends only: add the deposit of these particles to density, which is laid out as for deposit()."""
+
     def park_disk(self, particles: Particles, x: float, y: float, radius: float) -> None:
         """Fused backends only: park the live particles within radius of (x, y), and count them in particles.escaped."""
 

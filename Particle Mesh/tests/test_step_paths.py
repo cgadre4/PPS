@@ -310,6 +310,28 @@ def test_sort_is_due_not_scheduled(make_engine, monkeypatch):
     assert sorts == [0, 4, 8]
 
 
+@pytest.mark.parametrize("potential", ["gravity", "coulomb"])
+def test_added_particles_are_added_to_the_density(make_engine, monkeypatch, potential):
+    """Fused: the deposit of all the others does not have to be repeated for a few new ones, some of them off the mesh."""
+    eng = make_engine(5000)
+    if not eng.kernels.fused:
+        pytest.skip("needs the fused kernels")
+    eng.set_potential(potential)
+    eng.step(1e-3)
+    deposits, real = [], eng.kernels.deposit
+    monkeypatch.setattr(eng.kernels, "deposit", lambda *a: deposits.append(1) or real(*a))
+    for x in (CX, 10.0):
+        eng.add_galaxy(x, CY, 100.0, count=1000, charge="-")
+        assert eng.pm_solver.density_is_current(eng.particles)
+        assert (eng.pm_solver.density_grid - _fresh_density(eng)).abs().max() < 1e-3
+    del deposits[:]
+    eng.step(1e-3)
+    assert not deposits
+    eng.masses[:10] = 1                 # anything else that writes to them still counts
+    eng.step(1e-3)
+    assert deposits
+
+
 @pytest.mark.skipif(DEVICE.type != "cuda", reason="only here a sort has an event to poll")
 def test_a_sort_is_spread_over_steps(make_engine, monkeypatch):
     """It begins when it is due and ends in the first step that finds the GPU done, here the third one after that. The

@@ -23,6 +23,7 @@ pytestmark = [pytest.mark.machine,
 # and in a warm_up().
 PM_KERNELS = {
     "advance_local_kernel": list(itertools.product((True, False), (True, False))),
+    "deposit_kernel": [()],
     "deposit_local_kernel": [()],
     "mark_occupied_kernel": [()],
     "park_disk_kernel": [()],
@@ -32,7 +33,7 @@ PM_KERNELS = {
     "column_conv": [()],                # on the 8192 mesh only
 }
 NBODY_KERNELS = {"nbody_accel_kernel": list(itertools.product(range(4), (True, False))), "mark_occupied_kernel": [()]}
-NOT_ON_CUDA = {"advance_kernel", "deposit_kernel"}
+NOT_ON_CUDA = {"advance_kernel"}
 
 
 def taichi_kernels():

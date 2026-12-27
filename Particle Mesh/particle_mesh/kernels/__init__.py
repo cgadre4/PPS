@@ -131,6 +131,7 @@ class TaichiBackend:
             for view in (window, None):
                 self.advance(parked, phi, density, 1.0, Push(0.0), gas, view)
         self.deposit(parked.pos, parked.masses, 1, density, 1.0, 1, parked.tile)
+        self.add_deposit(parked.pos, parked.masses, density, 1.0, 1)
         self.smooth(density, 1, torch.ones(1, device=device))
         self.park_disk(parked, 0.0, 0.0, 1.0)
         self.splat_view(parked.pos, 1, window)
@@ -151,6 +152,9 @@ class TaichiBackend:
             kernel = KTI.deposit_local_kernel
             scalars += (tile,)
         launch(kernel, (pos, mass, density), n, scalars)
+
+    def add_deposit(self, pos: torch.Tensor, mass: torch.Tensor, density: torch.Tensor, cell_size: float, grid_w: int) -> None:
+        launch(KTI.deposit_kernel, (pos, mass, density), len(pos), (grid_w, density.shape[0], float(cell_size)))
 
     def park_disk(self, particles: Particles, x: float, y: float, radius: float) -> None:
         launch(KTI.park_disk_kernel, (particles.pos, particles.vel, particles.escaped), particles.num_active,

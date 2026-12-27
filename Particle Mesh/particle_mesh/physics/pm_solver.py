@@ -188,6 +188,13 @@ class ParticleMeshSolver:
         not change the state) or after merely reordering them."""
         self._density_key = self._density_state(particles)
 
+    def deposit_added(self, particles: ParticleStore, start: int, end: int) -> None:
+        """Call when particles start:end have been appended, if density_is_current was true before: adds their deposit to
+        the others', whose own takes 5 ms at 100 million. With fused kernels only."""
+        self.kernels.add_deposit(particles.pos[start:end], particles.masses[start:end], self._row_pad, self.grid.cell_size,
+                                 self.grid.width)
+        self.stamp_density(particles)
+
     def _deposit(self, particles):
         """Make density_grid that of the particles, unless it is already."""
         if not self.density_is_current(particles):

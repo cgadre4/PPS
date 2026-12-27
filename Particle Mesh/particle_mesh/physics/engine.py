@@ -439,15 +439,25 @@ class SimulationEngine:
         new_vel = spawner.thermal_velocities(
             count, potential.thermal_speed(self.force_params, self.live_count + count) * vel_mult, self.device)
         new_masses = self._new_masses(count, charge)
-        if wanted is None:
-            start, end = particles.append(new_pos, new_vel, new_masses)
-        else:
-            start, end = particles.append_some(new_pos, new_vel, new_masses, wanted, park=self._parks)
+        start, end = self._add(new_pos, new_vel, new_masses, wanted)
         if start == end:
             return
-        self._field_dirty = True
         if potential.orbits and vel_mult != 0.0:        # once the field has been measured
             self._pending_orbits.append((start, end, world_x, world_y, vel_mult))
+
+    def _add(self, pos, vel, masses, wanted=None):
+        """Append new particles, or, if `wanted` (a bool mask) is given, those of them. Returns their (start, end)."""
+        particles, solver = self.particles, self.pm_solver
+        current = self._parks and solver.density_is_current(particles)
+        if wanted is None:
+            start, end = particles.append(pos, vel, masses)
+        else:
+            start, end = particles.append_some(pos, vel, masses, wanted, park=self._parks)
+        if start < end:
+            self._field_dirty = True
+            if current:
+                solver.deposit_added(particles, start, end)
+        return start, end
 
     @property
     def crystal_spacing(self) -> float:
@@ -494,8 +504,7 @@ class SimulationEngine:
         coords = coords[self.particles.inside(coords)]
         if len(coords) == 0:
             return
-        self.particles.append(coords, torch.zeros_like(coords), self._new_masses(len(coords)))
-        self._field_dirty = True
+        self._add(coords, torch.zeros_like(coords), self._new_masses(len(coords)))
 
     def clear(self) -> None:
         """Remove all particles, and start the time again."""
