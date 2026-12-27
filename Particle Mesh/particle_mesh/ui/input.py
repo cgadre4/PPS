@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 import taichi as ti
 
+from particle_mesh.render.camera import EASE_SECONDS
 from particle_mesh.ui import commands, keymap
 from particle_mesh.ui.gestures import Gesture, PanelGuard, Tap, TypingGuard
 from particle_mesh.ui.session import Session
@@ -181,9 +182,10 @@ class InputController:
         # Wheel zoom towards the cursor; over the panel the wheel belongs to ImGui (scrolling)
         notches = self.wheel()
         if notches and not over_ui:
-            camera.zoom_around_mouse(mouse_norm[0] * width, mouse_norm[1] * height, WHEEL_ZOOM_STEP ** notches)
+            camera.zoom_around_mouse(mouse_norm[0] * width, mouse_norm[1] * height, WHEEL_ZOOM_STEP ** notches, EASE_SECONDS)
+        session.move_camera(dt)
 
-        # Translate cursor to simulation coordinates
+        # Translate cursor to simulation coordinates, of the picture that this frame draws
         world_x, world_y = camera.screen_to_world(mouse_norm[0] * width, mouse_norm[1] * height)
         world_radius = controls.radius / camera.zoom
 

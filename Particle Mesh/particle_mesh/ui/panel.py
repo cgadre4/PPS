@@ -127,7 +127,7 @@ class View(Section):
         new = slider(gui, "Zoom (log2)", log_zoom, math.log2(camera.min_zoom), math.log2(camera.max_zoom))
         if new != log_zoom:
             session.zoom_by(2.0 ** new / camera.zoom)
-        for command in ("zoom_in", "zoom_out", "reset_view"):
+        for command in ("fit", "zoom_in", "zoom_out", "reset_view"):
             button(gui, session, command)
 
 

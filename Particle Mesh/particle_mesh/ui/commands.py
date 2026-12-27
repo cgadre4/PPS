@@ -10,6 +10,7 @@ from types import MappingProxyType
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS
 from particle_mesh.physics import registry
 from particle_mesh.render import color_modes
+from particle_mesh.render.camera import EASE_SECONDS
 from particle_mesh.render.palettes import PALETTES
 from particle_mesh.ui.session import Session
 
@@ -93,7 +94,7 @@ def _show_density(session):
 
 
 def _reset_view(session):
-    session.camera.reset()
+    session.reset_view()
     session.notices.say("View reset")
 
 
@@ -180,8 +181,10 @@ def build() -> Mapping[str, Command]:
         Command("palette_previous", "Previous colours", "View", "Another palette", _change_palette(-1)),
         Command("palette_next", "Next colours", "View", "Another palette", _change_palette(1)),
         Command("reset_view", "Reset View", "View", "Back to the middle of the world, at zoom 1", _reset_view),
-        Command("zoom_in", "Zoom In", "View", "Closer to the middle of the picture", lambda s: s.zoom_by(ZOOM_STEP)),
-        Command("zoom_out", "Zoom Out", "View", "Further away", lambda s: s.zoom_by(1.0 / ZOOM_STEP)),
+        Command("fit", "Fit", "View", "Show all particles, as large as they can be", lambda s: s.fit()),
+        Command("zoom_in", "Zoom In", "View", "Closer to the middle of the picture",
+                lambda s: s.zoom_by(ZOOM_STEP, EASE_SECONDS)),
+        Command("zoom_out", "Zoom Out", "View", "Further away", lambda s: s.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),
         Command("spawn_mode", "Even disks", "Brush", "Paint disks that are as dense at the edge as in the middle",
                 **_flip("engine", "uniform_spawn")),
         Command("toggle_panel", "Panel", "Program", "Show or hide the panel", **_flip("controls", "ui_open")),

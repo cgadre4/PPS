@@ -35,7 +35,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 |---|---|
 | Left button | click: one disk of particles. Hold or drag: spray more (Spray rate, disks per second) |
 | Right button | erase |
-| Wheel, Ctrl + left drag, up/down arrows | zoom |
+| Wheel, Ctrl + left drag, up/down arrows | zoom, out until the whole world is in view |
 | Middle drag, Space + left drag | pan |
 | Ctrl + right drag | brush size |
 | Space | pause, and go on. You can paint and erase meanwhile |
@@ -45,6 +45,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Ctrl + Y or Y | redo |
 | C | remove all particles |
 | T | start again with the same scene |
+| G | fit: show all particles |
 | R | reset the view |
 | P, F | potential view, force arrows (particle mesh only) |
 | V | what the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the density with the particle mesh, the speed with N-body |

@@ -274,7 +274,7 @@ def test_a_drag_is_one_edit(brush, button):
 
 def test_a_brush_beside_the_mesh_is_no_edit(brush):
     session = brush()
-    session.camera.pan(-1e6, 0.0)
+    session.camera.cam_x = 1e6
     brush(ti.ui.LMB)
     assert session.history.depths == (0, 0)
 

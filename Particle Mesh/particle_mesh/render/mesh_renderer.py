@@ -16,9 +16,11 @@ from particle_mesh.render.colormap import ALPHA
 from particle_mesh.render.density import DensityPicture
 from particle_mesh.render.frame_presenter import FramePresenter
 from particle_mesh.render.potential import PotentialPicture
-from particle_mesh.render.viewport import build_view_grid, cells_on_mesh, sample_view
+from particle_mesh.render.viewport import build_view_grid, cells_on_mesh, draw_mesh_edge, sample_view
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewState, ViewWindow
+
+EDGE_WIDTH = 2          # screen pixels of the outline of the mesh, on a screen of 2160 lines
 
 
 class MeshRenderer:
@@ -97,6 +99,8 @@ class MeshRenderer:
             if counts is None:
                 counts = self.kernels.splat_view(engine.pos, engine.num_active, self.window(camera))
             image = self._density_image(counts, engine, camera, color_map, view)
+        width = max(round(EDGE_WIDTH * self.picture.screen_h / 2160 / self.picture.cell), 1)
+        draw_mesh_edge(image, self.window(camera), engine.universe_w, engine.universe_h, width)
         lines = None
         if view.show_field:
             lines = self._arrows.vertices(engine, self.window(camera), view.auto_exposure)

@@ -3,6 +3,7 @@ import ctypes
 import math
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import taichi as ti
 
@@ -51,6 +52,7 @@ class FakeWindow:
 class FakeEngine:
     def __init__(self, solver="pm"):
         self.solver = SimpleNamespace(has_field=solver == "pm")
+        self.num_active = 0
 
 
 class FakeClock:
@@ -87,8 +89,13 @@ def rig():
         wheel.notches += notches
         return controller.process(session)
 
+    def settle():
+        """The camera arrives."""
+        while camera.gliding:
+            frame()
+
     return SimpleNamespace(window=window, camera=camera, controls=session.controls, engine=engine, view=session.view,
-                           frame=frame, clock=clock, wheel=wheel, session=session)
+                           frame=frame, settle=settle, clock=clock, wheel=wheel, session=session)
 
 
 def test_key_edges_rising_edge_only():
@@ -381,15 +388,15 @@ def test_one_gesture_ends_and_the_next_starts_in_the_same_frame(rig):
 
 
 def test_zoom_out_stops_at_the_mesh_size(rig):
-    """The view can never span more than the physics mesh along either axis (drag or arrow keys)."""
+    """It goes on until all of the mesh is in view (drag or arrow keys)."""
     cam = rig.camera
-    assert cam.min_zoom == pytest.approx(max(W / 8192, H / 8192))
+    assert cam.min_zoom == pytest.approx(0.95 * H / 8192)      # a wide window
     for _ in range(5):
         rig.frame(held={ti.ui.CTRL, ti.ui.LMB}, cursor=(0.5, 1.0))
         rig.frame(held={ti.ui.CTRL, ti.ui.LMB}, cursor=(0.5, 0.0))
         rig.frame()
     assert cam.zoom == pytest.approx(cam.min_zoom)
-    assert W / cam.zoom <= 8192 + 1e-6 and H / cam.zoom <= 8192 + 1e-6
+    assert 8192 * cam.zoom <= min(2 * W, H)                # all of it is in view
     for _ in range(50):
         rig.frame(held={ti.ui.DOWN})
     assert cam.zoom == pytest.approx(cam.min_zoom)
@@ -408,9 +415,9 @@ def test_camera_ignores_bad_zoom_factors():
     assert (cam.cam_x, cam.cam_y, cam.zoom) == before
 
 
-def test_reset_respects_the_zoom_limit():
+def test_reset_shows_no_more_than_the_mesh():
     cam = SimulationCamera(W, H, 400, 400)                 # mesh smaller than the window
-    assert cam.zoom == cam.min_zoom == pytest.approx(W / 400)
+    assert cam.zoom == pytest.approx(W / 400) and cam.min_zoom < cam.zoom
     assert cam.cam_x == pytest.approx(0.0) and cam.cam_y == pytest.approx((400 - H / cam.zoom) / 2)
 
 
@@ -443,13 +450,22 @@ def test_keyboard_zoom_ignores_long_stalls(rig):
 
 def test_wheel_zooms_towards_the_cursor(rig):
     ref = SimulationCamera(W, H, 8192, 8192)
-    intent = rig.frame(cursor=(0.7, 0.3), notches=2.0)
+    under = ref.screen_to_world(0.7 * W, 0.3 * H)
+    for _ in range(3):              # on the way there, too, the point under the cursor stays and the brush is where it is seen
+        intent = rig.frame(cursor=(0.7, 0.3), notches=2.0 if not rig.camera.gliding else 0.0)
+        assert rig.camera.gliding
+        assert rig.camera.screen_to_world(0.7 * W, 0.3 * H) == pytest.approx(under)
+        assert (intent.world_x, intent.world_y) == rig.camera.screen_to_world(0.7 * W, 0.3 * H)
+        assert intent.world_radius == rig.controls.radius / rig.camera.zoom
+    rig.settle()
+    intent = rig.frame()
     ref.zoom_around_mouse(0.7 * W, 0.3 * H, WHEEL_ZOOM_STEP ** 2)
     assert rig.camera.zoom == pytest.approx(ref.zoom)
     assert (rig.camera.cam_x, rig.camera.cam_y) == pytest.approx((ref.cam_x, ref.cam_y))
     # the world point under the cursor stays put, and the brush maps through the new zoom
     assert (intent.world_x, intent.world_y) == pytest.approx(rig.camera.screen_to_world(0.7 * W, 0.3 * H))
     rig.frame(cursor=(0.7, 0.3), notches=-2.0)
+    rig.settle()
     assert rig.camera.zoom == pytest.approx(SimulationCamera(W, H, 8192, 8192).zoom)
     assert not intent.spawn and not intent.erase
 
@@ -463,15 +479,20 @@ def test_wheel_over_the_panel_does_not_zoom(rig):
 
 def test_wheel_respects_zoom_limits(rig):
     rig.frame(cursor=(0.6, 0.5), notches=-100.0)
+    rig.settle()
     assert rig.camera.zoom == pytest.approx(rig.camera.min_zoom)
     rig.frame(cursor=(0.6, 0.5), notches=1000.0)
+    rig.settle()
     assert rig.camera.zoom == rig.camera.max_zoom
 
 
 def test_r_resets_camera(rig):
     rig.camera.pan(100.0, 50.0)
     rig.frame(held={'r'})
+    rig.settle()
     ref = SimulationCamera(W, H, 8192, 8192)
+    ref.free_area = (TEST_SETTINGS.ui_width * W, 0.0, W, H)         # beside the panel
+    ref.reset()
     assert (rig.camera.cam_x, rig.camera.cam_y, rig.camera.zoom) == (ref.cam_x, ref.cam_y, ref.zoom)
 
 
@@ -526,15 +547,17 @@ def test_panel_writes_controls_in_place(make_engine):
 
 def test_panel_zoom_slider_and_buttons(make_engine):
     session, render = _panel(make_engine)
-    cam, centre, ui_w = session.camera, session.scene_centre, TEST_SETTINGS.ui_width
-    assert centre == pytest.approx(((ui_w + (1 - ui_w) / 2) * cam.width, cam.height / 2))
+    cam, ui_w = session.camera, TEST_SETTINGS.ui_width
+    centre = (ui_w + (1 - ui_w) / 2) * cam.width, cam.height / 2
     world_before = cam.screen_to_world(*centre)
     render(FakeImGui({"Zoom (log2)": 3.0}))
     assert cam.zoom == pytest.approx(8.0)
     assert cam.screen_to_world(*centre) == pytest.approx(world_before)     # zooms about the scene centre
     render(FakeImGui({}, press={"Zoom In"}))
+    session.move_camera(1.0)
     assert cam.zoom == pytest.approx(8.0 * ZOOM_STEP)
     render(FakeImGui({}, press={"Zoom Out"}))
+    session.move_camera(1.0)
     assert cam.zoom == pytest.approx(8.0)
     render(FakeImGui({"Zoom (log2)": -100.0}))
     assert cam.zoom == pytest.approx(cam.min_zoom)
@@ -715,3 +738,25 @@ def test_the_panel_is_forgotten_between_runs(tmp_path):
     forget_windows(str(path))
     forget_windows(str(tmp_path / "missing.ini"))
     assert path.read_text() == other and len(list(tmp_path.iterdir())) == 1
+
+
+def test_fit_shows_all_particles(make_engine):
+    session = make_session(make_engine(5000))
+    camera = session.camera
+    before = camera.zoom, camera.cam_x, camera.cam_y
+    session.fit()
+    session._extent.wait()
+    session.move_camera(0.05)
+    assert camera.gliding
+    session.move_camera(1.0)
+    assert (camera.zoom, camera.cam_x, camera.cam_y) != before
+    left, bottom, _, _ = camera.free_area
+    corners = np.array([camera.screen_to_world(left, bottom), camera.screen_to_world(camera.width, camera.height)])
+    inside = ((session.engine.pos[:5000].cpu().numpy() - corners[0]) * (corners[1] - session.engine.pos[:5000].cpu().numpy()) > 0)
+    assert inside.all(axis=1).mean() > 0.97
+
+
+def test_fit_without_particles_says_so(rig):
+    rig.frame(held={'g'})
+    rig.frame()
+    assert rig.session.notices.current.text == "There are no particles to show" and not rig.camera.gliding

@@ -349,11 +349,16 @@ step("wheel in", 1, cursor=SCENE, call=lambda: WHEEL.add(3))
 if not CAM.zoom > 1.0:
     FAILURES.append(f"wheel in: zoom {CAM.zoom} did not grow")
 step("wheel out to the limit", 1, cursor=SCENE, call=lambda: WHEEL.add(-200))
+step("on the way out", 3 * FRAMES, cursor=SCENE)
 step("spawn after wheel out", FRAMES, held={LMB}, cursor=SCENE)
 step("wheel in to the limit", 1, cursor=SCENE, call=lambda: WHEEL.add(500))
+step("on the way in", 3 * FRAMES, cursor=SCENE)
 step("erase after wheel in", FRAMES, held={RMB}, cursor=SCENE)
 step("reset R", 1, held={'r'})
 release()
+step("fit G", 1, held={'g'})
+step("the view fits", 3 * FRAMES)
+CAM.update(1.0)
 _z = CAM.zoom
 step("wheel over the panel", 1, cursor=(0.05, 0.5), call=lambda: WHEEL.add(5))
 if CAM.zoom != _z:

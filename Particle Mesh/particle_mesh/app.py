@@ -205,6 +205,7 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     if warm_up:
         mesh_renderer.warm_up(engine, camera, palettes.get(view.palette), view)
     session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, settings)
+    session.reset_view(seconds=0.0)
     app = App(window, session, InputController(window, hook), Panel(), brush)
     app.hook = hook
     app.upload_heap = upload_heap

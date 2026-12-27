@@ -143,6 +143,11 @@ class Scene:
             self.eng.set_potential("coulomb")
         self.draw()
 
+    def fit_and_draw_the_edge(self):
+        self.eng.particles.extent()
+        self.camera.zoom_around_mouse(0.0, 0.0, 1e-9)
+        self.draw()
+
     def zoom_with_arrows(self):
         self.zoom()
         self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera))
@@ -255,7 +260,7 @@ class Scene:
         self.step()
 
 
-@pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "zoom_deeper_and_draw", "draw_without_dots",
+@pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "zoom_deeper_and_draw", "fit_and_draw_the_edge", "draw_without_dots",
                                     "change_palette_and_draw", "zoom_with_arrows", "measure_the_forces",
                                     "zoom_the_potential", "measure_the_potential",
                                     "measure_the_exposure", "draw_a_new_scene",

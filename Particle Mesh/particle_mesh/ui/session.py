@@ -11,7 +11,7 @@ from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.history import History
 from particle_mesh.physics.outcome import short
 from particle_mesh.render import color_modes
-from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.camera import EASE_SECONDS, SimulationCamera
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.settings import Settings
@@ -50,6 +50,7 @@ class Session:
         self.fps = 0.0                          # frames per second, as measured by the app
         self.speed = 0.0                        # simulated seconds per second, likewise
         self.fps_caps = (*sorted({settings.fps_target, controls.fps_cap, *FPS_CAPS} - {0.0}), 0.0)     # 0: none
+        self._extent = None                     # where the particles are, on its way from the GPU, for fit()
         self.quit = False                       # the app ends after this frame
         self._clock = clock
         self._quit_asked = -math.inf            # when Esc last found nothing to cancel
@@ -72,15 +73,40 @@ class Session:
 
     # ------------------------------------------------------------------ the view
 
-    @property
-    def scene_centre(self) -> tuple[float, float]:
-        """The screen pixel in the middle of the part that the open panel leaves free."""
-        width = self.settings.ui_width
-        return (width + (1.0 - width) / 2.0) * self.camera.width, self.camera.height / 2.0
+    def _aim(self):
+        """The camera, looking at the middle of what the panel leaves free."""
+        camera = self.camera
+        covered = self.settings.ui_width * camera.width if self.controls.ui_open else 0.0
+        camera.free_area = (covered, 0.0, float(camera.width), float(camera.height))
+        return camera
 
-    def zoom_by(self, factor: float) -> None:
+    def zoom_by(self, factor: float, seconds: float = 0.0) -> None:
         """Zoom about the middle of the scene: for the panel, where the cursor points at no place in it."""
-        self.camera.zoom_around_mouse(*self.scene_centre, factor)
+        camera = self._aim()
+        camera.zoom_around_mouse(*camera.middle, factor, seconds)
+
+    def reset_view(self, seconds: float = EASE_SECONDS) -> None:
+        """Back to the middle of the world, at zoom 1."""
+        self._extent = None
+        self._aim().reset(seconds)
+
+    def fit(self) -> None:
+        """Show all the particles, but for the outermost few, as soon as it is known where they are: some frames later."""
+        if self.engine.num_active == 0:
+            self.notices.say("There are no particles to show", "error")
+            return
+        self._extent = self.engine.particles.extent()
+        self.notices.say("View fits the particles")
+
+    def move_camera(self, seconds: float) -> None:
+        """Let the camera go on to where it was sent. Call once per frame, after all input; seconds: since the last one."""
+        extent = self._extent.poll() if self._extent is not None else None
+        if extent is not None:
+            self._extent = None
+            left, right, bottom, top = extent
+            if math.isfinite(left):
+                self._aim().fit((left, bottom, right, top))
+        self.camera.update(seconds)
 
     def color_by(self, key: str) -> None:
         """What the colours of the particles stand for: a key of render.color_modes.MODES, or color_modes.AUTO."""

@@ -17,11 +17,14 @@ from torch.autograd.graph import increment_version
 
 from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.interface import ALIVE_MIN, PARKED, PARKED_KEY, ParticleKernels
-from particle_mesh.runtime.device import AsyncCounter, const_tensor, host_buffer, record_event
+from particle_mesh.runtime.device import AsyncCounter, Readback, const_tensor, host_buffer, record_event
 
 MAX_TILES = 1 << 16         # sort keys are int16
 # finish_sort() waits for the GPU after having returned this often without success: the order gets worse with every step
 SORT_PATIENCE = 5
+# extent() looks at no more particles than this, and leaves out this share of them on each side
+EXTENT_SAMPLE = 200_000
+EXTENT_SHARE = 0.01
 
 
 class _Sort(NamedTuple):
@@ -118,6 +121,15 @@ class ParticleStore:
         the GPU, unlike inside()."""
         margin = radius + self.grid.cell_size
         return margin <= x <= self.size[0] - margin and margin <= y <= self.size[1] - margin
+
+    def extent(self) -> Readback:
+        """Where the particles are, but for the outermost few: [left, right, bottom, top] in world units, infinite if all
+        slots are parked; at least one has to be in use. Does not wait for the GPU: it is there some frames later."""
+        along = self.pos[:self.num_active:-(-self.num_active // EXTENT_SAMPLE) or 1].t()
+        along = torch.where(along >= ALIVE_MIN, along, torch.inf)           # parked ones last
+        last = torch.isfinite(along).sum(dim=1, keepdim=True) - 1
+        skipped = (last * EXTENT_SHARE).long()
+        return Readback(along.sort(dim=1).values.gather(1, torch.cat((skipped, last - skipped), dim=1).clamp_(min=0)).view(4))
 
     def tick(self) -> None:
         """Call once per step: lets live_count follow the number of parked particles, without a sync."""

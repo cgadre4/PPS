@@ -1,9 +1,18 @@
+"""
+The camera: which part of the world the window shows. It moves at once (pan, drags) or glides to a goal within a moment
+(wheel, buttons, fit). Pure Python.
+"""
 import math
 
 from particle_mesh.view_state import ViewWindow
 
 # Zoom-in limit: one world unit spans this many screen pixels
 MAX_ZOOM = 10000.0
+# Zoom-out limit: the world is this much of the view along the axis that it filled first
+SMALLEST_WORLD = 0.5
+EASE_SECONDS = 0.12         # a wheel notch, a button
+MARGIN = 0.1                # around what fit() shows, on each side
+CLOSEST_FIT = 20.0          # world units: fit() shows at least that much, also of a single particle
 
 
 class SimulationCamera:
@@ -12,41 +21,101 @@ class SimulationCamera:
         self.height = height
         self.universe_w = universe_w
         self.universe_h = universe_h
-        # Zoom-out limit: the view never spans more than the physics mesh along either axis
-        self.min_zoom = min(MAX_ZOOM, max(width / universe_w, height / universe_h))
+        # The part of the window that nothing covers, in pixels: left, bottom, right, top. Its middle is where the camera
+        # looks: reset() and fit() put things there
+        self.free_area = (0.0, 0.0, float(width), float(height))
+        fills_one, fills_both = sorted((width / universe_w, height / universe_h), reverse=True)
+        # Always far enough to see all of the world
+        self.min_zoom = min(MAX_ZOOM, SMALLEST_WORLD * fills_one, 0.95 * fills_both)
         self.max_zoom = MAX_ZOOM
+        self._goal = None           # (cam_x, cam_y, zoom) that it is gliding to, if it does
+        self._start = None          # where from
+        self._seconds = self._elapsed = 0.0
         self.reset()
 
-    def reset(self) -> None:
-        """Centre the view on the universe at zoom 1 (or the zoom-out limit, if the mesh is smaller than the
-        window)."""
-        self.zoom = max(1.0, self.min_zoom)
-        self.cam_x = (self.universe_w - self.width / self.zoom) / 2.0
-        self.cam_y = (self.universe_h - self.height / self.zoom) / 2.0
+    @property
+    def middle(self) -> tuple[float, float]:
+        """The pixel in the middle of the free area."""
+        left, bottom, right, top = self.free_area
+        return (left + right) / 2.0, (bottom + top) / 2.0
+
+    @property
+    def gliding(self) -> bool:
+        return self._goal is not None
+
+    # ------------------------------------------------------------------ moving
+
+    def reset(self, seconds: float = 0.0) -> None:
+        """Show the middle of the world at zoom 1, or all that there is of a mesh that is smaller than the window."""
+        self.go_to(self.universe_w / 2.0, self.universe_h / 2.0,
+                   max(1.0, self.width / self.universe_w, self.height / self.universe_h), seconds)
+
+    def fit(self, bounds: tuple[float, float, float, float], seconds: float = EASE_SECONDS) -> None:
+        """Show this part of the world, (left, bottom, right, top), in the free area."""
+        x0, y0, x1, y1 = bounds
+        left, bottom, right, top = self.free_area
+        wanted = (max(size * (1.0 + 2.0 * MARGIN), CLOSEST_FIT) for size in (x1 - x0, y1 - y0))
+        zoom = min(pixels / size for pixels, size in zip((right - left, top - bottom), wanted, strict=True))
+        self.go_to((x0 + x1) / 2.0, (y0 + y1) / 2.0, zoom, seconds)
+
+    def go_to(self, x: float, y: float, zoom: float, seconds: float = EASE_SECONDS) -> None:
+        """Bring the world point (x, y) into the middle of the free area, at this zoom."""
+        zoom = self._allowed(zoom)
+        middle_x, middle_y = self.middle
+        self._move(x - middle_x / zoom, y - middle_y / zoom, zoom, seconds)
+
+    def pan(self, dx_screen: float, dy_screen: float) -> None:
+        """Move the picture by so many pixels, at once."""
+        self._move(self.cam_x - dx_screen / self.zoom, self.cam_y - dy_screen / self.zoom, self.zoom, 0.0)
+
+    def zoom_around_mouse(self, mouse_x_screen: float, mouse_y_screen: float, zoom_factor: float,
+                          seconds: float = 0.0) -> None:
+        """Scale the zoom by zoom_factor, clamped to [min_zoom, max_zoom], keeping the world point under the cursor
+        fixed (unless the picture would leave the world). With `seconds` it glides there, and factors that come while it
+        still does add up. Non-finite or non-positive factors are ignored."""
+        if not (math.isfinite(zoom_factor) and zoom_factor > 0.0):
+            return
+        world_x, world_y = self.screen_to_world(mouse_x_screen, mouse_y_screen)
+        zoom = self._allowed((self._goal[2] if self._goal and seconds > 0.0 else self.zoom) * zoom_factor)
+        self._move(world_x - mouse_x_screen / zoom, world_y - mouse_y_screen / zoom, zoom, seconds)
+
+    def update(self, real_dt: float) -> None:
+        """Glide on. Call once per frame; real_dt: seconds since the last one."""
+        if self._goal is None:
+            return
+        self._elapsed += real_dt
+        left = 1.0 - self._elapsed / self._seconds
+        if left <= 0.0:
+            (self.cam_x, self.cam_y, self.zoom), self._goal = self._goal, None
+            return
+        way = 1.0 - left ** 3                           # quick at first, so that it answers at once
+        x, y, zoom = self._start
+        octaves = math.log(self._goal[2] / zoom)
+        self.zoom = zoom * math.exp(octaves * way)
+        # The corner moves in proportion to 1 / zoom: then the point that is in the same place at both ends stays there
+        part = math.expm1(-octaves * way) / math.expm1(-octaves) if abs(octaves) > 1e-9 else way
+        self.cam_x = x + (self._goal[0] - x) * part
+        self.cam_y = y + (self._goal[1] - y) * part
+
+    def _allowed(self, zoom):
+        return max(self.min_zoom, min(self.max_zoom, zoom))
+
+    def _move(self, x, y, zoom, seconds):
+        """Put the lower left corner of the view at (x, y), now or in so many seconds. The middle of the window stays on the
+        world."""
+        half_w, half_h = self.width / 2.0 / zoom, self.height / 2.0 / zoom
+        goal = (min(max(x, -half_w), self.universe_w - half_w), min(max(y, -half_h), self.universe_h - half_h), zoom)
+        if seconds <= 0.0:
+            (self.cam_x, self.cam_y, self.zoom), self._goal = goal, None
+        else:
+            self._goal, self._start = goal, (self.cam_x, self.cam_y, self.zoom)
+            self._seconds, self._elapsed = seconds, 0.0
+
+    # ------------------------------------------------------------------ what it shows
 
     def window(self, view_w: int, view_h: int, render_cell_size: int) -> ViewWindow:
         """The visible part of the world as view_w x view_h render cells of render_cell_size screen pixels."""
         return ViewWindow(self.cam_x, self.cam_y, self.zoom / render_cell_size, view_w, view_h)
-
-    def pan(self, dx_screen: float, dy_screen: float) -> None:
-        # Convert screen delta to world delta based on zoom
-        self.cam_x -= dx_screen / self.zoom
-        self.cam_y -= dy_screen / self.zoom
-
-    def zoom_around_mouse(self, mouse_x_screen: float, mouse_y_screen: float, zoom_factor: float) -> None:
-        """Scale the zoom by zoom_factor, clamped to [min_zoom, max_zoom], keeping the world point under the cursor
-        fixed. Non-finite or non-positive factors are ignored."""
-        if not (math.isfinite(zoom_factor) and zoom_factor > 0.0):
-            return
-        # Find world coordinate under cursor before zoom
-        world_x = (mouse_x_screen / self.zoom) + self.cam_x
-        world_y = (mouse_y_screen / self.zoom) + self.cam_y
-
-        self.zoom = max(self.min_zoom, min(self.max_zoom, self.zoom * zoom_factor))
-
-        # Re-offset camera to keep same world coordinate under cursor
-        self.cam_x = world_x - (mouse_x_screen / self.zoom)
-        self.cam_y = world_y - (mouse_y_screen / self.zoom)
 
     def screen_to_world(self, screen_x: float, screen_y: float) -> tuple[float, float]:
         world_x = (screen_x / self.zoom) + self.cam_x

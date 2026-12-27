@@ -55,7 +55,7 @@ def test_no_room_left(app):
 @BOTH
 def test_beside_the_mesh(app, solver):
     session, frame = app(solver=solver)
-    session.camera.pan(-1e6, 0.0)
+    session.camera.cam_x = 1e6
     assert frame(LMB) == "Outside the mesh"
     session.notices.say("")
     frame()

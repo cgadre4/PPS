@@ -7,7 +7,10 @@ import torch
 
 from particle_mesh.geometry import ViewSpec
 from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.colormap import ALPHA
 from particle_mesh.view_state import ViewWindow
+
+EDGE = ALPHA + (0x5C << 16 | 0x50 << 8 | 0x4A)      # the outline of the mesh: a dark bluish grey
 
 
 def cells_on_mesh(window: ViewWindow, universe_w: float, universe_h: float) -> tuple[slice, slice]:
@@ -18,6 +21,23 @@ def cells_on_mesh(window: ViewWindow, universe_w: float, universe_h: float) -> t
         return slice(min(max(first, 0), cells), min(max(end, 0), cells))
     x, y = along(window.cam_x, window.width, universe_w), along(window.cam_y, window.height, universe_h)
     return (x, y) if x.stop > x.start and y.stop > y.start else (slice(0, 0), slice(0, 0))
+
+
+def draw_mesh_edge(image: torch.Tensor, window: ViewWindow, universe_w: float, universe_h: float, width: int) -> None:
+    """A faint line around the mesh where its edge is in view, `width` render cells wide and outside of it. image: packed
+    colours, [x, y]."""
+    x, y = cells_on_mesh(window, universe_w, universe_h)
+    if x.start == x.stop:
+        return
+    along_x = slice(max(x.start - width, 0), x.stop + width)
+    if x.start > 0:
+        image[max(x.start - width, 0):x.start, y] = EDGE
+    if x.stop < window.width:
+        image[x.stop:x.stop + width, y] = EDGE
+    if y.start > 0:
+        image[along_x, max(y.start - width, 0):y.start] = EDGE
+    if y.stop < window.height:
+        image[along_x, y.stop:y.stop + width] = EDGE
 
 
 def build_view_grid(view: ViewSpec, camera: SimulationCamera, universe_w: float, universe_h: float,
