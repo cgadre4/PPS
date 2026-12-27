@@ -177,6 +177,15 @@ def test_choices_and_switches():
     assert d.on
 
 
+def test_the_cursor_over_a_card_that_disappears():
+    """By its shortcut: the widget must not be painted once more where there is nothing now."""
+    d = Desk()
+    d.move(*d.ui.find("strength").centre())
+    d.inspector.visible = False
+    assert not d.frame()
+    assert not d.ui._cards.pixels[20:300, 20:280].any()
+
+
 # ---- sliders
 
 
@@ -418,6 +427,18 @@ def test_the_scroll_bar_can_be_dragged_and_stays_in_range():
     d.click("look")                                             # and Tab brings back what is out of sight
     d.press("tab", "tab", "tab")
     assert d.ui.find("force").focused and d.inspector.scroll == 0
+
+
+def test_a_field_opens_in_sight():
+    d = Desk(room=180)
+    d.click("force")
+    d.click("force")
+    d.press("tab", "tab")
+    d.move(100, 100)
+    d.frame(wheel=-9)
+    d.press("enter")
+    field = d.inspector.editor
+    assert field and d.inspector.rect.contains(*field.on_screen()[:2])
 
 
 def test_folding_makes_the_card_smaller():

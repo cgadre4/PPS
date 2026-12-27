@@ -31,10 +31,9 @@ class Panel:
         structure() returns something else than before, for a panel whose widgets depend on the simulation.
         fit: as high as its widgets plus `foot`, at most rect.h; it scrolls if that is not enough.
         """
-        self.name, self.room, self.rect = name, rect, rect
+        self.name = name
         self.radius, self.color = radius, color
         self.fit, self.foot = fit, foot
-        self.extent = rect.h                    # height of everything on it
         self.visible = True
         self.stale = True                       # its place or its widgets changed: the Surface paints all of it again
         self.dirty: list[Box] = []              # what changed since the Surface last asked, in its pixels
@@ -47,6 +46,7 @@ class Panel:
         self._view: Viewport | None = None      # only if it scrolls
         self._bar: ScrollBar | None = None
         self._folded: set[str] = set()
+        self.place(rect)
         self._build, self._structure, self._built_for = build, structure, None
         if build:
             self.rebuild()
@@ -61,9 +61,15 @@ class Panel:
                 raise ValueError(f"panel {self.name!r} has two widgets {widget.key!r}")
             widget.panel = self
             self.widgets.append(widget)
+        self.place(self.room)
+
+    def place(self, rect: Rect) -> None:
+        """Gives it another place on the screen, in logical pixels. With `fit`, rect.h is the most it may take."""
+        self.room = self.rect = rect
+        self.extent = rect.h                    # height of everything on it
         if self.fit:
             self.extent = max((w.rect.bottom for w in self.widgets), default=0) + self.foot
-            self.rect = self.room._replace(h=min(self.extent, self.room.h))
+            self.rect = rect._replace(h=min(self.extent, rect.h))
         self.stale = True
 
     def get(self, key: str) -> Widget | None:
@@ -95,6 +101,7 @@ class Panel:
         self.editor.panel = self
         self.widgets.append(self.editor)
         self.redraw(self.editor)
+        self.reveal(self.editor)
 
     def close_editor(self) -> None:
         if self.editor:
@@ -163,15 +170,23 @@ class Panel:
         self.box = (round(rect.x * scale) - x, round(rect.y * scale) - y,
                     round(rect.right * scale) - x, round(rect.bottom * scale) - y)
         self._clean = np.zeros((*self.size[::-1], 4), np.uint8)
-        self._view = self._bar = None
+        self._view = None
         height = round(self.extent * scale)
         if self.fit and height > self.size[1] + 1:              # the edges are rounded: no scrolling for one pixel
             self._view = Viewport(self.size, height, scale, self.radius * scale, self.color)
             self._view.offset = min(offset, self._view.limit)
-            self._bar = ScrollBar(self)
+            self._bar = self._bar or ScrollBar(self)            # the same one: it may be held just now
+            self._bar.place()
             for widget in self.widgets:
                 self._draw(widget)
+        elif self._bar:
+            self._bar.panel = self._bar = None
         self.stale, self.dirty = False, []
+
+    def unmount(self) -> None:
+        """It is hidden or gone. It paints nothing any more, and a number that was being typed is dropped."""
+        self._image, self.dirty = None, []
+        self.close_editor()
 
     def paint(self, part: Box) -> None:
         """Everything inside `part`, over the empty card that lies there now."""
@@ -189,6 +204,8 @@ class Panel:
 
     def _show(self, part: Box, mark: bool = True) -> None:
         """Copies what the viewport shows inside `part` to the image."""
+        if self._image is None:
+            return
         height, width = self._image.shape[:2]
         part = intersect(intersect(part, self.box) or _NOWHERE, (0, 0, width, height))
         if part:

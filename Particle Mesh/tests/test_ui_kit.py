@@ -178,6 +178,7 @@ READABLE = [
     (T.TEXT_2, (T.SURFACE, T.FILL_1)), (T.TEXT, (T.SURFACE, T.FILL_1, T.FILL_2)),
     (T.TEXT, (T.SURFACE, T.FILL_1, T.FILL_3)), (T.TEXT_2, (T.SURFACE, T.FILL_2)), (T.TEXT_2, (T.POPOVER, T.FILL_2)),
     (T.ACCENT_TEXT, (T.SURFACE, T.ACCENT_SOFT)), (T.ON_ACCENT, (T.ACCENT,)), (T.ON_ACCENT, (T.ACCENT_PRESSED,)),
+    (T.TEXT, (T.SURFACE, T.FILL_3)), (T.TEXT, (T.SURFACE, T.ACCENT_SOFT_HOVER)), (T.TEXT, (T.POPOVER, T.FILL_3)),
     (T.TEXT, (T.FIELD,)), (T.WARN, (T.POPOVER,)), (T.DANGER, (T.POPOVER,)),
 ]
 
@@ -407,6 +408,64 @@ def test_showing_and_hiding_a_card_is_exact_and_local():
     b.visible = True
     surface.settle()
     assert np.array_equal(surface.pixels, both)
+
+
+def crossing_cards():
+    surface = Surface("cards", 260, 170, 1.0)
+    surface.panels = [Panel("low", Rect(20, 20, 180, 80), [Slider("s", Rect(16, 20, 148, 44), value())]),
+                      Panel("high", Rect(110, 50, 120, 90), [Text("t", Rect(8, 8, 80, 20), "Over it")])]
+    surface.settle()
+    surface.take()
+    return surface
+
+
+def test_cards_may_lie_over_one_another():
+    """Colours are blended, not added, and what is repainted below stays below."""
+    surface = crossing_cards()
+    assert (surface.pixels[..., :3].max(-1).astype(int) <= surface.pixels[..., 3].astype(int) + 1).all()
+    assert surface.pixels[90, 190, 3] > surface.pixels[30, 100, 3]
+    plane, slider = surface.pixels.copy(), surface.panels[0].get("s")
+    slider.hover = True
+    slider.value.set(8)
+    surface.panels[0].refresh()
+    for _, x, y, pixels in surface.take():
+        plane[y:y + pixels.shape[0], x:x + pixels.shape[1]] = pixels
+    assert np.array_equal(plane, surface.pixels) and np.array_equal(plane, painted_whole(surface))
+
+
+def test_another_order_of_the_cards_shows():
+    surface = crossing_cards()
+    before = surface.pixels.copy()
+    surface.panels.reverse()
+    assert surface.take() and not np.array_equal(surface.pixels, before)
+    assert np.array_equal(surface.pixels, painted_whole(surface))
+
+
+@pytest.mark.parametrize("gone", ["hidden", "removed"])
+def test_a_card_that_is_gone_paints_nothing(gone):
+    surface = crossing_cards()
+    low = surface.panels[0]
+    if gone == "hidden":
+        low.visible = False
+    else:
+        surface.panels.remove(low)
+    surface.settle()
+    before = surface.pixels.copy()
+    low.get("s").hover = True
+    low.redraw(low.get("s"))
+    assert np.array_equal(surface.pixels, before) and not low.dirty
+
+
+def test_a_card_can_be_placed_elsewhere():
+    surface = crossing_cards()
+    low, high = surface.panels
+    low.place(Rect(5, 5, 100, 80))
+    surface.settle()
+    assert low.box == (5, 5, 105, 85) and np.array_equal(surface.pixels, painted_whole(surface))
+    fitted = Panel("p", Rect(0, 0, 100, 50), [Text("t", Rect(0, 0, 90, 70), "")], fit=True, foot=10)
+    assert fitted.rect.h == 50
+    fitted.place(Rect(10, 0, 100, 200))
+    assert fitted.rect == (10, 0, 100, 80)
 
 
 def test_a_card_that_reaches_over_the_edge_is_cut():

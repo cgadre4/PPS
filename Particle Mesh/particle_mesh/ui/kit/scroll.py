@@ -69,9 +69,14 @@ class ScrollBar(Widget):
     ZONE = 11                                   # width of the strip that reacts
 
     def __init__(self, panel: Panel):
-        super().__init__("scrollbar", Rect(panel.rect.w - self.ZONE, 0, self.ZONE, panel.rect.h))
+        super().__init__("scrollbar", Rect(0, 0, 0, 0))
         self.panel = panel
         self._grip = 0.0                        # where on the bar the cursor holds it
+
+    def place(self) -> None:
+        """Along the right edge of the card, which may have another size than before."""
+        card = self.panel.rect
+        self.rect = Rect(card.w - self.ZONE, 0, self.ZONE, card.h)
 
     def bar(self) -> Rect:
         """On the card, in logical pixels."""
