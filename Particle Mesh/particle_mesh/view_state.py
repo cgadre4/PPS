@@ -31,11 +31,7 @@ class ViewState:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "ViewState":
-        s = settings.slider
-        return cls(
-            pot_min_log=s("potential_min_log")[2], pot_max_log=s("potential_max_log")[2],
-            field_min_log=s("field_min_log")[2], field_max_log=s("field_max_log")[2],
-        )
+        return cls(**{spec.attribute: spec.default for spec in settings.params.values() if spec.owner == "view"})
 
 
 # Names the engine forwards to its ViewState (engine.show_field is engine.view.show_field)

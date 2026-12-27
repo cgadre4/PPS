@@ -97,6 +97,6 @@ def test_only_the_app_loads_the_settings():
 
 
 def test_a_given_device_is_used():
-    engine = make_engine(100, device=torch.device("cpu"), grid_w=64, grid_h=64, width=100, height=100)
+    engine = make_engine(100, device=torch.device("cpu"), grid_w=64, grid_h=64, width=320, height=200)
     engine.step(0.01)
     assert engine.pos.device == engine.pm_solver.phi_pad.device == torch.device("cpu")

@@ -40,6 +40,18 @@ class SimulationEngine:
     The boundary is open, and that is the only mode: particles that leave the physics mesh are deleted (nothing wraps
     around to the opposite edge), and forces come from an isolated (zero-padded) field solve with no periodic images.
     """
+    # The parameters: those of params.PARAMS whose owner is the engine. They start with the settings' values
+    G: float                        # also the Coulomb constant
+    gravity_range: float            # screening range; force_range_off or more: no screening
+    friction: float
+    pressure_strength: float
+    gamma: float
+    spring_k: float
+    epsilon: float
+    sigma: float
+    softening_length: float
+    uniform_gravity_mag: float
+    uniform_gravity_angle: float
 
     def __init__(self, settings: Settings, device: torch.device | None = None):
         """
@@ -61,21 +73,10 @@ class SimulationEngine:
         self.potential_type = 'gravity'     # one of POTENTIALS
         self.pressure_model = 'none'        # one of PRESSURE_MODELS
 
-        # Physics Parameters
-        def start(name):
-            return settings.slider(name)[2]
-        self.G = start("gravity")
-        self.gravity_range = start("gravity_range")     # screening range
-        self.force_range_off = settings.slider("gravity_range")[1]      # that much or more: no screening
-        self.friction = start("friction")
-        self.pressure_strength = start("pressure")
-        self.gamma = start("polytropic_gamma")
-        self.spring_k = start("spring_k")
-        self.epsilon = start("epsilon")
-        self.sigma = start("sigma")
-        self.softening_length = start("softening_length")
-        self.uniform_gravity_mag = start("uniform_gravity_mag")
-        self.uniform_gravity_angle = start("uniform_gravity_angle")
+        for spec in settings.params.values():
+            if spec.owner == "engine":
+                setattr(self, spec.attribute, spec.default)
+        self.force_range_off = settings.param("gravity_range").high
 
         self.uniform_spawn = False
 

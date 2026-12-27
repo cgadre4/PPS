@@ -47,8 +47,8 @@ def test_pressure_model(make_engine):
 
 
 def test_unknown_solver_is_an_error(make_engine):
-    """It used to be accepted, and then no step did anything."""
-    with pytest.raises(ValueError, match="Unknown solver 'tree'"):
+    """It used to be accepted, and then no step did anything. The settings refuse it now."""
+    with pytest.raises(ValueError, match="solver: must be one of"):
         make_engine(10, "tree")
 
 

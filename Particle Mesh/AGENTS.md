@@ -61,6 +61,7 @@ uv run python main.py              # from this folder
   - `test_rendering.py`, `test_render_extract.py`, `test_colors.py`: frame contents, view alignment, the extracted render pieces, and how counts and speeds become colours.
   - `test_no_waits.py` (CUDA only): stepping, drawing, zooming, changing the theme, painting, erasing and dragging a slider return while the GPU is still busy. Add a case for anything new that runs inside a frame.
   - `test_presenter.py`: which frame is shown with and without overlap, the force arrows' vertices, `App.frame` drawing from the step's own splat.
+  - `test_params.py`: the parameter table: scales, texts, start values.
   - `test_engine_commands.py`, `test_view_state.py`, `test_controls.py`, `test_settings.py`: engine commands, ViewState forwarding and palettes, input handling with a scripted fake window and clock (wheel, frame-rate independent key zoom, panel zoom controls), settings vs `config.json`.
   - `test_resolution_controls.py`: the panel's resolution and FPS cap buttons through the real `App.frame`: announced in one frame, done in the next. The frame limiter with a scripted clock.
   - `test_upload_heap.py`: when the heap is held and when not, and that every failure releases what was created (fake Vulkan loader; one test with the real one).
@@ -138,8 +139,8 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 
 ## Configuration (`config.json`)
 
-- `particle_mesh/settings.py` is the only module that reads `config.json`. `load_settings()` returns a frozen `Settings`; there is no global one, and importing the package reads no file. `app.main` loads it and `build_app(settings)` hands it to the engine, the renderers, the panel and `Controls`. A test or tool that wants other values passes `dataclasses.replace(settings, ...)`. Every key is declared once, as `option(default, section, key, ...)` on the field it sets, with the shipped value as its fallback and what it may hold; derived are `grid` (`geometry.GridSpec`), `view` (`geometry.ViewSpec`), `nbody_capacity` and `circle_buffer_size`. A new key is a new field, nothing else.
-- **Errors:** anything wrong in the file (unknown section or key, wrong type, out of range, unknown choice, malformed slider, a start count above `MAX_PARTICLES`, a multiplier that does not divide the mesh), in any profile, raises one `ConfigError` that lists every problem. Keys that were removed say so (`_REMOVED`).
+- `particle_mesh/settings.py` is the only module that reads `config.json`. `load_settings()` returns a frozen `Settings`; there is no global one, and importing the package reads no file. `app.main` loads it and `build_app(settings)` hands it to the engine, the renderers, the panel and `Controls`. A test or tool that wants other values passes `dataclasses.replace(settings, ...)`; however a `Settings` is made, its values are checked (`SettingsError`). Every key is declared once, as `option(default, section, key, ...)` on the field it sets, with the shipped value as its fallback and what it may hold; derived are `grid` (`geometry.GridSpec`), `view` (`geometry.ViewSpec`), `nbody_capacity` and `circle_buffer_size`. A new key is a new field, nothing else.
+- **Errors:** anything wrong in the file (unknown section or key, wrong type, out of range, unknown choice, malformed slider, a start count above `MAX_PARTICLES`, a multiplier that does not divide the mesh), in any profile, raises one `ConfigError` that lists every problem. Keys that were removed say so (`_REMOVED`) and what to use now.
 - **Per-machine profiles:** the top-level `profiles` object maps a profile name to section overrides (`display`, `simulation`, `sliders`), merged key by key over the base sections. Only the keys listed change.
   - The profile is `$PPS_PROFILE` if set, otherwise the installed torch build's local version tag (`+cu130` → `cuda`, `+xpu` → `xpu`, `+cpu` → `cpu`), read with `importlib.metadata` so `settings.py` never imports torch. `setup_env.py` already chose that build for the machine's GPU, so the tag identifies the machine.
   - A detected profile with no entry means the base values. `PPS_PROFILE=base` forces the base values; an unknown `PPS_PROFILE` is a `ConfigError`.
@@ -158,7 +159,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
   - `PHYSICS_GRID_W/H`, `PHYSICS_CELL_SIZE`: the mesh at multiplier 1 (`settings.base_grid`). `PHYSICS_CELL_MULTIPLIER` (1, 2, 4 or 8; it has to divide the mesh) makes its cells that much larger over the same world, `settings.grid`. `RENDER_CELL_MULTIPLIER` (1, 2 or 4): the side of a render cell in screen pixels. Both are start values; the panel changes them (`engine.set_physics_multiplier`, `MeshRenderer.set_render_multiplier`).
   - The base values are sized for the B390: 2048² grid with `PHYSICS_CELL_SIZE: 4` (an 8192-wide universe), both multipliers 1 (the render grid is the full 2880×1800 window), 4M max particles, 1M at startup. The 2048² float32 grid is 16 MB, which fits the 16 MB last-level cache; 4096² makes CIC ~9× slower per particle, and in `open` mode its 8192² padded FFT puts the step at ~54 ms at 1M.
   - At cell size 4 the default LJ σ = 40 spans only 10 cells, so PM resolves the LJ core poorly (N-body is exact). Use σ ≳ 80 for PM Lennard-Jones.
-- `sliders`: every entry is `[min, max, default]`. `settings.slider(name)` returns it: `engine.py`, `view_state.py` and `ui/state.py` take the default (`[2]`), `ui/panel.py` the bounds. ImGui rounds to float32, so the panel writes a value only when its slider moved (`panel.slider`). A new tunable parameter should follow this convention and get a shipped fallback in `settings._SLIDER_DEFAULTS`.
+- `sliders`: every entry is `[min, max, default]` of a parameter. What else there is to know about one (label, unit, scale, which attribute of the engine, `Controls` or `ViewState` holds it) is a row of the table `params.PARAMS`; `settings.param(name)` is that row with the configured range. The three owners take their start values from it by themselves, and `ui/panel.py` draws a slider with `_param(gui, name)`, on a log10 scale if the row says so. ImGui rounds to float32, so the panel writes a value only when its slider moved (`panel.slider`). **A new parameter** is a row in `PARAMS`, its entry in `config.json`, the attribute, and a place in the panel.
 
 ## Architecture
 
@@ -168,6 +169,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 |---|---|
 | `settings.py` | `Settings` (frozen, checked), `load_settings`, `ConfigError`. |
 | `geometry.py` | `GridSpec` (the mesh) and `ViewSpec` (the picture): sizes and what follows from them. |
+| `params.py` | `ParamSpec` and `PARAMS`: the table of everything on a slider. |
 | `view_state.py` | `ViewState`: view toggles, colour ranges, theme index. `ViewWindow`: the part of the world on screen, in render cells. Pure Python. |
 | `runtime/bootstrap.py` | `configure_torch_env`, idempotent `init_taichi`, `print_status`. The only place that calls `ti.init`/`ti.reset`. |
 | `runtime/device.py` | `get_torch_device`, `taichi_shares_memory`, `to_taichi`, `const_tensor`, `record_event`, `copy_stream`, `host_buffer` (pinned if possible), `AsyncCounter` (reads a device counter without waiting). |
@@ -188,7 +190,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 | `ui/state.py`, `ui/input.py`, `ui/panel.py`, `ui/image_loader.py`, `ui/wheel.py` | `Controls`, `ResolutionRequest`; `KeyEdges`/`InputController`/`FrameIntent`; the ImGui panel; image spawning; mouse wheel (Win32 hook). |
 | `app.py` | Composition root: `build_app()`, `App.frame()`/`run()`, `main()`. |
 
-**Layering** (enforced by `tests/test_layering.py`), lowest first: geometry → settings → view_state → runtime → kernels → physics → render → ui → app. A module imports only from its own layer or lower ones.
+**Layering** (enforced by `tests/test_layering.py`), lowest first: geometry → params → settings → view_state → runtime → kernels → physics → render → ui → app. A module imports only from its own layer or lower ones.
 - Only `particle_mesh.kernels` imports the Taichi kernel modules (`kernels/taichi_*`).
 - `ti.init`/`ti.reset` appear only in `runtime/bootstrap.py`.
 - Only `app.py` calls `load_settings()`; everything below it is given its settings or sizes.

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 import taichi as ti
 
+from particle_mesh.params import ParamSpec
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
@@ -113,16 +114,16 @@ class FrameIntent:
 
 class InputController:
     def __init__(self, window: ti.ui.Window, camera: SimulationCamera, width: int, height: int,
-                 brush_limits: tuple[float, float], keys: KeyEdges | None = None,
+                 brush_radius: ParamSpec, keys: KeyEdges | None = None,
                  wheel: Callable[[], float] | None = None, clock: Callable[[], float] = time.perf_counter):
-        """brush_limits: (min, max) brush radius in screen pixels. wheel: callable returning the wheel notches since
+        """brush_radius: its range, in screen pixels. wheel: callable returning the wheel notches since
         its last call (ui.wheel.WheelHook.take), or None. clock: seconds, for the frame-rate independent key zoom."""
         self.window = window
         self.keys = keys if keys is not None else KeyEdges(window, DEFAULT_KEYS)
         self.camera = camera
         self.width = width
         self.height = height
-        self.brush_limits = brush_limits
+        self.brush_radius = brush_radius
         self.gesture = GestureTracker()
         self.zoom_anchor = (0.5, 0.5)     # normalised cursor position where the zoom drag started
         self.brush_anchor = (0.5, 0.5)    # normalised cursor position where the brush resize drag started
@@ -202,8 +203,7 @@ class InputController:
             if started:
                 self.brush_anchor = mouse_norm
             else:
-                radius = controls.radius * math.exp(dy * DRAG_RATE)
-                controls.radius = max(self.brush_limits[0], min(self.brush_limits[1], radius))
+                controls.radius = self.brush_radius.clamp(controls.radius * math.exp(dy * DRAG_RATE))
         self.prev_mouse_norm = mouse_norm
 
         # Wheel zoom towards the cursor; over the panel the wheel belongs to ImGui (scrolling)

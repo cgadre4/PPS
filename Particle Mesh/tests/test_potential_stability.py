@@ -15,8 +15,8 @@ from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2
 # One frame of the default brush at zoom 1
-BRUSH_RADIUS = TEST_SETTINGS.slider("brush_radius")[2]
-BRUSH_COUNT = int(math.pi * BRUSH_RADIUS ** 2 * TEST_SETTINGS.slider("spawn_density")[2])
+BRUSH_RADIUS = TEST_SETTINGS.param("brush_radius").default
+BRUSH_COUNT = int(math.pi * BRUSH_RADIUS ** 2 * TEST_SETTINGS.param("spawn_density").default)
 
 
 def _scene(make_engine, name, potential):

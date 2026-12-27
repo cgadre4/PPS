@@ -8,7 +8,8 @@ import pytest
 
 from particle_mesh import settings as SM
 from particle_mesh.geometry import GridSpec, ViewSpec
-from particle_mesh.settings import ConfigError, Settings, load_settings
+from particle_mesh.params import PARAMS
+from particle_mesh.settings import ConfigError, Settings, SettingsError, load_settings
 
 with open(SM.CONFIG_PATH, encoding="utf-8") as _f:
     SHIPPED = json.load(_f)
@@ -44,6 +45,9 @@ def test_the_shipped_file_loads(profile):
         if option.key in merged[option.section]:
             assert getattr(settings, name) == merged[option.section][option.key], name
     assert dict(settings.sliders) == {name: tuple(triple) for name, triple in merged["sliders"].items()}
+    assert list(settings.params) == list(PARAMS)
+    assert all((p.low, p.high, p.default) == settings.sliders[name] and p.label == PARAMS[name].label
+               for name, p in settings.params.items())
 
 
 def test_every_field_has_a_key_and_every_key_a_field():
@@ -75,12 +79,40 @@ def test_settings_is_frozen():
 
 def test_derived_sizes():
     settings = Settings(width=1000, height=600, render_multiplier=2, grid_w=128, grid_h=64, physics_cell_size=2.0,
-                        physics_multiplier=4, max_particles=300, nbody_max_particles=400)
+                        physics_multiplier=4, max_particles=300, nbody_max_particles=400, initial_particles=0)
     assert settings.base_grid == GridSpec(128, 64, 2.0) and settings.grid == GridSpec(32, 16, 8.0)
     assert (settings.grid.world_w, settings.grid.world_h) == (256.0, 128.0)
     assert settings.view == ViewSpec(1000, 600, 2)
     assert (settings.nbody_capacity, settings.circle_buffer_size) == (300, 400)
     assert Settings(nbody_max_particles=10 ** 6).circle_buffer_size == SM.MAX_CIRCLE_BUFFER
+
+
+# ---- however it is made, it is checked
+
+def test_replace_cannot_make_wrong_settings():
+    """It used to take anything, because only the file was checked."""
+    for wrong, message in (
+            ({"solver": "tree"}, 'solver: must be one of "pm", "nbody", not "tree"'),
+            ({"width": 3, "sort_interval": -1}, "width: must be at least 320, not 3; sort_interval: must be at least 0, not -1"),
+            ({"max_particles": 10}, "initial_particles: must be at most MAX_PARTICLES (10), not 1000000"),
+            ({"grid_w": 100, "physics_multiplier": 8}, "physics_multiplier: a 100 x 2048 mesh cannot be coarsened by 8"),
+            ({"sliders": {**Settings().sliders, "sigma": (1.0, 2.0, 3.0)}},
+             "sliders.sigma: the default must lie between min and max, not [1.0, 2.0, 3.0]")):
+        with pytest.raises(SettingsError) as caught:
+            dataclasses.replace(Settings(), **wrong)
+        assert str(caught.value) == message
+    settings = dataclasses.replace(Settings(), fps_target=60, solver="NBody", grid_w=512.0)
+    assert (settings.fps_target, settings.solver, settings.grid_w) == (60.0, "nbody", 512)
+    assert type(settings.fps_target) is float and type(settings.grid_w) is int
+
+
+@pytest.mark.parametrize("section,key", SM._REMOVED)
+def test_a_removed_key_says_what_to_do_now(section, key):
+    message, = _problems({section: {key: 1}})
+    assert message.startswith(f"{section}.{key}: removed; ") and len(message.split("; ")[1]) > 5
+    # What it names instead exists
+    named = [word for word in message.split("; ")[1].replace(",", " ").split() if word.isupper() or "_" in word]
+    assert all(word in SM._SECTIONS["simulation"] or word in SM._SECTIONS["display"] or word in PARAMS for word in named)
 
 
 # ---- what a value may be
@@ -284,4 +316,5 @@ def test_load_settings_applies_the_profile(load):
     base, cuda = load(PROFILED), load(PROFILED, "cuda")
     assert (base.width, base.height, base.grid_w, base.profile) == (500, 250, 64, "base")
     assert cuda == dataclasses.replace(base, width=900, grid_w=256, profile="cuda")
-    assert cuda.slider("gravity") == (0.1, 1.0, 0.5) and cuda.sort_interval == 5
+    assert cuda.sliders["gravity"] == (0.1, 1.0, 0.5) and cuda.sort_interval == 5
+    assert cuda.param("gravity").default == 0.5

@@ -52,6 +52,7 @@ class SimulationGUI:
         self.controls = controls  # ui.state.Controls
         self.camera = camera
         self.settings = settings
+        self._owners = {"engine": engine, "controls": controls, "view": engine.view}    # by ParamSpec.owner
         self._browse = browse
         self._load = load
         self._scan = scan
@@ -63,15 +64,26 @@ class SimulationGUI:
         self.custom_image_name = None
         self.image_files = self._scan()
 
-    def _slider(self, gui, label, name, target, attribute):
-        """A slider for target.attribute, over the range of the setting `name`. Returns whether the user moved it; only
-        then is the attribute written."""
-        low, high, _ = self.settings.slider(name)
-        value = getattr(target, attribute)
-        new = slider(gui, label, value, low, high)
-        if new == value:
+    def _param(self, gui, key):
+        """The slider of a parameter (params.PARAMS), labelled "<label>###<key>": ImGui identifies it by what follows ###,
+        so the label may change. On a logarithmic scale ImGui would show the exponent only, so there the label contains
+        the value. Returns whether the user moved it; only then is the value written."""
+        spec = self.settings.param(key)
+        owner = self._owners[spec.owner]
+        value = getattr(owner, spec.attribute)
+        if spec.scale == "log":
+            low, high, shown = math.log10(spec.low), math.log10(spec.high), math.log10(value)
+            new = slider(gui, f"{spec.label}: {spec.text(value)}###{key}", shown, low, high)
+        else:
+            low, high, shown = spec.low, spec.high, value
+            new = slider(gui, f"{spec.label}###{key}", shown, low, high)
+        if new == shown:
             return False
-        setattr(target, attribute, new)
+        if ctypes.c_float(new).value in (ctypes.c_float(low).value, ctypes.c_float(high).value):
+            new = spec.low if new < (low + high) / 2 else spec.high     # an end means the end, not nearly
+        elif spec.scale == "log":
+            new = 10.0 ** new
+        setattr(owner, spec.attribute, spec.clamp(new))
         return True
 
     def _scene_centre(self):
@@ -114,14 +126,6 @@ class SimulationGUI:
         for multiplier in RENDER_MULTIPLIERS:
             if gui.button(f"Render x{multiplier}"):
                 request.render = multiplier
-
-    def _strength_slider(self, gui, label):
-        """G (or the Coulomb constant), on a logarithmic scale."""
-        low, high, _ = self.settings.slider("gravity")
-        log_strength = math.log10(self.engine.G)
-        new_log = slider(gui, label, log_strength, math.log10(low), math.log10(high))
-        if new_log != log_strength:
-            self.engine.G = 10 ** new_log
 
     def _spawn_image(self, path, spawn_density):
         camera = self.camera
@@ -186,53 +190,47 @@ class SimulationGUI:
         if pm:
             gui.text("")
             gui.text("--- VIEW SETTINGS ---")
-            self._slider(gui, "Potential Min (Log)", "potential_min_log", engine, "pot_min_log")
-            self._slider(gui, "Potential Max (Log)", "potential_max_log", engine, "pot_max_log")
-            self._slider(gui, "Field Min (Log)", "field_min_log", engine, "field_min_log")
-            self._slider(gui, "Field Max (Log)", "field_max_log", engine, "field_max_log")
+            self._param(gui, "potential_min_log")
+            self._param(gui, "potential_max_log")
+            self._param(gui, "field_min_log")
+            self._param(gui, "field_max_log")
 
         # --- Engine Modifiers ---
         gui.text("")
         gui.text("--- ENGINE MODIFIERS ---")
 
         # Universal Force Range (Yukawa screening)
-        if self._slider(gui, "Force Range", "gravity_range", engine, "gravity_range"):
+        if self._param(gui, "gravity_range"):
             engine.request_kernel_rebuild()
-        if engine.gravity_range >= engine.force_range_off:
-            gui.text("Force Range: off (pure 2D law, |a| = G m / r)")
 
         # Gas pressure scaling (PM Mode only)
         if pm:
-            self._slider(gui, "Gas Pressure P", "pressure", engine, "pressure_strength")
+            self._param(gui, "pressure")
             if engine.pressure_model == 'polytropic':
-                self._slider(gui, "Poly Index (Gamma)", "polytropic_gamma", engine, "gamma")
+                self._param(gui, "polytropic_gamma")
 
-        # Friction (damping)
-        self._slider(gui, "Friction (Gas Cooling)", "friction", engine, "friction")
+        self._param(gui, "friction")
 
         # Force Softening
         # Softening length in world units: Plummer epsilon of N-body and of the sampled PM kernels (and the pressure
         # smoothing length). The sampled kernels depend on it, so changes rebuild them.
-        if self._slider(gui, "Force Softening Length", "softening_length", engine, "softening_length"):
+        if self._param(gui, "softening_length"):
             engine.request_kernel_rebuild()
 
-        # Time Scale Log
-        self._slider(gui, "Time Scale (Log)", "time_scale_log", controls, "log_time")
+        self._param(gui, "time_scale_log")
 
         # --- Potential Coefficients ---
         gui.text("")
         gui.text("--- POTENTIAL COEFFICIENTS ---")
         if engine.potential_type in ('gravity', 'coulomb'):
-            coulomb = engine.potential_type == 'coulomb'
-            self._strength_slider(gui, "Coulomb Const (Log)" if coulomb else "Gravity (Log)")
-            gui.text(f"{'Active ke' if coulomb else 'Active G'}: {engine.G:.4f}")
+            self._param(gui, "gravity")
 
         elif engine.potential_type == 'harmonic':
-            self._slider(gui, "Spring K", "spring_k", engine, "spring_k")
+            self._param(gui, "spring_k")
 
         elif engine.potential_type == 'lennard_jones':
-            self._slider(gui, "LJ Epsilon", "epsilon", engine, "epsilon")
-            if self._slider(gui, "LJ Sigma", "sigma", engine, "sigma"):
+            self._param(gui, "epsilon")
+            if self._param(gui, "sigma"):
                 engine.request_kernel_rebuild()
             if engine.crowding.value >= 2:
                 gui.text(f"Dense scene: force divided by {engine.crowding.value}")
@@ -240,17 +238,17 @@ class SimulationGUI:
         # --- Uniform Gravity Field ---
         gui.text("")
         gui.text("--- UNIFORM FIELD ---")
-        self._slider(gui, "Gravity Mag", "uniform_gravity_mag", engine, "uniform_gravity_mag")
-        self._slider(gui, "Gravity Angle (Deg)", "uniform_gravity_angle", engine, "uniform_gravity_angle")
+        self._param(gui, "uniform_gravity_mag")
+        self._param(gui, "uniform_gravity_angle")
 
         # --- Spawner Brush ---
         gui.text("")
         gui.text("--- SPAWNER BRUSH ---")
-        self._slider(gui, "Brush Radius", "brush_radius", controls, "radius")
+        self._param(gui, "brush_radius")
         # Gravity: multiple of the circular orbit speed (1 = equilibrium disk, negative = counter-rotating).
         # Other potentials: thermal speed multiplier.
-        self._slider(gui, "Spawn Velocity (x orbit)", "spawn_velocity", controls, "spawn_vel")
-        self._slider(gui, "Density (stars/px^2)", "spawn_density", controls, "spawn_density")
+        self._param(gui, "spawn_velocity")
+        self._param(gui, "spawn_density")
 
         spawn_type_text = "Uniform Disk" if engine.uniform_spawn else "Dense Core"
         gui.text(f"Spawn Mode: {spawn_type_text}")

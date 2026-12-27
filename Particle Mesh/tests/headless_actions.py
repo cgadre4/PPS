@@ -10,7 +10,8 @@ sane. Used by test_actions.py (one subprocess per scenario: GGUI allows one wind
 crash or broken invariant.
 
 Input is scripted per step: keys/buttons held, the cursor (moved linearly over the step for drags), panel buttons
-pressed and panel sliders set (by label; "min"/"max" pick the slider's own bounds). The panel runs on a proxy of the
+pressed and panel sliders set (parameters by their name in params.PARAMS, others by their label; "min", "max" and
+"default" pick what the parameter table says). The panel runs on a proxy of the
 real ImGui object, so its widgets are drawn and its own code paths run.
 """
 import argparse
@@ -81,19 +82,29 @@ class ScriptedGui:
 
     def slider_float(self, label, value, lo, hi):
         value = self._gui.slider_float(label, value, lo, hi)
-        self.seen_sliders.add(label)
-        if label in self.sliders:
-            want = self.sliders.pop(label)
-            value = lo if want == "min" else hi if want == "max" else float(want)
-            self.used_sliders.add(label)
+        name = label.split("###")[-1]
+        self.seen_sliders.add(name)
+        if name in self.sliders:
+            want = self.sliders.pop(name)
+            value = lo if want == "min" else hi if want == "max" else self._place(name, want)
+            self.used_sliders.add(name)
         return value
+
+    @staticmethod
+    def _place(name, want):
+        """The slider value that stands for `want` of a parameter."""
+        spec = SETTINGS.params.get(name)
+        want = spec.default if want == "default" else float(want)
+        return math.log10(want) if spec is not None and spec.scale == "log" else want
+
+
+SETTINGS = dataclasses.replace(machine_settings(), solver=ARGS.solver)
+if ARGS.particles is not None:
+    SETTINGS = dataclasses.replace(SETTINGS, initial_particles=ARGS.particles)
 
 
 def build():
-    settings = dataclasses.replace(machine_settings(), solver=ARGS.solver)
-    if ARGS.particles is not None:
-        settings = dataclasses.replace(settings, initial_particles=ARGS.particles)
-    app = build_app(settings, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible))
+    app = build_app(SETTINGS, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible))
     app.imgui = ScriptedGui(app.imgui)
     return app
 
@@ -273,7 +284,7 @@ drag("brush min", {CTRL, RMB}, (0.6, 1.0), (0.6, 0.0))
 drag("brush min more", {CTRL, RMB}, (0.6, 1.0), (0.6, 0.0))
 step("spawn at min brush", FRAMES, held={LMB}, cursor=SCENE)
 step("erase at min brush", FRAMES, held={RMB}, cursor=SCENE)
-step("brush default", 1, sliders={"Brush Radius": 500.0})
+step("brush default", 1, sliders={"brush_radius": 500.0})
 
 # --- zoom out to the limit (Ctrl+LMB drag down, then the Down arrow), act there
 for k in range(4):
@@ -285,7 +296,7 @@ release()
 drag("brush max at min zoom", {CTRL, RMB}, (0.6, 0.0), (0.6, 1.0))
 step("spawn max brush at min zoom", FRAMES, held={LMB}, cursor=SCENE)
 step("erase max brush at min zoom", FRAMES, held={RMB}, cursor=SCENE)
-step("brush default", 1, sliders={"Brush Radius": 500.0})
+step("brush default", 1, sliders={"brush_radius": 500.0})
 if PM:
     step("potential view at min zoom", FRAMES, events=(), held={'p'})
     release()
@@ -377,18 +388,17 @@ for name in sorted(APP.panel.image_files):
 
 # --- PM views: potential and field colour ranges at the extremes
 if PM:
-    for lab in ("Potential Min (Log)", "Potential Max (Log)", "Field Min (Log)", "Field Max (Log)"):
-        step(f"{lab} min", 1, sliders={lab: "min"}, held={'p', 'f'} if lab.startswith("Potential") else ())
+    for lab in ("potential_min_log", "potential_max_log", "field_min_log", "field_max_log"):
+        step(f"{lab} min", 1, sliders={lab: "min"}, held={'p', 'f'} if lab.startswith("potential") else ())
         step(f"{lab} max", 1, sliders={lab: "max"})
     release()
 
 # --- every potential, with each potential's own sliders at both extremes
 POTENTIAL_BUTTONS = {"gravity": "Force: Gravity", "lennard_jones": "Force: Lennard-Jones",
                      "harmonic": "Force: Mutual Springs", "coulomb": "Force: Coulomb"}
-OWN_SLIDERS = {"gravity": ["Gravity (Log)"], "coulomb": ["Coulomb Const (Log)"], "harmonic": ["Spring K"],
-               "lennard_jones": ["LJ Epsilon", "LJ Sigma"]}
-SHARED = ["Force Range", "Friction (Gas Cooling)", "Force Softening Length", "Time Scale (Log)",
-          "Gravity Mag", "Gravity Angle (Deg)", "Spawn Velocity (x orbit)", "Density (stars/px^2)"]
+OWN_SLIDERS = {"gravity": ["gravity"], "coulomb": ["gravity"], "harmonic": ["spring_k"], "lennard_jones": ["epsilon", "sigma"]}
+SHARED = ["gravity_range", "friction", "softening_length", "time_scale_log", "uniform_gravity_mag", "uniform_gravity_angle",
+          "spawn_velocity", "spawn_density"]
 REBUILD = int(math.ceil(E.KERNEL_REBUILD_DELAY * ENG.settings.fps_target)) + 2   # frames until a debounced rebuild runs
 
 
@@ -407,21 +417,17 @@ for kind, button in POTENTIAL_BUTTONS.items():
             wait_rebuild(f"{kind}: {lab} {end} (rebuilt)")
             step(f"{kind}: {lab} {end} + spawn", FRAMES, held={LMB}, cursor=SCENE)
     # back to the defaults
-    step(f"{kind}: defaults", 1, sliders={
-        "Force Range": "max", "Friction (Gas Cooling)": 0.1, "Force Softening Length": 1.5, "Time Scale (Log)": 0.0,
-        "Gravity Mag": 0.0, "Gravity Angle (Deg)": 270.0, "Spawn Velocity (x orbit)": 1.0,
-        "Density (stars/px^2)": 1.0, "Gravity (Log)": math.log10(0.64), "Coulomb Const (Log)": math.log10(0.64),
-        "Spring K": 0.1, "LJ Epsilon": 1000.0, "LJ Sigma": 40.0})
+    step(f"{kind}: defaults", 1, sliders=dict.fromkeys(OWN_SLIDERS[kind] + SHARED, "default"))
     wait_rebuild(f"{kind}: defaults (rebuilt)")
 
 # --- gas pressure models with their sliders at the extremes (PM)
 if PM:
     for button in ("Gas: Isothermal (Linear)", "Gas: Polytropic (Adiabatic)"):
         step(button, FRAMES, press={button})
-        for lab in ("Gas Pressure P", "Poly Index (Gamma)"):
+        for lab in ("pressure", "polytropic_gamma"):
             for end in ("min", "max"):
                 step(f"{button}: {lab} {end}", FRAMES, sliders={lab: end}, held={LMB}, cursor=SCENE)
-    step("gas pressure P default", 1, sliders={"Gas Pressure P": 1.0, "Poly Index (Gamma)": 1.0})
+    step("gas pressure P default", 1, sliders={"pressure": "default", "polytropic_gamma": "default"})
     step("Gas: Cold Dust (None)", FRAMES, press={"Gas: Cold Dust (None)"})
 
 # --- frame rate caps (the script does not throttle, so this only presses the buttons)
@@ -465,9 +471,9 @@ if PM:
         for physics in reversed(PHYSICS_MULTIPLIERS):
             resolution(physics, 1)
             step(f"{kind} x{physics}: spawn", FRAMES, held={LMB}, cursor=SCENE)
-            step(f"{kind} x{physics}: another range", 1, sliders={"Force Range": "min"})
+            step(f"{kind} x{physics}: another range", 1, sliders={"gravity_range": "min"})
             wait_rebuild(f"{kind} x{physics}: another range (rebuilt)")
-            step(f"{kind} x{physics}: full range", 1, sliders={"Force Range": "max"})
+            step(f"{kind} x{physics}: full range", 1, sliders={"gravity_range": "max"})
             wait_rebuild(f"{kind} x{physics}: full range (rebuilt)")
     step("gas with another mesh", 1, press={"Gas: Isothermal (Linear)"})
     for physics in PHYSICS_MULTIPLIERS:
@@ -484,8 +490,7 @@ if PM:
 
 # --- worst case together: strongest gravity, longest time step, no friction, smallest softening and range
 step("worst case", 1, press={"Force: Gravity"}, sliders={
-    "Gravity (Log)": "max", "Time Scale (Log)": "max", "Friction (Gas Cooling)": "min",
-    "Force Softening Length": "min", "Force Range": "min"})
+    "gravity": "max", "time_scale_log": "max", "friction": "min", "softening_length": "min", "gravity_range": "min"})
 wait_rebuild("worst case (rebuilt)")
 step("worst case + spawn", 3 * FRAMES, held={LMB}, cursor=SCENE)
 step("worst case run", 2 * FRAMES)
@@ -494,9 +499,8 @@ step("worst case at min zoom", 2 * FRAMES, held={LMB}, cursor=SCENE)
 frame_ok("worst case frame")
 
 # --- fill to capacity, then clear everything, then empty-universe frames
-step("defaults", 1, sliders={"Gravity (Log)": math.log10(0.64), "Time Scale (Log)": 0.0, "Force Range": "max",
-                             "Force Softening Length": 1.5, "Friction (Gas Cooling)": 0.1,
-                             "Density (stars/px^2)": "max", "Brush Radius": "max"})
+step("defaults", 1, sliders={**dict.fromkeys(("gravity", "time_scale_log", "gravity_range", "softening_length", "friction"),
+                                             "default"), "spawn_density": "max", "brush_radius": "max"})
 step("reset R", 1, held={'r'})
 release()
 fill_frames = 0

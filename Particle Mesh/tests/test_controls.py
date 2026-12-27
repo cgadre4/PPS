@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 import taichi as ti
 
+from particle_mesh.params import PARAMS
 from particle_mesh.physics import engine as E
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
@@ -16,7 +17,8 @@ from particle_mesh.ui.state import Controls
 from support import TEST_SETTINGS
 
 W, H = 1000, 500
-LIMITS = TEST_SETTINGS.slider("brush_radius")[:2]
+BRUSH = TEST_SETTINGS.param("brush_radius")
+LIMITS = BRUSH.low, BRUSH.high
 PICTURE = SimpleNamespace(picture=TEST_SETTINGS.view)       # all the panel wants of the mesh renderer
 
 
@@ -69,7 +71,7 @@ def rig():
         return n
 
     clock = FakeClock()
-    controller = InputController(window, camera, W, H, LIMITS, wheel=take, clock=clock)
+    controller = InputController(window, camera, W, H, BRUSH, wheel=take, clock=clock)
     controls = Controls.from_settings(TEST_SETTINGS)
     engine = FakeEngine()
     palettes = SimpleNamespace(cycle=lambda i, step=1: (i + step) % 5)
@@ -369,7 +371,8 @@ def test_r_resets_camera(rig):
 
 
 class FakeImGui:
-    """Records slider labels and returns scripted values; buttons in `press` report a click."""
+    """Records sliders and returns scripted values; buttons in `press` report a click. A slider goes by its label or, if
+    that has one, by the name after ###."""
 
     def __init__(self, values, press=()):
         self.values = values
@@ -390,8 +393,9 @@ class FakeImGui:
         return label in self.press
 
     def slider_float(self, label, value, lo, hi):
-        self.sliders.append(label)
-        return self.values.get(label, value)
+        name = label.split("###")[-1]
+        self.sliders.append(name)
+        return self.values.get(name, value)
 
 
 def test_panel_writes_controls_in_place(make_engine):
@@ -399,10 +403,10 @@ def test_panel_writes_controls_in_place(make_engine):
     controls = Controls.from_settings(TEST_SETTINGS)
     gui = SimulationGUI(eng, SimulationCamera(W, H, eng.universe_w, eng.universe_h), TEST_SETTINGS,
                         Palettes(THEMES, eng.device), controls, PICTURE, scan=lambda: [])
-    imgui = FakeImGui({"Brush Radius": 123.0, "Spawn Velocity (x orbit)": -1.0, "Density (stars/px^2)": 0.5,
-                       "Time Scale (Log)": 1.5})
+    imgui = FakeImGui({"brush_radius": 2.0, "spawn_velocity": -1.0, "spawn_density": -0.5, "time_scale_log": 1.5})
     assert gui.render(imgui, 60.0) is None
-    assert (controls.radius, controls.spawn_vel, controls.spawn_density, controls.log_time) == (123.0, -1.0, 0.5, 1.5)
+    assert (controls.radius, controls.spawn_vel, controls.spawn_density, controls.log_time) == pytest.approx(
+        (100.0, -1.0, 10.0 ** -0.5, 1.5))           # those with a logarithmic scale slide by the exponent
     assert gui.image_files == []
 
 
@@ -435,12 +439,12 @@ def test_panel_in_lennard_jones_mode(make_engine):
     gui, _ = _panel(make_engine)
     engine = gui.engine
     engine.set_potential("lennard_jones")
-    imgui = FakeImGui({"LJ Epsilon": 2000.0})
+    imgui = FakeImGui({"epsilon": 3.0})
     gui.render(imgui, 60.0)
-    assert engine.epsilon == 2000.0 and engine._kernel_dirty_since is None
+    assert engine.epsilon == pytest.approx(1000.0) and engine._kernel_dirty_since is None
     assert not any("Dense scene" in line for line in imgui.texts)
     engine.crowding._seen.value = 190
-    imgui = FakeImGui({"LJ Sigma": 80.0})
+    imgui = FakeImGui({"sigma": 80.0})
     gui.render(imgui, 60.0)
     assert engine._kernel_dirty_since is not None
     assert "Dense scene: force divided by 190" in imgui.texts
@@ -463,25 +467,13 @@ def test_untouched_panel_zoom_slider_never_drifts(make_engine):
     assert (cam.cam_x, cam.cam_y, cam.zoom) == before
 
 
-# What each slider writes: the engine's attribute, or that of the Controls
-ENGINE_SLIDERS = {
-    "Potential Min (Log)": "pot_min_log", "Potential Max (Log)": "pot_max_log", "Field Min (Log)": "field_min_log",
-    "Field Max (Log)": "field_max_log", "Force Range": "gravity_range", "Gas Pressure P": "pressure_strength",
-    "Poly Index (Gamma)": "gamma", "Friction (Gas Cooling)": "friction", "Force Softening Length": "softening_length",
-    "Gravity (Log)": "G", "Coulomb Const (Log)": "G", "Spring K": "spring_k", "LJ Epsilon": "epsilon",
-    "LJ Sigma": "sigma", "Gravity Mag": "uniform_gravity_mag", "Gravity Angle (Deg)": "uniform_gravity_angle"}
-CONTROL_SLIDERS = {"Time Scale (Log)": "log_time", "Brush Radius": "radius", "Spawn Velocity (x orbit)": "spawn_vel",
-                   "Density (stars/px^2)": "spawn_density"}
-
-
 def test_untouched_sliders_never_drift(make_engine):
     """Every value is one that float32 cannot hold, and stays exactly that until its slider moves; nor does an untouched
     slider ask for a new kernel."""
     gui, _ = _panel(make_engine)
-    engine, controls = gui.engine, gui.controls
+    engine = gui.engine
     engine.pressure_model = "polytropic"
-    targets = [(engine, name) for name in ENGINE_SLIDERS.values()] + \
-              [(controls, name) for name in CONTROL_SLIDERS.values()]
+    targets = [(gui._owners[spec.owner], spec.attribute) for spec in PARAMS.values()]
     for target, name in targets:
         setattr(target, name, 1.1)
     seen = set()
@@ -491,7 +483,7 @@ def test_untouched_sliders_never_drift(make_engine):
             imgui = Float32Gui({})
             gui.render(imgui, 60.0)
             seen |= set(imgui.sliders)
-    assert seen == {*ENGINE_SLIDERS, *CONTROL_SLIDERS, "Zoom (log2)"}
+    assert seen == {*PARAMS, "Zoom (log2)"}
     assert [getattr(target, name) for target, name in targets] == [1.1] * len(targets)
     assert engine._kernel_dirty_since is None
 
@@ -504,8 +496,30 @@ def test_the_panel_shows_what_the_engine_has(make_engine):
     engine.G, engine.friction, engine.softening_length = 7.7, 0.3, 2.2
     gui.render(Float32Gui({}), 60.0)
     assert (engine.G, engine.friction, engine.softening_length) == (7.7, 0.3, 2.2)
-    gui.render(Float32Gui({"Gravity (Log)": 0.5, "Friction (Gas Cooling)": 0.25}), 60.0)
+    gui.render(Float32Gui({"gravity": 0.5, "friction": 0.25}), 60.0)
     assert (engine.G, engine.friction, engine.softening_length) == (10 ** 0.5, 0.25, 2.2)
     assert engine._kernel_dirty_since is None
-    gui.render(Float32Gui({"Force Softening Length": 3.0}), 60.0)
+    gui.render(Float32Gui({"softening_length": 3.0}), 60.0)
     assert engine.softening_length == 3.0 and engine._kernel_dirty_since is not None
+
+
+@pytest.mark.parametrize("key", ["gravity_range", "brush_radius", "friction"])
+def test_the_ends_of_a_slider_are_exact(make_engine, key):
+    """ImGui's float32 of log10(8192) is a little less, and that would be a force range of 8191.99 instead of none."""
+    gui, _ = _panel(make_engine)
+    spec = PARAMS[key]
+    owner = gui._owners[spec.owner]
+    scale = math.log10 if spec.scale == "log" else float
+    for end in (spec.low, spec.high):
+        setattr(owner, spec.attribute, spec.from_unit(0.3))
+        gui.render(Float32Gui({key: scale(end)}), 60.0)
+        assert getattr(owner, spec.attribute) == end
+
+
+def test_the_label_shows_what_a_logarithmic_slider_stands_for(make_engine):
+    gui, _ = _panel(make_engine)
+    labels = []
+    imgui = FakeImGui({})
+    imgui.slider_float = lambda label, value, low, high: labels.append(label) or value
+    gui.render(imgui, 60.0)
+    assert {"Gravity: 0.64###gravity", "Force range: off###gravity_range", "Drag###friction"} <= set(labels)

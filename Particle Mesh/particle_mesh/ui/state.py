@@ -32,7 +32,5 @@ class Controls:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "Controls":
-        s = settings.slider
-        return cls(radius=s("brush_radius")[2], spawn_vel=s("spawn_velocity")[2],
-                   spawn_density=s("spawn_density")[2], log_time=s("time_scale_log")[2],
+        return cls(**{spec.attribute: spec.default for spec in settings.params.values() if spec.owner == "controls"},
                    fps_cap=settings.fps_target if settings.fps_cap is None else settings.fps_cap)

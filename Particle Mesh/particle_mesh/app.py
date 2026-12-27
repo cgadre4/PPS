@@ -209,7 +209,7 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     # Brush, spawn, time-scale and panel state shared by input handling and the panel
     controls = Controls.from_settings(settings)
     panel = SimulationGUI(engine, camera, settings, palettes, controls, mesh_renderer)
-    controller = InputController(window, camera, settings.width, settings.height, settings.slider("brush_radius")[:2],
+    controller = InputController(window, camera, settings.width, settings.height, settings.param("brush_radius"),
                                  wheel=wheel.take if wheel is not None else None)
     app = App(window, engine, camera, palettes, controls, controller, panel, brush, circle_renderer, mesh_renderer,
               settings)
