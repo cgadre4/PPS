@@ -401,9 +401,15 @@ SHARED = ["gravity_range", "friction", "softening_length", "time_scale_log", "un
 
 
 def wait_rebuild(label):
-    """Long enough for the kernel that is being built and the one after it (physics.kernel_build)."""
-    step(label, 8)
-    if ENG.pm_solver is not None and ENG.pm_solver.kernel_params != ENG.potential.shape(ENG.force_params):
+    """Frames until the kernel follows the parameters: enough for the one that is being built and the one after it
+    (physics.kernel_build)."""
+    def current():
+        return ENG.pm_solver is None or ENG.pm_solver.kernel_params == ENG.potential.shape(ENG.force_params)
+    for _ in range(8):
+        if current():
+            return
+        step(label)
+    if not current():
         FAILURES.append(f"{label}: the kernel does not follow the parameters")
 
 
