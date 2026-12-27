@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import taichi as ti
 
 from particle_mesh.ui import commands, keymap
-from particle_mesh.ui.gestures import Gesture, Tap, TypingGuard
+from particle_mesh.ui.gestures import Gesture, PanelGuard, Tap, TypingGuard
 from particle_mesh.ui.session import Session
 from particle_mesh.ui.win32 import KeyPress, WindowHook
 
@@ -79,6 +79,7 @@ class FrameIntent:
     held: bool              # no button has gone down in this frame: the drag, if there is one, is not new
     seconds: float          # since the previous frame, at most MAX_KEY_DT
     erase_ended: bool       # an erase stroke is over
+    panel_number: int       # for Panel.render, from gestures.PanelGuard
 
 
 class InputController:
@@ -93,6 +94,7 @@ class InputController:
         self.keys = KeyEdges(window, dict.fromkeys(HELD_KEYS + (COMMAND_KEYS if hook is None else ())))
         self.typing = TypingGuard()
         self.space = Tap()
+        self.panel_guard = PanelGuard()
         self.zoom_anchor = (0.5, 0.5)     # normalised cursor position where the zoom drag started
         self.brush_anchor = (0.5, 0.5)    # normalised cursor position where the brush resize drag started
         self.prev_mouse_norm = (0.0, 0.0)
@@ -146,6 +148,8 @@ class InputController:
         if self.space.update(space, space_pressed, mouse_pressed, self._last_time):
             commands.run(session, keymap.command_for(KeyPress("space")))
         gesture = session.gesture.owner                 # a command may have cancelled it
+        self.panel_guard.update(keys.pressed(ti.ui.LMB), keys.held(ti.ui.LMB), mouse_norm[0] * width,
+                                (1.0 - mouse_norm[1]) * height, ui_w * width, height, controls.ui_open)
         window.get_events()             # GGUI keeps them until somebody takes them
 
         # Keyboard zoom about the cursor, at a fixed rate per second
@@ -189,5 +193,7 @@ class InputController:
             # A brush drag that crosses the panel pauses there: the user cannot see what it does
             spawn=gesture is Gesture.SPAWN and not over_ui, erase=gesture is Gesture.ERASE and not over_ui,
             spawn_count=max(1, int(math.pi * (controls.radius ** 2) * controls.spawn_density)),
-            held=not started, seconds=dt, erase_ended=gesture_before is Gesture.ERASE and (started or gesture is not Gesture.ERASE),
+            held=not started, seconds=dt,
+            erase_ended=gesture_before is Gesture.ERASE and (started or gesture is not Gesture.ERASE),
+            panel_number=self.panel_guard.number,
         )

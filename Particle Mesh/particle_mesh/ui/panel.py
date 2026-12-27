@@ -4,6 +4,7 @@ parameter (params.PARAMS) or runs a command (ui.commands).
 """
 import ctypes
 import math
+import re
 from collections.abc import Iterable
 from typing import Protocol
 
@@ -215,13 +216,31 @@ SECTIONS: tuple[Section, ...] = (Run(), Keys(), View(), Force(), Gas(), UniformF
 
 # ---------------------------------------------------------------------- the panel
 
+WINDOW = "Simulation Controls"
+
+
+def forget_windows(path: str = "imgui.ini") -> None:
+    """Remove the panel from the file in which ImGui remembers its windows between runs. Otherwise the panel could start
+    folded up, and every name that it has ever had (gestures.PanelGuard) would stay in there."""
+    try:
+        with open(path, encoding="utf-8") as file:
+            text = file.read()
+        kept = re.sub(rf"^\[Window\]\[{WINDOW}[^\n]*(?:\n(?!\[)[^\n]*)*\n?", "", text, flags=re.MULTILINE)
+        if kept != text:
+            with open(path, "w", encoding="utf-8") as file:
+                file.write(kept)
+    except (OSError, UnicodeDecodeError):
+        pass            # there is none yet, or it cannot be changed: ImGui can do without
+
+
 class Panel:
     def __init__(self, sections: tuple[Section, ...] = SECTIONS):
         self.sections = sections
 
-    def render(self, gui: ti.ui.Gui, session: Session) -> None:
-        """Draw it for this frame, and do what the user asks for with it."""
-        gui.begin("Simulation Controls", 0.0, 0.0, session.settings.ui_width, 1.0)
+    def render(self, gui: ti.ui.Gui, session: Session, number: int = 0) -> None:
+        """Draw it for this frame, and do what the user asks for with it. number: another one gives a new window at the
+        usual place (gestures.PanelGuard)."""
+        gui.begin(f"{WINDOW}##{number}", 0.0, 0.0, session.settings.ui_width, 1.0)
         notice = session.notices.current
         gui.text(notice.text if notice is not None else "")     # always a line: nothing jumps
         for section in self.sections:

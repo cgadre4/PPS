@@ -48,7 +48,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | R | reset the view |
 | P, F | potential view, force arrows (particle mesh only) |
 | Left/right arrows | colour theme |
-| M | show or hide the panel |
+| M | show or hide the panel; twice puts it back at the left edge |
 | F1, H, ? | list of all keys |
 | Esc | end a drag; twice in a row: quit |
 | Ctrl + Q | quit |

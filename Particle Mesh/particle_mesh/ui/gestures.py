@@ -1,5 +1,6 @@
 """
-What presses mean while something else is going on: who owns a mouse drag, whether a key was tapped, and whether the keyboard belongs to a text field.
+What presses mean while something else is going on: who owns a mouse drag, whether a key was tapped, whether the keyboard
+belongs to a text field, and whether the user has moved the panel.
 Pure logic: no window, no camera.
 """
 import enum
@@ -104,3 +105,32 @@ class TypingGuard:
                 self.active = False
                 return list(presses[i + 1:])
         return []
+
+
+class PanelGuard:
+    """
+    Keeps the panel where the program believes it to be, at the left edge. ImGui lets the user drag it away, resize it and
+    fold it up, and GGUI offers no way to forbid that or to undo it: it gives a window its place once per name. So after a
+    press that can have done any of these the panel gets a new name, which is a new window in the old place, scrolled to the
+    top. No name is used twice, because its window would come back where it was left.
+    A drag by the panel's empty background moves it too, but looks like one of a slider beyond its end. Hiding and showing
+    the panel repairs that.
+    """
+    HANDLE = 21.0           # height of the title bar and size of the resize corner in pixels, a little generous
+
+    def __init__(self):
+        self.number = 0             # of the window, for its name
+        self._was_open = True
+        self._grabbed = False       # the button went down on the title bar or the corner and has not come up yet
+
+    def update(self, pressed: bool, held: bool, x: float, y: float, width: float, height: float, is_open: bool) -> None:
+        """One frame of input. pressed, held: the left button has gone down in this frame, is down. (x, y): the cursor, in
+        pixels from the panel's upper left corner. width, height: the panel's size. is_open: whether it is shown."""
+        if pressed and self._was_open and 0.0 <= x <= width:
+            self._grabbed = y <= self.HANDLE or (x >= width - self.HANDLE and y >= height - self.HANDLE)
+        released = self._grabbed and not held
+        if released:
+            self._grabbed = False
+        if released or (is_open and not self._was_open):
+            self.number += 1
+        self._was_open = is_open

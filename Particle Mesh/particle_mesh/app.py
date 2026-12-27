@@ -24,7 +24,7 @@ from particle_mesh.settings import Settings, load_settings
 from particle_mesh.ui import win32
 from particle_mesh.ui.input import InputController
 from particle_mesh.ui.painter import Painter
-from particle_mesh.ui.panel import Panel
+from particle_mesh.ui.panel import Panel, forget_windows
 from particle_mesh.ui.session import Session
 from particle_mesh.ui.state import Controls, ResolutionRequest
 from particle_mesh.view_state import ViewState
@@ -145,7 +145,7 @@ class App:
         # for the GPU to finish the last picture. While the panel is hidden there is an arrow that brings it back
         panel_open = controls.ui_open
         if panel_open:
-            self.panel.render(self.imgui, self.session)
+            self.panel.render(self.imgui, self.session, intent.panel_number)
         self.brush.draw_ring(canvas, intent.ring_norm, controls.radius, self.camera.width, self.camera.height,
                              erasing=intent.erase)
         if not panel_open:
@@ -226,6 +226,8 @@ def main(settings: Settings | None = None, window_factory: WindowFactory | None 
     settings = settings or load_settings()
     bootstrap.configure_torch_env()
     bootstrap.init_taichi(settings.taichi_backend)
+    if window_factory is None:
+        forget_windows()
     app = build_app(settings, window_factory, warm_up=warm_up)
     app.run()
     return app

@@ -10,6 +10,7 @@ from particle_mesh.params import PARAMS
 from particle_mesh.physics import registry
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.ui.commands import ZOOM_STEP
+from particle_mesh.ui.gestures import PanelGuard
 from particle_mesh.ui.image_loader import Images
 from particle_mesh.ui.input import (
     COMMAND_KEYS,
@@ -20,7 +21,7 @@ from particle_mesh.ui.input import (
     InputController,
     KeyEdges,
 )
-from particle_mesh.ui.panel import Panel
+from particle_mesh.ui.panel import Panel, forget_windows
 from particle_mesh.ui.win32 import KeyPress
 from support import TEST_SETTINGS, make_session
 
@@ -649,3 +650,68 @@ def test_the_label_shows_what_a_logarithmic_slider_stands_for(make_engine):
     imgui.slider_float = lambda label, value, low, high: labels.append(label) or value
     render(imgui)
     assert {"Gravity: 0.64###gravity", "Force range: off###gravity_range", "Drag###friction"} <= set(labels)
+
+
+# ---------------------------------------------------------------------- the panel's place
+
+WIDTH, HEIGHT = 400.0, 1000.0
+TITLE, CORNER, SLIDER = (200.0, 10.0), (395.0, 995.0), (200.0, 500.0)
+
+
+@pytest.mark.parametrize("grabbed,dropped,moved", [
+    (TITLE, (700.0, 300.0), True),              # dragged away
+    (TITLE, TITLE, True),                       # folded up
+    (CORNER, (900.0, 500.0), True),             # resized
+    (SLIDER, (900.0, 500.0), False),            # a slider, pulled beyond its end
+    (SLIDER, TITLE, False),
+    ((700.0, 10.0), TITLE, False),              # a brush stroke
+    ((395.0, 500.0), (395.0, 900.0), False)])   # the scroll bar
+def test_a_panel_that_may_have_moved_is_replaced(grabbed, dropped, moved):
+    guard = PanelGuard()
+
+    def frame(pressed, held, at):
+        guard.update(pressed, held, *at, WIDTH, HEIGHT, True)
+        return guard.number
+    assert frame(True, True, grabbed) == frame(False, True, dropped) == 0       # not while it is being dragged
+    assert frame(False, False, dropped) == frame(False, False, dropped) == moved
+
+
+def test_showing_the_panel_repairs_it():
+    guard, numbers = PanelGuard(), []
+    for is_open in (True, True, False, False, True, True, False, True):
+        guard.update(False, False, *SLIDER, WIDTH, HEIGHT, is_open)
+        numbers.append(guard.number)
+    assert numbers == [0, 0, 0, 0, 1, 1, 1, 2]
+    # Hidden while it is held by its title, and shown again: two reasons, but no name is ever used twice
+    for pressed, held, is_open in ((True, True, True), (False, True, False), (False, True, True), (False, False, True)):
+        guard.update(pressed, held, *TITLE, WIDTH, HEIGHT, is_open)
+        numbers.append(guard.number)
+    assert numbers == sorted(numbers) and numbers[-1] == 4
+
+
+def test_the_controller_knows_where_the_title_is(rig):
+    """The cursor counts from below, the panel from above."""
+    for cursor, number in (((0.1, 0.999), 1), ((0.1, 0.001), 1), ((0.1, 0.5), 1), ((0.5, 0.999), 1)):
+        rig.frame(held={LMB}, cursor=cursor)
+        assert rig.frame(cursor=cursor).panel_number == number
+
+
+def test_the_panel_uses_the_name_it_is_given(make_engine):
+    session, _ = _panel(make_engine)
+    names, gui = [], FakeImGui({})
+    gui.begin = lambda name, *a: names.append(name)
+    Panel().render(gui, session)
+    Panel().render(gui, session, 3)
+    assert names == ["Simulation Controls##0", "Simulation Controls##3"]
+
+
+def test_the_panel_is_forgotten_between_runs(tmp_path):
+    path = tmp_path / "imgui.ini"
+    other = "[Window][Debug##Default]\nPos=60,60\nSize=400,400\nCollapsed=0\n\n"
+    mine = "[Window][Simulation Controls{}]\nPos=9,9\nSize=576,2160\nCollapsed=1\n\n"
+    path.write_text(mine.format("") + other + mine.format("##0") + mine.format("##12").rstrip())
+    forget_windows(str(path))
+    assert path.read_text() == other
+    forget_windows(str(path))
+    forget_windows(str(tmp_path / "missing.ini"))
+    assert path.read_text() == other and len(list(tmp_path.iterdir())) == 1
