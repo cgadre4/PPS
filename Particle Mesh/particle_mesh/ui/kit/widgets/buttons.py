@@ -12,6 +12,7 @@ from particle_mesh.ui.kit.widgets.base import Ctx, Widget
 class Pressable(Widget):
     """A widget that runs an Action."""
     interactive = True
+    labelled = False                # shows the action's label, so a tooltip has to say more than that
 
     def __init__(self, key: str, rect: Rect, action: Action):
         super().__init__(key, rect, Tip(action.label, action.help, action.shortcut))
@@ -24,7 +25,10 @@ class Pressable(Widget):
         return self.action.active(), self.action.label, self.action.icon
 
     def tip(self) -> Tip | None:
-        return Tip(self.action.label, self.action.help, self.action.shortcut)
+        action = self.action
+        if self.labelled and not (action.help or action.shortcut or self.cut):
+            return None
+        return Tip(action.label, action.help, action.shortcut)
 
     def release(self, touch: Touch, inside: bool) -> None:
         if inside:
@@ -41,14 +45,11 @@ class Pressable(Widget):
 class Button(Pressable):
     """A text, with the action's icon before it. trailing: an icon at the right end, "chevron" if it opens a menu.
     primary: the one thing to do here, in the accent colour."""
+    labelled = True
 
     def __init__(self, key: str, rect: Rect, action: Action, *, trailing: str | None = None, primary: bool = False):
         super().__init__(key, rect, action)
         self.trailing, self.primary = trailing, primary
-
-    def tip(self) -> Tip | None:
-        tip = super().tip()
-        return tip if tip.help or tip.shortcut or self.cut else None
 
     def draw(self, c: Ctx) -> None:
         x, y, w, h = self.rect
@@ -113,19 +114,14 @@ class ToolButton(IconButton):
     def _draw_icon(self, c: Ctx, color: T.Color) -> None:
         x, y = self.rect.centre
         c.icon(x - 2, y - 2, self.action.icon, self.icon_size, color)
-        if self.action.active():
-            color = T.ACCENT_TEXT
-        elif self.enabled():
-            color = T.TEXT_2 if self.hover or self.pressed else T.TEXT_3
+        if self.enabled():
+            color = T.TEXT if self.hover or self.pressed else T.ACCENT_TEXT if self.action.active() else T.TEXT_3
         c.text(self.rect.right - 5, self.rect.bottom - 9, self.action.shortcut, "caption", color, "r")
 
 
 class Toggle(Pressable):
     """A label and a switch; the whole row is the target."""
-
-    def tip(self) -> Tip | None:
-        tip = super().tip()
-        return tip if tip.help or tip.shortcut or self.cut else None
+    labelled = True
 
     def focus_shape(self) -> tuple[Rect, float]:
         return self.rect.inset(-6, 0), T.R_CTRL
@@ -178,5 +174,6 @@ class SectionHeader(Widget):
     def key_down(self, press: KeyPress) -> bool:
         if press.key not in ("space", "enter"):
             return False
-        self.panel.toggle(self.key)
+        if not press.repeat:
+            self.panel.toggle(self.key)
         return True

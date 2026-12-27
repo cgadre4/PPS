@@ -48,12 +48,19 @@ class Ui:
         self._recent: Panel | None = None       # the panel used last: Tab starts there
 
     def resize(self, width: int, height: int, scale: float | None = None) -> None:
-        """Another window size: popovers close, panels are painted again where they are. Give them new places."""
+        """Another window size: popovers close, panels are painted again where they are. Give them new places
+        (Panel.place). A mouse button that is down stays with whom it belongs to."""
         self._set_focus(None)
+        self._let_go()
+        self._heat(None)
         for panel in self.panels:
             panel.close_editor()
             panel.stale = True
+        pointer, owner, layers = self._pointer, self._owner, self.floating.layers
         self._start(width, height, scale)
+        self._pointer, self._owner = pointer, owner
+        for new, old in zip(self.floating.layers, layers, strict=True):
+            new.replaces(old)
 
     @property
     def window(self) -> Rect:
@@ -130,7 +137,9 @@ class Ui:
         return self._owner == "ui" or self._owner is None and self._over
 
     def _panel_at(self, x: float, y: float) -> Panel | None:
-        """The card under the cursor. While a menu or the overlay is open, only that can be."""
+        """The card under the cursor. While a menu or the overlay is open, only that can be. None under a message."""
+        if self.floating.toast_at(x, y) is not None:
+            return None
         modal = self.floating.modal
         for panel in modal.panels if modal else reversed(self.panels):
             if panel.visible and panel.contains(x, y):
@@ -161,7 +170,9 @@ class Ui:
 
     def _grab(self, widget: Widget, x: float, y: float, state: PointerState) -> None:
         last, at = self._clicked
-        double = last is widget and state.time - at.time < T.Motion.DOUBLE_CLICK \
+        # the first click on a number opens a field over it, so the second one is on that
+        same = last is widget or widget is widget.panel.editor and last and widget.key == f"{last.key}.edit"
+        double = same and state.time - at.time < T.Motion.DOUBLE_CLICK \
             and max(abs(state.x - at.x), abs(state.y - at.y)) <= T.DOUBLE_CLICK_REACH * self.scale
         self._clicked = widget, state._replace(time=float("-inf")) if double else state
         self._grabbed, widget.pressed = widget, True
@@ -170,8 +181,8 @@ class Ui:
 
     def _move_grabbed(self, x: float, y: float, state: PointerState) -> None:
         widget = self._grabbed
-        if widget.panel is None:                # its panel was laid out again meanwhile
-            self._grabbed = None
+        if not self._on_screen(widget.panel):   # laid out again, hidden or closed meanwhile
+            self._let_go()
             return
         touch = Touch(*widget.panel.to_content(x, y), state.shift)
         inside = widget.hit(touch.x, touch.y) and widget.panel.contains(x, y)
@@ -182,6 +193,18 @@ class Ui:
             self._grabbed, widget.pressed = None, False
             widget.release(touch, inside and widget.enabled())
         self._update(widget)
+
+    def _on_screen(self, panel: Panel | None) -> bool:
+        if panel is None or not panel.visible:
+            return False
+        return panel in self.panels or any(layer.open and panel in layer.panels for layer in self.floating.layers)
+
+    def _let_go(self) -> None:
+        """Ends the press on a widget as if the button had gone up far away from it."""
+        widget, self._grabbed = self._grabbed, None
+        if widget:
+            widget.pressed = False
+            widget.release(Touch(float("-inf"), float("-inf")), False)
 
     @staticmethod
     def _update(widget: Widget) -> None:
@@ -223,8 +246,10 @@ class Ui:
         """The keys that went down in this frame and what they typed. Returns the ones the UI has no use for."""
         if not presses and not text:
             return []
+        self._cards.settle()
         if self.floating.overlay.open:
-            self.floating.overlay.hide()
+            if not all(press.repeat for press in presses):      # the key that opened it may still be down
+                self.floating.overlay.hide()
             return []
         typing = next((p for p in self.panels if p.editor), None)
         if typing and not self.floating.menu.open:
@@ -261,7 +286,7 @@ class Ui:
     def _key(self, press: KeyPress) -> bool:
         """Whether the UI has used the key."""
         if self.floating.menu.open:
-            self._menu_key(press.key)
+            self._menu_key(press)
             return True
         if press.key == "tab" and not press.ctrl:
             return self._move_focus(-1 if press.shift else 1)
@@ -275,13 +300,13 @@ class Ui:
         self._update(widget)
         return used
 
-    def _menu_key(self, key: str) -> None:
+    def _menu_key(self, press: KeyPress) -> None:
         """A menu keeps all keys while it is open."""
-        menu = self.floating.menu.panel
+        menu, key = self.floating.menu.panel, press.key
         if key == "escape":
             self.floating.menu.hide()
         elif key in ("enter", "space"):
-            if self._hot in menu.widgets:
+            if self._hot in menu.widgets and not press.repeat:
                 self.floating.pick(self._hot.action)
         elif row := self.floating.menu_row(key, self._hot):
             self._heat(row)
@@ -289,15 +314,19 @@ class Ui:
 
     # ---- focus
 
+    def _marked(self) -> Widget | None:
+        """The widget that was given the focus, found again by its key if its panel was laid out anew."""
+        if self._focused and self._focused.panel is None:
+            self._focused = self._recent.get(self._focused.key) if self._recent else None
+        return self._focused
+
     def _with_focus(self) -> Widget | None:
-        """The widget with the focus, found again by its key if its panel was laid out anew."""
-        widget = self._focused
-        if widget and widget.panel is None:
-            widget = self._focused = self._recent.get(widget.key) if self._recent else None
-        return widget if widget and widget.panel.visible and widget.panel in self.panels else None
+        """The same, but None while it is hidden."""
+        widget = self._marked()
+        return widget if widget and self._on_screen(widget.panel) else None
 
     def _set_focus(self, widget: Widget | None) -> None:
-        before, self._focused = self._with_focus(), widget
+        before, self._focused = self._marked(), widget
         for w in (before, widget):
             if w:
                 w.focused = w is widget

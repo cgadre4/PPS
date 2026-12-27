@@ -21,7 +21,7 @@ from particle_mesh.ui.kit.popovers import tooltip_panel
 from particle_mesh.ui.kit.ui import Ui, ui_scale
 from particle_mesh.ui.kit.widgets.buttons import Button, IconButton, SectionHeader, Toggle
 from particle_mesh.ui.kit.widgets.choices import Segmented
-from particle_mesh.ui.kit.widgets.sliders import InlineSlider, Slider
+from particle_mesh.ui.kit.widgets.sliders import Dial, InlineSlider, Slider
 from particle_mesh.ui.kit.widgets.text import Text
 
 CANVAS = (500, 60)
@@ -178,6 +178,35 @@ def test_choices_and_switches():
     assert d.on
 
 
+@pytest.mark.parametrize("key", ["escape", "enter"])
+def test_a_menu_closed_by_a_key_forgets_the_press_on_a_row(key):
+    d = Desk()
+    d.ui.open_menu(Rect(300, 300, 40, 20), menu_of(d))
+    d.hold(at=d.ui.find("m3").centre())
+    d.press(key)
+    d.let_go()
+    assert d.ran == (["m3"] if key == "enter" else [])          # and not a second time
+
+
+def test_a_press_ends_when_its_card_is_hidden():
+    d = Desk()
+    d.hold(at=d.ui.find("clear").centre())
+    d.bar.visible = False
+    assert d.frame() and not d.bar.get("clear").pressed         # the button is still down, and still the UI's
+    d.bar.visible = True
+    d.frame()
+    d.let_go()
+    assert d.ran == []
+    kind = d.ui.find("kind")
+    d.hold(at=kind.option_centre(1))
+    d.inspector.visible = False
+    d.frame()
+    d.inspector.visible = True
+    d.let_go()
+    d.move(*kind.option_centre(0))
+    assert d.force == 0 and kind.state()[0][1]                  # it lights up again: nothing is held
+
+
 def test_the_cursor_over_a_card_that_disappears():
     """By its shortcut: the widget must not be painted once more where there is nothing now."""
     d = Desk()
@@ -185,6 +214,15 @@ def test_the_cursor_over_a_card_that_disappears():
     d.inspector.visible = False
     assert not d.frame()
     assert not d.ui._cards.pixels[20:300, 20:280].any()
+
+
+def test_a_message_is_above_the_cards():
+    d = Desk()
+    d.ui.place_toasts(150, 200)
+    d.ui.toast("Saved")
+    d.frame()
+    assert d.move(*d.ui.floating.toasts.panels[0].rect.centre)
+    assert not any(w.hover for w in d.inspector.widgets)
 
 
 # ---- sliders
@@ -311,6 +349,49 @@ def test_a_click_elsewhere_accepts_and_is_not_one_on_the_canvas():
     assert not d.hold()
 
 
+def test_a_double_click_on_a_number_leaves_all_of_it_selected():
+    d = Desk()
+    field = open_field(d)
+    d.hold()
+    d.let_go()
+    d.press("7", text="7")
+    assert field.text == "7"
+    d.hold()
+    d.let_go()
+    assert field.caret == field.anchor                          # the third press only moves the caret
+
+
+def test_a_field_on_a_hidden_card_does_not_take_the_keys():
+    d = Desk()
+    open_field(d)
+    d.press("7", text="7")
+    d.inspector.visible = False
+    assert d.press("m", text="m") == [KeyPress("m")]
+    d.inspector.visible = True
+    d.frame()
+    assert d.inspector.editor is None and d.softening.get() == 1.5
+
+
+def test_keys_that_are_held_down_do_not_flicker():
+    d = Desk()
+    d.click("look")                                             # folded
+    d.press("tab", shift=True)
+    d.press("tab")
+    assert d.ui.find("look").focused
+    for i in range(4):
+        assert d.press("space", repeat=i > 0) == []
+    assert d.inspector.is_open("look")
+    d.press("tab")
+    for i in range(4):
+        assert d.press("enter", repeat=i > 0) == [] and d.inspector.editor
+    d.press("escape")
+    d.ui.open_overlay([("Help", [SimpleAction("help", "Shortcuts", shortcut="F1")])])
+    assert d.press("f1", repeat=True) == [] and d.ui.floating.overlay.open
+    assert d.ui.keys([], "h") == [] and d.ui.floating.overlay.open      # the character of the key that opened it
+    d.press("f1")
+    assert not d.ui.floating.overlay.open
+
+
 def test_moving_the_caret():
     d = Desk()
     field = open_field(d)
@@ -361,6 +442,41 @@ def test_a_mouse_click_takes_the_focus_away():
     assert d.ui.find("size").focused                            # Tab goes on from there, over disabled ones
     d.click("clear")
     assert not d.ui.find("size").focused
+
+
+def test_a_click_takes_the_focus_from_a_hidden_card_too():
+    d = Desk()
+    d.click("force")
+    d.press("tab")
+    d.inspector.visible = False
+    d.frame()
+    assert d.press("space") == [KeyPress("space")]
+    d.hold(at=CANVAS)
+    d.let_go()
+    d.inspector.visible = True
+    d.frame()
+    assert not any(w.focused for w in d.inspector.widgets)
+
+
+@pytest.mark.parametrize("key,step", [("left", 5), ("right", -5)])
+def test_a_dial_turns_with_the_mouse_and_the_keys(key, step):
+    d, angle = Desk(), SimpleValue("Direction", 90, 0, 360)
+    d.bar.add(Dial("dial", Rect(256, 2, 40, 40), angle))
+    d.frame()
+    x, y = d.ui.find("dial").centre()
+    for (dx, dy), degrees in (((15, 0), 0), ((0, -15), 90), ((-15, 0), 180), ((0, 15), 270)):       # y is down
+        d.hold(at=(x + dx, y + dy))
+        assert angle.get() == pytest.approx(degrees)
+        d.move(x + dx * 9, y + dy * 9)                          # only the direction counts
+        assert angle.get() == pytest.approx(degrees)
+        d.let_go()
+        d.frame(dt=1)
+    d.press("tab", shift=True)
+    d.press("tab")
+    assert d.ui.find("dial").focused
+    angle.set(2 if step < 0 else 358)
+    d.press(key)
+    assert angle.get() == pytest.approx((2 if step < 0 else 358) + step - 360 * (1 if step > 0 else -1))
 
 
 # ---- scrolling
@@ -430,6 +546,21 @@ def test_the_scroll_bar_can_be_dragged_and_stays_in_range():
     assert d.ui.find("force").focused and d.inspector.scroll == 0
 
 
+def test_the_scroll_bar_is_held_while_the_card_changes():
+    d = Desk(room=180)
+    assert d.hold(at=d.inspector._bar.centre())
+    d.move(d.at[0], d.at[1] + 20)
+    d.inspector.stale = True                                    # painted anew, such as after a change of the scene
+    d.frame()
+    before = d.inspector.scroll
+    d.move(d.at[0], d.at[1] + 20)
+    assert d.inspector.scroll > before and d.inspector._bar.pressed
+    d.inspector.place(Rect(16, 16, 268, 440))                   # high enough now
+    d.move(d.at[0], d.at[1] + 20)
+    assert d.inspector.scroll == 0 == d.inspector.scroll_limit
+    d.let_go()
+
+
 def test_a_field_opens_in_sight():
     d = Desk(room=180)
     d.click("force")
@@ -494,6 +625,35 @@ def test_the_changes_rebuild_the_picture_on_a_random_walk():
         if i % 10 == 0:
             assert np.array_equal(planes["cards"], d.ui._cards.pixels), i
     assert np.array_equal(planes["cards"], d.ui._cards.pixels)
+
+
+def test_the_changes_rebuild_the_picture_when_cards_cross_and_come_and_go():
+    d = Desk(560, 420, 1.0, room=240)
+    d.bar.place(Rect(150, 180, 300, 48))
+    d.frame()
+    rng = random.Random(5)
+    d.ui.take_dirty()
+    planes = {"cards": d.ui._cards.pixels.copy()}
+    for i in range(120):
+        card = rng.choice(d.ui.panels)
+        d.at = card.rect.x + rng.random() * card.rect.w, card.rect.y + rng.random() * card.rect.h
+        d.held = rng.choice(("", "", "l"))
+        what = rng.random()
+        if what < .1:
+            card.visible = not card.visible
+        elif what < .15:
+            d.ui.panels.reverse()
+        elif what < .2:
+            card.place(card.room.moved(rng.randint(-20, 20), rng.randint(-20, 20)))
+        elif what < .4:
+            d.press(rng.choice(("tab", "enter", "right", "escape")))
+        d.frame(wheel=rng.choice((0, 0, 1, -1)))
+        paste(planes, d.ui.take_dirty())
+        if i % 10 == 9:
+            for panel in d.ui.panels:
+                panel.stale = True
+            d.ui._cards.settle()
+            assert np.array_equal(planes["cards"], d.ui._cards.pixels), i
 
 
 def test_nothing_changes_when_nothing_happens():
@@ -637,6 +797,27 @@ def test_a_layer_fades_in_and_ends_with_an_empty_image():
     assert d.ui.take_dirty() == []
 
 
+def test_a_message_from_before_the_first_frame_lasts_as_long():
+    """The clock of the caller starts anywhere."""
+    ui = Ui(640, 480, 1.0)
+    for start in (5000.0, 6000.0):
+        ui.toast("No GPU found")
+        ui.refresh(start)
+        ui.refresh(start + 3.9)
+        assert ui.floating.toasts.open
+        ui.refresh(start + 4.1)
+        assert not ui.floating.toasts.open
+        ui.resize(1280, 960)
+
+
+def test_empty_menus_and_overlays_do_not_open():
+    d = Desk()
+    d.ui.open_menu(Rect(300, 300, 40, 20), [])
+    d.ui.open_menu(Rect(300, 300, 40, 20), [DIVIDER])
+    d.ui.open_overlay([])
+    assert d.ui.floating.modal is None
+
+
 def test_a_long_path_is_shown_in_full():
     d = Desk(1280, 900)
     path = "C:/Users/Someone/Pictures/ParticleMesh/2026-12-27_a_galaxy_with_a_very_long_name_and_more.png"
@@ -680,6 +861,34 @@ def test_resizing_paints_everything_again():
     assert first[0].pixels.shape == (960, 1280, 4) and d.inspector.editor is None
     fresh = Desk(1280, 960, 2.0)
     assert np.array_equal(first[0].pixels, fresh.ui._cards.pixels)
+
+
+def test_resizing_tells_that_the_popovers_are_gone():
+    d = Desk()
+    d.ui.toast("Hello")
+    d.ui.open_menu(Rect(300, 300, 40, 20), menu_of(d))
+    d.frame()
+    d.frame(dt=1)
+    assert {p.layer for p in d.ui.take_dirty()} >= {"toasts", "menu"}
+    d.ui.resize(800, 600, 1.0)
+    d.frame()
+    assert [(p.layer, p.pixels.size > 0) for p in d.ui.take_dirty()] == \
+        [("cards", True), ("toasts", False), ("menu", False)]
+
+
+def test_resizing_with_the_mouse_on_something():
+    d = Desk()
+    d.hold(at=d.ui.find("clear").centre())
+    clear = d.ui.find("clear")
+    d.ui.resize(640, 480, 1.0)
+    assert not clear.hover and not clear.pressed
+    assert d.frame()                                            # the UI's until the button is up
+    d.let_go()
+    assert d.ran == []
+    assert not d.hold(at=CANVAS)
+    d.ui.resize(640, 480, 1.0)
+    assert not d.move(*d.on_track("strength", .9))              # and this one stays with the canvas
+    assert d.strength.get() == .64
 
 
 def test_scale_follows_the_height():

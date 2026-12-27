@@ -57,6 +57,10 @@ class Layer:
     def hide(self) -> None:
         self.open = False
 
+    def replaces(self, old: "Layer") -> None:
+        """Takes the place of a layer made for another window size: what that one has on the screen has to go."""
+        self._sent = old._sent
+
     def refresh(self, time: float) -> None:
         """Repaints widgets that changed and moves the fade on."""
         passed = max(0.0, time - self._time) if self._time is not None else 0.0
@@ -69,14 +73,11 @@ class Layer:
 
     def take(self) -> list[Dirty]:
         """All of the image if anything on it changed, an empty one when it is gone."""
-        if self._surface is None:
-            return []
         if self._level == 0:
-            gone = Dirty(self.name, 0, 0, np.zeros((0, 0, 4), np.uint8))
             sent, self._sent = self._sent, 0.0
             if not self.open:
                 self._surface, self.panels = None, []
-            return [gone] if sent else []
+            return [Dirty(self.name, 0, 0, np.zeros((0, 0, 4), np.uint8))] if sent else []
         if not self._surface.take() and self._level == self._sent:
             return []
         self._sent = self._level
@@ -125,7 +126,7 @@ class MenuRow(Widget):
                 c.icon(x + 8, cy, self.action.icon, 17, color if self.hover or not on else T.TEXT_2)
             x += 26
         if keys := self.action.shortcut.split(", ")[0]:
-            right -= c.text(right, cy, keys, "caption", T.TEXT_3 if on else color, "r") + 16
+            right -= c.text(right, cy, keys, "caption", color if self.hover or not on else T.TEXT_3, "r") + 16
         c.text(x, cy, self.action.label, "body", color, room=right - x)
 
     def release(self, touch: Touch, inside: bool) -> None:

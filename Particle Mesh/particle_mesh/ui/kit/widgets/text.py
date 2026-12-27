@@ -77,7 +77,8 @@ class NumberField(Widget):
     def key_down(self, press: KeyPress) -> bool:
         key, selected = press.key, self.caret != self.anchor
         if key in ("enter", "tab"):
-            self.accept()
+            if not press.repeat:                            # Enter may still be down from opening the field
+                self.accept()
         elif key == "escape":
             self.panel.close_editor()
         elif key == "a" and press.ctrl:

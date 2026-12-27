@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from particle_mesh.ui.kit import popovers
 from particle_mesh.ui.kit.events import Dirty
 from particle_mesh.ui.kit.layout import Rect
-from particle_mesh.ui.kit.model import Action
+from particle_mesh.ui.kit.model import DIVIDER, Action
 from particle_mesh.ui.kit.popovers import Layer, MenuRow, Toast
 from particle_mesh.ui.kit.tokens import Motion
 from particle_mesh.ui.kit.widgets.base import Widget
@@ -22,7 +22,7 @@ class Floating:
         self.layers = self.toasts, self.menu, self.tooltip, self.overlay        # from the lowest to the topmost
         self.toast_place = self.window.w / 2, self.window.h - 96.0       # (middle, lower edge) of the newest message
         self.messages: list[Toast] = []
-        self._time = 0.0
+        self._time: float | None = None                             # of the last refresh
         self._pointed: tuple[Widget | None, int] = (None, -1)       # what a tooltip would be about, which part of it
         self._since = self._closed = _NEVER                         # when that began, when the last tooltip went
         self._used = False                                          # no tooltip until the cursor is over something else
@@ -34,6 +34,8 @@ class Floating:
 
     def refresh(self, time: float, busy: bool) -> None:
         """Once per frame. busy: a mouse button is down."""
+        if self._time is None:                  # messages from before the first frame count from now
+            self.messages = [m._replace(until=m.until + time) for m in self.messages]
         self._time = time
         if not busy:
             self._maybe_tooltip()
@@ -49,6 +51,8 @@ class Floating:
     # ---- menu and overlay
 
     def open_menu(self, anchor: Rect, actions: Sequence[Action]) -> None:
+        if all(action is DIVIDER for action in actions):
+            return
         self.close_tooltip(until_moved=True)
         self.menu.show([popovers.menu_panel(anchor, actions, self.window, self.pick, self.scale)], self.scale)
 
@@ -65,6 +69,8 @@ class Floating:
         return rows[steps[key] % len(rows)] if rows and key in steps else None
 
     def open_overlay(self, groups: Sequence[tuple[str, Sequence[Action]]]) -> None:
+        if not groups:
+            return
         self.menu.hide()
         self.close_tooltip(until_moved=True)
         self.overlay.show([popovers.overlay_panel(groups, self.window)], self.scale)
@@ -73,7 +79,7 @@ class Floating:
 
     def say(self, text: str, level: str, seconds: float) -> None:
         others = [m for m in self.messages if m.text != text]
-        self.messages = [*others[1 - popovers.TOASTS:], Toast(text, level, self._time + seconds)]
+        self.messages = [*others[1 - popovers.TOASTS:], Toast(text, level, (self._time or 0.0) + seconds)]
         self._show_messages()
 
     def toast_at(self, x: float, y: float) -> int | None:

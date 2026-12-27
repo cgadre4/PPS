@@ -16,13 +16,14 @@ import pytest
 PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PM_DIR)
 
-from particle_mesh.ui.kit import fonts, icons, painter
+from particle_mesh.ui.kit import fonts, icons, painter, popovers
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.layout import Column, Rect, Row
 from particle_mesh.ui.kit.model import SimpleAction, SimpleValue, format_number, parse_number
 from particle_mesh.ui.kit.painter import Painter, premultiplied
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.surface import Surface
+from particle_mesh.ui.kit.widgets.base import Ctx
 from particle_mesh.ui.kit.widgets.buttons import Button, IconButton, SectionHeader, Toggle, ToolButton
 from particle_mesh.ui.kit.widgets.choices import IconTiles, Segmented, Swatches
 from particle_mesh.ui.kit.widgets.readouts import ColorBar, Divider, Glyph, Keycaps, Meter, Sparkline
@@ -201,6 +202,25 @@ def test_text_contrast_over_the_worst_canvas(canvas):
         assert contrast(text, layers, canvas) >= 4.5, (text, layers, contrast(text, layers, canvas))
     for layers in ((T.SURFACE,), (T.POPOVER,), (T.SURFACE, T.FILL_1)):
         assert contrast(T.TEXT_OFF, layers, canvas) >= 3, (layers, contrast(T.TEXT_OFF, layers, canvas))
+
+
+@pytest.mark.parametrize("flag", ["hover", "pressed"])
+@pytest.mark.parametrize("active", [False, True])
+def test_small_text_on_a_lit_ground_is_white(active, flag, monkeypatch):
+    """The key of a tool and the shortcut of a menu row: greys are too dark there over a white picture."""
+    action = SimpleAction("a", "Galaxy", icon="disk", shortcut="1", active_when=lambda: active)
+    drawn, real = {}, Painter.text
+
+    def text(self, x, cy, text, font, color, align="l"):
+        drawn[text] = color
+        return real(self, x, cy, text, font, color, align)
+    monkeypatch.setattr(Painter, "text", text)
+    for widget in (ToolButton("t", Rect(4, 4, 44, 44), action),
+                   popovers.MenuRow("m", Rect(4, 4, 160, 32), action, action.run, (False, False))):
+        widget.hover = True
+        setattr(widget, flag, True)
+        widget.draw(Ctx(Painter(blank(60, 170)), 1.0, 0, 0))
+        assert drawn.pop("1") == T.TEXT
 
 
 # ---- layout
