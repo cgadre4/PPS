@@ -6,7 +6,7 @@ import numpy as np
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import Tip
 from particle_mesh.ui.kit.layout import Rect
-from particle_mesh.ui.kit.widgets.base import Ctx, Live, Widget, current, keycap_width
+from particle_mesh.ui.kit.widgets.base import Ctx, Live, Widget, current, keycap_width, shortcut_keys
 
 
 class Divider(Widget):
@@ -31,20 +31,26 @@ class Glyph(Widget):
 
 
 class Keycaps(Widget):
-    """The keys of a shortcut, right-aligned."""
+    """The keys of a shortcut, right-aligned. "Ctrl+Z, U" is two ways to the same thing."""
+    GAP, OR = 4, 14                 # between keys, between two ways
 
-    def __init__(self, key: str, rect: Rect, keys: Sequence[str]):
+    def __init__(self, key: str, rect: Rect, shortcut: str):
         super().__init__(key, rect)
-        self.keys = keys
+        self.ways = [shortcut_keys(way) for way in shortcut.split(", ")]
 
-    @staticmethod
-    def width(keys: Sequence[str]) -> float:
-        return sum(keycap_width(k) for k in keys) + 4 * max(0, len(keys) - 1)
+    @classmethod
+    def width(cls, shortcut: str) -> float:
+        ways = [shortcut_keys(way) for way in shortcut.split(", ")]
+        return sum(sum(map(keycap_width, keys)) + cls.GAP * (len(keys) - 1) for keys in ways) + cls.OR * (len(ways) - 1)
 
     def draw(self, c: Ctx) -> None:
-        x = self.rect.right
-        for key in reversed(self.keys):
-            x -= c.keycap(x, self.rect.y + self.rect.h / 2, key, "r") + 4
+        x, cy = self.rect.right, self.rect.y + self.rect.h / 2
+        for i, keys in enumerate(reversed(self.ways)):
+            if i:
+                c.text(x + self.GAP - self.OR / 2, cy, "/", "caption", T.TEXT_3, "c")
+                x += self.GAP - self.OR
+            for key in reversed(keys):
+                x -= c.keycap(x, cy, key, "r") + self.GAP
 
 
 class ColorBar(Widget):

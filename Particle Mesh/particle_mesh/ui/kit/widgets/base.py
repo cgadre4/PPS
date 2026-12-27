@@ -109,6 +109,7 @@ def shortcut_keys(shortcut: str) -> list[str]:
 
 class Widget:
     interactive = False         # reacts to the mouse and the keyboard
+    holds = False               # looks pressed until the button is up, wherever the cursor goes
 
     def __init__(self, key: str, rect: Rect, tip: Tip | None = None, enabled: Callable[[], bool] | None = None):
         """key: unique in its panel, such as "force.gravity". rect: its place in the panel."""
@@ -136,6 +137,10 @@ class Widget:
     def centre(self) -> tuple[float, float]:
         """The middle of the widget in screen pixels: where a test presses."""
         return self.panel.to_screen(*self.rect.centre)
+
+    def on_screen(self) -> Rect:
+        """Its rectangle in logical pixels of the screen."""
+        return self.rect.moved(self.panel.rect.x, self.panel.rect.y - self.panel.scroll)
 
     def tip(self) -> Tip | None:
         """The tooltip for the part under the cursor. None: nothing to say that the widget does not show already."""

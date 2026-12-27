@@ -47,7 +47,7 @@ class Surface:
         self._packed = self.pixels.view(np.uint32)[..., 0]
         self.panels: list[Panel] = []
         self._shown: dict[int, tuple[Panel, Box]] = {}      # what the image shows, and where
-        self._dirty: list[Box] = []
+        self._dirty: list[Box] = [self.area]
 
     @property
     def area(self) -> Box:

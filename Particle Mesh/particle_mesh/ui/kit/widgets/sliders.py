@@ -17,7 +17,7 @@ KEY_STEP, KEY_STEP_FINE = 0.01, 0.001
 class Slider(Widget):
     """The whole row is the target. A press jumps there, except on the knob, which keeps its place under the cursor, and
     on the number, which opens for typing. Shift makes the drag ten times finer; a double click sets the default."""
-    interactive = True
+    interactive = holds = True
 
     def __init__(self, key: str, rect: Rect, value: Value, *, enabled: Callable[[], bool] | None = None):
         super().__init__(key, rect, Tip(value.label, value.help), enabled)
@@ -164,7 +164,7 @@ class InlineSlider(Slider):
 
 class Dial(Widget):
     """A direction. The Value is in degrees, counter-clockwise, 0 to the right."""
-    interactive = True
+    interactive = holds = True
 
     def __init__(self, key: str, rect: Rect, value: Value, *, enabled: Callable[[], bool] | None = None):
         super().__init__(key, rect, Tip(value.label, value.help), enabled)

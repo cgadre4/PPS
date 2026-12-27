@@ -234,7 +234,7 @@ SAMPLES = {
     "meter": lambda r: Meter("w", r._replace(h=4), .95),
     "sparkline": lambda r: Sparkline("w", r, lambda: [3, 5, 2, 8, 6, 6, 1], 0, 10),
     "text": lambda r: Text("w", r, "Too long a text for this place by far, whatever the font", "label"),
-    "keys": lambda r: Keycaps("w", r, ["Ctrl", "Shift", "Z"]),
+    "keys": lambda r: Keycaps("w", r, "Ctrl+Shift+Z, U"),
     "divider": lambda r: Divider("w", r._replace(h=1)),
     "icon": lambda r: Glyph("w", r._replace(w=24, h=24), "eye"),
 }
