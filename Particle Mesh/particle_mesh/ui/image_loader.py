@@ -1,6 +1,19 @@
+"""
+Turning pictures into particles: which ones there are, the file dialog, and the particles that one stands for.
+"""
+import glob
 import os
+from collections.abc import Callable
 
 import numpy as np
+
+IMAGE_PATTERNS = ('*.png', '*.jpg', '*.jpeg', '*.tif', '*.tiff')
+
+
+def scan_images() -> list[str]:
+    """The pictures in the working folder."""
+    return sorted({name for pattern in IMAGE_PATTERNS for name in glob.glob(pattern)})
+
 
 
 def browse_custom_image() -> tuple[str | None, str | None]:
@@ -109,3 +122,31 @@ def load_image_particles(file_path: str, cam_x: float, cam_y: float, zoom: float
     except Exception as e:
         print(f"Error stochastically generating particles from image: {e}")
     return None
+
+
+class Images:
+    """The pictures on offer: those in the working folder, and one from the file dialog."""
+
+    def __init__(self, browse: Callable = browse_custom_image, load: Callable = load_image_particles,
+                 scan: Callable[[], list[str]] = scan_images):
+        """browse / load / scan: the file dialog, the loader and the folder scan (for tests to replace)."""
+        self.load = load
+        self._browse = browse
+        self._scan = scan
+        self.picked: tuple[str, str] | None = None      # (path, name) from the dialog
+        self.rescan()
+
+    def rescan(self) -> None:
+        """Look into the folder again: once at the start and on demand, not in every frame."""
+        self.files = self._scan()
+
+    def browse(self) -> None:
+        path, name = self._browse()
+        if path:
+            self.picked = path, name
+
+    @property
+    def offered(self) -> list[tuple[str, str]]:
+        """(path, name) of each, the picked one first."""
+        picked = [self.picked] if self.picked else []
+        return picked + [(name, name) for name in self.files if not picked or name != picked[0][1]]

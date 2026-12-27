@@ -1,0 +1,99 @@
+"""
+Everything the user can see, set and ask for, in one object. It knows neither a window nor ImGui: the keyboard
+(ui.input), the panel (ui.panel) and scripts all work on a Session, mostly through the table of commands (ui.commands).
+"""
+import math
+import time
+from collections.abc import Callable
+
+from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.colormap import Palettes
+from particle_mesh.render.mesh_renderer import MeshRenderer
+from particle_mesh.settings import Settings
+from particle_mesh.ui.gestures import GestureTracker
+from particle_mesh.ui.image_loader import Images
+from particle_mesh.ui.notices import Notices
+from particle_mesh.ui.state import Controls
+from particle_mesh.view_state import ViewState
+
+# A second Esc within this many seconds quits
+QUIT_SECONDS = 2.0
+# Frame rate caps on offer besides FPS_TARGET, the configured one and none
+FPS_CAPS = (240.0,)
+
+
+class Session:
+    def __init__(self, engine: SimulationEngine, camera: SimulationCamera, controls: Controls, view: ViewState,
+                 palettes: Palettes, renderer: MeshRenderer, settings: Settings, images: Images | None = None,
+                 clock: Callable[[], float] = time.perf_counter):
+        """renderer: the mesh renderer, whose resolution can be changed. images: the pictures that can be turned into
+        particles; default: those in the working folder. clock: seconds, for messages and the second Esc."""
+        self.engine = engine
+        self.camera = camera
+        self.controls = controls
+        self.view = view
+        self.palettes = palettes
+        self.renderer = renderer
+        self.settings = settings
+        self.images = images if images is not None else Images()
+        self.notices = Notices(clock)
+        self.gesture = GestureTracker()         # the mouse drag that is going on
+        self.fps = 0.0                          # frames per second, as measured by the app
+        self.fps_caps = (*sorted({settings.fps_target, controls.fps_cap, *FPS_CAPS} - {0.0}), 0.0)     # 0: none
+        self.quit = False                       # the app ends after this frame
+        self._clock = clock
+        self._quit_asked = -math.inf            # when Esc last found nothing to cancel
+        self._owners = {"engine": engine, "controls": controls, "view": view}       # by ParamSpec.owner
+
+    # ------------------------------------------------------------------ parameters
+
+    def param(self, key: str) -> float:
+        """The value of a parameter of params.PARAMS, whatever holds it."""
+        spec = self.settings.param(key)
+        return getattr(self._owners[spec.owner], spec.attribute)
+
+    def set_param(self, key: str, value: float) -> None:
+        """Set a parameter, clamped to its range."""
+        spec = self.settings.param(key)
+        if spec.owner == "engine":
+            self.engine.set_param(key, value)
+        else:
+            setattr(self._owners[spec.owner], spec.attribute, spec.clamp(float(value)))
+
+    # ------------------------------------------------------------------ the view
+
+    @property
+    def scene_centre(self) -> tuple[float, float]:
+        """The screen pixel in the middle of the part that the open panel leaves free."""
+        width = self.settings.ui_width
+        return (width + (1.0 - width) / 2.0) * self.camera.width, self.camera.height / 2.0
+
+    def zoom_by(self, factor: float) -> None:
+        """Zoom about the middle of the scene: for the panel, where the cursor points at no place in it."""
+        self.camera.zoom_around_mouse(*self.scene_centre, factor)
+
+    # ------------------------------------------------------------------ what takes more than an assignment
+
+    def spawn_image(self, path: str) -> None:
+        """Add the particles that a picture stands for, as large as the window shows it."""
+        camera, engine = self.camera, self.engine
+        engine.load_particles_from_array(self.images.load(
+            path, camera.cam_x, camera.cam_y, camera.zoom, self.controls.spawn_density, camera.width, camera.height,
+            engine.universe_w, engine.universe_h))
+
+    def cancel(self) -> None:
+        """End the drag that is going on, or close the help. If there is neither, ask whether to quit, and quit if that
+        has just been asked: nothing is saved, so one Esc too many must not close the app."""
+        if self.gesture.cancel():
+            self.notices.say("Cancelled")
+        elif self.controls.help_open:
+            self.controls.help_open = False
+        elif self._clock() - self._quit_asked <= QUIT_SECONDS:
+            self.quit = True
+            return
+        else:
+            self._quit_asked = self._clock()
+            self.notices.say("Press Esc again to quit", "warning", QUIT_SECONDS)
+            return
+        self._quit_asked = -math.inf

@@ -1,4 +1,4 @@
-"""InputController / KeyEdges / Controls / panel API, driven by a scripted fake window (no GGUI)."""
+"""InputController, KeyEdges and the panel, driven by a scripted fake window and a fake ImGui (no GGUI)."""
 import ctypes
 import math
 from types import SimpleNamespace
@@ -9,18 +9,24 @@ import taichi as ti
 from particle_mesh.params import PARAMS
 from particle_mesh.physics import registry
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.colormap import Palettes
-from particle_mesh.render.themes import THEMES
-from particle_mesh.ui.input import KEY_ZOOM_RATE, MAX_KEY_DT, WHEEL_ZOOM_STEP, InputController, KeyEdges
-from particle_mesh.ui.panel import PANEL_ZOOM_STEP, SimulationGUI
-from particle_mesh.ui.state import Controls
-from particle_mesh.view_state import ViewState
-from support import TEST_SETTINGS
+from particle_mesh.ui.commands import ZOOM_STEP
+from particle_mesh.ui.image_loader import Images
+from particle_mesh.ui.input import (
+    COMMAND_KEYS,
+    HELD_KEYS,
+    KEY_ZOOM_RATE,
+    MAX_KEY_DT,
+    WHEEL_ZOOM_STEP,
+    InputController,
+    KeyEdges,
+)
+from particle_mesh.ui.panel import Panel
+from particle_mesh.ui.win32 import KeyPress
+from support import TEST_SETTINGS, make_session
 
 W, H = 1000, 500
 BRUSH = TEST_SETTINGS.param("brush_radius")
 LIMITS = BRUSH.low, BRUSH.high
-PICTURE = SimpleNamespace(picture=TEST_SETTINGS.view)       # all the panel wants of the mesh renderer
 
 
 class FakeWindow:
@@ -69,20 +75,19 @@ def rig():
         return n
 
     clock = FakeClock()
-    controller = InputController(window, camera, W, H, BRUSH, wheel=take, clock=clock)
-    controls = Controls.from_settings(TEST_SETTINGS)
-    engine, view = FakeEngine(), ViewState()
-    palettes = SimpleNamespace(cycle=lambda i, step=1: (i + step) % 5)
+    engine = FakeEngine()
+    session = make_session(engine, camera=camera, clock=clock)
+    controller = InputController(window, wheel=take, clock=clock)
 
-    def frame(held=(), cursor=None, ui_w=0.15, notches=0.0):
+    def frame(held=(), cursor=None, notches=0.0):
         window.held = set(held)
         if cursor is not None:
             window.cursor = cursor
         wheel.notches += notches
-        return controller.process(engine, view, palettes, controls, ui_w)
+        return controller.process(session)
 
-    return SimpleNamespace(window=window, camera=camera, controls=controls, engine=engine, view=view, frame=frame,
-                           clock=clock, wheel=wheel)
+    return SimpleNamespace(window=window, camera=camera, controls=session.controls, engine=engine, view=session.view,
+                           frame=frame, clock=clock, wheel=wheel, session=session)
 
 
 def test_key_edges_rising_edge_only():
@@ -121,10 +126,97 @@ def test_m_toggles_panel_and_arrow_click_reopens(rig):
     assert rig.controls.ui_open
 
 
-def test_escape_stops_window(rig):
-    rig.window.events = [SimpleNamespace(key=ti.ui.ESCAPE)]
-    intent = rig.frame()
-    assert rig.window.running is False and intent is not None   # the frame still completes
+def test_the_second_escape_quits(rig):
+    """The first one only asks, unless it finds something to cancel."""
+    def escape():
+        intent = rig.frame(held={ti.ui.ESCAPE})
+        assert intent is not None                   # the frame still completes
+        rig.frame()
+        return rig.session.quit
+    assert not escape() and rig.session.notices.current.text == "Press Esc again to quit"
+    rig.clock.t += 2.1                              # too late: it asks again
+    assert rig.session.notices.current is None and not escape()
+    assert rig.session.notices.current.text == "Press Esc again to quit"
+    assert escape()
+
+
+def test_escape_first_cancels_whatever_there_is(rig):
+    """And what it cancelled is no reason to quit at the next one."""
+    def escape(*buttons):
+        rig.frame(held={ti.ui.ESCAPE, *buttons}, cursor=SCENE)
+        rig.frame(held=set(buttons))
+        return rig.session.quit
+    rig.controls.help_open = True
+    assert not escape()
+    assert not rig.controls.help_open
+    assert not escape() and rig.session.notices.current.text == "Press Esc again to quit"
+    rig.controls.help_open = True
+    assert rig.frame(held={LMB}, cursor=SCENE).spawn
+    assert not escape(LMB)                          # ends the stroke, with the button still down...
+    assert not rig.frame(held={LMB}).spawn and rig.controls.help_open
+    rig.frame()
+    assert rig.frame(held={LMB}).spawn              # ...and the next press starts another one
+    rig.frame()
+    assert not escape() and not rig.controls.help_open
+    assert not escape()
+    assert escape()
+
+
+def test_ctrl_q_quits_and_q_does_not(rig):
+    rig.frame(held={"q"})
+    rig.frame()
+    assert not rig.session.quit
+    rig.frame(held={ti.ui.CTRL, "q"})
+    assert rig.session.quit
+
+
+def test_what_is_typed_into_a_slider_runs_no_command(rig):
+    """ImGui opens a text field on Ctrl + click and sees the same keys as we do."""
+    def tap(key):
+        z = rig.camera.zoom
+        rig.frame(held={key})
+        rig.frame()
+        return rig.view.show_field or rig.session.quit or rig.camera.zoom != z or rig.session.notices.current is not None
+    rig.frame(held={ti.ui.CTRL})
+    rig.frame(held={ti.ui.CTRL, LMB}, cursor=PANEL)
+    rig.frame()
+    assert not any(map(tap, ("f", ti.ui.TAB, ti.ui.UP, ti.ui.RIGHT, ti.ui.RETURN)))
+    assert tap("f")                                 # Enter was the end of it
+    rig.view.show_field = False
+    rig.frame(held={ti.ui.CTRL, LMB}, cursor=PANEL)
+    rig.frame()
+    assert not tap(ti.ui.ESCAPE)                    # this one closed the text field
+    rig.frame(held={ti.ui.CTRL, LMB}, cursor=PANEL)
+    rig.frame()
+    rig.frame(held={LMB}, cursor=PANEL)             # so does a click anywhere
+    rig.frame()
+    assert tap("f")
+    rig.view.show_field = False
+    rig.frame(held={ti.ui.CTRL, LMB}, cursor=SCENE)     # a zoom drag, no text field
+    rig.frame()
+    assert tap("f")
+
+
+def test_a_hook_reports_every_key_once():
+    """With one, no command key is read from GGUI as well."""
+    window, engine = FakeWindow(), FakeEngine()
+    hook = SimpleNamespace(keys=[], text="", take_wheel=lambda: 0.0)
+    hook.take_keys = lambda: [hook.keys.pop(0) for _ in range(len(hook.keys))]
+    hook.take_text = lambda: hook.text
+    session, controller = make_session(engine), InputController(window, hook)
+    assert set(controller.keys.keys) == set(HELD_KEYS)
+    assert set(InputController(window).keys.keys) == set(HELD_KEYS) | set(COMMAND_KEYS)
+    window.held = {"f"}
+    hook.keys = [KeyPress("f"), KeyPress("f", repeat=True)]
+    controller.process(session)
+    controller.process(session)
+    assert session.view.show_field                  # once
+    hook.keys = [KeyPress("f", ctrl=True)]          # not a chord of ours
+    controller.process(session)
+    assert session.view.show_field and not session.controls.help_open
+    hook.text = "?"
+    controller.process(session)
+    assert session.controls.help_open
 
 
 @pytest.mark.parametrize("pan_keys", [{ti.ui.SPACE, ti.ui.LMB}, {ti.ui.MMB}])
@@ -180,9 +272,9 @@ def test_z_no_longer_steers_the_view(rig):
 
 
 def test_spawn_and_erase_respect_panel(rig):
-    assert not rig.frame(held={ti.ui.LMB}, cursor=(0.1, 0.5), ui_w=0.15).spawn      # over the panel
+    assert not rig.frame(held={ti.ui.LMB}, cursor=(0.1, 0.5)).spawn      # over the panel
     rig.frame()
-    intent = rig.frame(held={ti.ui.LMB}, cursor=(0.5, 0.5), ui_w=0.15)
+    intent = rig.frame(held={ti.ui.LMB}, cursor=(0.5, 0.5))
     assert intent.spawn and not intent.erase
     c = rig.controls
     assert intent.spawn_count == max(1, int(math.pi * c.radius ** 2 * c.spawn_density))
@@ -383,7 +475,7 @@ def test_r_resets_camera(rig):
 
 
 class FakeImGui:
-    """Records sliders and returns scripted values; buttons in `press` report a click. A slider goes by its label or, if
+    """Records sliders and returns scripted values; buttons and checkboxes in `press` report a click. A slider goes by its label or, if
     that has one, by the name after ###."""
 
     def __init__(self, values, press=()):
@@ -404,62 +496,88 @@ class FakeImGui:
     def button(self, label):
         return label in self.press
 
+    def checkbox(self, label, value):
+        return value != (label in self.press)
+
     def slider_float(self, label, value, lo, hi):
         name = label.split("###")[-1]
         self.sliders.append(name)
         return self.values.get(name, value)
 
 
+def _panel(make_engine, **options):
+    """(session, render): a real engine, and a function that draws the panel with a fake ImGui and returns that."""
+    session = make_session(make_engine(0), **options)
+
+    def render(gui):
+        Panel().render(gui, session)
+        return gui
+    return session, render
+
+
 def test_panel_writes_controls_in_place(make_engine):
-    eng = make_engine(0)
-    controls = Controls.from_settings(TEST_SETTINGS)
-    gui = SimulationGUI(eng, SimulationCamera(W, H, eng.universe_w, eng.universe_h), TEST_SETTINGS,
-                        Palettes(THEMES, eng.device), controls, ViewState(), PICTURE, scan=lambda: [])
-    imgui = FakeImGui({"brush_radius": 2.0, "spawn_velocity": -1.0, "spawn_density": -0.5, "time_scale_log": 1.5})
-    assert gui.render(imgui, 60.0) is None
+    session, render = _panel(make_engine)
+    render(FakeImGui({"brush_radius": 2.0, "spawn_velocity": -1.0, "spawn_density": -0.5, "time_scale_log": 1.5}))
+    controls = session.controls
     assert (controls.radius, controls.spawn_vel, controls.spawn_density, controls.log_time) == pytest.approx(
         (100.0, -1.0, 10.0 ** -0.5, 1.5))           # those with a logarithmic scale slide by the exponent
-    assert gui.image_files == []
-
-
-def _panel(make_engine):
-    eng = make_engine(0)
-    cam = SimulationCamera(W, H, eng.universe_w, eng.universe_h)
-    gui = SimulationGUI(eng, cam, TEST_SETTINGS, Palettes(THEMES, eng.device), Controls.from_settings(TEST_SETTINGS),
-                        ViewState.from_settings(TEST_SETTINGS), PICTURE, scan=lambda: [])
-    return gui, cam
 
 
 def test_panel_zoom_slider_and_buttons(make_engine):
-    gui, cam = _panel(make_engine)
-    centre = gui._scene_centre()
-    assert centre == pytest.approx(((gui.ui_w + (1 - gui.ui_w) / 2) * W, H / 2))
+    session, render = _panel(make_engine)
+    cam, centre, ui_w = session.camera, session.scene_centre, TEST_SETTINGS.ui_width
+    assert centre == pytest.approx(((ui_w + (1 - ui_w) / 2) * cam.width, cam.height / 2))
     world_before = cam.screen_to_world(*centre)
-    gui.render(FakeImGui({"Zoom (log2)": 3.0}), 60.0)
+    render(FakeImGui({"Zoom (log2)": 3.0}))
     assert cam.zoom == pytest.approx(8.0)
     assert cam.screen_to_world(*centre) == pytest.approx(world_before)     # zooms about the scene centre
-    gui.render(FakeImGui({}, press={"Zoom In"}), 60.0)
-    assert cam.zoom == pytest.approx(8.0 * PANEL_ZOOM_STEP)
-    gui.render(FakeImGui({}, press={"Zoom Out"}), 60.0)
+    render(FakeImGui({}, press={"Zoom In"}))
+    assert cam.zoom == pytest.approx(8.0 * ZOOM_STEP)
+    render(FakeImGui({}, press={"Zoom Out"}))
     assert cam.zoom == pytest.approx(8.0)
-    gui.render(FakeImGui({"Zoom (log2)": -100.0}), 60.0)
+    render(FakeImGui({"Zoom (log2)": -100.0}))
     assert cam.zoom == pytest.approx(cam.min_zoom)
 
 
 def test_panel_in_lennard_jones_mode(make_engine):
     """It says when a dense scene weakens the force."""
-    gui, _ = _panel(make_engine)
-    engine = gui.engine
+    session, render = _panel(make_engine)
+    engine = session.engine
     engine.set_potential("lennard_jones")
-    imgui = FakeImGui({"epsilon": 3.0})
-    gui.render(imgui, 60.0)
+    texts = render(FakeImGui({"epsilon": 3.0})).texts
     assert engine.epsilon == pytest.approx(1000.0)
-    assert not any("Dense scene" in line for line in imgui.texts)
+    assert not any("Dense scene" in line for line in texts)
     engine.crowding._seen.value = 190
-    imgui = FakeImGui({"sigma": 80.0})
-    gui.render(imgui, 60.0)
+    texts = render(FakeImGui({"sigma": 80.0})).texts
     assert engine.sigma == 80.0
-    assert "Dense scene: force divided by 190" in imgui.texts
+    assert "Dense scene: force divided by 190" in texts
+
+
+def test_the_panel_lists_the_keys_on_demand(make_engine):
+    session, render = _panel(make_engine)
+    assert not any("Esc" in line for line in render(FakeImGui({})).texts)
+    render(FakeImGui({}, press={"Keys"}))
+    texts = render(FakeImGui({})).texts
+    assert "Esc: Cancel" in texts and "Left button: Paint" in texts
+    render(FakeImGui({}, press={"Keys"}))
+    assert not session.controls.help_open
+
+
+def test_the_panel_says_what_a_command_did(make_engine):
+    session, render = _panel(make_engine)
+    session.notices.say("Something happened")
+    assert render(FakeImGui({})).texts[0] == "Something happened"
+
+
+def test_images_are_offered_by_name(make_engine):
+    files, loaded = ["b.png"], []
+    images = Images(browse=lambda: ("C:/x/c.png", "c.png"), scan=lambda: list(files), load=lambda path, *a: loaded.append(path))
+    session, render = _panel(make_engine, images=images)
+    render(FakeImGui({}, press={"Spawn b.png", "Browse Image (Explorer)..."}))
+    files[:] = ["a.png", "c.png"]
+    render(FakeImGui({}, press={"Spawn c.png", "Rescan Images"}))
+    assert loaded == ["b.png", "C:/x/c.png"] and session.engine.num_active == 0
+    assert images.offered == [("C:/x/c.png", "c.png"), ("a.png", "a.png")]
 
 
 class Float32Gui(FakeImGui):
@@ -471,64 +589,63 @@ class Float32Gui(FakeImGui):
 
 def test_untouched_panel_zoom_slider_never_drifts(make_engine):
     """ImGui returns the slider value as a float32; an untouched slider must leave the camera alone."""
-    gui, cam = _panel(make_engine)
+    session, render = _panel(make_engine)
+    cam = session.camera
     cam.zoom_around_mouse(123.0, 45.0, 1.2345678)
     before = (cam.cam_x, cam.cam_y, cam.zoom)
     for _ in range(20):
-        gui.render(Float32Gui({}), 60.0)
+        render(Float32Gui({}))
     assert (cam.cam_x, cam.cam_y, cam.zoom) == before
 
 
 def test_untouched_sliders_never_drift(make_engine):
     """Every value is one that float32 cannot hold, and stays exactly that until its slider moves."""
-    gui, _ = _panel(make_engine)
-    engine = gui.engine
+    session, render = _panel(make_engine)
+    engine = session.engine
     engine.pressure_model = "polytropic"
-    targets = [(gui._owners[spec.owner], spec.attribute) for spec in PARAMS.values()]
+    targets = [(session._owners[spec.owner], spec.attribute) for spec in PARAMS.values()]
     for target, name in targets:
         setattr(target, name, 1.1)
     seen = set()
     for potential in registry.POTENTIALS:
         engine.potential_type = potential
         for _ in range(3):
-            imgui = Float32Gui({})
-            gui.render(imgui, 60.0)
-            seen |= set(imgui.sliders)
+            seen |= set(render(Float32Gui({})).sliders)
     assert seen == {*PARAMS, "Zoom (log2)"}
     assert [getattr(target, name) for target, name in targets] == [1.1] * len(targets)
 
 
 def test_the_panel_shows_what_the_engine_has(make_engine):
     """The engine's values are the only ones: what a command or a test sets is neither hidden nor overwritten."""
-    gui, _ = _panel(make_engine)
-    engine = gui.engine
-    gui.render(Float32Gui({}), 60.0)
+    session, render = _panel(make_engine)
+    engine = session.engine
+    render(Float32Gui({}))
     engine.G, engine.friction, engine.softening_length = 7.7, 0.3, 2.2
-    gui.render(Float32Gui({}), 60.0)
+    render(Float32Gui({}))
     assert (engine.G, engine.friction, engine.softening_length) == (7.7, 0.3, 2.2)
-    gui.render(Float32Gui({"gravity": 0.5, "friction": 0.25}), 60.0)
+    render(Float32Gui({"gravity": 0.5, "friction": 0.25}))
     assert (engine.G, engine.friction, engine.softening_length) == (10 ** 0.5, 0.25, 2.2)
-    gui.render(Float32Gui({"softening_length": 3.0}), 60.0)
+    render(Float32Gui({"softening_length": 3.0}))
     assert engine.softening_length == 3.0
 
 
 @pytest.mark.parametrize("key", ["gravity_range", "brush_radius", "friction"])
 def test_the_ends_of_a_slider_are_exact(make_engine, key):
     """ImGui's float32 of log10(8192) is a little less, and that would be a force range of 8191.99 instead of none."""
-    gui, _ = _panel(make_engine)
+    session, render = _panel(make_engine)
     spec = PARAMS[key]
-    owner = gui._owners[spec.owner]
+    owner = session._owners[spec.owner]
     scale = math.log10 if spec.scale == "log" else float
     for end in (spec.low, spec.high):
         setattr(owner, spec.attribute, spec.from_unit(0.3))
-        gui.render(Float32Gui({key: scale(end)}), 60.0)
+        render(Float32Gui({key: scale(end)}))
         assert getattr(owner, spec.attribute) == end
 
 
 def test_the_label_shows_what_a_logarithmic_slider_stands_for(make_engine):
-    gui, _ = _panel(make_engine)
+    _, render = _panel(make_engine)
     labels = []
     imgui = FakeImGui({})
     imgui.slider_float = lambda label, value, low, high: labels.append(label) or value
-    gui.render(imgui, 60.0)
+    render(imgui)
     assert {"Gravity: 0.64###gravity", "Force range: off###gravity_range", "Drag###friction"} <= set(labels)

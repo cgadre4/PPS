@@ -29,6 +29,7 @@ class Controls:
     fps_cap: float          # frames per second at most; 0: as many as possible
     brush_charge: str = "+"  # what the brush paints under a potential that uses charges: one of registry.CHARGES
     ui_open: bool = True    # panel visible
+    help_open: bool = False     # the list of keys is shown (in the panel)
     resolution: ResolutionRequest = field(default_factory=ResolutionRequest)
 
     @classmethod

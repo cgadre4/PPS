@@ -9,8 +9,8 @@ sane. Used by test_actions.py (one subprocess per scenario: GGUI allows one wind
 --quick runs fewer frames per step (the pytest default). Prints one JSON line with the result; exit code 1 on any
 crash or broken invariant.
 
-Input is scripted per step: keys/buttons held, the cursor (moved linearly over the step for drags), panel buttons
-pressed and panel sliders set (parameters by their name in params.PARAMS, others by their label; "min", "max" and
+Input is scripted per step: keys/buttons held, the cursor (moved linearly over the step for drags), panel buttons and
+choices pressed (by their label; those of commands come from the table, see click()) and panel sliders set (parameters by their name in params.PARAMS, others by their label; "min", "max" and
 "default" pick what the parameter table says). The panel runs on a proxy of the
 real ImGui object, so its widgets are drawn and its own code paths run.
 """
@@ -23,7 +23,6 @@ import os
 import sys
 import time
 import traceback
-from types import SimpleNamespace
 
 PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [PM_DIR, os.path.join(PM_DIR, "tools")]
@@ -50,6 +49,7 @@ from particle_mesh.app import build_app
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.kernels.interface import PARKED
 from particle_mesh.physics import registry
+from particle_mesh.ui.commands import COMMANDS
 from support import lit_fraction, machine_settings
 
 LMB, RMB, MMB, CTRL, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SPACE
@@ -73,6 +73,13 @@ class ScriptedGui:
 
     def button(self, label):
         self._gui.button(label)
+        return self._pressed(label)
+
+    def checkbox(self, label, value):
+        self._gui.checkbox(label, value)
+        return value != self._pressed(label)
+
+    def _pressed(self, label):
         self.seen_buttons.add(label)
         hit = label in self.press
         if hit:
@@ -199,7 +206,7 @@ def check(label):
     return not problems
 
 
-def step(label, frames=1, held=(), cursor=None, to=None, press=(), sliders=None, events=(), call=None):
+def step(label, frames=1, held=(), cursor=None, to=None, press=(), sliders=None, call=None):
     """Run `frames` frames with this input. cursor -> to moves linearly (a drag; the first frame latches it)."""
     if os.environ.get("ACTIONS_TRACE"):
         mem = torch.xpu.memory_allocated() / 2**30 if torch.xpu.is_available() else 0.0
@@ -209,7 +216,6 @@ def step(label, frames=1, held=(), cursor=None, to=None, press=(), sliders=None,
         call()
     GUI.press = set(press)
     GUI.sliders = dict(sliders or {})
-    WIN.events = [SimpleNamespace(key=k, type=ti.ui.PRESS) for k in events]
     start = cursor or WIN.cursor
     end = to or start
     for i in range(frames):
@@ -226,6 +232,11 @@ def step(label, frames=1, held=(), cursor=None, to=None, press=(), sliders=None,
         if not ok:
             return
     WIN.held = set()
+
+
+def click(*command_ids):
+    """The labels of these commands, for step(press=...)."""
+    return {COMMANDS[id_].label for id_ in command_ids}
 
 
 def frame_ok(label):
@@ -268,9 +279,9 @@ step("warm-up", 3)
 # --- brush: spawn, erase, both brush modes
 step("spawn", FRAMES, held={LMB}, cursor=SCENE)
 step("erase", FRAMES, held={RMB}, cursor=SCENE)
-step("toggle spawn mode", 1, press={"Toggle Spawn Mode"})
+step("toggle spawn mode", 1, press=click("spawn_mode"))
 step("spawn uniform disk", FRAMES, held={LMB})
-step("toggle spawn mode back", 1, press={"Toggle Spawn Mode"})
+step("toggle spawn mode back", 1, press=click("spawn_mode"))
 step("click on panel does not spawn", 1, held={LMB}, cursor=(0.05, 0.5))
 release()
 
@@ -298,7 +309,7 @@ step("spawn max brush at min zoom", FRAMES, held={LMB}, cursor=SCENE)
 step("erase max brush at min zoom", FRAMES, held={RMB}, cursor=SCENE)
 step("brush default", 1, sliders={"brush_radius": 500.0})
 if PM:
-    step("potential view at min zoom", FRAMES, events=(), held={'p'})
+    step("potential view at min zoom", FRAMES, held={'p'})
     release()
     step("field view at min zoom", FRAMES, held={'f'})
     release()
@@ -329,7 +340,7 @@ if PM:
     step("views off 2", 1, held={'f'})
     release()
 frame_ok("max zoom frame")
-step("reset button", 1, press={"Reset View"})
+step("reset button", 1, press=click("reset_view"))
 
 # --- mouse wheel (towards the cursor, both limits, ignored over the panel) and the panel's zoom controls
 step("wheel in", 1, cursor=SCENE, call=lambda: WHEEL.add(3))
@@ -349,9 +360,9 @@ step("zoom slider min", 2, sliders={"Zoom (log2)": "min"})
 step("zoom slider max", 2, sliders={"Zoom (log2)": "max"})
 step("spawn at slider max zoom", FRAMES, held={LMB}, cursor=SCENE)
 step("zoom slider 1x", 1, sliders={"Zoom (log2)": 0.0})
-step("zoom in button", 1, press={"Zoom In"})
-step("zoom out button", 1, press={"Zoom Out"})
-step("reset button again", 1, press={"Reset View"})
+step("zoom in button", 1, press=click("zoom_in"))
+step("zoom out button", 1, press=click("zoom_out"))
+step("reset button again", 1, press=click("reset_view"))
 
 # --- panning far away (Space+LMB and MMB), act off the mesh, come back
 for k in range(6):
@@ -371,7 +382,13 @@ step("theme right", 1, held={RIGHT})
 release()
 step("theme left", 1, held={LEFT})
 release()
-step("next theme button", 1, press={"Next Color Theme"})
+step("previous theme button", 1, press=click("palette_previous"))
+step("list of keys", 1, press=click("help"))
+step("list of keys away", 1, press=click("help"))
+if PM:
+    step("potential in the panel", 1, press=click("view_potential", "arrows"))
+    step("density in the panel", 1, press=click("view_density", "arrows"))
+step("next theme button", 1, press=click("palette_next"))
 step("hide panel (M)", 1, held={'m'})
 release()
 step("spawn with panel hidden", FRAMES, held={LMB}, cursor=(0.1, 0.5))
@@ -383,7 +400,7 @@ release()
 
 # --- image spawning (folder scan + the real loader)
 step("rescan images", 1, press={"Rescan Images"})
-for name in sorted(APP.panel.image_files):
+for name in sorted(APP.session.images.files):
     step(f"spawn image {name}", 2, press={f"Spawn {name}"})
 
 # --- PM views: potential and field colour ranges at the extremes
@@ -394,7 +411,6 @@ if PM:
     release()
 
 # --- every potential, with each potential's own sliders at both extremes
-POTENTIAL_BUTTONS = {p.key: f"Force: {p.label}" for p in registry.POTENTIALS.values()}
 OWN_SLIDERS = {p.key: list(p.params) for p in registry.POTENTIALS.values()}
 SHARED = ["gravity_range", "friction", "softening_length", "time_scale_log", "uniform_gravity_mag", "uniform_gravity_angle",
           "spawn_velocity", "spawn_density"]
@@ -413,13 +429,13 @@ def wait_rebuild(label):
         FAILURES.append(f"{label}: the kernel does not follow the parameters")
 
 
-for kind, button in POTENTIAL_BUTTONS.items():
-    step(f"potential {kind}", FRAMES, press={button})
+for kind in registry.POTENTIALS:
+    step(f"potential {kind}", FRAMES, press=click(f"potential.{kind}"))
     step(f"{kind}: spawn", FRAMES, held={LMB}, cursor=SCENE)
     step(f"{kind}: erase", 1, held={RMB}, cursor=SCENE)
     if registry.POTENTIALS[kind].uses_charge:
-        for charge in (*registry.CHARGES[::-1],):       # ends with the default
-            step(f"{kind}: paint {charge}", FRAMES, press={f"Paint: {charge}"}, held={LMB}, cursor=SCENE)
+        for charge in ("mixed", "minus", "plus"):       # ends with the default
+            step(f"{kind}: paint {charge}", FRAMES, press=click(f"charge.{charge}"), held={LMB}, cursor=SCENE)
     for lab in OWN_SLIDERS[kind] + SHARED:
         for end in ("min", "max"):
             step(f"{kind}: {lab} {end}", 1, sliders={lab: end})
@@ -431,16 +447,16 @@ for kind, button in POTENTIAL_BUTTONS.items():
 
 # --- gas pressure models with their sliders at the extremes (PM)
 if PM:
-    for button in ("Gas: Isothermal", "Gas: Polytropic"):
-        step(button, FRAMES, press={button})
+    for model in ("isothermal", "polytropic"):
+        step(f"gas {model}", FRAMES, press=click(f"gas.{model}"))
         for lab in ("sound_speed", "polytropic_gamma"):
             for end in ("min", "max"):
-                step(f"{button}: {lab} {end}", FRAMES, sliders={lab: end}, held={LMB}, cursor=SCENE)
+                step(f"gas {model}: {lab} {end}", FRAMES, sliders={lab: end}, held={LMB}, cursor=SCENE)
     step("gas defaults", 1, sliders={"sound_speed": "default", "polytropic_gamma": "default"})
-    step("Gas: None", FRAMES, press={"Gas: None"})
+    step("no gas", FRAMES, press=click("gas.none"))
 
 # --- frame rate caps (the script does not throttle, so this only presses the buttons)
-for cap in APP.panel.fps_caps:
+for cap in APP.session.fps_caps:
     step(f"FPS cap {cap:g}", 1, press={f"FPS cap: {cap:g}" if cap else "FPS cap: off"})
     if APP.controls.fps_cap != cap:
         FAILURES.append(f"FPS cap {cap:g}: the cap is {APP.controls.fps_cap}")
@@ -449,7 +465,7 @@ for cap in APP.panel.fps_caps:
 # --- every cell size of the mesh and of the picture, with everything going on (PM)
 def resolution(physics, render):
     """Press the buttons; the frame after them shows the notice, and the next one is drawn in the new resolution."""
-    step(f"physics x{physics}, render x{render}", 3, press={f"Physics x{physics}", f"Render x{render}"})
+    step(f"physics x{physics}, render x{render}", 3, press=click(f"physics.x{physics}", f"render.x{render}"))
     now = ENG.physics_multiplier, APP.mesh_renderer.render_multiplier
     if now != (physics, render):
         FAILURES.append(f"physics x{physics}, render x{render}: the multipliers are {now}")
@@ -475,8 +491,8 @@ if PM:
             step(f"{at}: reset", 1, held={'r'})
             release()
             frame_ok(at)
-    for kind, button in POTENTIAL_BUTTONS.items():
-        step(f"{kind} with another mesh", 1, press={button})
+    for kind in registry.POTENTIALS:
+        step(f"{kind} with another mesh", 1, press=click(f"potential.{kind}"))
         for physics in reversed(PHYSICS_MULTIPLIERS):
             resolution(physics, 1)
             step(f"{kind} x{physics}: spawn", FRAMES, held={LMB}, cursor=SCENE)
@@ -484,12 +500,12 @@ if PM:
             wait_rebuild(f"{kind} x{physics}: another range (rebuilt)")
             step(f"{kind} x{physics}: full range", 1, sliders={"gravity_range": "max"})
             wait_rebuild(f"{kind} x{physics}: full range (rebuilt)")
-    step("gas with another mesh", 1, press={"Gas: Isothermal"})
+    step("gas with another mesh", 1, press=click("gas.isothermal"))
     for physics in PHYSICS_MULTIPLIERS:
         resolution(physics, 1)
         step(f"gas x{physics}: spawn", FRAMES, held={LMB}, cursor=SCENE)
-    step("Gas: None", 1, press={"Gas: None"})
-    step("a mesh with the panel hidden", 1, press={"Physics x1", "Render x1"})
+    step("no gas", 1, press=click("gas.none"))
+    step("a mesh with the panel hidden", 1, press=click("physics.x1", "render.x1"))
     step("hide panel (M)", 3, held={'m'})
     release()
     step("show panel (M)", 1, held={'m'})
@@ -498,7 +514,7 @@ if PM:
     release()
 
 # --- worst case together: strongest gravity, longest time step, no friction, smallest softening and range
-step("worst case", 1, press={"Force: Gravity"}, sliders={
+step("worst case", 1, press=click("potential.gravity"), sliders={
     "gravity": "max", "time_scale_log": "max", "friction": "min", "softening_length": "min", "gravity_range": "min"})
 wait_rebuild("worst case (rebuilt)")
 step("worst case + spawn", 3 * FRAMES, held={LMB}, cursor=SCENE)
@@ -526,8 +542,16 @@ if PM:
 step("spawn into empty universe", FRAMES, held={LMB}, cursor=SCENE)
 frame_ok("final frame")
 
-# --- Escape ends the loop
-step("escape", 1, events=(ti.ui.ESCAPE,))
+# --- a second Escape ends the loop
+step("escape", 1, held={ti.ui.ESCAPE})
+release()
+if not WIN.running:
+    FAILURES.append("escape: the first one closed the window")
+step("escape again", 1, held={ti.ui.ESCAPE})
 if WIN.running:
     FAILURES.append("escape: window still running")
+WIN.running = True
+step("quit button", 1, press=click("quit"))
+if WIN.running:
+    FAILURES.append("quit button: window still running")
 finish()

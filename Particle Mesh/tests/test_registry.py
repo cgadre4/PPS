@@ -10,10 +10,9 @@ from particle_mesh.params import PARAMS, ParamSpec
 from particle_mesh.physics import registry
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.registry import POTENTIALS, Potential
-from particle_mesh.ui.panel import SimulationGUI
-from particle_mesh.ui.state import Controls
-from particle_mesh.view_state import ViewState
-from support import CS, DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, force_law, force_params, make_engine
+from particle_mesh.ui import commands
+from particle_mesh.ui.panel import Panel
+from support import CS, DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, force_law, force_params, make_engine, make_session
 
 EACH = pytest.mark.parametrize("potential", POTENTIALS.values(), ids=list(POTENTIALS))
 
@@ -46,6 +45,7 @@ DUMMY = Potential(
 def dummy(monkeypatch):
     """One more potential, and one more parameter that belongs to it, in copies of the tables."""
     monkeypatch.setattr(registry, "POTENTIALS", MappingProxyType({**POTENTIALS, "rubber": DUMMY}))
+    monkeypatch.setattr(commands, "COMMANDS", commands.build())
     spec = ParamSpec("dummy", "engine", "dummy", "Dummy", 1.0, 9.0, 4.0)
     monkeypatch.setattr(SM, "PARAMS", MappingProxyType({**PARAMS, "dummy": spec}))
     return dataclasses.replace(TEST_SETTINGS, sliders={**TEST_SETTINGS.sliders, "dummy": (1.0, 9.0, 5.0)})
@@ -55,18 +55,16 @@ def test_a_new_row_is_found_by_everything(dummy):
     engine = make_engine(2, settings=dummy)
     assert engine.dummy == 5.0
     # The panel offers it, selects it and shows its parameter
-    controls = Controls.from_settings(dummy)
-    camera = SimpleNamespace(zoom=1.0, min_zoom=0.5, max_zoom=2.0, width=100, height=100)
-    panel = SimulationGUI(engine, camera, dummy, SimpleNamespace(names=["one"]), controls, ViewState(),
-                          SimpleNamespace(picture=TEST_SETTINGS.view), scan=lambda: [])
+    session = make_session(engine, dummy)
     seen = []
 
     def slider_float(label, value, low, high):
         seen.append(label)
         return 7.0 if label == "Dummy###dummy" else value
     gui = SimpleNamespace(begin=lambda *a: None, end=lambda: None, text=seen.append, slider_float=slider_float,
-                          button=lambda label: label == "Force: Tired springs")
-    panel.render(gui, 60.0)
+                          button=lambda label: False,
+                          checkbox=lambda label, value: value != (label == "Force: Tired springs"))
+    Panel().render(gui, session)
     assert engine.potential is DUMMY and engine.dummy == 7.0 and "Dummy###dummy" in seen
     # The PM solver and the torch N-body one obey its law
     sep = 20 * CS

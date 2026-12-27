@@ -32,7 +32,7 @@ def test_the_app_is_as_big_as_its_settings(solver):
     app = build_app(dataclasses.replace(SMALL, solver=solver), window_factory=FakeWindow)
     engine, renderer, camera = app.engine, app.mesh_renderer, app.camera
     capacity = 5000 if solver == "pm" else 300
-    assert app.window.res == (app.width, app.height) == (camera.width, camera.height) == (640, 360)
+    assert app.window.res == (camera.width, camera.height) == (640, 360)
     assert app.frame_dt == 0.02 and app.controls.fps_cap == 50.0
     assert engine.grid == GridSpec(512, 512, 4.0)
     assert (engine.universe_w, engine.universe_h) == (2048, 2048) == engine.particles.size

@@ -1,8 +1,8 @@
 """
 Composition root: builds the window, engine, renderers and UI, and runs the frame loop.
 
-Frame: another resolution, if asked for -> input -> brush spawn/erase -> engine.step(dt) -> render (PM mesh or N-body
-circles) -> ImGui panel -> overlays -> window.show() -> FPS throttle (run() only).
+Frame: another resolution, if asked for -> input, which runs the commands of keys -> brush spawn/erase -> engine.step(dt)
+-> render (PM mesh or N-body circles) -> ImGui panel -> overlays -> window.show() -> FPS throttle (run() only).
 dt = (1 / FPS_TARGET) * 10**controls.log_time, however many frames per second there are.
 """
 import time
@@ -23,7 +23,8 @@ from particle_mesh.runtime.upload_heap import hold_upload_heap
 from particle_mesh.settings import Settings, load_settings
 from particle_mesh.ui import win32
 from particle_mesh.ui.input import InputController
-from particle_mesh.ui.panel import SimulationGUI
+from particle_mesh.ui.panel import Panel
+from particle_mesh.ui.session import Session
 from particle_mesh.ui.state import Controls, ResolutionRequest
 from particle_mesh.view_state import ViewState
 
@@ -56,28 +57,27 @@ class FrameLimiter:
 
 
 class App:
-    def __init__(self, window: ti.ui.Window, engine: SimulationEngine, camera: SimulationCamera, palettes: Palettes,
-                 controls: Controls, view: ViewState, controller: InputController, panel: SimulationGUI, brush: BrushOverlay,
-                 circle_renderer: CircleRenderer, mesh_renderer: MeshRenderer, settings: Settings):
+    def __init__(self, window: ti.ui.Window, session: Session, controller: InputController, panel: Panel,
+                 brush: BrushOverlay, circle_renderer: CircleRenderer):
         self.window = window
         self.canvas = window.get_canvas()
         self.imgui = window.get_gui()
-        self.engine = engine
-        self.camera = camera
-        self.palettes = palettes
-        self.controls = controls
-        self.view = view                # what is shown, and how
+        self.session = session
+        # The parts of the session that every frame needs
+        self.engine = session.engine
+        self.camera = session.camera
+        self.palettes = session.palettes
+        self.controls = session.controls
+        self.view = session.view                # what is shown, and how
+        self.mesh_renderer = session.renderer
         self.controller = controller
         self.panel = panel
         self.brush = brush
         self.circle_renderer = circle_renderer
-        self.mesh_renderer = mesh_renderer
+        self.hook = None                # ui.win32.WindowHook, set by build_app
         self.upload_heap = None         # runtime.upload_heap.UploadHeapHold, set by build_app
-        self.width = settings.width
-        self.height = settings.height
-        self.frame_dt = 1.0 / settings.fps_target       # simulated seconds per frame at time scale 1
-        # FPS readout, refreshed every 0.5 s
-        self.fps_display = 0.0
+        self.frame_dt = 1.0 / session.settings.fps_target       # simulated seconds per frame at time scale 1
+        # For the FPS readout, refreshed every 0.5 s
         self._fps_frames = 0
         self._fps_since = time.time()
 
@@ -112,12 +112,12 @@ class App:
         self._fps_frames += 1
         now = time.time()
         if now - self._fps_since >= 0.5:
-            self.fps_display = self._fps_frames / (now - self._fps_since)
+            self.session.fps = self._fps_frames / (now - self._fps_since)
             self._fps_frames = 0
             self._fps_since = now
 
-        # Keys, camera, panel toggles and this frame's brush action
-        intent = self.controller.process(engine, view, self.palettes, controls, self.panel.ui_w)
+        # Keys, camera and this frame's brush action
+        intent = self.controller.process(self.session)
         if intent.spawn:
             engine.add_galaxy(intent.world_x, intent.world_y, intent.world_radius, count=intent.spawn_count,
                               vel_mult=controls.spawn_vel, charge=controls.brush_charge, held=intent.held)
@@ -145,11 +145,14 @@ class App:
         # for the GPU to finish the last picture. While the panel is hidden there is an arrow that brings it back
         panel_open = controls.ui_open
         if panel_open:
-            self.panel.render(self.imgui, self.fps_display)
-        self.brush.draw_ring(canvas, intent.ring_norm, controls.radius, self.width, self.height, erasing=intent.erase)
+            self.panel.render(self.imgui, self.session)
+        self.brush.draw_ring(canvas, intent.ring_norm, controls.radius, self.camera.width, self.camera.height,
+                             erasing=intent.erase)
         if not panel_open:
             self.brush.draw_arrow(canvas)
 
+        if self.session.quit:
+            self.window.running = False
         self.window.show()
 
     def run(self) -> None:
@@ -210,13 +213,8 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     mesh_renderer = MeshRenderer(engine.kernels, settings, overlap=overlaps_frames(settings.overlap_frames, engine))
     if warm_up and engine.solver.has_field:
         mesh_renderer.warm_up(engine, camera, palettes.get(view.palette), view)
-    # Brush, spawn, time-scale and panel state shared by input handling and the panel
-    controls = Controls.from_settings(settings)
-    panel = SimulationGUI(engine, camera, settings, palettes, controls, view, mesh_renderer)
-    controller = InputController(window, camera, settings.width, settings.height, settings.param("brush_radius"),
-                                 wheel=hook.take_wheel if hook is not None else None)
-    app = App(window, engine, camera, palettes, controls, view, controller, panel, brush, circle_renderer, mesh_renderer,
-              settings)
+    session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, settings)
+    app = App(window, session, InputController(window, hook), Panel(), brush, circle_renderer)
     app.hook = hook
     app.upload_heap = upload_heap
     return app

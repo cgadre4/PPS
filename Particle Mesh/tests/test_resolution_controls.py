@@ -109,7 +109,7 @@ def test_the_panel_says_why_a_mesh_cannot_be_had(start, monkeypatch):
 def test_only_what_the_mesh_allows_is_offered(start):
     app, frame = start(grid_w=100, grid_h=200)
     buttons = []
-    app.window.gui.button = lambda label: buttons.append(label)
+    app.window.gui.checkbox = lambda label, value: buttons.append(label) or value
     frame()
     assert [label for label in buttons if label.startswith("Physics")] == ["Physics x1", "Physics x2", "Physics x4"]
     assert [label for label in buttons if label.startswith("Render")] == ["Render x1", "Render x2", "Render x4"]
@@ -118,7 +118,7 @@ def test_only_what_the_mesh_allows_is_offered(start):
 def test_nbody_has_no_resolution_section(start):
     app, frame = start(solver="nbody", initial_particles=0)
     buttons = []
-    app.window.gui.button = lambda label: buttons.append(label)
+    app.window.gui.checkbox = lambda label, value: buttons.append(label) or value
     assert "--- RESOLUTION ---" not in frame()
     assert "FPS cap: off" in buttons and not any(label.startswith(("Physics", "Render")) for label in buttons)
 
@@ -199,7 +199,7 @@ def test_the_caps_on_offer(start, settings, offered, active):
     app, frame = start(**settings)
     assert app.controls.fps_cap == active
     buttons = []
-    app.window.gui.button = lambda label: buttons.append(label)
+    app.window.gui.checkbox = lambda label, value: buttons.append(label) or value
     text = f"(at most {active:g})" if active else "(no cap)"
     assert any(line.startswith("FPS: ") and line.endswith(text) for line in frame())
     assert [label for label in buttons if label.startswith("FPS")] == [f"FPS cap: {cap}" for cap in offered]

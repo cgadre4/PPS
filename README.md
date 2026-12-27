@@ -42,7 +42,9 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | P, F | potential view, force arrows (particle mesh only) |
 | Left/right arrows | colour theme |
 | M | show or hide the panel |
-| Esc | quit |
+| F1, H, ? | list of all keys |
+| Esc | end a drag; twice in a row: quit |
+| Ctrl + Q | quit |
 
 Everything else is in the panel: forces and their strength, time scale, drag, gas, spawning from an image, resolution and
 frame rate cap.

@@ -17,9 +17,8 @@ from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.frame_presenter import FramePresenter
 from particle_mesh.render.themes import THEMES
 from particle_mesh.runtime.device import copy_stream
-from particle_mesh.ui.state import Controls
 from particle_mesh.view_state import ViewState, ViewWindow
-from support import DEVICE, TEST_SETTINGS
+from support import DEVICE, TEST_SETTINGS, make_session
 
 W, H = 6, 4
 
@@ -269,11 +268,10 @@ class StubWindow:
 def make_app(eng, canvas, overlap):
     """The real App, engine and renderer with stubbed input, panel and overlays."""
     intent = SimpleNamespace(spawn=False, erase=False, erase_ended=False, ring_norm=(0.5, 0.5))
-    stub = SimpleNamespace(process=lambda *a: intent, draw_ring=lambda *a, **k: None, render=lambda *a: None, ui_w=0.15)
-    settings = eng.settings
-    camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
-    return A.App(StubWindow(canvas), eng, camera, Palettes(THEMES, eng.device), Controls.from_settings(settings),
-                 ViewState.from_settings(settings), stub, stub, stub, None, MR.MeshRenderer(eng.kernels, settings, overlap=overlap), settings)
+    stub = SimpleNamespace(process=lambda session: intent, draw_ring=lambda *a, **k: None, render=lambda *a: None)
+    session = make_session(eng, eng.settings, palettes=Palettes(THEMES, eng.device),
+                           renderer=MR.MeshRenderer(eng.kernels, eng.settings, overlap=overlap))
+    return A.App(StubWindow(canvas), session, stub, stub, stub, None)
 
 
 @pytest.mark.parametrize("overlap", [False, True])

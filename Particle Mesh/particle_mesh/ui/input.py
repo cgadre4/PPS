@@ -1,10 +1,8 @@
 """
-Keyboard and mouse handling: edge-detected keys, mouse gestures (GestureTracker), camera pan/zoom, brush resize, panel
-toggling, and the brush action (spawn / erase) for this frame. Zoom is the mouse wheel (towards the cursor; Taichi 1.7
-GGUI has no wheel events, so ui/win32.py reads them from the Windows message loop), Ctrl+left drag, or the up/down
-arrows; brush size is Ctrl+right drag.
+Keyboard and mouse: key presses run commands (ui.keymap says which), mouse gestures (ui.gestures) move the camera, size the
+brush and paint or erase. Zoom is the mouse wheel (towards the cursor; Taichi 1.7 GGUI has no wheel events, so ui/win32.py
+reads them from the Windows message loop), Ctrl+left drag, or the up/down arrows; brush size is Ctrl+right drag.
 """
-import enum
 import math
 import time
 from collections.abc import Callable, Iterable
@@ -12,21 +10,21 @@ from dataclasses import dataclass
 
 import taichi as ti
 
-from particle_mesh.params import ParamSpec
-from particle_mesh.physics.engine import SimulationEngine
-from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.colormap import Palettes
-from particle_mesh.ui.state import Controls
-from particle_mesh.ui.win32 import KeyPress
-from particle_mesh.view_state import ViewState
+from particle_mesh.ui import commands, keymap
+from particle_mesh.ui.gestures import Gesture, TypingGuard
+from particle_mesh.ui.session import Session
+from particle_mesh.ui.win32 import KeyPress, WindowHook
 
-# Every key/button the app reads
-DEFAULT_KEYS = (ti.ui.CTRL, 'p', 'f', 'r', 'm', ti.ui.SPACE, ti.ui.RIGHT, ti.ui.LEFT, ti.ui.UP, ti.ui.DOWN,
-                ti.ui.LMB, ti.ui.RMB, ti.ui.MMB)
 # What GGUI calls the keys it can report, and what the rest of the program calls them (ui.win32.KEY_NAMES)
 GGUI_KEYS = {**{letter: letter for letter in "abcdefghijklmnopqrstuvwxyz"}, ti.ui.UP: "up", ti.ui.DOWN: "down",
              ti.ui.LEFT: "left", ti.ui.RIGHT: "right", ti.ui.SPACE: "space", ti.ui.RETURN: "enter", ti.ui.TAB: "tab",
              ti.ui.BACKSPACE: "backspace", ti.ui.ESCAPE: "escape"}
+_GGUI_NAMES = {name: key for key, name in GGUI_KEYS.items()}
+# What is read as held down or not, with and without a window hook
+HELD_KEYS = (ti.ui.CTRL, ti.ui.SHIFT, ti.ui.SPACE, ti.ui.UP, ti.ui.DOWN, ti.ui.LMB, ti.ui.RMB, ti.ui.MMB)
+# The keys of commands and the end of a text field (TypingGuard), for windows without one
+COMMAND_KEYS = tuple(dict.fromkeys([_GGUI_NAMES[chord.key] for chord, _ in keymap.KEYMAP if chord.key in _GGUI_NAMES]
+                                   + [ti.ui.RETURN]))
 # Drag sensitivity: zoom / brush radius scale by exp(DRAG_RATE * vertical drag in window heights)
 DRAG_RATE = 5.0
 # Up/Down arrow zoom speed, ln(zoom factor) per second: 1.02x per frame at 120 FPS, now independent of the frame rate
@@ -67,50 +65,6 @@ class KeyEdges:
         return [KeyPress(GGUI_KEYS[key], ctrl, shift) for key in self.keys if key in GGUI_KEYS and self.pressed(key)]
 
 
-class Gesture(enum.Enum):
-    """What a mouse button that is held down does."""
-    UI = enum.auto()            # the press was over the panel or the "show panel" arrow
-    PAN = enum.auto()
-    ZOOM = enum.auto()
-    BRUSH_SIZE = enum.auto()
-    SPAWN = enum.auto()
-    ERASE = enum.auto()
-
-
-class GestureTracker:
-    """Whoever gets the press keeps the gesture until that button is released. Pure logic: no window, no camera."""
-
-    def __init__(self):
-        self.owner = None                       # the running Gesture, or None
-        self._button = None                     # which of (lmb, rmb, mmb) started it, as an index
-        self._before = (False, False, False)    # the buttons in the previous frame
-
-    def update(self, lmb: bool, rmb: bool, mmb: bool, ctrl: bool, space: bool, over_ui: bool) -> bool:
-        """One frame of input. Returns True on the frame a gesture starts. ctrl, space and over_ui only count on that
-        frame. A button pressed while another gesture runs starts nothing, not even once that one has ended."""
-        now, before = (lmb, rmb, mmb), self._before
-        self._before = now
-        if self.owner is not None:
-            if now[self._button]:
-                return False
-            self.owner = self._button = None
-        for button, (down, was_down) in enumerate(zip(now, before, strict=True)):
-            if down and not was_down:
-                self._button = button
-                self.owner = Gesture.UI if over_ui else self._scene_gesture(button, ctrl, space)
-                return True
-        return False
-
-    @staticmethod
-    def _scene_gesture(button, ctrl, space):
-        left, middle = button == 0, button == 2
-        if middle or (left and space):
-            return Gesture.PAN
-        if ctrl:
-            return Gesture.ZOOM if left else Gesture.BRUSH_SIZE
-        return Gesture.SPAWN if left else Gesture.ERASE
-
-
 @dataclass
 class FrameIntent:
     """What the user asked for this frame, after camera and panel handling."""
@@ -127,24 +81,28 @@ class FrameIntent:
 
 
 class InputController:
-    def __init__(self, window: ti.ui.Window, camera: SimulationCamera, width: int, height: int,
-                 brush_radius: ParamSpec, keys: KeyEdges | None = None,
-                 wheel: Callable[[], float] | None = None, clock: Callable[[], float] = time.perf_counter):
-        """brush_radius: its range, in screen pixels. wheel: callable returning the wheel notches since
-        its last call (ui.win32.WindowHook.take_wheel), or None. clock: seconds, for the frame-rate independent key zoom."""
+    def __init__(self, window: ti.ui.Window, hook: WindowHook | None = None, wheel: Callable[[], float] | None = None,
+                 clock: Callable[[], float] = time.perf_counter):
+        """hook: reports the wheel and every key; None: there is no wheel, and only the keys that GGUI knows. Where the key
+        presses come from is decided here, once: a key must never count twice. wheel: the notches since its last call, if
+        not the hook has them. clock: seconds, for everything that is to go at the same speed whatever the frame rate."""
         self.window = window
-        self.keys = keys if keys is not None else KeyEdges(window, DEFAULT_KEYS)
-        self.camera = camera
-        self.width = width
-        self.height = height
-        self.brush_radius = brush_radius
-        self.gesture = GestureTracker()
+        self.hook = hook
+        self.wheel = wheel or (hook.take_wheel if hook is not None else lambda: 0.0)
+        self.keys = KeyEdges(window, dict.fromkeys(HELD_KEYS + (COMMAND_KEYS if hook is None else ())))
+        self.typing = TypingGuard()
         self.zoom_anchor = (0.5, 0.5)     # normalised cursor position where the zoom drag started
         self.brush_anchor = (0.5, 0.5)    # normalised cursor position where the brush resize drag started
         self.prev_mouse_norm = (0.0, 0.0)
-        self.wheel = wheel
         self.clock = clock
         self._last_time = None
+
+    def _presses(self):
+        """The keys that went down since the last frame."""
+        if self.hook is None:
+            return self.keys.presses()
+        # "?" lies on another key in every country, so only the typed text tells
+        return self.hook.take_keys() + [KeyPress("?")] * ("?" in self.hook.take_text())
 
     def _frame_dt(self):
         """Seconds since the previous frame (1/120 on the first one), at most MAX_KEY_DT."""
@@ -153,11 +111,10 @@ class InputController:
         self._last_time = now
         return min(max(dt, 0.0), MAX_KEY_DT)
 
-    def process(self, engine: SimulationEngine, view: ViewState, palettes: Palettes, controls: Controls,
-                ui_w: float) -> FrameIntent:
-        """Reads this frame's input, applies view/panel changes, and returns the brush action as a FrameIntent."""
-        keys, camera, window = self.keys, self.camera, self.window
-        width, height = self.width, self.height
+    def process(self, session: Session) -> FrameIntent:
+        """Reads this frame's input, runs the commands of its keys, moves the camera, and returns the brush action."""
+        keys, camera, window, controls = self.keys, session.camera, self.window, session.controls
+        width, height, ui_w = camera.width, camera.height, session.settings.ui_width
 
         # Capture key states
         keys.update()
@@ -169,35 +126,24 @@ class InputController:
         panel_was_open = controls.ui_open
         on_arrow = mouse_norm[0] <= ARROW_MAX_X and mouse_norm[1] >= ARROW_MIN_Y
         over_ui = mouse_norm[0] <= ui_w if panel_was_open else on_arrow
-        gesture_before = self.gesture.owner
-        started = self.gesture.update(keys.held(ti.ui.LMB), keys.held(ti.ui.RMB), keys.held(ti.ui.MMB), ctrl_pressed,
-                                      space_pressed, over_ui)
-        gesture = self.gesture.owner
+        gesture_before = session.gesture.owner
+        buttons = (ti.ui.LMB, ti.ui.RMB, ti.ui.MMB)
+        started = session.gesture.update(*map(keys.held, buttons), ctrl_pressed, space_pressed, over_ui)
+        if started and on_arrow and not panel_was_open and keys.pressed(ti.ui.LMB):
+            commands.run(session, "toggle_panel")       # a click on the "show panel" arrow
 
-        # Keyboard Toggles (Edge-Triggered)
-        if keys.pressed(ti.ui.RIGHT):
-            view.palette = palettes.cycle(view.palette, 1)
-        if keys.pressed(ti.ui.LEFT):
-            view.palette = palettes.cycle(view.palette, -1)
-        if keys.pressed('p') and engine.solver.has_field:
-            view.show_potential = not view.show_potential
-        if keys.pressed('f') and engine.solver.has_field:
-            view.show_field = not view.show_field
-        if keys.pressed('r'):
-            camera.reset()
-        if keys.pressed('m'):
-            controls.ui_open = not controls.ui_open
-        if started and over_ui and not panel_was_open and keys.pressed(ti.ui.LMB):
-            controls.ui_open = True         # a click on the "show panel" arrow
-
-        # Key events
-        for e in window.get_events():
-            if e.key == ti.ui.ESCAPE:
-                window.running = False
+        # The keys of commands, unless they are being typed into a slider
+        for press in self.typing.filter(self._presses(), any(map(keys.pressed, buttons)), ctrl_pressed,
+                                        over_ui and panel_was_open):
+            command = keymap.command_for(press)
+            if command is not None:
+                commands.run(session, command)
+        gesture = session.gesture.owner                 # a command may have cancelled it
+        window.get_events()             # GGUI keeps them until somebody takes them
 
         # Keyboard zoom about the cursor, at a fixed rate per second
         dt = self._frame_dt()
-        key_zoom = keys.held(ti.ui.UP) - keys.held(ti.ui.DOWN)
+        key_zoom = 0 if self.typing.active else keys.held(ti.ui.UP) - keys.held(ti.ui.DOWN)
         if key_zoom:
             camera.zoom_around_mouse(mouse_norm[0] * width, mouse_norm[1] * height,
                                      math.exp(key_zoom * KEY_ZOOM_RATE * dt))
@@ -219,11 +165,11 @@ class InputController:
             if started:
                 self.brush_anchor = mouse_norm
             else:
-                controls.radius = self.brush_radius.clamp(controls.radius * math.exp(dy * DRAG_RATE))
+                session.set_param("brush_radius", controls.radius * math.exp(dy * DRAG_RATE))
         self.prev_mouse_norm = mouse_norm
 
         # Wheel zoom towards the cursor; over the panel the wheel belongs to ImGui (scrolling)
-        notches = self.wheel() if self.wheel is not None else 0.0
+        notches = self.wheel()
         if notches and not over_ui:
             camera.zoom_around_mouse(mouse_norm[0] * width, mouse_norm[1] * height, WHEEL_ZOOM_STEP ** notches)
 

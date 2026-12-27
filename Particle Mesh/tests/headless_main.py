@@ -8,7 +8,7 @@ one window because starting the app takes most of the time. Prints one JSON line
 phase it happened in:
   loop        LMB is held for two frames, which spawns a galaxy
   views       'f' (force arrows) and 'p' (potential view) are pressed once                          (pm)
-  resolution  the panel's buttons for cells twice as large, in the physics mesh and in the picture  (pm)
+  resolution  the panel's choices of cells twice as large, in the physics mesh and in the picture  (pm)
 """
 import dataclasses
 import json
@@ -33,7 +33,7 @@ class Phase(NamedTuple):
     frames: int
     held: set = frozenset()         # keys and buttons that are down...
     held_in: tuple = ()             # ...in these of its frames
-    clicks: tuple = ()              # panel buttons, clicked in its first frame
+    clicks: tuple = ()              # labels in the panel, clicked in its first frame
 
 
 SOLVER = sys.argv[1]
@@ -43,7 +43,7 @@ if SOLVER == "pm":
 
 
 class ClickingGui:
-    """The real ImGui object, but the buttons named in `clicks` are clicked once."""
+    """The real ImGui object, but what `clicks` names is clicked once."""
 
     def __init__(self, gui):
         self._gui, self.clicks = gui, set()
@@ -53,6 +53,13 @@ class ClickingGui:
 
     def button(self, label):
         self._gui.button(label)
+        return self._clicked(label)
+
+    def checkbox(self, label, value):
+        self._gui.checkbox(label, value)
+        return value != self._clicked(label)
+
+    def _clicked(self, label):
         clicked = label in self.clicks
         self.clicks.discard(label)
         return clicked
