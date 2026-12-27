@@ -7,7 +7,7 @@ dependencies = [
     "opencv-python",
     "pillow",
     "pygame",
-    "taichi>=1.7.4",
+    "taichi>=1.7.4,<1.8",
 ]
 
 # torch has one build per GPU vendor. Pick one per machine with setup_env.py (it detects the hardware and runs
@@ -59,4 +59,21 @@ explicit = true
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
+    "ruff>=0.17.8",
 ]
+
+# The user's older files stay as they are. There is no `ruff format`: it would rewrite everything
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+# What counts as our own when imports are sorted
+src = ["Particle Mesh", "Particle Mesh/tests", "Particle Mesh/tools"]
+extend-exclude = ["Ep1", "Particle Mesh/mono_code", "pytorch_xpu_test.py"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
+
+# These set up the import path, the working directory or Taichi before they import the package
+[tool.ruff.lint.per-file-ignores]
+"Particle Mesh/tests/*" = ["E402"]
+"Particle Mesh/tools/*" = ["E402"]

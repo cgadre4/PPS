@@ -7,8 +7,11 @@ import pytest
 import torch
 
 from particle_mesh import kernels as K
+from particle_mesh.geometry import GridSpec
+from particle_mesh.kernels import torch_impl as KT
 from particle_mesh.kernels.interface import PARKED
 from particle_mesh.view_state import ViewWindow
+from support import DEVICE
 
 W, H, CS = 64, 48, 2.0
 UW, UH = W * CS, H * CS
@@ -31,7 +34,7 @@ def _inputs():
 def _run(backend, device):
     pos, mass, phi, gas = _inputs()
     p = SimpleNamespace(pos=pos.to(device), vel=torch.zeros(N, 2, device=device), masses=mass.to(device), num_active=N,
-                        grid_w=W, grid_h=H, tile=1, escaped=torch.zeros(1, dtype=torch.int32, device=device))
+                        grid=GridSpec(W, H, CS), tile=1, escaped=torch.zeros(1, dtype=torch.int32, device=device))
     dens = torch.zeros(H, 2 * W, device=device)
     backend.deposit(p.pos, p.masses, N, dens, CS, W)
     deposited = dens[:, :W].cpu().clone()
@@ -83,14 +86,15 @@ def test_torch_gpu_matches_cpu():
     assert torch.equal(s_g, s_c)
 
 
-def test_torch_stencil_is_shared_but_never_stale():
+def test_torch_stencil_is_shared_but_never_stale(monkeypatch):
     """The torch backend builds the CIC stencil once per step (deposits + gather), and again after any write to the
     positions."""
     pos, mass, phi, _ = _inputs()
     backend, built = K.TorchBackend(), []
-    build = backend._build_stencil
-    backend._build_stencil = lambda *a: (built.append(1), build(*a))[1]
-    p = SimpleNamespace(pos=pos, vel=torch.zeros(N, 2), masses=mass, num_active=N, grid_w=W, grid_h=H)
+    build = KT.cic_stencil
+    monkeypatch.setattr(KT, "cic_stencil", lambda *a: (built.append(1), build(*a))[1])
+    p = SimpleNamespace(pos=pos, vel=torch.zeros(N, 2), masses=mass, num_active=N,
+                        grid=GridSpec(W, H, CS))
     dens = torch.zeros(H, 2 * W)
     for step in range(2):
         backend.deposit(p.pos, p.masses, N, dens, CS, W)
@@ -105,12 +109,11 @@ def test_torch_stencil_is_shared_but_never_stale():
 
 
 def test_backend_selection_never_hands_taichi_unshared_tensors():
-    from particle_mesh.physics import engine as E
-    backend = K.make_backend(E.DEVICE, "auto")
-    if K.taichi_shares_memory(E.DEVICE):
+    backend = K.make_backend(DEVICE, "auto")
+    if K.taichi_shares_memory(DEVICE):
         assert backend.name == "taichi"
     else:
-        assert backend.name.startswith("torch")
+        assert backend.name == "torch"
 
 
 def test_unknown_backend_is_an_error():

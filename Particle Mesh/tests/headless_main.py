@@ -1,77 +1,48 @@
 """
-Runs main.main() for a few frames with an offscreen GGUI window (used by test_smoke.py in a subprocess).
+Runs app.main() for a few frames with an offscreen GGUI window (used by test_smoke.py in a subprocess).
 
-    python tests/headless_main.py <pm|nbody|potential>
+    python tests/headless_main.py <pm|nbody|potential> [--machine]
 
 Input is stubbed: the cursor sits right of the UI panel and LMB is held on frames 1-2 (spawns a galaxy); in
-'potential' mode 'f' (vector field) and 'p' (potential view) are pressed on frame 3. Prints one JSON line.
+'potential' mode 'f' (vector field) and 'p' (potential view) are pressed on frame 3. --machine: with this machine's
+settings instead of the tests'. Prints one JSON line.
 """
+import dataclasses
 import json
 import os
 import sys
 
 PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, PM_DIR)
+sys.path[:0] = [PM_DIR, os.path.join(PM_DIR, "tools")]
 os.chdir(PM_DIR)
 
 MODE = sys.argv[1] if len(sys.argv) > 1 else "pm"
 FRAMES = 8
 
-import taichi as ti  # noqa: E402
+import taichi as ti
 
-_RealWindow = ti.ui.Window
-captured = {}
-state = {}
+from _offscreen import OffscreenWindow
+from particle_mesh.app import main
+from support import TEST_SETTINGS, lit_fraction, machine_settings
 
 
-class HeadlessWindow:
-    def __init__(self, name, res, vsync=False, pos=(100, 100)):
-        self._w = _RealWindow(name, res, vsync=vsync, show_window=False, pos=pos)
-        self.running = True
-        self.frames = 0
+class ScriptedWindow(OffscreenWindow):
+    """Offscreen, and scripted by the number of frames shown so far."""
 
-    def __getattr__(self, k):
-        return getattr(self._w, k)
-
-    def get_cursor_pos(self):
-        return (0.6, 0.5)
-
-    def get_events(self, *args):
-        return []
-
-    def is_pressed(self, *keys):
-        if self.frames in (1, 2) and ti.ui.LMB in keys:
-            return True
-        if self.frames == 3 and MODE == "potential":
-            if 'f' in keys or 'p' in keys:
-                return True
-        return False
-
-    def show(self):  # the real show() crashes without a visible window; capture the frame instead
-        self.frames += 1
+    def shown(self):
+        self.held = set()
+        if self.frames in (1, 2):
+            self.held = {ti.ui.LMB}
+        elif self.frames == 3 and MODE == "potential":
+            self.held = {'f', 'p'}
         if self.frames == FRAMES:
-            captured["img"] = self._w.get_image_buffer_as_numpy()
             self.running = False
 
 
-import main  # noqa: E402
-
-ti.ui.Window = HeadlessWindow
-main.SOLVER_MODE = "nbody" if MODE == "nbody" else "pm"
-_Engine = main.SimulationEngine
-
-
-class Engine(_Engine):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        state["engine"] = self
-
-
-main.SimulationEngine = Engine
-main.main()
-
-eng = state["engine"]
-img = captured["img"]
+settings = machine_settings() if "--machine" in sys.argv else TEST_SETTINGS
+settings = dataclasses.replace(settings, solver="nbody" if MODE == "nbody" else "pm")
+app = main(settings, window_factory=ScriptedWindow)
+eng = app.engine
 print(json.dumps({
     "mode": MODE,
     "frames": FRAMES,
@@ -79,5 +50,5 @@ print(json.dumps({
     "num_active": int(eng.num_active),
     "show_potential": bool(eng.show_potential),
     "show_field": bool(eng.show_field),
-    "lit_fraction": float((img[..., :3].max(axis=-1) > 0.05).mean()),
+    "lit_fraction": lit_fraction(app.window.last_image),
 }))

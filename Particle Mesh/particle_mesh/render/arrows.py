@@ -5,8 +5,12 @@ import math
 
 import torch
 
+from particle_mesh.geometry import ViewSpec
+from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render.colormap import gradient, log_norm
 from particle_mesh.render.ggui_present import VERTEX_POSITION, VERTEX_RGBA, VERTEX_STRIDE
+from particle_mesh.settings import Settings
+from particle_mesh.view_state import ViewWindow
 
 VERTICES_PER_ARROW = 6      # three lines: the shaft and the two wings of the head
 MIN_FORCE = 1e-5            # weaker ones have no direction worth drawing
@@ -19,14 +23,15 @@ class ForceArrows:
     defeat the overlapped frames.
     """
 
-    def __init__(self, view_w, view_h, settings):
-        self.view_w = view_w
-        self.view_h = view_h
-        self.spacing = settings.pixels_per_arrow            # in render cells; also the length of the longest arrow
+    def __init__(self, view: ViewSpec, settings: Settings):
+        """view: the picture's size (geometry.ViewSpec). settings: the arrows' spacing and shape."""
+        self.view = view
+        # In render cells, but as far apart on the screen whatever their size. Also the length of the longest arrow
+        self.spacing = max(1, round(settings.pixels_per_arrow / view.cell))
         self.length_scale = settings.arrow_length_scale
         self.head_size = settings.arrow_head_size           # wing length relative to the shaft
         self.head_angle = settings.arrow_head_angle         # between wing and shaft, radians
-        self.count = (view_w // self.spacing) * (view_h // self.spacing)
+        self.count = (view.width // self.spacing) * (view.height // self.spacing)
         self._feet = None               # (count, 2): the render cells the arrows start in
         self._zero_length = None        # their vertices, (count, VERTICES_PER_ARROW, VERTEX_STRIDE), in black
         self._shape = None              # (2, 2 * VERTICES_PER_ARROW): shaft (x, y) -> offsets of the vertices
@@ -37,8 +42,8 @@ class ForceArrows:
         half = self.spacing // 2
         self._feet = torch.cartesian_prod(*(
             torch.arange(half, half + size // self.spacing * self.spacing, self.spacing, device=device,
-                         dtype=torch.float32) for size in (self.view_w, self.view_h)))
-        view = torch.tensor([self.view_w, self.view_h], device=device)
+                         dtype=torch.float32) for size in (self.view.width, self.view.height)))
+        view = torch.tensor([self.view.width, self.view.height], device=device)
         self._zero_length = torch.zeros((self.count, VERTICES_PER_ARROW, VERTEX_STRIDE), device=device)
         self._zero_length[..., VERTEX_POSITION] = (self._feet / view)[:, None]
         self._zero_length[..., VERTEX_RGBA.stop - 1] = 1.0
@@ -53,16 +58,19 @@ class ForceArrows:
         self._shape = torch.stack((from_x.view(-1), from_y.view(-1)))
 
     def _sample_points(self, engine, window):
-        """(solver.corners of the feet, (count, 1) mask of the feet on the mesh), cached while the camera is still."""
-        if self._samples_key != window:
+        """(solver.corners of the feet, (count, 1) mask of the feet on the mesh), cached while the camera and the mesh
+        stay the same."""
+        key = window, engine.grid_version
+        if self._samples_key != key:
             world = (self._feet + 0.5) / window.scale       # the centre of the foot's render cell
             world[:, 0] += window.cam_x
             world[:, 1] += window.cam_y
             self._samples = engine.pm_solver.corners(world), engine.particles.inside(world)[:, None]
-            self._samples_key = window
+            self._samples_key = key
         return self._samples
 
-    def vertices(self, engine, window, color_map, min_log, max_log):
+    def vertices(self, engine: SimulationEngine, window: ViewWindow, color_map: torch.Tensor, min_log: float,
+                 max_log: float) -> torch.Tensor | None:
         """
         (count * VERTICES_PER_ARROW, VERTEX_STRIDE) float32 line vertices in GGUI's layout, or None if the view is too
         small for an arrow. window: the visible part of the world (view_state.ViewWindow). The size of the acceleration

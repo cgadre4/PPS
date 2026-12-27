@@ -5,10 +5,9 @@ import numpy as np
 import pytest
 import torch
 
-from particle_mesh.physics import engine as E
+from support import TEST_SETTINGS, WORLD_H, WORLD_W, machine_settings
 
-UW, UH = E.UNIVERSE_W, E.UNIVERSE_H
-CS = E.PHYSICS_CELL_SIZE
+UW, UH = WORLD_W, WORLD_H
 
 
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
@@ -71,9 +70,9 @@ def test_nbody_particle_cap(make_engine, centre):
     """AUDIT 2.5: brush and image spawning respect NBODY_MAX_PARTICLES; PM is not capped by it."""
     eng = make_engine(100, 'nbody')
     eng.add_galaxy(*centre, 200.0, count=10**6)
-    assert eng.num_active == E.NBODY_MAX_PARTICLES
+    assert eng.num_active == TEST_SETTINGS.nbody_max_particles
     eng.load_particles_from_array(np.full((5000, 2), centre[0], dtype=np.float32))
-    assert eng.num_active == E.NBODY_MAX_PARTICLES
+    assert eng.num_active == TEST_SETTINGS.nbody_max_particles
     pm = make_engine(100, 'pm')
     pm.add_galaxy(*centre, 200.0, count=50000)
     assert pm.num_active == 50100
@@ -111,7 +110,7 @@ def test_sorting_preserves_physics(make_engine):
         eng.precompute_kernel()
     b.particles.sort()
     p = b.particles
-    keys = b.kernels.sort_keys(p.pos, n, p.cell_size * p.tile, p.tiles_x, p.tiles_y).to(torch.int32)
+    keys = b.kernels.sort_keys(p.pos, n, p.grid.cell_size * p.tile, p.tiles_x, p.tiles_y).to(torch.int32)
     assert bool((keys[1:] >= keys[:-1]).all())
     a.step(0.01)
     b.step(0.01)
@@ -119,3 +118,19 @@ def test_sorting_preserves_physics(make_engine):
     ea = float(torch.sort(a.vel[:n].norm(dim=1))[0].sum())
     eb = float(torch.sort(b.vel[:n].norm(dim=1))[0].sum())
     assert ea == pytest.approx(eb, rel=1e-4)
+
+
+@pytest.mark.machine
+@pytest.mark.skipif(machine_settings().grid.width < 8192, reason="the profile has no 8192 mesh")
+def test_a_step_with_as_many_particles_as_fit(make_machine_engine):
+    """100M on the desktop: every array in use to its last row, and a sort, which needs all the spare ones."""
+    n = machine_settings().max_particles
+    eng = make_machine_engine(n)
+    eng.sort_interval = 1
+    eng.precompute_kernel()
+    last = eng.pos[n - 1].clone()
+    for _ in range(2):
+        eng.step(1e-3)
+    assert eng.num_active == n == int(eng.live_count) and not torch.equal(eng.pos[n - 1], last)
+    assert float(eng.pm_solver.density_grid.sum(dtype=torch.float64)) == pytest.approx(n, rel=1e-6)
+    assert bool(torch.isfinite(eng.vel[:n]).all())

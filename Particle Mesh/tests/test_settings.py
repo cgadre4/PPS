@@ -1,73 +1,244 @@
-"""Settings: the typed view must agree with config.json (after this machine's profile is merged) and with the module
-constants derived from it."""
+"""Settings: config.json as one checked object. Every key is declared once, every problem is reported, and the per-machine
+profiles are merged over the base sections."""
+import copy
+import dataclasses
+import json
+
 import pytest
 
 from particle_mesh import settings as SM
-from particle_mesh.settings import BASE_CONFIG, CONFIG, SETTINGS, Settings, _SLIDER_DEFAULTS
+from particle_mesh.geometry import GridSpec, ViewSpec
+from particle_mesh.settings import ConfigError, Settings, load_settings
 
-D, S = CONFIG["display"], CONFIG["simulation"]
-
-FIELDS = [
-    ("width", D, "WIDTH"), ("height", D, "HEIGHT"), ("fps_target", D, "FPS_TARGET"), ("ui_width", D, "ui_width"),
-    ("pixels_per_arrow", D, "pixels_per_arrow"),
-    ("arrow_width", D, "arrow_width"), ("arrow_length_scale", D, "arrow_length_scale"),
-    ("arrow_head_size", D, "arrow_head_size"), ("arrow_head_angle", D, "arrow_head_angle"),
-    ("overlap_frames", D, "OVERLAP_FRAMES"),
-    ("max_particles", S, "MAX_PARTICLES"), ("nbody_max_particles", S, "NBODY_MAX_PARTICLES"),
-    ("initial_particles", S, "initial_particles"), ("grid_w", S, "PHYSICS_GRID_W"), ("grid_h", S, "PHYSICS_GRID_H"),
-    ("physics_cell_size", S, "PHYSICS_CELL_SIZE"), ("render_cell_size", S, "RENDER_CELL_SIZE"),
-    ("zoom_intensity_scale", S, "ZOOM_INTENSITY_SCALE"), ("min_log_density", S, "MIN_LOG_DENSITY"),
-    ("max_log_density", S, "MAX_LOG_DENSITY"), ("kernel_backend", S, "KERNEL_BACKEND"),
-    ("torch_compile", S, "TORCH_COMPILE"), ("sort_interval", S, "SORT_INTERVAL"),
-    ("field_interval", S, "FIELD_INTERVAL"), ("cic_deconvolve", S, "CIC_DECONVOLVE"),
-    ("fft_kernel", S, "FFT_KERNEL"),
-]
+with open(SM.CONFIG_PATH, encoding="utf-8") as _f:
+    SHIPPED = json.load(_f)
+PROFILES = ["base", *SHIPPED["profiles"]]
+OPTIONS = {f.name: f.metadata["option"] for f in dataclasses.fields(Settings) if "option" in f.metadata}
 
 
-@pytest.mark.parametrize("field,section,key", FIELDS, ids=[f for f, _, _ in FIELDS])
-def test_fields_match_config(field, section, key):
-    if key in section:
-        assert getattr(SETTINGS, field) == section[key]
+def _problems(config):
+    """The problems from_config reports, one string each."""
+    with pytest.raises(ConfigError) as caught:
+        Settings.from_config(config)
+    return caught.value.problems
 
 
-def test_sliders_match_config():
-    for name, triple in CONFIG["sliders"].items():
-        assert SETTINGS.slider(name) == tuple(triple)
+@pytest.fixture
+def load(tmp_path):
+    """load_settings for a config given as a dict (or as text), with the base profile."""
+    def _load(config, profile="base"):
+        path = tmp_path / "config.json"
+        path.write_text(config if isinstance(config, str) else json.dumps(config), encoding="utf-8")
+        return load_settings(path, environ={SM.PROFILE_ENV: profile})
+    return _load
+
+
+# ---- the shipped file
+
+@pytest.mark.parametrize("profile", PROFILES)
+def test_the_shipped_file_loads(profile):
+    settings = load_settings(environ={SM.PROFILE_ENV: profile})
+    merged = SM.apply_profile(SHIPPED, {SM.PROFILE_ENV: profile})[1]
+    assert settings.profile == profile
+    for name, option in OPTIONS.items():
+        if option.key in merged[option.section]:
+            assert getattr(settings, name) == merged[option.section][option.key], name
+    assert dict(settings.sliders) == {name: tuple(triple) for name, triple in merged["sliders"].items()}
+
+
+def test_every_field_has_a_key_and_every_key_a_field():
+    keys = [(option.section, option.key) for option in OPTIONS.values()]
+    assert len(set(keys)) == len(keys)
+    shipped = {(section, key) for section in ("display", "simulation") for key in SHIPPED[section]}
+    assert shipped == set(keys) - {("simulation", "TAICHI_BACKEND")}        # not in the file: null, as by default
+    assert {f.name for f in dataclasses.fields(Settings)} - set(OPTIONS) == {"sliders", "profile"}
 
 
 def test_fallbacks_are_the_shipped_values():
-    """An empty config gives the shipped config.json base values (one fallback per key; profiles excluded)."""
-    empty = Settings.from_config({})
-    shipped = Settings.from_config(BASE_CONFIG)
-    for field, _, _ in FIELDS:
-        assert getattr(empty, field) == getattr(shipped, field), field
-    assert dict(empty.sliders) == _SLIDER_DEFAULTS
-    assert {k: tuple(v) for k, v in BASE_CONFIG["sliders"].items()} == _SLIDER_DEFAULTS
+    assert Settings.from_config({}) == Settings() == load_settings(environ={SM.PROFILE_ENV: "base"})
+
+
+def test_values_have_the_declared_type():
+    settings = load_settings()
+    for name, option in OPTIONS.items():
+        value = getattr(settings, name)
+        if option.choices is None and not (option.optional and value is None):
+            assert type(value) is option.kind, name
 
 
 def test_settings_is_frozen():
-    with pytest.raises(Exception):
-        SETTINGS.width = 1
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        Settings().width = 1
+    with pytest.raises(TypeError):
+        Settings().sliders["gravity"] = (0.0, 1.0, 0.5)
 
 
-def test_module_constants_follow_settings():
-    from particle_mesh.physics import engine as E
-    from particle_mesh.render import circle_renderer as CR
-    from particle_mesh.render import mesh_renderer as MR
-    assert (E.UNIVERSE_W, E.UNIVERSE_H) == (int(S["PHYSICS_GRID_W"] * S["PHYSICS_CELL_SIZE"]),
-                                            int(S["PHYSICS_GRID_H"] * S["PHYSICS_CELL_SIZE"]))
-    assert (MR.VIEW_W, MR.VIEW_H) == (int(D["WIDTH"] / S["RENDER_CELL_SIZE"]), int(D["HEIGHT"] / S["RENDER_CELL_SIZE"]))
-    assert CR.MAX_RENDER_PARTICLES == min(290000, S["NBODY_MAX_PARTICLES"])
-    assert E.NBODY_MAX_PARTICLES == S["NBODY_MAX_PARTICLES"] and E.MAX_PARTICLES == S["MAX_PARTICLES"]
+def test_derived_sizes():
+    settings = Settings(width=1000, height=600, render_multiplier=2, grid_w=128, grid_h=64, physics_cell_size=2.0,
+                        physics_multiplier=4, max_particles=300, nbody_max_particles=400)
+    assert settings.base_grid == GridSpec(128, 64, 2.0) and settings.grid == GridSpec(32, 16, 8.0)
+    assert (settings.grid.world_w, settings.grid.world_h) == (256.0, 128.0)
+    assert settings.view == ViewSpec(1000, 600, 2)
+    assert (settings.nbody_capacity, settings.circle_buffer_size) == (300, 400)
+    assert Settings(nbody_max_particles=10 ** 6).circle_buffer_size == SM.MAX_CIRCLE_BUFFER
+
+
+# ---- what a value may be
+
+@pytest.mark.parametrize("value,stored", [(1, 1), (1.0, 1), (2.0, 2)])
+def test_multipliers_are_ints(value, stored):
+    """Tensor sizes follow from them. A whole number with a decimal point will do."""
+    settings = Settings.from_config({"display": {"WIDTH": 800.0, "HEIGHT": 600}, "simulation": {
+        "RENDER_CELL_MULTIPLIER": value, "PHYSICS_CELL_MULTIPLIER": value}})
+    assert (settings.view.width, settings.view.height) == (800 // stored, 600 // stored)
+    assert settings.grid == GridSpec(2048 // stored, 2048 // stored, 4.0 * stored)
+    assert all(type(size) is int for size in (settings.width, settings.view.width, settings.view.height,
+                                              settings.grid.width, settings.grid.height))
+
+
+def test_the_multiplier_must_divide_the_mesh():
+    """Only the chosen one: a mesh that others do not divide is fine."""
+    def config(multiplier):
+        return {"simulation": {"PHYSICS_GRID_W": 100, "PHYSICS_GRID_H": 200, "PHYSICS_CELL_MULTIPLIER": multiplier}}
+    settings = Settings.from_config(config(4))
+    assert settings.grid == GridSpec(25, 50, 16.0) and settings.base_grid.multipliers() == (1, 2, 4)
+    assert _problems(config(8)) == ["simulation.PHYSICS_CELL_MULTIPLIER: a 100 x 200 mesh cannot be coarsened by 8"]
+
+
+def test_ints_are_numbers_and_words_have_any_case():
+    settings = Settings.from_config({"display": {"FPS_TARGET": 60, "OVERLAP_FRAMES": "AUTO"},
+                                     "simulation": {"SOLVER": "NBody", "TAICHI_BACKEND": "Vulkan"}})
+    assert settings.fps_target == 60.0 and type(settings.fps_target) is float
+    assert (settings.overlap_frames, settings.solver, settings.taichi_backend) == ("auto", "nbody", "vulkan")
+
+
+@pytest.mark.parametrize("value,stored", [(None, None), (0, 0.0), (240, 240.0)])
+def test_the_fps_cap_may_be_null(value, stored):
+    cap = Settings.from_config({"display": {"FPS_CAP": value}}).fps_cap
+    assert cap == stored and type(cap) is type(stored)
+
+
+@pytest.mark.parametrize("section,key,value,message", [
+    ("display", "FPS_CAP", "off", 'must be a number or null, not "off"'),
+    ("display", "FPS_CAP", -1, "must be at least 0, not -1"),
+    ("display", "FPS_TARGET", None, "must be a number, not null"),
+    ("simulation", "SORT_INTERVAL", 1.5, "must be a whole number, not 1.5"),
+    ("simulation", "RENDER_CELL_SIZE", 2, "removed; use RENDER_CELL_MULTIPLIER"),
+    ("simulation", "RENDER_CELL_MULTIPLIER", 8, "must be one of 1, 2, 4, not 8"),
+    ("simulation", "RENDER_CELL_MULTIPLIER", 1.5, "must be one of 1, 2, 4, not 1.5"),
+    ("simulation", "PHYSICS_CELL_MULTIPLIER", 3, "must be one of 1, 2, 4, 8, not 3"),
+    ("simulation", "PHYSICS_CELL_MULTIPLIER", True, "must be one of 1, 2, 4, 8, not true"),
+    ("simulation", "MAX_PARTICLES", "many", 'must be a number, not "many"'),
+    ("simulation", "MAX_PARTICLES", True, "must be a number, not true"),
+    ("simulation", "MAX_PARTICLES", None, "must be a number, not null"),
+    ("simulation", "PHYSICS_CELL_SIZE", float("nan"), "must be a number, not NaN"),
+    ("simulation", "PHYSICS_CELL_SIZE", 0, "must be at least 0.001, not 0"),
+    ("simulation", "CIC_DECONVOLVE", 1, "must be true or false, not 1"),
+    ("simulation", "SOLVER", "fmm", 'must be one of "pm", "nbody", not "fmm"'),
+    ("simulation", "TAICHI_BACKEND", "metal", 'must be one of null, "cuda", "vulkan", "opengl", "cpu", not "metal"'),
+    ("display", "OVERLAP_FRAMES", 1, 'must be one of "auto", true, false, not 1'),
+    ("display", "HOLD_UPLOAD_HEAP", True, 'must be one of "auto", false, not true'),
+    ("display", "ui_width", 1.2, "must be at most 1, not 1.2"),
+    ("display", "FONT_SIZE", 16, "removed; delete the line"),
+    ("simulation", "TORCH_COMPILE", False, "removed; delete the line"),
+    ("simulation", "SOLVR", "pm", "unknown key; did you mean SOLVER?"),
+    ("display", "width", 800, "unknown key; did you mean WIDTH?"),
+    ("simulation", "gizmo", 1, "unknown key"),
+    ("sliders", "gravty", [0.1, 1.0, 0.5], "unknown key; did you mean gravity?"),
+    ("sliders", "friction", [0.0, 1.0], "must be [min, max, default], three numbers, not [0.0, 1.0]"),
+    ("sliders", "friction", [0.0, 1.0, "x"], 'must be [min, max, default], three numbers, not [0.0, 1.0, "x"]'),
+    ("sliders", "friction", 0.5, "must be [min, max, default], three numbers, not 0.5"),
+    ("sliders", "friction", [1.0, 1.0, 1.0], "min must be below max, not [1.0, 1.0, 1.0]"),
+    ("sliders", "friction", [0.0, 1.0, 2.0], "the default must lie between min and max, not [0.0, 1.0, 2.0]"),
+    ("sliders", "gravity", [0.0, 1.0, 0.5], "min must be above 0, not [0.0, 1.0, 0.5]"),
+])
+def test_a_wrong_value_says_what_is_wrong(section, key, value, message):
+    assert _problems({section: {key: value}}) == [f"{section}.{key}: {message}"]
+
+
+def test_wrong_sections():
+    assert _problems({"simulatoin": {}, "display": [1]}) == [
+        "simulatoin: unknown section; did you mean simulation?", "display: must be an object, not [1]"]
+
+
+def test_the_startup_count_must_fit():
+    assert _problems({"simulation": {"MAX_PARTICLES": 1000}}) == [
+        "simulation.initial_particles: must be at most MAX_PARTICLES (1000), not 1000000"]
+
+
+# ---- the whole file
+
+def test_all_problems_arrive_at_once(load):
+    """Those of a profile that this machine does not use included."""
+    config = copy.deepcopy(SHIPPED)
+    config["display"]["FONT_SIZE"] = 16
+    config["simulation"]["SOLVER"] = "tree"
+    config["sliders"]["sigma"] = [5, 1, 3]
+    config["profiles"]["cuda"]["display"]["HIGHT"] = 100
+    config["profiles"]["laptop"] = {"simulation": {"SORT_INTERVAL": -1}, "sound": {}}
+    config["profiles"]["tv"] = 4
+    with pytest.raises(ConfigError) as caught:
+        load(config)
+    assert caught.value.problems == [
+        "display.FONT_SIZE: removed; delete the line",
+        'simulation.SOLVER: must be one of "pm", "nbody", not "tree"',
+        "sliders.sigma: min must be below max, not [5, 1, 3]",
+        "profiles.cuda.display.HIGHT: unknown key; did you mean HEIGHT?",
+        "profiles.laptop.simulation.SORT_INTERVAL: must be at least 0, not -1",
+        "profiles.laptop.sound: unknown section",
+        "profiles.tv: must be an object, not 4",
+    ]
+    message = str(caught.value)
+    assert message.startswith("config.json has 7 problems:") and all(p in message for p in caught.value.problems)
+
+
+def test_conflicts_between_keys_are_found_in_every_profile(load):
+    """All of them, next to everything else, and each where it was made."""
+    config = copy.deepcopy(SHIPPED)
+    config["display"]["HIGHT"] = 100
+    config["profiles"]["cuda"]["simulation"].update(MAX_PARTICLES=1000, PHYSICS_GRID_W=8190, PHYSICS_CELL_MULTIPLIER=8)
+    with pytest.raises(ConfigError) as caught:
+        load(config, "xpu")
+    assert caught.value.problems == [
+        "display.HIGHT: unknown key; did you mean HEIGHT?",
+        "profiles.cuda.simulation.initial_particles: must be at most MAX_PARTICLES (1000), not 1000000",
+        "profiles.cuda.simulation.PHYSICS_CELL_MULTIPLIER: a 8190 x 8192 mesh cannot be coarsened by 8",
+    ]
+    # In the base sections it is reported once, not again for every profile that inherits it
+    config = copy.deepcopy(SHIPPED)
+    config["simulation"]["initial_particles"] = 200000000
+    with pytest.raises(ConfigError) as caught:
+        load(config)
+    assert caught.value.problems == [
+        "simulation.initial_particles: must be at most MAX_PARTICLES (4000000), not 200000000",
+        "profiles.cuda.simulation.initial_particles: must be at most MAX_PARTICLES (100000000), not 200000000"]
+
+
+def test_a_wrong_value_is_not_reported_as_a_conflict_too():
+    """The start count is compared with the limit in the file, not with a fallback for a limit that cannot be read."""
+    assert _problems({"simulation": {"MAX_PARTICLES": 1000, "initial_particles": "all"}}) == [
+        'simulation.initial_particles: must be a number, not "all"']
+
+
+@pytest.mark.parametrize("text,problem", [
+    ('{"display": {', "not valid JSON: Expecting property name enclosed in double quotes"),
+    ("[]", "must be an object with the sections display, simulation, sliders"),
+    ('{"profiles": 3}', "profiles: must be an object, not 3"),
+    ('{"profile": {}}', "profile: unknown section; did you mean profiles?"),
+])
+def test_a_file_that_is_no_config(load, text, problem):
+    with pytest.raises(ConfigError) as caught:
+        load(text)
+    assert len(caught.value.problems) == 1 and caught.value.problems[0].startswith(problem)
 
 
 # ---- per-machine profiles
 
 PROFILED = {
-    "display": {"WIDTH": 100, "HEIGHT": 50},
+    "display": {"WIDTH": 500, "HEIGHT": 250},
     "simulation": {"PHYSICS_GRID_W": 64, "SORT_INTERVAL": 5},
-    "sliders": {"gravity": [0.0, 1.0, 0.5]},
-    "profiles": {"cuda": {"display": {"WIDTH": 400}, "simulation": {"PHYSICS_GRID_W": 256}}, "xpu": {}},
+    "sliders": {"gravity": [0.1, 1.0, 0.5]},
+    "profiles": {"cuda": {"display": {"WIDTH": 900}, "simulation": {"PHYSICS_GRID_W": 256}}, "xpu": {}},
 }
 
 
@@ -83,10 +254,10 @@ def test_profile_merges_only_listed_keys(monkeypatch):
     monkeypatch.setattr(SM, "torch_build_profile", lambda: "cuda")
     name, merged = SM.apply_profile(PROFILED, environ={})
     assert name == "cuda"
-    assert merged["display"] == {"WIDTH": 400, "HEIGHT": 50}
+    assert merged["display"] == {"WIDTH": 900, "HEIGHT": 250}
     assert merged["simulation"] == {"PHYSICS_GRID_W": 256, "SORT_INTERVAL": 5}
     assert merged["sliders"] == PROFILED["sliders"] and "profiles" not in merged
-    assert PROFILED["display"]["WIDTH"] == 100          # the base dict isn't modified
+    assert PROFILED["display"]["WIDTH"] == 500          # the base dict isn't modified
 
 
 @pytest.mark.parametrize("detected", ["xpu", "cpu", None])
@@ -101,13 +272,16 @@ def test_env_overrides_the_detected_profile(monkeypatch):
     monkeypatch.setattr(SM, "torch_build_profile", lambda: "cuda")
     assert SM.apply_profile(PROFILED, environ={SM.PROFILE_ENV: "xpu"})[0] == "xpu"
     name, merged = SM.apply_profile(PROFILED, environ={SM.PROFILE_ENV: "base"})
-    assert name == "base" and merged["display"]["WIDTH"] == 100
+    assert name == "base" and merged["display"]["WIDTH"] == 500
 
 
 def test_unknown_env_profile_is_an_error():
-    with pytest.raises(ValueError, match="laptop"):
+    with pytest.raises(ConfigError, match="laptop"):
         SM.apply_profile(PROFILED, environ={SM.PROFILE_ENV: "laptop"})
 
 
-def test_loaded_config_is_the_profile_merge():
-    assert SM.apply_profile(BASE_CONFIG)[1] == CONFIG
+def test_load_settings_applies_the_profile(load):
+    base, cuda = load(PROFILED), load(PROFILED, "cuda")
+    assert (base.width, base.height, base.grid_w, base.profile) == (500, 250, 64, "base")
+    assert cuda == dataclasses.replace(base, width=900, grid_w=256, profile="cuda")
+    assert cuda.slider("gravity") == (0.1, 1.0, 0.5) and cuda.sort_interval == 5

@@ -5,15 +5,15 @@ This is the only module that calls ti.init / ti.reset. init_taichi() is idempote
 SimulationEngine (kernels.make_backend reads the active arch) or a CircleRenderer (it creates Taichi fields) is built.
 """
 import os
+from typing import Any
 
 import taichi as ti
 import torch
 
 from particle_mesh.runtime.device import torch_build_hint
-from particle_mesh.settings import PROFILE, SETTINGS
 
 
-def configure_torch_env():
+def configure_torch_env() -> None:
     """Expandable segments reduce VRAM fragmentation on CUDA. Only set it for CUDA builds: newer PyTorch applies
     the same setting to Intel XPU, where it measured ~15-20% slower. The allocator reads it at its first allocation,
     so calling this after `import torch` but before any tensor still takes effect."""
@@ -21,17 +21,16 @@ def configure_torch_env():
         os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 
-def is_initialized():
+def is_initialized() -> bool:
     return bool(ti.lang.impl.get_runtime().prog)
 
 
-def init_taichi(preferred=None):
-    """Initialise Taichi on the best available arch (CUDA when torch sees CUDA, else Vulkan -> OpenGL -> CUDA -> CPU;
-    simulation.TAICHI_BACKEND overrides). Returns the active arch; a no-op if Taichi is already initialised."""
+def init_taichi(preferred: str | None = None) -> object:
+    """Initialise Taichi on the best available arch (CUDA when torch sees CUDA, else Vulkan -> OpenGL -> CUDA -> CPU).
+    preferred: the name of the one to try first (settings.taichi_backend). Returns the active arch; a no-op if Taichi is
+    already initialised."""
     if is_initialized():
         return ti.lang.impl.current_cfg().arch
-    if preferred is None:
-        preferred = SETTINGS.taichi_backend
     arch_map = {
         "cuda": ti.cuda,
         "vulkan": ti.vulkan,
@@ -79,8 +78,10 @@ def init_taichi(preferred=None):
     raise RuntimeError("[Taichi] Failed to initialize any backend")
 
 
-def print_status(engine):
-    """Startup banner: Taichi arch, torch device/version and the particle-kernel backend in use."""
+def print_status(engine: Any) -> None:
+    """Startup banner: Taichi arch, torch device/version and the particle-kernel backend in use. engine: a
+    physics.engine.SimulationEngine, which this layer cannot import."""
+    settings, grid = engine.settings, engine.grid
     print("=" * 65)
     print("                    HARDWARE & COMPUTE STATUS                     ")
     print("=" * 65)
@@ -90,12 +91,12 @@ def print_status(engine):
     xpu_ok = hasattr(torch, "xpu") and torch.xpu.is_available()
     print(f"  Intel XPU Active: {xpu_ok}")
     print(f"  Particle Kernels: {engine.kernels.name}")
-    print(f"  Config Profile:   {PROFILE} (grid {SETTINGS.grid_w}x{SETTINGS.grid_h}, window "
-          f"{SETTINGS.width}x{SETTINGS.height}, max {SETTINGS.max_particles:,} particles)")
+    print(f"  Config Profile:   {settings.profile} (mesh {grid.width}x{grid.height}, window "
+          f"{settings.width}x{settings.height}, max {settings.max_particles:,} particles)")
     if not xpu_ok and engine.device.type == "cpu":
         print("  [NOTE] PyTorch is performing FFTs on CPU cores.")
-        print(f"         Grid size: {SETTINGS.grid_w}x{SETTINGS.grid_h} cells.")
-        print("         Consider reducing PHYSICS_GRID_W/H to 1024 or 2048 if CPU usage is too high.")
+        print(f"         Mesh: {grid.width}x{grid.height} cells.")
+        print("         Consider a larger PHYSICS_CELL_MULTIPLIER if CPU usage is too high.")
     hint = torch_build_hint(engine.device)
     if hint:
         print(f"  [WARNING] Running on CPU: {hint}")

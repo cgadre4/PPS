@@ -1,69 +1,115 @@
-import torch
 import math
+from collections.abc import Callable
 
+import torch
 
-LJ_FORCE_CLAMP = 500000.0
+from particle_mesh.geometry import GridSpec
+from particle_mesh.kernels.interface import LJ_CORE
+from particle_mesh.runtime.device import AsyncCounter
+
 # Radial potential tables are integrated on this many samples per physics cell
 _TABLE_SAMPLES_PER_CELL = 16
 # Elements per chunk when sampling a radial table onto a grid (bounds the int64 index temporaries)
 _SAMPLE_CHUNK = 1 << 22
 
 
-def attraction(potential_type, params, d):
+def attraction(potential_type: str, params: dict, d: torch.Tensor) -> torch.Tensor:
     """
     Radial acceleration a(d) of a target towards a unit source at distance d (positive = pulled towards it): the
     direct N-body force law (nbody_solver, taichi_impl.nbody_accel_kernel), so the PM kernels built from it match
     N-body by construction. Plummer softening r = sqrt(d^2 + eps^2) and exponential force-range screening.
-    Coulomb is gravity with the opposite sign (the gather multiplies by the target's own charge).
+    Coulomb is gravity with the opposite sign (the gather multiplies by the target's own charge). Lennard-Jones keeps
+    its force constant within LJ_CORE sigma; it is linear in epsilon.
+    params: what engine._physics_params returns. There are no defaults, so that a forgotten one cannot go unnoticed.
     """
-    eps2 = params.get('softening_length', 1.5) ** 2
-    inv_range = 1.0 / params.get('force_range', math.inf)
+    eps2 = params['softening_length'] ** 2
+    inv_range = 1.0 / params['force_range']
     r2 = d * d + eps2
     r = torch.sqrt(r2)
     screen = torch.exp(-r * inv_range)
     if potential_type in ('gravity', 'coulomb'):
         sign = 1.0 if potential_type == 'gravity' else -1.0
-        return sign * params.get('G', 1.0) * screen * d / r2          # |a| = G * m / r: the 2D law
+        return sign * params['G'] * screen * d / r2          # |a| = G * m / r: the 2D law
     if potential_type == 'harmonic':
-        return params.get('spring_k', 0.1) * screen * d                # mean-field 1/N applied by the solver
+        return params['spring_k'] * screen * d                # mean-field 1/N applied by the solver
     if potential_type == 'lennard_jones':
-        s6 = (params.get('sigma', 40.0) / r) ** 6
-        epsilon = params.get('epsilon', 1000.0)
-        repulsion = (24.0 * epsilon / r * (2.0 * s6 * s6 - s6)).clamp(-LJ_FORCE_CLAMP, LJ_FORCE_CLAMP)
+        sigma = params['sigma']
+        rf = r.clamp(min=LJ_CORE * sigma)
+        s6 = (sigma / rf) ** 6
+        repulsion = 24.0 * params['epsilon'] / rf * (2.0 * s6 * s6 - s6)
         return -repulsion * screen * d / r
     raise ValueError(f"Unknown potential type: {potential_type}")
 
 
-def unit_params(params):
-    """params with G = 1 and spring_k = 1: the shape of the force law, which the Fourier kernel is built from."""
-    return {**params, 'G': 1.0, 'spring_k': 1.0}
+def unit_params(params: dict) -> dict:
+    """params with G, spring_k and epsilon = 1: the shape of the force law, which the Fourier kernel is built from."""
+    return {**params, 'G': 1.0, 'spring_k': 1.0, 'epsilon': 1.0}
 
 
-def strength(potential_type, params, count):
+def strength(potential_type: str, params: dict, count: int) -> float:
     """
     The scalar in front of the force law, applied to the gathered field: changing it needs no kernel rebuild. Harmonic
-    springs use mean-field scaling (force per unit total mass, as in the N-body solver), hence 1 / count. The
-    Lennard-Jones epsilon stays in the kernel, because the force clamp makes the law nonlinear in it.
+    springs use mean-field scaling (force per unit total mass, as in the N-body solver), hence 1 / count.
     """
     if potential_type in ('gravity', 'coulomb'):
-        return params.get('G', 1.0)
+        return params['G']
     if potential_type == 'harmonic':
-        return params.get('spring_k', 0.1) / max(count, 1)
-    return 1.0
+        return params['spring_k'] / max(count, 1)
+    return params['epsilon']
+
+
+class Crowding:
+    """
+    How many other particles share a particle's sigma-sized tile, on average and at least 1: the largest value since the
+    last reset. Dense Lennard-Jones scenes divide their force by it, because hundreds of particles within one sigma would
+    otherwise blow each other off the mesh. The value is held while the scene spreads out: following the density down
+    would let the force grow again and lose particles after all. Never waits for the GPU.
+    """
+
+    def __init__(self, device: torch.device):
+        self._tile = None               # side of the tiles _held was measured with
+        self._held = torch.ones((), device=device)
+        self._rounded = torch.ones(1, dtype=torch.int32, device=device)
+        self._seen = AsyncCounter(self._rounded)
+
+    @property
+    def value(self) -> int:
+        """The held number, rounded, as of some recent poll(): what the panel shows."""
+        return max(1, self._seen.value)
+
+    def update(self, own: torch.Tensor, tile: float) -> torch.Tensor:
+        """own: 0-dim tensor, the average number of particles in a particle's own tile, itself included; 0 if there are
+        no particles, which starts again from 1. tile: the side of the tiles, sigma or what the mesh allows. Another one
+        starts again as well: counts of larger tiles say nothing about these. Returns the held value, 0-dim."""
+        if tile != self._tile:
+            self._tile = tile
+            self._held = torch.ones_like(self._held)
+        self._held = torch.maximum(self._held, own - 1.0).masked_fill_(own == 0, 1.0)
+        self._rounded.copy_(self._held.round())
+        return self._held
+
+    def reset(self) -> None:
+        self._tile = None
+        self._held = torch.ones_like(self._held)
+        self._rounded.fill_(1)
+        self._seen.reset()
+
+    def poll(self) -> None:
+        """Call once per step: lets `value` follow the held one, without a sync."""
+        self._seen.poll()
 
 
 class PotentialsManager:
-    def __init__(self, grid_w, grid_h, cell_size, device):
-        self.grid_w = grid_w
-        self.grid_h = grid_h
-        self.cell_size = cell_size
+    def __init__(self, grid: GridSpec, device: torch.device):
+        """grid: the mesh (geometry.GridSpec)."""
+        self.cell_size = grid.cell_size
         self.device = device
         # The boundary is open (no periodic images): every field solve zero-pads the grid to one square S x S FFT,
         # S = 2 * max(W, H), so every pair offset inside the mesh maps to a unique kernel cell and the kernel
         # reaches equally far along both axes (Hockney & Eastwood's free-space convolution).
-        self.isolated_size = 2 * max(grid_w, grid_h)
+        self.isolated_size = grid.isolated_size
 
-    def padded_axes(self, fn):
+    def padded_axes(self, fn: Callable[[torch.Tensor], torch.Tensor]) -> torch.Tensor:
         """A separable factor on the padded (S, S//2 + 1) rfft2 layout: fn(frequency in cycles per cell) evaluated
         per axis (float64), then the outer product row (S, 1) x column (1, S//2 + 1) as a float32 grid."""
         s = self.isolated_size
@@ -71,7 +117,7 @@ class PotentialsManager:
         fx = fn(torch.fft.rfftfreq(s, device=self.device, dtype=torch.float64)).to(torch.float32)
         return fy[:, None] * fx[None, :]
 
-    def cic_deconvolution(self, max_gain=math.inf):
+    def cic_deconvolution(self, max_gain: float = math.inf) -> torch.Tensor:
         """
         1 / W(k)^2 in the padded kernel's rfft2 layout, W = sinc^2(f_x) sinc^2(f_y) the Fourier transform of the CIC
         assignment (f in cycles per cell; torch.sinc is sin(pi f) / (pi f); bin m of the padded grid is f = m / S).
@@ -122,7 +168,7 @@ class PotentialsManager:
             out[r0:r0 + rows] = v0.add_(table[i0 + 1].sub_(v0).mul_(frac))
         return out
 
-    def get_fourier_kernel(self, potential_type, params):
+    def get_fourier_kernel(self, potential_type: str, params: dict) -> torch.Tensor:
         """
         The 2D Fourier-space interaction kernel K_k for the selected potential, per unit source mass per cell: the
         real-space potential of the N-body force law (attraction()) sampled on the zero-padded square (S, S) grid
@@ -138,7 +184,7 @@ class PotentialsManager:
         s = self.isolated_size
         return self._sampled_kernel(potential_type, params, s, s)
 
-    def get_uniform_gravity_forces(self, magnitude, angle_deg):
+    def get_uniform_gravity_forces(self, magnitude: float, angle_deg: float) -> tuple[float, float]:
         """
         Computes uniform background gravity vector.
 

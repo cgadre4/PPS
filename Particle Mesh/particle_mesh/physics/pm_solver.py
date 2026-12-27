@@ -6,18 +6,29 @@ A fused kernel backend leaves the density of the moved particles behind, so the 
 remembers which state of the particles its density belongs to (ParticleStore.key) and deposits again whenever anything
 else has written to them.
 
-The convolution works with the unit-strength force law (G = 1, spring_k = 1). Everything that merely scales the field
-(potentials.strength: G, the Coulomb constant, spring_k / N) multiplies the gathered force instead, so changing it
-takes effect on the next step without rebuilding a kernel.
+The convolution works with the unit-strength force law (G = 1, spring_k = 1, epsilon = 1). Everything that merely scales
+the field (potentials.strength: G, the Coulomb constant, spring_k / N, epsilon) multiplies the gathered force instead, so
+changing it takes effect on the next step without rebuilding a kernel.
 """
+from collections.abc import Callable
 from typing import NamedTuple
 
 import torch
 
-from particle_mesh.kernels.convolution import make_convolution
-from particle_mesh.kernels.grid_ops import cic_corners, gaussian_weights, sample_gradient, sample_pressure
-from particle_mesh.kernels.interface import Gas
-from particle_mesh.physics.potentials import strength, unit_params
+from particle_mesh.geometry import GridSpec
+from particle_mesh.kernels.convolution import Convolution, make_convolution
+from particle_mesh.kernels.grid_ops import (
+    Corners,
+    block_sums,
+    cic_corners,
+    gaussian_weights,
+    sample_gradient,
+    sample_pressure,
+)
+from particle_mesh.kernels.interface import Gas, ParticleKernels, Push
+from particle_mesh.physics.particles import ParticleStore
+from particle_mesh.physics.potentials import Crowding, PotentialsManager, strength, unit_params
+from particle_mesh.view_state import ViewWindow
 
 # CIC deconvolution gain cap. The full 1 / W(k)^2 reaches ~37 at the spectrum's corner; on a coarse mesh (4 world
 # units per cell) that amplified aliasing into 8-12% force direction errors at 5-10 cells. Capped at 4x, the far
@@ -39,48 +50,55 @@ class Pressure(NamedTuple):
     gamma: float = 1.0
 
     @property
-    def exponent(self):
+    def exponent(self) -> float:
         return self.gamma if self.model == 'polytropic' else 1.0
 
     @property
-    def active(self):
+    def active(self) -> bool:
         return self.model != 'none' and self.strength > 1e-5
 
 
+NO_PRESSURE = Pressure()
+
+
 class ParticleMeshSolver:
-    def __init__(self, grid_w, grid_h, cell_size, device, potentials_manager, kernels, cic_deconvolve=False,
-                 convolution=None):
-        self.grid_w = grid_w
-        self.grid_h = grid_h
-        self.cell_size = cell_size
+    def __init__(self, grid: GridSpec, device: torch.device, potentials_manager: PotentialsManager,
+                 kernels: ParticleKernels, crowding: Crowding | None = None, cic_deconvolve: bool = False,
+                 convolution: Convolution | None = None):
+        """grid: the mesh (geometry.GridSpec), the same as the potentials_manager's. crowding: potentials.Crowding,
+        which the Lennard-Jones field is divided by; None: the plain pair law. convolution: kernels.convolution
+        (default: the one make_convolution picks)."""
+        self.grid = grid
         self.device = device
         self.pot_manager = potentials_manager
         self.kernels = kernels  # particle backend (kernels.make_backend)
-        self.convolution = convolution or make_convolution(grid_w, grid_h, device)
+        self.crowding = crowding
+        self.convolution = convolution or make_convolution(grid, device)
         # Divide the kernel by the (capped) CIC window squared (deposit + gather smoothing); see
         # PotentialsManager.cic_deconvolution. Toggling it applies on the next solve.
         self.cic_deconvolve = cic_deconvolve
 
         # Every solve is isolated (open boundary): zero-padded square FFT of side S (potentials.PotentialsManager)
-        self.isolated_size = s = potentials_manager.isolated_size
+        s = grid.isolated_size
 
         # The deposit lands in a persistent row-padded (H, S) buffer whose columns >= W are always zero, and
         # density_grid is its (H, W) view: the row FFT then needs no padding pass (AUDIT §11).
-        self._row_pad = torch.zeros((grid_h, s), device=device)
-        self.density_grid = self._row_pad[:, :grid_w]
+        self._row_pad = torch.zeros((grid.height, s), device=device)
+        self.density_grid = self._row_pad[:, :grid.width]
         self._density_key = None           # what density_grid is the deposit of: see _density_state
 
         # The solve produces phi / (phi_unit * strength): the central-difference 1 / (2 dx) is folded into the kernel
         # (AUDIT §9 B1) and the strength is applied to the gathered force. phi (property) is the true potential.
-        self.phi_unit = 2.0 * cell_size
+        self.phi_unit = 2.0 * grid.cell_size
         self.strength = 1.0
-        self.phi_pad = torch.zeros((grid_h, s), device=device)      # last convolution output; columns >= W unused
-        self.phi_scaled = self.phi_pad[:, :grid_w]
+        self.phi_pad = torch.zeros((grid.height, s), device=device)      # last convolution output; columns >= W unused
+        self.phi_scaled = self.phi_pad[:, :grid.width]
         self.field_valid = False
 
         # What the convolution's kernel was built for: (potential, deconvolved). kernel_version counts the builds.
         self._kernel_key = None
         self.kernel_version = 0
+        self.kernel_sigma = None           # the Lennard-Jones sigma it was built with
 
         # Gas pressure
         self.gas = None                    # kernels.interface.Gas while pressure is on; kept by steps without a solve
@@ -88,7 +106,7 @@ class ParticleMeshSolver:
         self._smooth_sigma = self._smooth_weights = None
 
     @property
-    def phi(self):
+    def phi(self) -> torch.Tensor:
         """The potential of the last solve (a new tensor; the renderer samples phi_scaled and rescales the view)."""
         return self.phi_scaled * (self.phi_unit * self.strength)
 
@@ -97,19 +115,20 @@ class ParticleMeshSolver:
     def _deconvolves(self, kind):
         return self.cic_deconvolve and kind in CIC_DECONV_POTENTIALS
 
-    def effective_kernel(self, kind, params):
+    def effective_kernel(self, kind: str, params: dict) -> torch.Tensor:
         """The (S, S // 2 + 1) kernel the convolution multiplies with: the unit-strength force law, times the inverse
         FFT's 1 / S^2 and the central difference's 1 / (2 dx), times the CIC deconvolution where it applies."""
         kernel = self.pot_manager.get_fourier_kernel(kind, unit_params(params))
-        kernel.mul_(1.0 / (self.isolated_size ** 2) / self.phi_unit)
+        kernel.mul_(1.0 / (self.grid.isolated_size ** 2) / self.phi_unit)
         if self._deconvolves(kind):
             kernel.mul_(self.pot_manager.cic_deconvolution(CIC_DECONV_MAX_GAIN))
         return kernel
 
-    def update_kernel(self, kind, params):
+    def update_kernel(self, kind: str, params: dict) -> None:
         """Rebuild the convolution kernel. Needed when a parameter of the force law's shape changes (force range,
-        softening, epsilon, sigma); a new potential or cic_deconvolve value is picked up by the next solve."""
+        softening, sigma); a new potential or cic_deconvolve value is picked up by the next solve."""
         self.convolution.set_kernel(self.effective_kernel(kind, params))
+        self.kernel_sigma = params['sigma']
         self._kernel_key = (kind, self._deconvolves(kind))
         self.kernel_version += 1
         self.field_valid = False
@@ -123,37 +142,49 @@ class ParticleMeshSolver:
         """Changes whenever PyTorch code writes to the particles or to the density itself."""
         return particles.key(), self._row_pad._version
 
-    def density_is_current(self, particles):
+    def density_is_current(self, particles: ParticleStore) -> bool:
         """Whether density_grid holds exactly the deposit of these particles."""
         return self._density_key == self._density_state(particles)
 
-    def stamp_density(self, particles):
+    def stamp_density(self, particles: ParticleStore) -> None:
         """Declare density_grid the deposit of these particles as they are now: after a fused pass (Taichi's writes do
         not change the state) or after merely reordering them."""
         self._density_key = self._density_state(particles)
 
-    def solve_field(self, particles, kind, params):
+    def solve_field(self, particles: ParticleStore, kind: str, params: dict) -> None:
         """Solve for the field of the particles (physics.particles.ParticleStore) on the open mesh, depositing them
         first unless the density is already theirs. Updates density_grid, phi_pad, phi_scaled and strength."""
         if not self._kernel_is_current(kind):
             self.update_kernel(kind, params)
         self.strength = strength(kind, params, particles.live_count)
         if not self.density_is_current(particles):
-            self.kernels.deposit(particles.pos, particles.masses, particles.num_active, self._row_pad, self.cell_size,
-                                 self.grid_w, particles.tile)
+            self.kernels.deposit(particles.pos, particles.masses, particles.num_active, self._row_pad, self.grid.cell_size,
+                                 self.grid.width, particles.tile)
             self.stamp_density(particles)
         # Release the previous potential before the convolution allocates the next one (0.5 GB at 8192^2)
         self.field_valid = False
         self.phi_pad = self.phi_scaled = None
         self.phi_pad = self.convolution.solve(self._row_pad)
-        self.phi_scaled = self.phi_pad[:, :self.grid_w]
+        self.phi_scaled = self.phi_pad[:, :self.grid.width]
+        if kind == 'lennard_jones' and self.crowding is not None:
+            # With the sigma of the kernel in use: while its slider moves, the engine's is ahead of it. A tile is a whole
+            # number of cells, so on a coarse mesh it can be much larger than sigma
+            cells = max(1, round(self.kernel_sigma / self.grid.cell_size))
+            self.phi_scaled.div_(self.crowding.update(self._own_tile_count(cells), cells * self.grid.cell_size))
         self.field_valid = True
 
-    def corners(self, positions):
-        """What sample_forces needs to know about (M, 2) positions. Keep it for points that are sampled every frame."""
-        return cic_corners(positions, self.cell_size, self.grid_w, self.grid_h)
+    def _own_tile_count(self, cells):
+        """How many particles share a particle's own tile of cells x cells, itself included, on average: sum(c^2) / sum(c)
+        over the tile counts c, and 0 on an empty mesh. The masses are all 1 in Lennard-Jones mode, so the density counts
+        particles."""
+        counts = block_sums(self.density_grid, cells)
+        return (counts * counts).sum() / counts.sum().clamp(min=1.0)
 
-    def sample_forces(self, corners, include_pressure=False):
+    def corners(self, positions: torch.Tensor) -> Corners:
+        """What sample_forces needs to know about (M, 2) positions. Keep it for points that are sampled every frame."""
+        return cic_corners(positions, self.grid.cell_size, self.grid.width, self.grid.height)
+
+    def sample_forces(self, corners: Corners, include_pressure: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
         """
         (ax, ay) of the field at the positions behind corners(), strength included: exactly what the particle pass of
         either backend gives there, mesh edges included. For a unit charge in Coulomb mode. include_pressure adds the
@@ -161,12 +192,12 @@ class ParticleMeshSolver:
         """
         ax, ay = (a.mul_(self.strength) for a in sample_gradient(self.phi_scaled, corners))
         if include_pressure and self.gas is not None:
-            px, py = sample_pressure(self.gas, corners, self.cell_size)
+            px, py = sample_pressure(self.gas, corners, self.grid.cell_size)
             ax.add_(px)
             ay.add_(py)
         return ax, ay
 
-    def update_gas(self, particles, kind, params, pressure):
+    def update_gas(self, particles: ParticleStore, kind: str, params: dict, pressure: Pressure) -> None:
         """
         Set self.gas for the particles as they are now: their number density, smoothed with a Gaussian in real space,
         with zeros around the mesh, so that mass near one edge never leaks onto the other. Reads density_grid, so it has
@@ -179,23 +210,24 @@ class ParticleMeshSolver:
         if kind == 'coulomb':
             # density_grid holds charge here; pressure acts on particles, so deposit |charge| separately
             if self._number is None:
-                self._number = torch.zeros((self.grid_h, self.grid_w), device=self.device)
+                self._number = torch.zeros((self.grid.height, self.grid.width), device=self.device)
             n = particles.num_active
-            self.kernels.deposit(particles.pos, particles.masses[:n].abs(), n, self._number, self.cell_size,
-                                 self.grid_w, particles.tile)
+            self.kernels.deposit(particles.pos, particles.masses[:n].abs(), n, self._number, self.grid.cell_size,
+                                 self.grid.width, particles.tile)
             number = self._number
-        sigma = max(params.get('softening_length', 1.5), self.cell_size) / self.cell_size
+        sigma = max(params['softening_length'], self.grid.cell_size) / self.grid.cell_size
         if self._smooth_sigma != sigma:
             # Applied once per axis, so 1 / cell_size here turns counts per cell into a density per unit area
-            self._smooth_weights = gaussian_weights(sigma, self.device).div_(self.cell_size)
+            self._smooth_weights = gaussian_weights(sigma, self.device).div_(self.grid.cell_size)
             self._smooth_sigma = sigma
-        self.gas = Gas(self.kernels.smooth(number, self.grid_w, self._smooth_weights), pressure.strength,
-                       pressure.exponent, PRESSURE_DENSITY_FLOOR / self.cell_size ** 2)
+        self.gas = Gas(self.kernels.smooth(number, self.grid.width, self._smooth_weights), pressure.strength,
+                       pressure.exponent, PRESSURE_DENSITY_FLOOR / self.grid.cell_size ** 2)
 
     # ------------------------------------------------------------------ step
 
-    def step(self, particles, kind, params, push, pressure=Pressure(), recompute_field=True, before_gather=None,
-             window=None):
+    def step(self, particles: ParticleStore, kind: str, params: dict, push: Push, pressure: Pressure = NO_PRESSURE,
+             recompute_field: bool = True, before_gather: Callable[["ParticleMeshSolver"], None] | None = None,
+             window: ViewWindow | None = None) -> torch.Tensor | None:
         """
         One Particle-Mesh step of a ParticleStore. push: the kick and drift (kernels.Push; its strength is set here).
         1. Solve for the field, unless recompute_field is False and a field for this potential exists (opt-in
@@ -215,7 +247,7 @@ class ParticleMeshSolver:
                 self.gas = None
             elif self.gas is not None:
                 self.gas = self.gas._replace(strength=pressure.strength, gamma=pressure.exponent)
-        counts = self.kernels.advance(particles, self.phi_pad, self._row_pad, self.cell_size,
+        counts = self.kernels.advance(particles, self.phi_pad, self._row_pad, self.grid.cell_size,
                                       push._replace(strength=self.strength), self.gas, window)
         if self.kernels.fused:
             self.stamp_density(particles)

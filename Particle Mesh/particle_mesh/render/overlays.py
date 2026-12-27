@@ -8,6 +8,7 @@ each one waits for the queue (~1.3 ms of the windowed frame at 1M particles on t
 import math
 
 import numpy as np
+import taichi as ti
 
 from particle_mesh.render import ggui_present
 
@@ -36,7 +37,8 @@ class BrushOverlay:
         self._ring_key = None
         self._fallback = ggui_present.FallbackFields()
 
-    def draw_ring(self, canvas, centre_norm, radius_px, width, height, erasing):
+    def draw_ring(self, canvas: ti.ui.Canvas, centre_norm: tuple[float, float], radius_px: float, width: int,
+                  height: int, erasing: bool) -> None:
         """Brush outline (a closed line loop) around centre_norm: red while erasing, green otherwise. radius_px is in
         screen pixels."""
         key = (centre_norm[0], centre_norm[1], radius_px / float(width), radius_px / float(height))
@@ -50,7 +52,7 @@ class BrushOverlay:
             canvas.lines(self._fallback.get("ring", self.ring_vbo[:, ggui_present.VERTEX_POSITION]), self.RING_WIDTH,
                          color=color)
 
-    def draw_arrow(self, canvas):
+    def draw_arrow(self, canvas: ti.ui.Canvas) -> None:
         """Top-left marker shown while the panel is hidden (clicking it reopens the panel)."""
         if not ggui_present.draw_host_triangles(canvas, self.arrow_vbo, ARROW_COLOR):
             canvas.triangles(self._fallback.get("arrow", self.arrow_vbo[:, ggui_present.VERTEX_POSITION]),

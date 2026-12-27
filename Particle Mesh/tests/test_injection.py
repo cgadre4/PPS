@@ -1,0 +1,102 @@
+"""Sizes and start values come from the settings object that is passed in, never from anything global."""
+import ast
+import dataclasses
+
+import pytest
+import torch
+
+from particle_mesh.app import build_app
+from particle_mesh.geometry import GridSpec, ViewSpec
+from support import TEST_SETTINGS, make_engine
+from test_layering import MODULES
+
+SMALL = dataclasses.replace(TEST_SETTINGS, width=640, height=360, grid_w=512, grid_h=512, max_particles=5000,
+                            nbody_max_particles=300, initial_particles=2000, fps_target=50.0)
+
+
+class FakeWindow:
+    """Enough of a window to build an app around, but not to draw a frame. (GGUI allows one window per process.)"""
+
+    def __init__(self, title, res, **kwargs):
+        self.res = res
+
+    def get_canvas(self):
+        return None
+
+    def get_gui(self):
+        return None
+
+
+@pytest.mark.parametrize("solver", ["pm", "nbody"])
+def test_the_app_is_as_big_as_its_settings(solver):
+    app = build_app(dataclasses.replace(SMALL, solver=solver), window_factory=FakeWindow)
+    engine, renderer, camera = app.engine, app.mesh_renderer, app.camera
+    capacity = 5000 if solver == "pm" else 300
+    assert app.window.res == (app.width, app.height) == (camera.width, camera.height) == (640, 360)
+    assert app.frame_dt == 0.02 and app.controls.fps_cap == 50.0
+    assert engine.grid == GridSpec(512, 512, 4.0)
+    assert (engine.universe_w, engine.universe_h) == (2048, 2048) == engine.particles.size
+    assert len(engine.pos) == len(engine.masses) == engine.capacity() == capacity
+    assert engine.num_active == min(2000, capacity)
+    if solver == "pm":
+        assert engine.pm_solver.density_grid.shape == (512, 512)
+        assert engine.pm_solver.phi_pad.shape == (512, 1024)
+    assert renderer.picture == ViewSpec(640, 360)
+    assert (renderer._presenter.view_w, renderer._presenter.view_h) == (640, 360)
+    assert app.circle_renderer.capacity == 300 and app.circle_renderer.render_pos_field.shape == (300,)
+
+
+def test_the_app_starts_with_the_configured_cell_sizes():
+    app = build_app(dataclasses.replace(SMALL, physics_multiplier=2, render_multiplier=4, fps_cap=0.0),
+                    window_factory=FakeWindow)
+    assert app.engine.physics_multiplier == 2 and app.engine.grid == GridSpec(256, 256, 8.0)
+    assert app.mesh_renderer.picture == ViewSpec(640, 360, 4) and app.mesh_renderer._presenter.view_w == 160
+    assert app.window.res == (640, 360) and app.controls.fps_cap == 0.0
+    app.engine.step(1e-3, app.mesh_renderer.window(app.camera))
+
+
+# Two meshes over worlds of different sizes, and other start counts: whatever they shared would show
+FINE = dict(n=3000, grid_w=512, grid_h=512, physics_cell_size=2.0, width=400, height=300)
+COARSE = dict(n=2000, grid_w=256, grid_h=128, physics_cell_size=8.0, width=700, height=500)
+
+
+@pytest.mark.parametrize("backend", ["auto", "torch"])
+def test_engines_do_not_disturb_each_other(backend):
+    def start(sizes):
+        engine = make_engine(kernel_backend=backend, max_particles=4000, **sizes)
+        engine.set_potential("gravity")
+        engine.set_pressure_model("isothermal")
+        return engine
+
+    def advance(*engines):
+        for _ in range(20):
+            for engine in engines:
+                engine.step(0.01)
+        return [(engine.num_active, engine.pos.clone(), engine.vel.clone()) for engine in engines]
+
+    alone = advance(start(FINE)) + advance(start(COARSE))
+    start_positions = start(FINE).pos.clone(), start(COARSE).pos.clone()
+    together = advance(start(FINE), start(COARSE))
+    for (n, pos, vel), (n2, pos2, vel2), before in zip(alone, together, start_positions, strict=True):
+        assert n == n2 > 0
+        # Only as equal as two runs on a GPU are: the order in which it adds floats differs
+        assert (pos[:n] - pos2[:n]).abs().max() < 1e-2 and (vel[:n] - vel2[:n]).abs().max() < 1e-1
+        assert (pos[:n] - before[:n]).abs().median() > 0.1      # they did move
+
+
+def test_only_the_app_loads_the_settings():
+    """Everything below app.py is given its settings."""
+    callers = set()
+    for module, path in MODULES:
+        for node in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
+            name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else \
+                node.name if isinstance(node, ast.alias) else None
+            if name == "load_settings":
+                callers.add(module)
+    assert callers == {"particle_mesh.app"}
+
+
+def test_a_given_device_is_used():
+    engine = make_engine(100, device=torch.device("cpu"), grid_w=64, grid_h=64, width=100, height=100)
+    engine.step(0.01)
+    assert engine.pos.device == engine.pm_solver.phi_pad.device == torch.device("cpu")

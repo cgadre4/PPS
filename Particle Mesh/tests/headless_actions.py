@@ -14,6 +14,8 @@ pressed and panel sliders set (by label; "min"/"max" pick the slider's own bound
 real ImGui object, so its widgets are drawn and its own code paths run.
 """
 import argparse
+import dataclasses
+import functools
 import json
 import math
 import os
@@ -23,7 +25,7 @@ import traceback
 from types import SimpleNamespace
 
 PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, PM_DIR)
+sys.path[:0] = [PM_DIR, os.path.join(PM_DIR, "tools")]
 os.chdir(PM_DIR)
 
 parser = argparse.ArgumentParser()
@@ -33,55 +35,25 @@ parser.add_argument("--visible", action="store_true")
 parser.add_argument("--quick", action="store_true")
 ARGS = parser.parse_args()
 
-from particle_mesh.runtime import bootstrap  # noqa: E402
+from particle_mesh.runtime import bootstrap
+from particle_mesh.settings import load_settings
 
 bootstrap.configure_torch_env()
-bootstrap.init_taichi()
+bootstrap.init_taichi(load_settings().taichi_backend)
 
-import taichi as ti  # noqa: E402
-import torch  # noqa: E402
+import taichi as ti
+import torch
 
-from particle_mesh.app import build_app  # noqa: E402
-from particle_mesh.kernels.interface import PARKED  # noqa: E402
-from particle_mesh.physics import engine as E  # noqa: E402
+from _offscreen import SCENE, OffscreenWindow
+from particle_mesh.app import build_app
+from particle_mesh.geometry import RENDER_MULTIPLIERS
+from particle_mesh.kernels.interface import PARKED
+from particle_mesh.physics import engine as E
+from support import lit_fraction, machine_settings
 
 LMB, RMB, MMB, CTRL, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SPACE
 UP, DOWN, LEFT, RIGHT = ti.ui.UP, ti.ui.DOWN, ti.ui.LEFT, ti.ui.RIGHT
-SCENE = (0.6, 0.5)            # cursor over the scene, right of the panel
 FRAMES = 2 if ARGS.quick else 4   # frames per "hold" step
-
-
-class ScriptedWindow:
-    """Real GGUI window (offscreen unless --visible) with scripted input."""
-
-    def __init__(self, name, res, vsync=False, pos=(0, 0)):
-        self._w = ti.ui.Window(name, res, vsync=vsync, show_window=ARGS.visible, pos=pos)
-        self.running = True
-        self.held = set()
-        self.cursor = SCENE
-        self.events = []
-
-    def __getattr__(self, k):
-        return getattr(self._w, k)
-
-    def is_pressed(self, *keys):
-        return any(k in self.held for k in keys)
-
-    def get_cursor_pos(self):
-        return self.cursor
-
-    def get_events(self, *args):
-        events, self.events = self.events, []
-        return events
-
-    def show(self):
-        """Visible: present the frame. Offscreen: the real show() crashes without a window, so draw the frame
-        into the image buffer instead; never drawing lets GGUI work pile up until the GPU runs out of resources
-        (UR_RESULT_ERROR_OUT_OF_RESOURCES), which the real app never does."""
-        if ARGS.visible:
-            self._w.show()
-        else:
-            self.last_image = self._w.get_image_buffer_as_numpy()
 
 
 class ScriptedGui:
@@ -118,10 +90,10 @@ class ScriptedGui:
 
 
 def build():
-    factory = None
+    settings = dataclasses.replace(machine_settings(), solver=ARGS.solver)
     if ARGS.particles is not None:
-        factory = lambda solver: E.SimulationEngine(initial_particles=ARGS.particles, solver=solver)  # noqa: E731
-    app = build_app(ARGS.solver, window_factory=ScriptedWindow, engine_factory=factory)
+        settings = dataclasses.replace(settings, initial_particles=ARGS.particles)
+    app = build_app(settings, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible))
     app.imgui = ScriptedGui(app.imgui)
     return app
 
@@ -250,8 +222,7 @@ def frame_ok(label):
     show() breaks ImGui's frame scope (an assertion abort), and there the frame is on screen anyway."""
     if ARGS.visible:
         return None
-    img = WIN.last_image
-    lit = float((img[..., :3].max(axis=-1) > 0.05).mean())
+    lit = lit_fraction(WIN.last_image)
     if not lit > 0.0:
         FAILURES.append(f"{label}: empty frame")
     return lit
@@ -297,6 +268,7 @@ drag("brush max", {CTRL, RMB}, (0.6, 0.0), (0.6, 1.0))
 drag("brush max more", {CTRL, RMB}, (0.6, 0.0), (0.6, 1.0))
 step("spawn at max brush", FRAMES, held={LMB}, cursor=SCENE)
 step("erase at max brush", FRAMES, held={RMB}, cursor=SCENE)
+release()                       # otherwise the button keeps erasing, whatever Ctrl does
 drag("brush min", {CTRL, RMB}, (0.6, 1.0), (0.6, 0.0))
 drag("brush min more", {CTRL, RMB}, (0.6, 1.0), (0.6, 0.0))
 step("spawn at min brush", FRAMES, held={LMB}, cursor=SCENE)
@@ -309,6 +281,7 @@ for k in range(4):
 step("zoom out arrow", 3 * FRAMES, held={DOWN})
 step("spawn at min zoom", FRAMES, held={LMB}, cursor=SCENE)
 step("erase at min zoom", FRAMES, held={RMB}, cursor=SCENE)
+release()
 drag("brush max at min zoom", {CTRL, RMB}, (0.6, 0.0), (0.6, 1.0))
 step("spawn max brush at min zoom", FRAMES, held={LMB}, cursor=SCENE)
 step("erase max brush at min zoom", FRAMES, held={RMB}, cursor=SCENE)
@@ -416,7 +389,7 @@ OWN_SLIDERS = {"gravity": ["Gravity (Log)"], "coulomb": ["Coulomb Const (Log)"],
                "lennard_jones": ["LJ Epsilon", "LJ Sigma"]}
 SHARED = ["Force Range", "Friction (Gas Cooling)", "Force Softening Length", "Time Scale (Log)",
           "Gravity Mag", "Gravity Angle (Deg)", "Spawn Velocity (x orbit)", "Density (stars/px^2)"]
-REBUILD = int(math.ceil(E.KERNEL_REBUILD_DELAY * E.FPS_TARGET)) + 2   # frames until a debounced rebuild runs
+REBUILD = int(math.ceil(E.KERNEL_REBUILD_DELAY * ENG.settings.fps_target)) + 2   # frames until a debounced rebuild runs
 
 
 def wait_rebuild(label):
@@ -450,6 +423,64 @@ if PM:
                 step(f"{button}: {lab} {end}", FRAMES, sliders={lab: end}, held={LMB}, cursor=SCENE)
     step("gas pressure P default", 1, sliders={"Gas Pressure P": 1.0, "Poly Index (Gamma)": 1.0})
     step("Gas: Cold Dust (None)", FRAMES, press={"Gas: Cold Dust (None)"})
+
+# --- frame rate caps (the script does not throttle, so this only presses the buttons)
+for cap in APP.panel.fps_caps:
+    step(f"FPS cap {cap:g}", 1, press={f"FPS cap: {cap:g}" if cap else "FPS cap: off"})
+    if APP.controls.fps_cap != cap:
+        FAILURES.append(f"FPS cap {cap:g}: the cap is {APP.controls.fps_cap}")
+
+
+# --- every cell size of the mesh and of the picture, with everything going on (PM)
+def resolution(physics, render):
+    """Press the buttons; the frame after them shows the notice, and the next one is drawn in the new resolution."""
+    step(f"physics x{physics}, render x{render}", 3, press={f"Physics x{physics}", f"Render x{render}"})
+    now = ENG.physics_multiplier, APP.mesh_renderer.render_multiplier
+    if now != (physics, render):
+        FAILURES.append(f"physics x{physics}, render x{render}: the multipliers are {now}")
+
+
+if PM:
+    PHYSICS_MULTIPLIERS = ENG.base_grid.multipliers()
+    for physics in PHYSICS_MULTIPLIERS:
+        for render in RENDER_MULTIPLIERS:
+            resolution(physics, render)
+            at = f"x{physics}/x{render}"
+            step(f"{at}: spawn", FRAMES, held={LMB}, cursor=SCENE)
+            step(f"{at}: erase", FRAMES, held={RMB}, cursor=SCENE)
+            for key in ('p', 'f'):                                  # both views on, then off
+                step(f"{at}: {key} on", FRAMES, held={key})
+                release()
+            step(f"{at}: views, wheel in", FRAMES, cursor=SCENE, call=lambda: WHEEL.add(5))
+            frame_ok(f"{at}: views")
+            for key in ('p', 'f'):
+                step(f"{at}: {key} off", 1, held={key})
+                release()
+            step(f"{at}: zoom out", FRAMES, held={DOWN})
+            step(f"{at}: reset", 1, held={'r'})
+            release()
+            frame_ok(at)
+    for kind, button in POTENTIAL_BUTTONS.items():
+        step(f"{kind} with another mesh", 1, press={button})
+        for physics in reversed(PHYSICS_MULTIPLIERS):
+            resolution(physics, 1)
+            step(f"{kind} x{physics}: spawn", FRAMES, held={LMB}, cursor=SCENE)
+            step(f"{kind} x{physics}: another range", 1, sliders={"Force Range": "min"})
+            wait_rebuild(f"{kind} x{physics}: another range (rebuilt)")
+            step(f"{kind} x{physics}: full range", 1, sliders={"Force Range": "max"})
+            wait_rebuild(f"{kind} x{physics}: full range (rebuilt)")
+    step("gas with another mesh", 1, press={"Gas: Isothermal (Linear)"})
+    for physics in PHYSICS_MULTIPLIERS:
+        resolution(physics, 1)
+        step(f"gas x{physics}: spawn", FRAMES, held={LMB}, cursor=SCENE)
+    step("Gas: Cold Dust (None)", 1, press={"Gas: Cold Dust (None)"})
+    step("a mesh with the panel hidden", 1, press={"Physics x1", "Render x1"})
+    step("hide panel (M)", 3, held={'m'})
+    release()
+    step("show panel (M)", 1, held={'m'})
+    if (ENG.physics_multiplier, APP.mesh_renderer.render_multiplier) != (1, 1):
+        FAILURES.append("the multipliers did not go back to 1 with the panel hidden")
+    release()
 
 # --- worst case together: strongest gravity, longest time step, no friction, smallest softening and range
 step("worst case", 1, press={"Force: Gravity"}, sliders={

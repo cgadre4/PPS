@@ -1,19 +1,23 @@
 """InputController / KeyEdges / Controls / panel API, driven by a scripted fake window (no GGUI)."""
+import ctypes
 import math
 from types import SimpleNamespace
 
 import pytest
 import taichi as ti
 
+from particle_mesh.physics import engine as E
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.themes import THEMES
-from particle_mesh.settings import SETTINGS
 from particle_mesh.ui.input import KEY_ZOOM_RATE, MAX_KEY_DT, WHEEL_ZOOM_STEP, InputController, KeyEdges
+from particle_mesh.ui.panel import PANEL_ZOOM_STEP, SimulationGUI
 from particle_mesh.ui.state import Controls
+from support import TEST_SETTINGS
 
 W, H = 1000, 500
-LIMITS = SETTINGS.slider("brush_radius")[:2]
+LIMITS = TEST_SETTINGS.slider("brush_radius")[:2]
+PICTURE = SimpleNamespace(picture=TEST_SETTINGS.view)       # all the panel wants of the mesh renderer
 
 
 class FakeWindow:
@@ -66,7 +70,7 @@ def rig():
 
     clock = FakeClock()
     controller = InputController(window, camera, W, H, LIMITS, wheel=take, clock=clock)
-    controls = Controls.from_settings()
+    controls = Controls.from_settings(TEST_SETTINGS)
     engine = FakeEngine()
     palettes = SimpleNamespace(cycle=lambda i, step=1: (i + step) % 5)
 
@@ -111,9 +115,9 @@ def test_pm_only_toggles_ignored_in_nbody(rig):
 def test_m_toggles_panel_and_arrow_click_reopens(rig):
     rig.frame(held={'m'})
     assert not rig.controls.ui_open
-    intent = rig.frame(held=(), cursor=(0.02, 0.97))
-    assert intent.hovering_ui                                   # the arrow is a UI element while the panel is hidden
-    rig.frame(held={ti.ui.LMB}, cursor=(0.02, 0.97))
+    rig.frame(held=(), cursor=(0.02, 0.97))
+    assert not rig.controls.ui_open
+    assert not rig.frame(held={ti.ui.LMB}, cursor=(0.02, 0.97)).spawn   # the arrow is a UI element while it is there
     assert rig.controls.ui_open
 
 
@@ -131,7 +135,7 @@ def test_pan_drag(rig, pan_keys):
     intent = rig.frame(held=pan_keys, cursor=(0.6, 0.4))
     ref.pan((0.6 - 0.5) * W, (0.4 - 0.5) * H)
     assert (rig.camera.cam_x, rig.camera.cam_y) == pytest.approx((ref.cam_x, ref.cam_y))
-    assert intent.modifying_view and not intent.spawn
+    assert not intent.spawn
 
 
 def test_ctrl_lmb_zoom_about_drag_start(rig):
@@ -143,7 +147,7 @@ def test_ctrl_lmb_zoom_about_drag_start(rig):
     ref.zoom_around_mouse(0.3 * W, 0.5 * H, math.exp((0.7 - 0.6) * 5.0))
     assert rig.camera.zoom == pytest.approx(ref.zoom)
     assert (rig.camera.cam_x, rig.camera.cam_y) == pytest.approx((ref.cam_x, ref.cam_y))
-    assert intent.modifying_view and not intent.spawn                   # Ctrl+LMB never spawns
+    assert not intent.spawn                                             # Ctrl+LMB never spawns
 
 
 def test_ctrl_rmb_resizes_brush_with_clamp(rig):
@@ -177,6 +181,7 @@ def test_z_no_longer_steers_the_view(rig):
 
 def test_spawn_and_erase_respect_panel(rig):
     assert not rig.frame(held={ti.ui.LMB}, cursor=(0.1, 0.5), ui_w=0.15).spawn      # over the panel
+    rig.frame()
     intent = rig.frame(held={ti.ui.LMB}, cursor=(0.5, 0.5), ui_w=0.15)
     assert intent.spawn and not intent.erase
     c = rig.controls
@@ -185,7 +190,87 @@ def test_spawn_and_erase_respect_panel(rig):
     assert (intent.world_x, intent.world_y) == pytest.approx(rig.camera.screen_to_world(0.5 * W, 0.5 * H))
     intent = rig.frame(held={ti.ui.RMB}, cursor=(0.5, 0.5))
     assert intent.erase and not intent.spawn
+    rig.frame()
     assert not rig.frame(held={ti.ui.RMB, ti.ui.CTRL}, cursor=(0.5, 0.5)).erase      # Ctrl steers the brush size
+
+
+# ---- a gesture belongs to whoever got the press
+
+LMB, RMB, MMB, CTRL, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SPACE
+PANEL, SCENE = (0.1, 0.5), (0.5, 0.5)
+
+
+@pytest.mark.parametrize("button,action", [(LMB, "spawn"), (RMB, "erase")])
+def test_slider_drag_past_the_panel_edge_does_not_paint(rig, button, action):
+    frames = [rig.frame(held={button}, cursor=(x, 0.5)) for x in (0.1, 0.14, 0.3, 0.5)]
+    assert not any(f.spawn or f.erase for f in frames)
+    rig.frame()
+    assert getattr(rig.frame(held={button}), action)
+
+
+def test_releasing_space_first_does_not_paint(rig):
+    rig.frame(held={SPACE, LMB}, cursor=SCENE)
+    rig.frame(held={SPACE, LMB}, cursor=(0.6, 0.5))
+    x = rig.camera.cam_x
+    assert not rig.frame(held={LMB}, cursor=(0.7, 0.5)).spawn
+    assert rig.camera.cam_x != x                                    # still panning
+    rig.frame()
+    assert rig.frame(held={LMB}).spawn
+
+
+@pytest.mark.parametrize("button,read", [(LMB, lambda r: r.camera.zoom), (RMB, lambda r: r.controls.radius)],
+                         ids=["zoom", "brush size"])
+def test_releasing_ctrl_first_continues_the_drag(rig, button, read):
+    rig.frame(held={CTRL, button}, cursor=SCENE)
+    rig.frame(held={CTRL, button}, cursor=(0.5, 0.52))
+    before = read(rig)
+    intent = rig.frame(held={button}, cursor=(0.5, 0.54))
+    assert not intent.spawn and not intent.erase
+    assert read(rig) == pytest.approx(before * math.exp(0.02 * 5.0))
+
+
+@pytest.mark.parametrize("held", [{CTRL, LMB}, {CTRL, RMB}, {MMB}, {SPACE, LMB}],
+                         ids=["zoom", "brush size", "middle", "space"])
+def test_view_drags_that_start_on_the_panel_do_nothing(rig, held):
+    cam = rig.camera
+    before = (cam.cam_x, cam.cam_y, cam.zoom, rig.controls.radius)
+    for cursor in (PANEL, (0.12, 0.6), (0.5, 0.7), (0.8, 0.2)):
+        intent = rig.frame(held=held, cursor=cursor)
+        assert not intent.spawn and not intent.erase
+    assert (cam.cam_x, cam.cam_y, cam.zoom, rig.controls.radius) == before
+
+
+def test_arrow_click_dragged_away_opens_the_panel_and_nothing_else(rig):
+    rig.controls.ui_open = False
+    for x in (0.02, 0.1, 0.5):
+        assert not rig.frame(held={LMB}, cursor=(x, 0.97)).spawn
+        assert rig.controls.ui_open
+
+
+def test_a_brush_drag_pauses_over_the_panel(rig):
+    assert [rig.frame(held={LMB}, cursor=c).spawn for c in (SCENE, PANEL, SCENE)] == [True, False, True]
+
+
+def test_ctrl_during_an_erase_does_not_interrupt_it(rig):
+    r0 = rig.controls.radius
+    rig.frame(held={RMB}, cursor=SCENE)
+    assert rig.frame(held={RMB, CTRL}, cursor=(0.5, 0.6)).erase and rig.controls.radius == r0
+
+
+def test_other_buttons_need_a_press_of_their_own(rig):
+    rig.frame(held={LMB}, cursor=SCENE)
+    intent = rig.frame(held={LMB, RMB})
+    assert intent.spawn and not intent.erase
+    intent = rig.frame(held={RMB})                                  # held since before the spawn ended
+    assert not intent.spawn and not intent.erase
+    rig.frame()
+    assert rig.frame(held={RMB}).erase
+
+
+def test_one_gesture_ends_and_the_next_starts_in_the_same_frame(rig):
+    assert rig.frame(held={LMB}, cursor=SCENE).spawn
+    intent = rig.frame(held={RMB})
+    assert intent.erase and not intent.spawn
 
 
 def test_zoom_out_stops_at_the_mesh_size(rig):
@@ -290,6 +375,7 @@ class FakeImGui:
         self.values = values
         self.press = set(press)
         self.sliders = []
+        self.texts = []
 
     def begin(self, *a):
         pass
@@ -297,8 +383,8 @@ class FakeImGui:
     def end(self):
         pass
 
-    def text(self, *a):
-        pass
+    def text(self, line):
+        self.texts.append(line)
 
     def button(self, label):
         return label in self.press
@@ -309,13 +395,10 @@ class FakeImGui:
 
 
 def test_panel_writes_controls_in_place(make_engine):
-    from particle_mesh.render.camera import SimulationCamera as Cam
-    from particle_mesh.settings import CONFIG
-    from particle_mesh.ui.panel import SimulationGUI
     eng = make_engine(0)
-    controls = Controls.from_settings()
-    gui = SimulationGUI(eng, Cam(W, H, eng.universe_w, eng.universe_h), CONFIG, Palettes(THEMES, eng.device),
-                        controls, scan=lambda: [])
+    controls = Controls.from_settings(TEST_SETTINGS)
+    gui = SimulationGUI(eng, SimulationCamera(W, H, eng.universe_w, eng.universe_h), TEST_SETTINGS,
+                        Palettes(THEMES, eng.device), controls, PICTURE, scan=lambda: [])
     imgui = FakeImGui({"Brush Radius": 123.0, "Spawn Velocity (x orbit)": -1.0, "Density (stars/px^2)": 0.5,
                        "Time Scale (Log)": 1.5})
     assert gui.render(imgui, 60.0) is None
@@ -324,16 +407,14 @@ def test_panel_writes_controls_in_place(make_engine):
 
 
 def _panel(make_engine):
-    from particle_mesh.settings import CONFIG
-    from particle_mesh.ui.panel import SimulationGUI
     eng = make_engine(0)
     cam = SimulationCamera(W, H, eng.universe_w, eng.universe_h)
-    gui = SimulationGUI(eng, cam, CONFIG, Palettes(THEMES, eng.device), Controls.from_settings(), scan=lambda: [])
+    gui = SimulationGUI(eng, cam, TEST_SETTINGS, Palettes(THEMES, eng.device), Controls.from_settings(TEST_SETTINGS),
+                        PICTURE, scan=lambda: [])
     return gui, cam
 
 
 def test_panel_zoom_slider_and_buttons(make_engine):
-    from particle_mesh.ui.panel import PANEL_ZOOM_STEP
     gui, cam = _panel(make_engine)
     centre = gui._scene_centre()
     assert centre == pytest.approx(((gui.ui_w + (1 - gui.ui_w) / 2) * W, H / 2))
@@ -349,17 +430,82 @@ def test_panel_zoom_slider_and_buttons(make_engine):
     assert cam.zoom == pytest.approx(cam.min_zoom)
 
 
+def test_panel_in_lennard_jones_mode(make_engine):
+    """It says when a dense scene weakens the force, and only sigma asks for a new kernel."""
+    gui, _ = _panel(make_engine)
+    engine = gui.engine
+    engine.set_potential("lennard_jones")
+    imgui = FakeImGui({"LJ Epsilon": 2000.0})
+    gui.render(imgui, 60.0)
+    assert engine.epsilon == 2000.0 and engine._kernel_dirty_since is None
+    assert not any("Dense scene" in line for line in imgui.texts)
+    engine.crowding._seen.value = 190
+    imgui = FakeImGui({"LJ Sigma": 80.0})
+    gui.render(imgui, 60.0)
+    assert engine._kernel_dirty_since is not None
+    assert "Dense scene: force divided by 190" in imgui.texts
+
+
+class Float32Gui(FakeImGui):
+    """Returns every value as ImGui does, which works in float32."""
+
+    def slider_float(self, label, value, lo, hi):
+        return ctypes.c_float(super().slider_float(label, value, lo, hi)).value
+
+
 def test_untouched_panel_zoom_slider_never_drifts(make_engine):
     """ImGui returns the slider value as a float32; an untouched slider must leave the camera alone."""
-    import numpy as np
     gui, cam = _panel(make_engine)
     cam.zoom_around_mouse(123.0, 45.0, 1.2345678)
     before = (cam.cam_x, cam.cam_y, cam.zoom)
-
-    class Float32Gui(FakeImGui):
-        def slider_float(self, label, value, lo, hi):
-            return float(np.float32(value))
-
     for _ in range(20):
         gui.render(Float32Gui({}), 60.0)
     assert (cam.cam_x, cam.cam_y, cam.zoom) == before
+
+
+# What each slider writes: the engine's attribute, or that of the Controls
+ENGINE_SLIDERS = {
+    "Potential Min (Log)": "pot_min_log", "Potential Max (Log)": "pot_max_log", "Field Min (Log)": "field_min_log",
+    "Field Max (Log)": "field_max_log", "Force Range": "gravity_range", "Gas Pressure P": "pressure_strength",
+    "Poly Index (Gamma)": "gamma", "Friction (Gas Cooling)": "friction", "Force Softening Length": "softening_length",
+    "Gravity (Log)": "G", "Coulomb Const (Log)": "G", "Spring K": "spring_k", "LJ Epsilon": "epsilon",
+    "LJ Sigma": "sigma", "Gravity Mag": "uniform_gravity_mag", "Gravity Angle (Deg)": "uniform_gravity_angle"}
+CONTROL_SLIDERS = {"Time Scale (Log)": "log_time", "Brush Radius": "radius", "Spawn Velocity (x orbit)": "spawn_vel",
+                   "Density (stars/px^2)": "spawn_density"}
+
+
+def test_untouched_sliders_never_drift(make_engine):
+    """Every value is one that float32 cannot hold, and stays exactly that until its slider moves; nor does an untouched
+    slider ask for a new kernel."""
+    gui, _ = _panel(make_engine)
+    engine, controls = gui.engine, gui.controls
+    engine.pressure_model = "polytropic"
+    targets = [(engine, name) for name in ENGINE_SLIDERS.values()] + \
+              [(controls, name) for name in CONTROL_SLIDERS.values()]
+    for target, name in targets:
+        setattr(target, name, 1.1)
+    seen = set()
+    for potential in E.POTENTIALS:
+        engine.potential_type = potential
+        for _ in range(3):
+            imgui = Float32Gui({})
+            gui.render(imgui, 60.0)
+            seen |= set(imgui.sliders)
+    assert seen == {*ENGINE_SLIDERS, *CONTROL_SLIDERS, "Zoom (log2)"}
+    assert [getattr(target, name) for target, name in targets] == [1.1] * len(targets)
+    assert engine._kernel_dirty_since is None
+
+
+def test_the_panel_shows_what_the_engine_has(make_engine):
+    """The engine's values are the only ones: what a command or a test sets is neither hidden nor overwritten."""
+    gui, _ = _panel(make_engine)
+    engine = gui.engine
+    gui.render(Float32Gui({}), 60.0)
+    engine.G, engine.friction, engine.softening_length = 7.7, 0.3, 2.2
+    gui.render(Float32Gui({}), 60.0)
+    assert (engine.G, engine.friction, engine.softening_length) == (7.7, 0.3, 2.2)
+    gui.render(Float32Gui({"Gravity (Log)": 0.5, "Friction (Gas Cooling)": 0.25}), 60.0)
+    assert (engine.G, engine.friction, engine.softening_length) == (10 ** 0.5, 0.25, 2.2)
+    assert engine._kernel_dirty_since is None
+    gui.render(Float32Gui({"Force Softening Length": 3.0}), 60.0)
+    assert engine.softening_length == 3.0 and engine._kernel_dirty_since is not None

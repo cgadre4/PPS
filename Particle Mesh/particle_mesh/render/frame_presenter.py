@@ -4,32 +4,24 @@ Brings finished frames from the simulation device to the window.
 A frame is an image plus, optionally, line vertices (the force arrows). submit() copies it into a host slot and present()
 hands a slot to GGUI.
 
-Overlapping: up to ~16M particles, GGUI's hand-off of a 4K image takes longer than the whole simulation step (AUDIT §12).
-With two slots, submit() only queues the copy and present() draws the previous frame, so the GPU computes one frame while
-the CPU hands over the one before. That costs one frame of latency. Without overlap there is one slot, a blocking copy
-and no added latency.
+Overlapping: with two slots, submit() only queues the copy and present() draws the previous frame, so the GPU computes one
+frame while the CPU hands over the one before. On an RTX 5090 that saves 0.3 to 1.6 ms of a frame with 4K images and about
+0.3 ms with 1080p ones (AUDIT §13), and costs one frame of latency. Without overlap there is one slot, a blocking copy and
+no added latency.
 """
 import numpy as np
+import taichi as ti
 import torch
 
 from particle_mesh.render import ggui_present
-from particle_mesh.runtime.device import record_event
-
-
-def _host_buffer(shape, dtype):
-    """Uninitialised host tensor, pinned if the torch accelerator supports it (faster readback, and the only kind it
-    fills without blocking)."""
-    try:
-        return torch.empty(shape, dtype=dtype, pin_memory=True)
-    except RuntimeError:
-        return torch.empty(shape, dtype=dtype)
+from particle_mesh.runtime.device import host_buffer, record_event
 
 
 class _Slot:
     """Host memory for one frame, and the event that completes with the copies into it."""
 
     def __init__(self, view_w, view_h):
-        self.image = _host_buffer((view_w, view_h), torch.int32)
+        self.image = host_buffer((view_w, view_h), torch.int32)
         self.image_array = self.image.numpy().view(np.uint32)
         self.lines = None               # allocated by the first frame that has lines
         self.has_lines = False
@@ -40,7 +32,7 @@ class _Slot:
         self.has_lines = lines is not None
         if self.has_lines:
             if self.lines is None or self.lines.shape != lines.shape:
-                self.lines = _host_buffer(lines.shape, torch.float32)
+                self.lines = host_buffer(lines.shape, torch.float32)
             self.lines.copy_(lines, non_blocking=not blocking)
         self.event = None if blocking else record_event(image.device)
 
@@ -51,7 +43,7 @@ class _Slot:
 
 
 class FramePresenter:
-    def __init__(self, view_w, view_h, overlap=False, line_width=0.001):
+    def __init__(self, view_w: int, view_h: int, overlap: bool = False, line_width: float = 0.001):
         """line_width: relative to the window height."""
         self.view_w = view_w
         self.view_h = view_h
@@ -61,7 +53,7 @@ class FramePresenter:
         self._submitted = 0             # frames since the last reset
         self._fallback = ggui_present.FallbackFields()
 
-    def submit(self, image, lines=None):
+    def submit(self, image: torch.Tensor, lines: torch.Tensor | None = None) -> None:
         """
         Queue a frame. image: (view_w, view_h) packed RGBA8 int32 on the sim device, GGUI [x, y] layout, y = 0 at the
         bottom. lines: None, or (n, VERTEX_STRIDE) float32 vertices on the sim device, two per line. Both may be dropped
@@ -72,7 +64,7 @@ class FramePresenter:
         self._slots[self._submitted % len(self._slots)].fill(image, lines, blocking=not self.overlap)
         self._submitted += 1
 
-    def present(self, canvas):
+    def present(self, canvas: ti.ui.Canvas) -> None:
         """Draw the newest frame or, when overlapping, the one before it (the first frame after a reset draws itself).
         Needs a submitted frame."""
         age = min(self._submitted, len(self._slots))
@@ -88,6 +80,6 @@ class FramePresenter:
             color = self._fallback.get("color", vertices[:, ggui_present.VERTEX_RGBA])
             canvas.lines(position, self.line_width, per_vertex_color=color)
 
-    def reset(self):
+    def reset(self) -> None:
         """Forget the queued frames, because nothing was drawn for a while: an outdated one must not flash up."""
         self._submitted = 0

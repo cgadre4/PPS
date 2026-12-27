@@ -3,7 +3,7 @@ Particle hot paths in pure PyTorch.
 
 Runs on any torch device (Intel XPU, CUDA, CPU) with no host copies, so it is the backend used whenever Taichi
 cannot share memory with the torch device (e.g. torch on XPU + Taichi on Vulkan). Every function is a plain
-tensor-in / tensor-out op so it can be wrapped with torch.compile or replaced by a Triton kernel later.
+tensor-in / tensor-out op; those that need scratch memory are given the backend's Buffers.
 
 Cloud-in-cell (CIC) assignment and interpolation use PyTorch's fused bilinear sampler (AUDIT §8 F02):
   - gather  = torch.nn.functional.grid_sample (bilinear, align_corners=False), which on a cell-centred grid is
@@ -20,16 +20,37 @@ import torch
 
 from particle_mesh.runtime.device import const_tensor as _const
 
-_BUFFERS = {}
 
+class Buffers:
+    """Persistent scratch buffers (zero-initialised once), reused every step. Each backend has its own, so they go when
+    its engine does."""
 
-def _buffer(name, shape, device, dtype=torch.float32):
-    """Persistent scratch buffer (zero-initialised once), reused every step."""
-    key = (name, tuple(shape), str(device), dtype)
-    t = _BUFFERS.get(key)
-    if t is None:
-        t = _BUFFERS[key] = torch.zeros(shape, device=device, dtype=dtype)
-    return t
+    def __init__(self):
+        self._tensors = {}
+
+    def get(self, name: str, shape: tuple[int, ...], device: torch.device) -> torch.Tensor:
+        key = (name, tuple(shape), str(device))
+        if key not in self._tensors:
+            self._tensors[key] = torch.zeros(shape, device=device)
+        return self._tensors[key]
+
+    def force_grids(self, grid_h: int, grid_w: int, device: torch.device,
+                    name: str = "forces") -> tuple[torch.Tensor, torch.Tensor]:
+        """(x, y) grids to write the accelerations of the field ("forces") or of the gas pressure ("accel") into:
+        interiors of one (2, H+2, W+2) padded buffer, so the gather only has to refresh its thin halo, without a copy."""
+        buf = self.get(name, (1, 2, grid_h + 2, grid_w + 2), device)
+        return buf[0, 0, 1:-1, 1:-1], buf[0, 1, 1:-1, 1:-1]
+
+    def padded_pair(self, name: str, gx: torch.Tensor, gy: torch.Tensor) -> torch.Tensor:
+        """(1, 2, H+2, W+2) padded buffer holding gx/gy with a refreshed halo. Zero-copy when gx/gy already are the
+        interiors returned by force_grids()."""
+        h, w = gx.shape
+        buf = self.get(name, (1, 2, h + 2, w + 2), gx.device)
+        if gx.data_ptr() != buf[0, 0, 1:-1, 1:-1].data_ptr():
+            buf[0, 0, 1:-1, 1:-1] = gx
+            buf[0, 1, 1:-1, 1:-1] = gy
+        _fill_halo(buf)
+        return buf
 
 
 class CICStencil:
@@ -37,13 +58,13 @@ class CICStencil:
     shared by the deposit and the force gather of that step."""
     __slots__ = ("grid", "grid_w", "grid_h")
 
-    def __init__(self, grid, grid_w, grid_h):
+    def __init__(self, grid: torch.Tensor, grid_w: int, grid_h: int):
         self.grid = grid
         self.grid_w = grid_w
         self.grid_h = grid_h
 
 
-def cic_stencil(pos, num_active, cell_size, grid_w, grid_h):
+def cic_stencil(pos: torch.Tensor, num_active: int, cell_size: float, grid_w: int, grid_h: int) -> CICStencil:
     """Normalised sampler coordinates on the (H+2, W+2) padded grid: padded cell index xp = x / cell_size + 0.5,
     and grid_sample's align_corners=False convention u = (2 * xp + 1) / (W + 2) - 1. One fused multiply-add."""
     wp, hp = grid_w + 2, grid_h + 2
@@ -64,22 +85,15 @@ def _fold_halo(padded):
     return padded[1:h + 1, 1:w + 1]
 
 
-def deposit(stencil, mass, num_active, density):
+def deposit(buffers: Buffers, stencil: CICStencil, mass: torch.Tensor, num_active: int, density: torch.Tensor) -> None:
     """CIC-scatter particle masses onto `density[:, :W]`, overwriting it. density is (H, W) or a wider (H, >= W)
     buffer; columns >= W are left untouched."""
     h, w = stencil.grid_h, stencil.grid_w
     weights = mass[:num_active].to(torch.float32).view(1, 1, 1, num_active)
-    zeros = _buffer("deposit_input", (1, 1, h + 2, w + 2), density.device)   # shape carrier; never written
+    zeros = buffers.get("deposit_input", (1, 1, h + 2, w + 2), density.device)   # shape carrier; never written
     padded, _ = torch.ops.aten.grid_sampler_2d_backward(
         weights, zeros, stencil.grid, 0, 1, False, [True, False])          # bilinear, border, align_corners=False
     density[:, :w].copy_(_fold_halo(padded[0, 0]))
-
-
-def force_buffers(grid_h, grid_w, device, name="forces"):
-    """(x, y) grids to write the accelerations of the field ("forces") or of the gas pressure ("accel") into: interiors
-    of one persistent (2, H+2, W+2) padded buffer, so the gather only has to refresh its thin halo, without a copy."""
-    buf = _buffer(name, (1, 2, grid_h + 2, grid_w + 2), device)
-    return buf[0, 0, 1:-1, 1:-1], buf[0, 1, 1:-1, 1:-1]
 
 
 def _fill_halo(buf):
@@ -91,44 +105,35 @@ def _fill_halo(buf):
     buf[:, :, :, w + 1] = buf[:, :, :, w]
 
 
-def _padded_pair(name, gx, gy):
-    """(1, 2, H+2, W+2) padded buffer holding gx/gy with a refreshed halo. Zero-copy when gx/gy already are the
-    interiors returned by force_buffers()."""
-    h, w = gx.shape
-    buf = _buffer(name, (1, 2, h + 2, w + 2), gx.device)
-    if gx.data_ptr() != buf[0, 0, 1:-1, 1:-1].data_ptr():
-        buf[0, 0, 1:-1, 1:-1] = gx
-        buf[0, 1, 1:-1, 1:-1] = gy
-    _fill_halo(buf)
-    return buf
-
-
 def _gather(buf, stencil):
     """Bilinear (CIC) interpolation of a (1, 2, H+2, W+2) buffer at the particles -> (2, N)."""
     return torch.nn.functional.grid_sample(buf, stencil.grid, mode='bilinear', padding_mode='border',
                                            align_corners=False)[0, :, 0, :]
 
 
-def gather_integrate(stencil, pos, vel, mass, num_active, force_x, force_y, dt, damping, use_charge, strength,
-                     accel_x=None, accel_y=None, uniform_accel=(0.0, 0.0)):
+def gather_integrate(buffers: Buffers, stencil: CICStencil, pos: torch.Tensor, vel: torch.Tensor, mass: torch.Tensor,
+                     num_active: int, force_x: torch.Tensor, force_y: torch.Tensor, dt: float, damping: float,
+                     use_charge: bool, strength: float, accel_x: torch.Tensor | None = None,
+                     accel_y: torch.Tensor | None = None, uniform_accel: tuple[float, float] = (0.0, 0.0)) -> None:
     """Interpolate forces at the particles, kick and drift (semi-implicit Euler), in place.
     force_x/force_y are scaled by `strength` and, with use_charge, by each particle's +/-1 charge; accel_x/accel_y
     (optional grids: gas pressure) and uniform_accel (uniform gravity) are added without those factors."""
     p = pos[:num_active]
     v = vel[:num_active]
-    acc = _gather(_padded_pair("forces", force_x, force_y), stencil)
+    acc = _gather(buffers.padded_pair("forces", force_x, force_y), stencil)
     if use_charge:
         acc = acc * mass[:num_active].to(acc.dtype)
     v.add_(acc.t(), alpha=dt * strength)
     if accel_x is not None:
-        v.add_(_gather(_padded_pair("accel", accel_x, accel_y), stencil).t(), alpha=dt)
+        v.add_(_gather(buffers.padded_pair("accel", accel_x, accel_y), stencil).t(), alpha=dt)
     if uniform_accel[0] != 0.0 or uniform_accel[1] != 0.0:
         v.add_(_const((uniform_accel[0] * dt, uniform_accel[1] * dt), v.device, v.dtype))
     v.mul_(damping)
     p.add_(v, alpha=dt)
 
 
-def splat_view(pos, num_active, cam_x, cam_y, scale, view_w, view_h):
+def splat_view(pos: torch.Tensor, num_active: int, cam_x: float, cam_y: float, scale: float, view_w: int,
+               view_h: int) -> torch.Tensor:
     """
     Count particles per viewport render cell. Returns integer counts, shape (view_w, view_h): x-major, i.e. GGUI's
     [x, y] image layout, so the renderer needs no transpose.
@@ -145,7 +150,7 @@ def splat_view(pos, num_active, cam_x, cam_y, scale, view_w, view_h):
     return counts.view(view_w + 2, view_h + 2)[1:-1, 1:-1]
 
 
-def sort_keys(pos, num_active, tile_size, tiles_x, tiles_y):
+def sort_keys(pos: torch.Tensor, num_active: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
     """Row-major tile index of each particle minus 32768, int16 (at most 65536 tiles). This backend never parks
     particles, so no key is reserved for them."""
     tiles = (pos[:num_active] * (1.0 / tile_size)).to(torch.int32).clamp_(min=0)

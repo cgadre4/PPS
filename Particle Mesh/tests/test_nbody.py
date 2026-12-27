@@ -6,12 +6,13 @@ import torch
 
 from particle_mesh.physics import engine as E
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
+from support import DEVICE, TEST_SETTINGS
 
 
 @pytest.mark.parametrize("potential", ["gravity", "harmonic", "lennard_jones", "coulomb"])
 @pytest.mark.parametrize("force_range", [300.0, math.inf], ids=["screened", "unscreened"])
 def test_taichi_kernel_matches_torch(potential, force_range):
-    dev = E.DEVICE
+    dev = DEVICE
     g = torch.Generator(device=dev).manual_seed(11)
     N = 1500
     pos = torch.rand(N, 2, device=dev, generator=g) * 800.0
@@ -20,7 +21,7 @@ def test_taichi_kernel_matches_torch(potential, force_range):
     params = dict(G=0.64, force_range=force_range, spring_k=0.1, epsilon=1000.0, sigma=20.0, softening_length=1.5)
     ref = DirectNBodySolver(dev, use_taichi=False).solve(pos, masses, potential, params)
     fused = DirectNBodySolver(dev, use_taichi=True).solve(pos, masses, potential, params)
-    for a, b in zip(ref, fused):
+    for a, b in zip(ref, fused, strict=True):
         assert a.device == b.device
         scale = float(a.abs().max()) + 1e-6
         assert float((a - b).abs().max()) <= 1e-4 * scale + 1e-4
@@ -34,7 +35,7 @@ def test_engine_uses_fused_kernel_by_default(make_engine):
 def test_nbody_mode_builds_nothing_of_the_pm_solver(make_engine, centre):
     """No field grids, no Fourier kernels, particle arrays of the N-body cap; and every command still works."""
     eng = make_engine(100, 'nbody')
-    assert eng.pm_solver is None and len(eng.pos) == eng.capacity() == E.NBODY_MAX_PARTICLES
+    assert eng.pm_solver is None and len(eng.pos) == eng.capacity() == TEST_SETTINGS.nbody_max_particles
     eng.warm_up()
     for potential in E.POTENTIALS:
         eng.set_potential(potential)

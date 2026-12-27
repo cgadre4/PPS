@@ -5,23 +5,18 @@ import math
 import pytest
 import torch
 
-from particle_mesh.physics import engine as E
 from particle_mesh.physics.pm_solver import CIC_DECONV_MAX_GAIN
 from particle_mesh.physics.potentials import attraction, unit_params
-from particle_mesh.settings import SETTINGS
+from support import CS, TEST_SETTINGS, WORLD_H, WORLD_W, make_engine
 
-CS = E.PHYSICS_CELL_SIZE
-CX, CY = E.UNIVERSE_W / 2.0, E.UNIVERSE_H / 2.0
+CX, CY = WORLD_W / 2.0, WORLD_H / 2.0
 
 
 @pytest.fixture(scope="module")
 def eng():
-    torch.manual_seed(0)
-    e = E.SimulationEngine(initial_particles=2)
-    e.uniform_gravity_mag = 0.0
-    e.sort_interval = 0
+    e = make_engine(2)
     e.G = 1.0
-    e.gravity_range = E.FORCE_RANGE_OFF
+    e.gravity_range = e.force_range_off
     e.friction = 0.0
     e.precompute_kernel()
     return e
@@ -60,9 +55,8 @@ def _pair_errors(eng, sep_cells, deconvolve, trials=12):
 
 
 def test_deconvolution_is_on_by_default_and_reaches_the_solver(eng):
-    assert SETTINGS.cic_deconvolve is True
-    fresh = E.SimulationEngine(initial_particles=0)
-    assert fresh.pm_solver.cic_deconvolve is SETTINGS.cic_deconvolve
+    assert TEST_SETTINGS.cic_deconvolve is True
+    assert make_engine().pm_solver.cic_deconvolve is TEST_SETTINGS.cic_deconvolve
 
 
 def test_deconvolution_window_is_capped(eng):
@@ -112,7 +106,7 @@ def test_lennard_jones_kernel_is_not_deconvolved(eng):
     s = eng.pm_solver
     s.cic_deconvolve = True
     params = unit_params(eng._physics_params())
-    scale = 1.0 / s.isolated_size ** 2 / s.phi_unit
+    scale = 1.0 / s.grid.isolated_size ** 2 / s.phi_unit
     for potential in ('lennard_jones', 'gravity'):
         plain = eng.pot_manager.get_fourier_kernel(potential, params).mul_(scale)
         assert torch.allclose(s.effective_kernel(potential, params), plain) == (potential == 'lennard_jones')

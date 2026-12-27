@@ -4,9 +4,7 @@ import math
 import pytest
 import torch
 
-from particle_mesh.physics import engine as E
-
-CS = E.PHYSICS_CELL_SIZE
+from support import CS, WORLD_H, WORLD_W
 
 
 def _pair_accel(make_engine, solver, potential, sep, q=(1, 1), G=1.0, spring_k=0.1):
@@ -18,7 +16,7 @@ def _pair_accel(make_engine, solver, potential, sep, q=(1, 1), G=1.0, spring_k=0
     eng.gravity_range = 8192.0
     eng.friction = 0.0
     eng.precompute_kernel()
-    cx, cy = E.UNIVERSE_W / 2.0 + CS / 2, E.UNIVERSE_H / 2.0 + CS / 2
+    cx, cy = WORLD_W / 2.0 + CS / 2, WORLD_H / 2.0 + CS / 2
     eng.pos[0] = torch.tensor([cx - sep / 2, cy])
     eng.pos[1] = torch.tensor([cx + sep / 2, cy])
     eng.vel[:2] = 0.0
@@ -56,7 +54,7 @@ def _clump(make_engine, n, radius, potential='gravity', mixed_charge=False):
     eng.pressure_model = 'isothermal'
     eng.pressure_strength = 100.0
     eng.precompute_kernel()
-    cx, cy = E.UNIVERSE_W / 2.0, E.UNIVERSE_H / 2.0
+    cx, cy = WORLD_W / 2.0, WORLD_H / 2.0
     g = torch.Generator(device=eng.device).manual_seed(3)
     eng.pos[:n] = torch.randn(n, 2, device=eng.device, generator=g) * radius + torch.tensor([cx, cy], device=eng.device)
     eng.vel[:n] = 0.0
@@ -96,7 +94,7 @@ def test_spawned_galaxy_equilibrium(make_engine, vel_mult, expect_stable, unifor
     eng.friction = 0.0
     eng.uniform_spawn = uniform_spawn
     eng.precompute_kernel()
-    cx, cy = E.UNIVERSE_W / 2.0, E.UNIVERSE_H / 2.0
+    cx, cy = WORLD_W / 2.0, WORLD_H / 2.0
     eng.add_galaxy(cx, cy, 300.0, count=200000, vel_mult=vel_mult)
     centre = torch.tensor([cx, cy], device=eng.device)
     r0 = (eng.pos[:eng.num_active] - centre).norm(dim=1).median().item()
@@ -115,7 +113,7 @@ def test_nbody_galaxy_equilibrium(make_engine):
     """Same equilibrium in direct N-body mode (velocities from the N-body field)."""
     eng = make_engine(0, 'nbody')
     eng.friction = 0.0
-    cx, cy = E.UNIVERSE_W / 2.0, E.UNIVERSE_H / 2.0
+    cx, cy = WORLD_W / 2.0, WORLD_H / 2.0
     eng.add_galaxy(cx, cy, 300.0, count=5000, vel_mult=1.0)
     centre = torch.tensor([cx, cy], device=eng.device)
     r0 = (eng.pos[:eng.num_active] - centre).norm(dim=1).median().item()

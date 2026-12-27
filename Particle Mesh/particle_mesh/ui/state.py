@@ -1,9 +1,23 @@
 """
 User-controlled values shared by the input handler, the panel and the frame loop.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from particle_mesh.settings import SETTINGS
+from particle_mesh.settings import Settings
+
+
+@dataclass
+class ResolutionRequest:
+    """The cell sizes that the panel's buttons ask for. The app grants them, but only after a frame has said so, because
+    that can block for a while."""
+    physics: int | None = None      # the wanted multiplier; None: leave it
+    render: int | None = None
+    announced: bool = False         # a frame with the notice is being drawn, or has been
+    problem: str = ""               # why the last one could not be granted
+
+    @property
+    def pending(self) -> bool:
+        return self.physics is not None or self.render is not None
 
 
 @dataclass
@@ -12,10 +26,13 @@ class Controls:
     spawn_vel: float        # spawn velocity multiplier (x circular orbit speed for gravity)
     spawn_density: float    # spawned particles per screen pixel^2
     log_time: float         # log10 of the time-scale multiplier
+    fps_cap: float          # frames per second at most; 0: as many as possible
     ui_open: bool = True    # panel visible
+    resolution: ResolutionRequest = field(default_factory=ResolutionRequest)
 
     @classmethod
-    def from_settings(cls, settings=SETTINGS):
+    def from_settings(cls, settings: Settings) -> "Controls":
         s = settings.slider
         return cls(radius=s("brush_radius")[2], spawn_vel=s("spawn_velocity")[2],
-                   spawn_density=s("spawn_density")[2], log_time=s("time_scale_log")[2])
+                   spawn_density=s("spawn_density")[2], log_time=s("time_scale_log")[2],
+                   fps_cap=settings.fps_target if settings.fps_cap is None else settings.fps_cap)

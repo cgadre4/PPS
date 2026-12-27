@@ -1,14 +1,16 @@
 """
 Composition root: builds the window, engine, renderers and UI, and runs the frame loop.
 
-Frame: input -> brush spawn/erase -> engine.step(dt) -> render (PM mesh or N-body circles) -> overlays -> ImGui
-panel -> window.show() -> FPS throttle (run() only). dt = (1 / FPS_TARGET) * 10**controls.log_time.
+Frame: another resolution, if asked for -> input -> brush spawn/erase -> engine.step(dt) -> render (PM mesh or N-body
+circles) -> overlays -> ImGui panel -> window.show() -> FPS throttle (run() only).
+dt = (1 / FPS_TARGET) * 10**controls.log_time, however many frames per second there are.
 """
 import time
+from collections.abc import Callable
 
 import taichi as ti
 
-from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.physics.engine import MeshError, SimulationEngine
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.circle_renderer import CircleRenderer
 from particle_mesh.render.colormap import Palettes
@@ -16,19 +18,46 @@ from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.overlays import BrushOverlay
 from particle_mesh.render.themes import THEMES
 from particle_mesh.runtime import bootstrap
-from particle_mesh.settings import CONFIG, SETTINGS
+from particle_mesh.runtime.device import get_torch_device
+from particle_mesh.runtime.upload_heap import hold_upload_heap
+from particle_mesh.settings import Settings, load_settings
 from particle_mesh.ui.input import InputController
 from particle_mesh.ui.panel import SimulationGUI
-from particle_mesh.ui.state import Controls
+from particle_mesh.ui.state import Controls, ResolutionRequest
 from particle_mesh.ui.wheel import attach_wheel
 
 WINDOW_TITLE = "PyTorch + Taichi Flexible Physical Sandbox"
 BACKGROUND = (0.02, 0.02, 0.03)
 
+WindowFactory = Callable[..., ti.ui.Window]     # called like ti.ui.Window
+
+
+class FrameLimiter:
+    """
+    Holds the frame rate at a cap by keeping a schedule. time.sleep wakes up a little late every time (0.2 to 0.3 ms on
+    Windows); sleeping for the rest of each frame by itself would lose that in every frame, 7 % of the rate at 240 FPS.
+    """
+
+    def __init__(self):
+        self._cap = None
+        self._due = 0.0         # when the last frame should have ended
+
+    def wait(self, cap: float) -> None:
+        """Call after every frame. cap: frames per second, 0 for no limit."""
+        now = time.perf_counter()
+        if cap != self._cap:
+            self._cap, self._due = cap, now
+        elif cap > 0:
+            # At most one frame behind: a slow frame must not be followed by a burst of fast ones
+            self._due = max(self._due + 1.0 / cap, now - 1.0 / cap)
+            if self._due > now:
+                time.sleep(self._due - now)
+
 
 class App:
-    def __init__(self, window, engine, camera, palettes, controls, controller, panel, brush, circle_renderer,
-                 mesh_renderer, settings=SETTINGS):
+    def __init__(self, window: ti.ui.Window, engine: SimulationEngine, camera: SimulationCamera, palettes: Palettes,
+                 controls: Controls, controller: InputController, panel: SimulationGUI, brush: BrushOverlay,
+                 circle_renderer: CircleRenderer, mesh_renderer: MeshRenderer, settings: Settings):
         self.window = window
         self.canvas = window.get_canvas()
         self.imgui = window.get_gui()
@@ -41,21 +70,41 @@ class App:
         self.brush = brush
         self.circle_renderer = circle_renderer
         self.mesh_renderer = mesh_renderer
+        self.upload_heap = None         # runtime.upload_heap.UploadHeapHold, set by build_app
         self.width = settings.width
         self.height = settings.height
-        self.target_frame_time = 1.0 / settings.fps_target
+        self.frame_dt = 1.0 / settings.fps_target       # simulated seconds per frame at time scale 1
         # FPS readout, refreshed every 0.5 s
         self.fps_display = 0.0
         self._fps_frames = 0
         self._fps_since = time.time()
 
-    def frame(self):
+    def _change_resolution(self):
+        """Grant what the panel's resolution buttons asked for. The frame after the click only says that it is coming."""
+        request = self.controls.resolution
+        if not request.pending:
+            return
+        if not request.announced:
+            request.announced = True
+            return
+        self.controls.resolution = done = ResolutionRequest()
+        if request.physics is not None:
+            try:
+                self.engine.set_physics_multiplier(request.physics)
+            except MeshError as error:
+                print(f"[Mesh] {error}")
+                done.problem = f"Not changed: {error}"
+        if request.render is not None:
+            self.mesh_renderer.set_render_multiplier(request.render)
+
+    def frame(self) -> None:
         """One frame, without the FPS throttle."""
+        self._change_resolution()
         engine, canvas, controls = self.engine, self.canvas, self.controls
         pm = engine.solver_type == 'pm'
 
         # Calculate active time delta based on time scale log slider
-        dt = self.target_frame_time * (10 ** controls.log_time)
+        dt = self.frame_dt * (10 ** controls.log_time)
 
         # FPS calculation
         self._fps_frames += 1
@@ -97,19 +146,25 @@ class App:
 
         self.window.show()
 
-    def run(self):
-        while self.window.running:
-            loop_start = time.time()
-            self.frame()
-            # Throttle FPS
-            loop_elapsed = time.time() - loop_start
-            if loop_elapsed < self.target_frame_time:
-                time.sleep(self.target_frame_time - loop_elapsed)
+    def run(self) -> None:
+        limiter = FrameLimiter()
+        try:
+            while self.window.running:
+                self.frame()
+                limiter.wait(self.controls.fps_cap)
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        """Give back what other programs could use. May be called more than once."""
+        if self.upload_heap is not None:
+            self.upload_heap.close()
+            self.upload_heap = None
 
 
-def overlaps_frames(choice, engine):
+def overlaps_frames(choice: bool | str, engine: SimulationEngine) -> bool:
     """Whether to show each PM frame one frame late while the GPU computes the next (display.OVERLAP_FRAMES). "auto":
-    where it was measured to pay off, on CUDA with the fused kernels, whose steps never wait for the GPU."""
+    where it was measured to pay off (AUDIT §13), on CUDA with the fused kernels, whose steps never wait for the GPU."""
     if choice == "auto":
         return engine.device.type == "cuda" and engine.kernels.fused
     if not isinstance(choice, bool):
@@ -117,21 +172,25 @@ def overlaps_frames(choice, engine):
     return choice
 
 
-def build_app(solver=None, window_factory=None, engine_factory=None, settings=SETTINGS):
+def build_app(settings: Settings, window_factory: WindowFactory | None = None,
+              engine_factory: Callable[[Settings], SimulationEngine] = SimulationEngine) -> App:
     """
-    Wires the app together. Requires bootstrap.init_taichi() first (the engine reads the active arch, CircleRenderer
-    creates Taichi fields).
-    window_factory defaults to ti.ui.Window, looked up at call time so test harnesses can patch it.
+    Wires the app together: everything it makes gets its sizes and start values from `settings`. Requires
+    bootstrap.init_taichi() first (the engine reads the active arch, CircleRenderer creates Taichi fields).
+    window_factory: ti.ui.Window by default. engine_factory(settings) makes the engine.
     """
     window_factory = window_factory or ti.ui.Window
-    engine_factory = engine_factory or SimulationEngine
+    # Before the window, whose first uploads would otherwise go into that heap. Released by App.close, or at exit. The
+    # N-body circles do not get any faster by it, so there the heap is left to other programs
+    upload_heap = hold_upload_heap(settings.hold_upload_heap, get_torch_device()) if settings.solver == "pm" else None
+    if upload_heap is not None:
+        print(f"Upload heap: holding {upload_heap.held_bytes >> 20} MiB (display.HOLD_UPLOAD_HEAP)")
     window = window_factory(WINDOW_TITLE, (settings.width, settings.height), vsync=False, pos=(0, 0))
     # Mouse wheel from the Windows message loop (GGUI has none); None elsewhere or if the window isn't found
     wheel = attach_wheel(WINDOW_TITLE)
     brush = BrushOverlay()
 
-    # Startup count and solver from the configuration (the engine caps N-body startup counts)
-    engine = engine_factory(solver=solver or settings.solver)
+    engine = engine_factory(settings)
     bootstrap.print_status(engine)
     engine.warm_up()
     engine.precompute_kernel()
@@ -139,20 +198,25 @@ def build_app(solver=None, window_factory=None, engine_factory=None, settings=SE
     # Colour themes on the sim device; the active index is engine.color_theme (engine.view)
     palettes = Palettes(THEMES, engine.device)
     camera = SimulationCamera(settings.width, settings.height, engine.universe_w, engine.universe_h)
-    circle_renderer = CircleRenderer()
+    circle_renderer = CircleRenderer(settings.circle_buffer_size)
     mesh_renderer = MeshRenderer(engine.kernels, settings, overlap=overlaps_frames(settings.overlap_frames, engine))
     # Brush, spawn, time-scale and panel state shared by input handling and the panel
     controls = Controls.from_settings(settings)
-    panel = SimulationGUI(engine, camera, CONFIG, palettes, controls)
+    panel = SimulationGUI(engine, camera, settings, palettes, controls, mesh_renderer)
     controller = InputController(window, camera, settings.width, settings.height, settings.slider("brush_radius")[:2],
                                  wheel=wheel.take if wheel is not None else None)
     app = App(window, engine, camera, palettes, controls, controller, panel, brush, circle_renderer, mesh_renderer,
               settings)
     app.wheel = wheel
+    app.upload_heap = upload_heap
     return app
 
 
-def main(solver=None, window_factory=None, engine_factory=None):
+def main(settings: Settings | None = None, window_factory: WindowFactory | None = None) -> App:
+    """Run the app until its window closes. settings: default, this machine's (load_settings). Returns the App."""
+    settings = settings or load_settings()
     bootstrap.configure_torch_env()
-    bootstrap.init_taichi()
-    build_app(solver, window_factory, engine_factory).run()
+    bootstrap.init_taichi(settings.taichi_backend)
+    app = build_app(settings, window_factory)
+    app.run()
+    return app

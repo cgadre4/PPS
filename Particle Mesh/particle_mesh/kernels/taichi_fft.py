@@ -40,7 +40,7 @@ _SPLIT_STEP = _STAGE2 + 256
 _nd = ti.types.ndarray
 
 
-def twiddles(device):
+def twiddles(device: torch.device) -> torch.Tensor:
     """
     All twiddle factors, packed complex64 -> int64, as four tables in the order the threads read them
     (w_n = exp(-2 pi i / n)): [q * THREADS + t] w_16384^(q t); [_STAGE1 + r * THREADS + t] w_4096^(r t);
@@ -56,14 +56,14 @@ def twiddles(device):
     return torch.view_as_complex(table).to(device).view(torch.int64)
 
 
-def thread_freq(device):
+def thread_freq(device: torch.device) -> torch.Tensor:
     """(4096,) frequency within a part held at index t + 256 r (thread t, value r) after the forward stages."""
     p = torch.arange(POINTS, device=device)
     t = p % THREADS
     return (t >> 4) | ((t & 15) << 4) | ((p // THREADS) << 8)
 
 
-def thread_kernel(kernel):
+def thread_kernel(kernel: torch.Tensor) -> torch.Tensor:
     """(S, M) real kernel, even in ky -> (M, 4, 4096) in the order the threads read it: entry (kx, q, p) is
     ky = 4 * thread_freq[p] + q. Only the rows ky <= S / 2 are read."""
     k = thread_freq(kernel.device)
@@ -174,15 +174,15 @@ def twiddle16(re0, im0, tw: ti.template(), first, stride, inverse: ti.template()
             a, b = cmul(re[4 * h], im[4 * h], hr, c * hi)
             re[4 * h] = a
             im[4 * h] = b
-    for l in ti.static(range(1, 4)):
-        lr, li = unpack(tw[first + l * stride])
+    for low in ti.static(range(1, 4)):
+        lr, li = unpack(tw[first + low * stride])
         for h in ti.static(range(4)):
-            a, b = cmul(re[4 * h + l], im[4 * h + l], lr, c * li)
+            a, b = cmul(re[4 * h + low], im[4 * h + low], lr, c * li)
             if ti.static(h > 0):
                 hr, hi = unpack(tw[first + 4 * h * stride])
                 a, b = cmul(a, b, hr, c * hi)
-            re[4 * h + l] = a
-            im[4 * h + l] = b
+            re[4 * h + low] = a
+            im[4 * h + low] = b
     return re, im
 
 

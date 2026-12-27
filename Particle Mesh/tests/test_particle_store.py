@@ -5,22 +5,24 @@ import pytest
 import torch
 
 from particle_mesh import kernels as K
+from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.interface import ALIVE_MIN, PARKED
-from particle_mesh.physics import engine as E
+from particle_mesh.physics import spawner
 from particle_mesh.physics.particles import ParticleStore
+from support import DEVICE
 
-FUSED = K.make_backend(E.DEVICE).fused
+FUSED = K.make_backend(DEVICE).fused
 needs_parking = pytest.mark.skipif(not FUSED, reason="this machine's backend never parks particles")
 GRID, SIZE = 8192, 8192.0       # 256 x 256 tiles: the last tile has the highest int16 key there is
 
 
 def _store(n=0, capacity=5000, grid=GRID, seed=0):
-    store = ParticleStore(capacity, grid, grid, SIZE / grid, E.DEVICE, K.make_backend(E.DEVICE))
+    store = ParticleStore(capacity, GridSpec(grid, grid, SIZE / grid), DEVICE, K.make_backend(DEVICE))
     if n:
-        g = torch.Generator(device=E.DEVICE).manual_seed(seed)
-        pos = torch.rand(n, 2, device=E.DEVICE, generator=g) * SIZE
+        g = torch.Generator(device=DEVICE).manual_seed(seed)
+        pos = torch.rand(n, 2, device=DEVICE, generator=g) * SIZE
         # vel and mass identify the particle, so that a mix-up between the arrays shows
-        store.append(pos, pos * 2.0, (torch.arange(n, device=E.DEVICE) % 100).to(torch.int8))
+        store.append(pos, pos * 2.0, (torch.arange(n, device=DEVICE) % 100).to(torch.int8))
     return store
 
 
@@ -28,6 +30,21 @@ def _park(store, rows):
     store.pos[rows] = PARKED
     store.vel[rows] = 0.0
     store.escaped += len(rows)
+
+
+@pytest.mark.skipif(DEVICE.type == "cpu", reason="counts GPU memory")
+def test_the_start_scene_needs_no_second_copy():
+    """At 100M particles a copy to append would take 1.6 GB, which torch then keeps."""
+    accelerator = getattr(torch, DEVICE.type)
+    store = _store(capacity=1000000)
+    accelerator.reset_peak_memory_stats()
+    before = accelerator.memory_allocated()
+    spawner.start_rectangle(store.pos, store.vel, 500.0, 300.0, 100.0, 40.0)
+    assert accelerator.max_memory_allocated() - before < 1e5
+    low, high = store.pos.min(dim=0).values.tolist(), store.pos.max(dim=0).values.tolist()
+    assert low == pytest.approx([450.0, 280.0], abs=0.1) and high == pytest.approx([550.0, 320.0], abs=0.1)
+    assert store.pos.mean(dim=0).tolist() == pytest.approx([500.0, 300.0], abs=0.2)
+    assert 4.9 < float(store.vel.abs().max()) <= 5.0
 
 
 def _rows(store, mask=None):
@@ -58,10 +75,10 @@ def test_sort_drops_only_the_parked():
     natural key is the one parked particles have."""
     for seed in range(5):
         store = _store(3000, seed=seed)
-        store.pos[1000:2000] = SIZE - 1.0 - torch.rand(1000, 2, device=E.DEVICE) * 30
+        store.pos[1000:2000] = SIZE - 1.0 - torch.rand(1000, 2, device=DEVICE) * 30
         store.vel[1000:2000] = store.pos[1000:2000] * 2.0
-        parked = torch.arange(500, 2500, 3, device=E.DEVICE)
-        live = torch.ones(3000, dtype=torch.bool, device=E.DEVICE)
+        parked = torch.arange(500, 2500, 3, device=DEVICE)
+        live = torch.ones(3000, dtype=torch.bool, device=DEVICE)
         live[parked] = False
         expected = _rows(store, live)
         _park(store, parked)
@@ -74,7 +91,7 @@ def test_sort_drops_only_the_parked():
 def test_the_escape_counter_can_never_cost_a_live_particle():
     """Rows overwritten by hand leave the counter too high; the sort counts the parked rows itself."""
     store = _store(100)
-    _park(store, torch.arange(10, device=E.DEVICE))
+    _park(store, torch.arange(10, device=DEVICE))
     store.pos[:10] = 77.0
     store.sort()
     assert store.num_active == 100
@@ -83,8 +100,8 @@ def test_the_escape_counter_can_never_cost_a_live_particle():
 @needs_parking
 def test_drop_parked_keeps_the_order():
     store = _store(1000)
-    parked = torch.tensor([0, 5, 6, 999], device=E.DEVICE)
-    live = torch.ones(1000, dtype=torch.bool, device=E.DEVICE)
+    parked = torch.tensor([0, 5, 6, 999], device=DEVICE)
+    live = torch.ones(1000, dtype=torch.bool, device=DEVICE)
     live[parked] = False
     pos, vel, masses = (t[:1000][live].clone() for t in (store.pos, store.vel, store.masses))
     assert not store.drop_parked()                              # nothing to drop, nothing moved
@@ -98,8 +115,8 @@ def test_drop_parked_keeps_the_order():
 @needs_parking
 def test_keep_drops_the_parked_too():
     store = _store(100)
-    _park(store, torch.tensor([3, 4], device=E.DEVICE))
-    keep = torch.ones(100, dtype=torch.bool, device=E.DEVICE)
+    _park(store, torch.tensor([3, 4], device=DEVICE))
+    keep = torch.ones(100, dtype=torch.bool, device=DEVICE)
     keep[50] = False                                            # the mask says to keep the parked rows
     assert store.keep(keep) and store.num_active == 97
     assert bool((store.pos[:97, 0] >= ALIVE_MIN).all()) and int(store.escaped) == 0
@@ -111,7 +128,7 @@ def test_drop_outside():
     store.pos[7] = torch.tensor([-0.1, 5.0])
     store.pos[8] = torch.tensor([5.0, SIZE])
     store.pos[9, 1] = float('nan')
-    expected = _rows(store, torch.tensor([i not in (7, 8, 9) for i in range(100)], device=E.DEVICE))
+    expected = _rows(store, torch.tensor([i not in (7, 8, 9) for i in range(100)], device=DEVICE))
     assert store.drop_outside() and store.num_active == 97
     assert torch.equal(_rows(store), expected)
 
@@ -120,8 +137,8 @@ def test_append_and_free_slots():
     store = _store(10, capacity=20)
     assert store.free_slots(20, 99) == 10 and store.free_slots(15, 6) == 5 and store.free_slots(5, 1) == 0
     assert store.free_slots(20, 3) == 3 and store.free_slots(20, 0) == 0
-    p = torch.full((4, 2), 3.0, device=E.DEVICE)
-    assert store.append(p, p + 1, torch.ones(4, dtype=torch.int8, device=E.DEVICE)) == (10, 14)
+    p = torch.full((4, 2), 3.0, device=DEVICE)
+    assert store.append(p, p + 1, torch.ones(4, dtype=torch.int8, device=DEVICE)) == (10, 14)
     assert store.num_active == 14 and bool((store.pos[10:14] == 3.0).all()) and bool((store.vel[10:14] == 4.0).all())
 
 
@@ -129,11 +146,11 @@ def test_append_and_free_slots():
 def test_parked_particles_make_room():
     store = _store(20, capacity=20)
     assert store.free_slots(20, 1) == 0
-    _park(store, torch.arange(6, device=E.DEVICE))
+    _park(store, torch.arange(6, device=DEVICE))
     assert store.free_slots(20, 9) == 6 and store.num_active == 14
     # Also when the arrays are not quite full but the request does not fit; not when it does
     store = _store(18, capacity=20)
-    _park(store, torch.arange(6, device=E.DEVICE))
+    _park(store, torch.arange(6, device=DEVICE))
     assert store.free_slots(20, 2) == 2 and store.num_active == 18
     assert store.free_slots(20, 7) == 7 and store.num_active == 12
 
@@ -141,9 +158,9 @@ def test_parked_particles_make_room():
 @needs_parking
 def test_park_disk():
     store = _store(3000)
-    _park(store, torch.tensor([3, 4], device=E.DEVICE))
+    _park(store, torch.tensor([3, 4], device=DEVICE))
     x, y, radius = 3000.0, 5000.0, 1500.0
-    distance = (store.pos[:3000].double() - torch.tensor([x, y], device=E.DEVICE)).norm(dim=1)
+    distance = (store.pos[:3000].double() - torch.tensor([x, y], device=DEVICE)).norm(dim=1)
     distance[3:5] = float('inf')
     assert (distance - radius).abs().min() > 1e-2               # nobody is within rounding of the edge
     stays = distance > radius
@@ -179,7 +196,7 @@ def test_key_changes_with_every_torch_write_and_only_then():
         "count": set_count,
         "sort": store.sort,
         "append": lambda: store.append(store.pos[:1] * 0, store.vel[:1] * 0, store.masses[:1]),
-        "removal": lambda: store.keep(torch.arange(store.num_active, device=E.DEVICE) != 4),
+        "removal": lambda: store.keep(torch.arange(store.num_active, device=DEVICE) != 4),
     }
     for name, write in writes.items():
         key = store.key()

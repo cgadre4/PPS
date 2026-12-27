@@ -6,6 +6,7 @@ import torch
 
 from particle_mesh.physics import engine as E
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
+from support import DEVICE
 
 
 def test_kernels_are_half_spectrum_and_real_where_possible(make_engine):
@@ -15,18 +16,16 @@ def test_kernels_are_half_spectrum_and_real_where_possible(make_engine):
     eng = make_engine()
     s = eng.pot_manager.isolated_size
     for force_range in (100.0, math.inf):
-        params = dict(G=1.0, force_range=force_range, spring_k=0.1, epsilon=1000.0, sigma=40.0)
+        params = dict(G=1.0, force_range=force_range, spring_k=0.1, epsilon=1000.0, sigma=40.0, softening_length=1.5)
         for potential in ('gravity', 'coulomb', 'harmonic', 'lennard_jones'):
             K = eng.pot_manager.get_fourier_kernel(potential, params)
             assert K.shape == (s, s // 2 + 1) and not K.is_complex() and K.dtype == torch.float32
-    assert not hasattr(eng.pm_solver, 'k_sq') and not hasattr(eng.pot_manager, 'k_sq')   # band-pass view gone
-    assert not hasattr(eng.pot_manager, 'kx_grid') and not hasattr(eng.pot_manager, 'r')
 
 
 @pytest.mark.parametrize("potential", ["gravity", "harmonic", "lennard_jones", "coulomb"])
 def test_nbody_tiling_matches_single_tile(potential):
     """AUDIT 3.5: row tiling must not change the result."""
-    dev = E.DEVICE
+    dev = DEVICE
     g = torch.Generator(device=dev).manual_seed(7)
     N = 1500
     pos = torch.rand(N, 2, device=dev, generator=g) * 800.0
@@ -35,7 +34,7 @@ def test_nbody_tiling_matches_single_tile(potential):
     params = dict(G=0.64, force_range=300.0, spring_k=0.1, epsilon=1000.0, sigma=20.0, softening_length=1.5)
     whole = DirectNBodySolver(dev, tile_elements=N * N, use_taichi=False).solve(pos, masses, potential, params)
     tiled = DirectNBodySolver(dev, tile_elements=N * 37, use_taichi=False).solve(pos, masses, potential, params)
-    for a, b in zip(whole, tiled):
+    for a, b in zip(whole, tiled, strict=True):
         assert torch.allclose(a, b, rtol=1e-4, atol=1e-3)
 
 

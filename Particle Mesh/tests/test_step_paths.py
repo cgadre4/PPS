@@ -2,9 +2,10 @@
 import pytest
 import torch
 
-from particle_mesh.physics import engine as E
 from particle_mesh import kernels as K
 from particle_mesh.kernels.grid_ops import neg_gradient
+from particle_mesh.physics import engine as E
+from support import CS, WORLD_H, WORLD_W
 
 
 def test_neg_gradient_matches_reference():
@@ -54,7 +55,7 @@ def test_field_interval_skips_solves(make_engine, monkeypatch):
     for _ in range(6):
         eng.step(1e-3)
     assert len(calls) == 3              # steps 0 (dirty and due), 2 and 4; steps 1, 3, 5 reuse the field
-    eng.add_galaxy(E.UNIVERSE_W / 2, E.UNIVERSE_H / 2, 50.0, count=1000, vel_mult=1.0)
+    eng.add_galaxy(WORLD_W / 2, WORLD_H / 2, 50.0, count=1000, vel_mult=1.0)
     before = len(calls)
     eng.step(1e-3)                      # step 6 is due anyway; spawn also forces a rebuild
     eng.step(1e-3)                      # step 7: skipped
@@ -65,7 +66,7 @@ def test_spawn_then_erase_flushes_orbit_speeds(make_engine):
     """F04: if particles are erased before the next step, pending orbit speeds are applied first."""
     eng = make_engine(0)
     eng.precompute_kernel()
-    cx, cy = E.UNIVERSE_W / 2, E.UNIVERSE_H / 2
+    cx, cy = WORLD_W / 2, WORLD_H / 2
     eng.add_galaxy(cx, cy, 200.0, count=5000, vel_mult=1.0)
     assert eng._pending_orbits
     eng.remove_particles(10.0, 10.0, 5.0)               # erase far away (nothing there)
@@ -109,13 +110,13 @@ def test_phi_is_the_true_potential(make_engine):
     eng.step(1e-6)
     s = eng.pm_solver
     assert s.strength == 0.5
-    assert torch.allclose(s.phi, s.phi_scaled * (2.0 * E.PHYSICS_CELL_SIZE * eng.G))
+    assert torch.allclose(s.phi, s.phi_scaled * (2.0 * CS * eng.G))
     fx, fy = torch.empty_like(s.phi), torch.empty_like(s.phi)
-    neg_gradient(s.phi, fx, fy, E.PHYSICS_CELL_SIZE)
+    neg_gradient(s.phi, fx, fy, CS)
     # At cell centres sample_forces reads one grid value: every 7th cell, edges included
-    j, i = torch.meshgrid(torch.arange(0, s.grid_h, 7, device=eng.device),
-                          torch.arange(0, s.grid_w, 7, device=eng.device), indexing='ij')
-    ax, ay = s.sample_forces(s.corners((torch.stack((i, j), -1).view(-1, 2) + 0.5) * E.PHYSICS_CELL_SIZE))
+    j, i = torch.meshgrid(torch.arange(0, s.grid.height, 7, device=eng.device),
+                          torch.arange(0, s.grid.width, 7, device=eng.device), indexing='ij')
+    ax, ay = s.sample_forces(s.corners((torch.stack((i, j), -1).view(-1, 2) + 0.5) * CS))
     scale = float(fx.abs().max())
     assert (fx[j, i].flatten() - ax).abs().max().item() <= 1e-5 * scale + 1e-12
     assert (fy[j, i].flatten() - ay).abs().max().item() <= 1e-5 * scale + 1e-12
@@ -127,7 +128,7 @@ def _pair_velocity(eng, centre, **params):
     x, y = centre
     for name, value in params.items():
         setattr(eng, name, value)
-    eng.pos[:2] = torch.tensor([[x, y], [x + E.UNIVERSE_W / 4, y]])
+    eng.pos[:2] = torch.tensor([[x, y], [x + WORLD_W / 4, y]])
     eng.vel[:2] = 0.0
     eng.step(1e-3)
     return eng.vel[0, 0].item()
@@ -160,7 +161,7 @@ def test_pressure_settings_act_on_steps_that_reuse_the_field(make_engine, centre
     eng.set_pressure_model('isothermal')
     eng.precompute_kernel()
     x, y = centre
-    cs = E.PHYSICS_CELL_SIZE
+    cs = CS
 
     def kick():
         eng.pos[:2] = torch.tensor([[x, y], [x + 2 * cs, y]])
@@ -205,7 +206,7 @@ def _count_deposits(eng, monkeypatch):
 def _fresh_density(eng):
     n, s = eng.num_active, eng.pm_solver
     out = torch.zeros_like(s.density_grid).contiguous()
-    K.make_backend(eng.device, eng.kernels.name).deposit(eng.pos, eng.masses, n, out, s.cell_size, s.grid_w)
+    K.make_backend(eng.device, eng.kernels.name).deposit(eng.pos, eng.masses, n, out, s.grid.cell_size, s.grid.width)
     return out
 
 
@@ -223,7 +224,7 @@ def test_plain_steps_need_no_deposit(make_engine, monkeypatch):
         assert (eng.pm_solver.density_grid - _fresh_density(eng)).abs().max() < 1e-4
 
 
-CX, CY = E.UNIVERSE_W / 2, E.UNIVERSE_H / 2
+CX, CY = WORLD_W / 2, WORLD_H / 2
 
 
 def _set_first_half(eng):
@@ -270,8 +271,8 @@ def test_the_field_never_uses_a_stale_density(make_engine, change, monkeypatch):
     monkeypatch.setattr(eng.pm_solver.convolution, "solve", lambda rho: (solved.append(rho.clone()), real(rho))[1])
     expected = _fresh_density(eng)
     eng.step(1e-3)
-    assert (solved[-1][:, :eng.pm_solver.grid_w] - expected).abs().max() < 1e-4
-    assert not solved[-1][:, eng.pm_solver.grid_w:].any()
+    assert (solved[-1][:, :eng.grid.width] - expected).abs().max() < 1e-4
+    assert not solved[-1][:, eng.grid.width:].any()
 
 
 def test_written_positions_change_the_next_force(make_engine, centre):

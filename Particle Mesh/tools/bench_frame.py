@@ -3,10 +3,12 @@ Frame-time benchmark on an offscreen window: medians and percentiles over the fr
 
     uv run python tools/bench_frame.py [counts...] [--present] [--zoom Z] [--field] [--frames N] [--warmup N]
                                        [--solver pm|nbody] [--potential P] [--range R] [--pressure M]
-                                       [--overlap auto|on|off] [--solve-only] [--app]
+                                       [--physics-multiplier M] [--render-multiplier M]
+                                       [--overlap auto|on|off] [--upload-heap auto|off] [--solve-only] [--app]
     e.g.  uv run python tools/bench_frame.py 1e6 16e6 --present
           uv run python tools/bench_frame.py 1e6 --solve-only         (PM field solve only)
           uv run python tools/bench_frame.py 1e6 --pressure isothermal
+          uv run python tools/bench_frame.py 1e6 --present --physics-multiplier 2 --render-multiplier 2
           uv run python tools/bench_frame.py 1e6 --zoom 4             (zoomed-in camera: most particles off screen)
           uv run python tools/bench_frame.py 1e4 2e4 --solver nbody   (direct N-body step + circles)
 
@@ -19,23 +21,31 @@ window.show() needs a visible window, so without --present the frame ends at GGU
 reading the window's depth buffer, which makes GGUI draw the frame. It overstates show() somewhat, because it also copies
 the depth buffer (33 MB at 4K) and waits for queued GPU work.
 
+--upload-heap off measures without the app's hold on the small CPU-visible GPU heap (runtime.upload_heap).
+
 Always A/B performance changes back to back (e.g. against a git worktree of master), never against stored numbers.
 """
 import argparse
+import dataclasses
+import functools
 import time
 
-import _common as C  # first: starts Taichi and torch the way the app does
 import taichi as ti
 import torch
 
+import _common as C  # first: starts Taichi and torch the way the app does
+from _offscreen import OffscreenWindow
 from particle_mesh.app import build_app, overlaps_frames
-from particle_mesh.physics import engine as E
-from particle_mesh.render import mesh_renderer as MR
+from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.circle_renderer import CircleRenderer
+from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.themes import THEMES
+from particle_mesh.runtime.device import get_torch_device
+from particle_mesh.runtime.upload_heap import hold_upload_heap
 
 OVERLAP = {"auto": "auto", "on": True, "off": False}
+UPLOAD_HEAP = {"auto": "auto", "off": False}
 
 
 def bench_solve(eng, calls, warmup=10):
@@ -70,12 +80,14 @@ class Scene:
         self.eng = eng
         self.canvas = window.get_canvas()
         self.colors = torch.tensor(THEMES["Standard Theme"], dtype=torch.float32, device=eng.device)
-        self.camera = SimulationCamera(MR.WIDTH, MR.HEIGHT, eng.universe_w, eng.universe_h)
-        self.camera.zoom_around_mouse(MR.WIDTH / 2.0, MR.HEIGHT / 2.0, args.zoom)
-        self.circles = CircleRenderer() if eng.solver_type == "nbody" else None
+        settings = eng.settings
+        self.dt = 1.0 / settings.fps_target
+        self.camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
+        self.camera.zoom_around_mouse(settings.width / 2.0, settings.height / 2.0, args.zoom)
+        self.circles = CircleRenderer(settings.circle_buffer_size) if eng.solver_type == "nbody" else None
         self.overlap = self.circles is None and overlaps_frames(OVERLAP[args.overlap], eng)
-        self.serial = MR.MeshRenderer(eng.kernels, overlap=False)
-        self.overlapped = MR.MeshRenderer(eng.kernels, overlap=True) if self.overlap else self.serial
+        self.serial = MeshRenderer(eng.kernels, settings, overlap=False)
+        self.overlapped = MeshRenderer(eng.kernels, settings, overlap=True) if self.overlap else self.serial
         self._window = window
         self._depth = None
         if args.present:
@@ -85,7 +97,7 @@ class Scene:
     def step(self):
         """Returns the step's splat, or None."""
         window = None if self.circles is not None else self.serial.window(self.camera)
-        return self.eng.step(1.0 / E.FPS_TARGET, window)
+        return self.eng.step(self.dt, window)
 
     def draw(self, renderer, counts):
         if self.circles is not None:
@@ -130,30 +142,11 @@ def bench_frame(scene, frames, warmup):
     return steps, presents, whole
 
 
-def bench_app(n, frames, solver):
+def bench_app(n, frames, settings, upload_heap):
     """Milliseconds of every App.frame (input, step, render, overlays, ImGui panel) on an offscreen window."""
-    class OffscreenWindow:
-        def __init__(self, name, res, vsync=False, pos=(0, 0)):
-            self._w = ti.ui.Window(name, res, vsync=vsync, show_window=False, pos=pos)
-            self.running = True
-
-        def __getattr__(self, k):
-            return getattr(self._w, k)
-
-        def get_cursor_pos(self):
-            return (0.6, 0.5)
-
-        def get_events(self, *args):
-            return []
-
-        def is_pressed(self, *keys):
-            return False
-
-        def show(self):  # the real show() needs a visible window; the frame is still built and uploaded
-            pass
-
-    app = build_app(solver, window_factory=OffscreenWindow,
-                    engine_factory=lambda solver: E.SimulationEngine(initial_particles=n, solver=solver))
+    # Not read back: the frame is built and uploaded, but not drawn, which is where the measurement ends
+    window = functools.partial(OffscreenWindow, read_back=False)
+    app = build_app(dataclasses.replace(settings, initial_particles=n, hold_upload_heap=upload_heap), window)
     times = []
     for k in range(frames + 5):
         start = time.perf_counter()
@@ -172,25 +165,37 @@ def main_():
     parser.add_argument("--field", action="store_true", help="also draw the force arrows")
     parser.add_argument("--frames", type=int, default=100, help="frames (or field solves) to time")
     parser.add_argument("--warmup", type=int, default=60, help="frames before the timing starts")
+    parser.add_argument("--render-multiplier", type=int, choices=RENDER_MULTIPLIERS,
+                        help="render cells this many screen pixels wide (default: RENDER_CELL_MULTIPLIER)")
     parser.add_argument("--solver", choices=("pm", "nbody"), default="pm", help="solver to time (default pm)")
     parser.add_argument("--overlap", choices=tuple(OVERLAP), default="auto", help="overlapped frames (default: as the app)")
+    parser.add_argument("--upload-heap", choices=tuple(UPLOAD_HEAP), default="auto",
+                        help="hold the small CPU-visible GPU heap (default: where the app would)")
     parser.add_argument("--solve-only", action="store_true", help="time only the PM field solve, with device events")
     parser.add_argument("--app", action="store_true",
                         help="time the whole App.frame instead (one count; default scene). For A/B only: offscreen, "
                              "GGUI's work is never presented, which stalls the shared GPU on the B390")
     C.add_scene_arguments(parser)
     args = parser.parse_args()
-    print(f"{C.describe(args)} view={MR.VIEW_W}x{MR.VIEW_H} zoom={args.zoom} field={args.field} solver={args.solver}")
+    settings = C.scene_settings(args, solver=args.solver, render_multiplier=args.render_multiplier)
+    print(f"{C.describe(args, settings)} view={settings.view.width}x{settings.view.height} zoom={args.zoom} "
+          f"field={args.field} solver={args.solver}")
 
     if args.app:
-        times, eng = bench_app(C.particle_count(args.counts[0], args.solver), args.frames, args.solver)
+        times, eng = bench_app(C.particle_count(args.counts[0], settings), args.frames, settings,
+                               UPLOAD_HEAP[args.upload_heap])
         print(f"{eng.num_active:>11,d}  kernels={eng.kernels.name:6s}  App.frame {C.summary(times)}")
         return
 
-    window = None if args.solve_only else ti.ui.Window("bench", (MR.WIDTH, MR.HEIGHT), show_window=False)
+    window = None
+    if not args.solve_only:
+        # Before the window and only for PM, as in build_app; released at exit
+        hold = hold_upload_heap(UPLOAD_HEAP[args.upload_heap], get_torch_device()) if args.solver == "pm" else None
+        print(f"upload heap: {f'holding {hold.held_bytes >> 20} of {hold.heap_bytes >> 20} MiB' if hold else 'not held'}")
+        window = ti.ui.Window("bench", (settings.width, settings.height), show_window=False)
     for count in args.counts:
-        n = C.particle_count(count, args.solver)
-        eng = C.build_engine(n, args, args.solver)
+        n = C.particle_count(count, settings)
+        eng = C.build_engine(n, args, settings)
         head = f"{n:>11,d}  kernels={eng.kernels.name:6s}"
         if args.solve_only:
             times, peak = bench_solve(eng, args.frames)

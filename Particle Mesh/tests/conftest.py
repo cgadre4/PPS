@@ -1,10 +1,12 @@
 """
 Shared test setup. Run from the Particle Mesh folder:  uv run pytest
+PPS_PROFILE=xpu uv run pytest -m machine  runs the tests of the machine's profile with the laptop's.
 
 Taichi is initialised exactly as the app does it (runtime.bootstrap: CUDA, else Vulkan, ...). Everything runs
 headless; tests that need a full app loop (test_smoke.py) start it in a subprocess because GGUI supports one window
 per process.
 """
+import functools
 import os
 import sys
 
@@ -14,38 +16,36 @@ PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PM_DIR)
 os.chdir(PM_DIR)
 
-from particle_mesh.runtime import bootstrap  # noqa: E402
+from particle_mesh.runtime import bootstrap
 
 bootstrap.configure_torch_env()
-bootstrap.init_taichi()
 
-import torch  # noqa: E402
-from particle_mesh.physics import engine as E  # noqa: E402
+import support
+
+bootstrap.init_taichi(support.machine_settings().taichi_backend)
 
 
 @pytest.fixture
 def make_engine():
-    """Factory for a deterministic engine: no uniform gravity, no sorting unless a test enables it."""
-    def _make(n=0, solver='pm'):
-        torch.manual_seed(0)
-        eng = E.SimulationEngine(initial_particles=n, solver=solver)
-        eng.uniform_gravity_mag = 0.0
-        eng.sort_interval = 0
-        return eng
-    return _make
+    """support.make_engine: a factory for deterministic engines."""
+    return support.make_engine
+
+
+@pytest.fixture
+def make_machine_engine():
+    """The same with this machine's settings. For tests marked `machine`."""
+    return functools.partial(support.make_engine, settings=support.machine_settings())
 
 
 @pytest.fixture(scope="session")
 def headless_canvas():
     """One offscreen GGUI window sized to the render-cell viewport (never call window.show() on it)."""
     import taichi as ti
-    from particle_mesh.render import mesh_renderer as MR
-    window = ti.ui.Window("tests", (MR.VIEW_W, MR.VIEW_H), show_window=False)
+    window = ti.ui.Window("tests", (support.VIEW.width, support.VIEW.height), show_window=False)
     return window, window.get_canvas()
 
 
 @pytest.fixture
 def centre():
     """World coordinates of a physics-cell centre near the middle of the universe."""
-    cs = E.PHYSICS_CELL_SIZE
-    return E.UNIVERSE_W / 2.0 + cs / 2.0, E.UNIVERSE_H / 2.0 + cs / 2.0
+    return support.WORLD_W / 2.0 + support.CS / 2.0, support.WORLD_H / 2.0 + support.CS / 2.0

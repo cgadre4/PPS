@@ -10,15 +10,17 @@ particle store and the renderers.
 import taichi as ti
 import torch
 
-from particle_mesh.kernels import torch_impl as KT
 from particle_mesh.kernels import taichi_impl as KTI
+from particle_mesh.kernels import torch_impl as KT
 from particle_mesh.kernels.grid_ops import gaussian_smooth, neg_gradient, pressure_acceleration
-from particle_mesh.kernels.interface import Gas, ParticleKernels, Push  # noqa: F401  (re-exported)
+from particle_mesh.kernels.interface import Gas, ParticleKernels, Particles, Push
 from particle_mesh.kernels.taichi_launch import launch
 from particle_mesh.runtime.device import taichi_shares_memory
+from particle_mesh.view_state import ViewWindow
 
 
-def nbody_accel(pos, masses, kind_id, strength, spring_k_over_n, epsilon, sigma, soft2, inv_range):
+def nbody_accel(pos: torch.Tensor, masses: torch.Tensor, kind_id: int, strength: float, spring_k_over_n: float,
+                epsilon: float, sigma: float, soft2: float, inv_range: float) -> tuple[torch.Tensor, torch.Tensor]:
     """
     Direct N-body accelerations with the fused Taichi kernel (taichi_impl.nbody_accel_kernel); returns (ax, ay)
     on pos.device. Zero-copy where Taichi shares memory with torch (CUDA, CPU). Otherwise (torch XPU + Taichi
@@ -38,36 +40,15 @@ def nbody_accel(pos, masses, kind_id, strength, spring_k_over_n, epsilon, sigma,
     return acc[:, 0], acc[:, 1]
 
 
-def _with_eager_fallback(fn, compiled):
-    """Call the torch.compile'd version; if compilation fails (e.g. no C compiler for Triton), fall back to eager."""
-    state = {"fn": compiled}
-
-    def call(*args, **kwargs):
-        try:
-            return state["fn"](*args, **kwargs)
-        except Exception as e:
-            if state["fn"] is fn:
-                raise
-            print(f"[kernels] torch.compile unavailable ({type(e).__name__}: {str(e).splitlines()[0][:120]}); "
-                  "using eager PyTorch")
-            state["fn"] = fn
-            return fn(*args, **kwargs)
-    return call
-
-
 class TorchBackend:
     name = "torch"
     fused = False
 
-    def __init__(self, use_compile=False):
-        self._build_stencil = KT.cic_stencil
-        self._gather = KT.gather_integrate
-        self._splat = KT.splat_view
-        if use_compile:
-            self._build_stencil = _with_eager_fallback(KT.cic_stencil, torch.compile(KT.cic_stencil, dynamic=True))
-            self._gather = _with_eager_fallback(KT.gather_integrate, torch.compile(KT.gather_integrate, dynamic=True))
-            self._splat = _with_eager_fallback(KT.splat_view, torch.compile(KT.splat_view, dynamic=True))
-            self.name = "torch+compile"
+    def __init__(self):
+        self.release_buffers()
+
+    def release_buffers(self) -> None:
+        self._buffers = KT.Buffers()
         self._stencil = None        # (positions, their version, other arguments, CICStencil) of the last deposit
 
     def _stencil_for(self, pos, n, cell_size, grid_w, grid_h):
@@ -78,32 +59,35 @@ class TorchBackend:
             known, version, known_args, stencil = self._stencil
             if known is pos and version == pos._version and known_args == args:
                 return stencil
-        stencil = self._build_stencil(pos, *args)
+        stencil = KT.cic_stencil(pos, *args)
         self._stencil = (pos, pos._version, args, stencil)
         return stencil
 
-    def deposit(self, pos, mass, n, density, cell_size, grid_w, tile=None):
-        KT.deposit(self._stencil_for(pos, n, cell_size, grid_w, density.shape[0]), mass, n, density)
+    def deposit(self, pos: torch.Tensor, mass: torch.Tensor, n: int, density: torch.Tensor, cell_size: float,
+                grid_w: int, tile: int | None = None) -> None:
+        KT.deposit(self._buffers, self._stencil_for(pos, n, cell_size, grid_w, density.shape[0]), mass, n, density)
 
-    def smooth(self, density, grid_w, weights):
+    def smooth(self, density: torch.Tensor, grid_w: int, weights: torch.Tensor) -> torch.Tensor:
         return gaussian_smooth(density[:, :grid_w], weights)
 
-    def advance(self, particles, phi_pad, density, cell_size, push, gas=None, window=None):
-        n, w, h = particles.num_active, particles.grid_w, particles.grid_h
-        fx, fy = KT.force_buffers(h, w, phi_pad.device)
+    def advance(self, particles: Particles, phi_pad: torch.Tensor, density: torch.Tensor, cell_size: float, push: Push,
+                gas: Gas | None = None, window: ViewWindow | None = None) -> torch.Tensor | None:
+        n, w, h, device = particles.num_active, particles.grid.width, particles.grid.height, phi_pad.device
+        buffers = self._buffers
+        fx, fy = buffers.force_grids(h, w, device)
         neg_gradient(phi_pad[:, :w], fx, fy, cell_size, prescaled=True)
         accel_x = accel_y = None
         if gas is not None:
-            accel_x, accel_y = pressure_acceleration(gas, cell_size, *KT.force_buffers(h, w, phi_pad.device, "accel"))
-        self._gather(self._stencil_for(particles.pos, n, cell_size, w, h), particles.pos, particles.vel,
-                     particles.masses, n, fx, fy, push.dt, push.damping, push.use_charge, push.strength, accel_x,
-                     accel_y, push.uniform)
+            accel_x, accel_y = pressure_acceleration(gas, cell_size, *buffers.force_grids(h, w, device, "accel"))
+        KT.gather_integrate(buffers, self._stencil_for(particles.pos, n, cell_size, w, h), particles.pos,
+                            particles.vel, particles.masses, n, fx, fy, push.dt, push.damping, push.use_charge,
+                            push.strength, accel_x, accel_y, push.uniform)
         self._stencil = None
 
-    def splat_view(self, pos, n, window):
-        return self._splat(pos, n, *window)
+    def splat_view(self, pos: torch.Tensor, n: int, window: ViewWindow) -> torch.Tensor:
+        return KT.splat_view(pos, n, *window)
 
-    def sort_keys(self, pos, n, tile_size, tiles_x, tiles_y):
+    def sort_keys(self, pos: torch.Tensor, n: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
         return KT.sort_keys(pos, n, tile_size, tiles_x, tiles_y)
 
 
@@ -111,17 +95,21 @@ class TaichiBackend:
     name = "taichi"
     fused = True
 
-    def __init__(self, block_local=None):
+    def __init__(self, block_local: bool | None = None):
         """block_local: deposit through shared memory (taichi_impl.BLOCK; CUDA only). None: wherever it runs."""
         self._block_local = block_local
         self._dummies = {}
+
+    def release_buffers(self) -> None:
+        pass                        # it keeps none
 
     def _uses_block_local(self, tile):
         if self._block_local is not None:
             return self._block_local
         return ti.lang.impl.current_cfg().arch == ti.cuda and tile <= KTI.MAX_LOCAL_TILE
 
-    def deposit(self, pos, mass, n, density, cell_size, grid_w, tile=None):
+    def deposit(self, pos: torch.Tensor, mass: torch.Tensor, n: int, density: torch.Tensor, cell_size: float,
+                grid_w: int, tile: int | None = None) -> None:
         # density may be wider than the mesh (contiguous (H, >= W) buffer; Taichi needs contiguous ndarrays): the
         # kernel only indexes columns < grid_w, so only those are cleared and the padding columns stay zero
         density[:, :grid_w].zero_()
@@ -131,11 +119,11 @@ class TaichiBackend:
             scalars += (tile,)
         launch(kernel, (pos, mass, density), n, scalars)
 
-    def park_disk(self, particles, x, y, radius):
+    def park_disk(self, particles: Particles, x: float, y: float, radius: float) -> None:
         launch(KTI.park_disk_kernel, (particles.pos, particles.vel, particles.escaped), particles.num_active,
                (float(x), float(y), float(radius)))
 
-    def smooth(self, density, grid_w, weights):
+    def smooth(self, density: torch.Tensor, grid_w: int, weights: torch.Tensor) -> torch.Tensor:
         rows, radius = density.shape[0], len(weights) // 2
         for along_x in (True, False):
             smoothed = torch.empty((rows, grid_w), device=density.device)
@@ -154,8 +142,9 @@ class TaichiBackend:
             self._dummies[key] = torch.zeros((1, 1), dtype=dtype, device=device)
         return self._dummies[key]
 
-    def advance(self, particles, phi_pad, density, cell_size, push, gas=None, window=None):
-        w, h, device = particles.grid_w, particles.grid_h, phi_pad.device
+    def advance(self, particles: Particles, phi_pad: torch.Tensor, density: torch.Tensor, cell_size: float, push: Push,
+                gas: Gas | None = None, window: ViewWindow | None = None) -> torch.Tensor | None:
+        w, h, device = particles.grid.width, particles.grid.height, phi_pad.device
         density[:, :w].zero_()
         gas_model, rho, gas_scalars = KTI.NO_GAS, self._dummy(torch.float32, device), (0.0, 1.0, 0.0)
         if gas is not None:
@@ -177,20 +166,20 @@ class TaichiBackend:
                         counts), particles.num_active, scalars, (gas_model, window is not None))
         return counts if window is not None else None
 
-    def splat_view(self, pos, n, window):
+    def splat_view(self, pos: torch.Tensor, n: int, window: ViewWindow) -> torch.Tensor:
         counts = torch.zeros((window.width, window.height), device=pos.device, dtype=torch.int32)
         if n > 0:
             launch(KTI.splat_view_kernel, (pos, counts), n, (float(window.cam_x), float(window.cam_y),
                                                              float(window.scale), window.width, window.height))
         return counts
 
-    def sort_keys(self, pos, n, tile_size, tiles_x, tiles_y):
+    def sort_keys(self, pos: torch.Tensor, n: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
         keys = torch.empty(n, dtype=torch.int16, device=pos.device)
         launch(KTI.sort_keys_kernel, (pos, keys), n, (1.0 / tile_size, tiles_x, tiles_y))
         return keys
 
 
-def make_backend(device, choice="auto", use_compile=False):
+def make_backend(device: torch.device, choice: str = "auto") -> ParticleKernels:
     """choice: "auto" | "torch" | "taichi" (from simulation.KERNEL_BACKEND)."""
     choice = (choice or "auto").lower()
     if choice not in ("auto", "torch", "taichi"):
@@ -202,4 +191,4 @@ def make_backend(device, choice="auto", use_compile=False):
             print(f"[kernels] Warning: Taichi cannot share memory with torch device '{device}'; every kernel call "
                   "will copy through the host. Set KERNEL_BACKEND to \"auto\" or \"torch\".")
         return TaichiBackend()
-    return TorchBackend(use_compile=use_compile)
+    return TorchBackend()
