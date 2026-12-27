@@ -12,6 +12,7 @@ from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.registry import POTENTIALS, Potential
 from particle_mesh.ui.panel import SimulationGUI
 from particle_mesh.ui.state import Controls
+from particle_mesh.view_state import ViewState
 from support import CS, DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, force_law, force_params, make_engine
 
 EACH = pytest.mark.parametrize("potential", POTENTIALS.values(), ids=list(POTENTIALS))
@@ -56,7 +57,7 @@ def test_a_new_row_is_found_by_everything(dummy):
     # The panel offers it, selects it and shows its parameter
     controls = Controls.from_settings(dummy)
     camera = SimpleNamespace(zoom=1.0, min_zoom=0.5, max_zoom=2.0, width=100, height=100)
-    panel = SimulationGUI(engine, camera, dummy, SimpleNamespace(names=["one"]), controls,
+    panel = SimulationGUI(engine, camera, dummy, SimpleNamespace(names=["one"]), controls, ViewState(),
                           SimpleNamespace(picture=TEST_SETTINGS.view), scan=lambda: [])
     seen = []
 

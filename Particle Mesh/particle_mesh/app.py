@@ -25,6 +25,7 @@ from particle_mesh.ui.input import InputController
 from particle_mesh.ui.panel import SimulationGUI
 from particle_mesh.ui.state import Controls, ResolutionRequest
 from particle_mesh.ui.wheel import attach_wheel
+from particle_mesh.view_state import ViewState
 
 WINDOW_TITLE = "PyTorch + Taichi Flexible Physical Sandbox"
 BACKGROUND = (0.02, 0.02, 0.03)
@@ -56,7 +57,7 @@ class FrameLimiter:
 
 class App:
     def __init__(self, window: ti.ui.Window, engine: SimulationEngine, camera: SimulationCamera, palettes: Palettes,
-                 controls: Controls, controller: InputController, panel: SimulationGUI, brush: BrushOverlay,
+                 controls: Controls, view: ViewState, controller: InputController, panel: SimulationGUI, brush: BrushOverlay,
                  circle_renderer: CircleRenderer, mesh_renderer: MeshRenderer, settings: Settings):
         self.window = window
         self.canvas = window.get_canvas()
@@ -65,6 +66,7 @@ class App:
         self.camera = camera
         self.palettes = palettes
         self.controls = controls
+        self.view = view                # what is shown, and how
         self.controller = controller
         self.panel = panel
         self.brush = brush
@@ -100,8 +102,8 @@ class App:
     def frame(self) -> None:
         """One frame, without the FPS throttle."""
         self._change_resolution()
-        engine, canvas, controls = self.engine, self.canvas, self.controls
-        pm = engine.solver_type == 'pm'
+        engine, canvas, controls, view = self.engine, self.canvas, self.controls, self.view
+        has_field = engine.solver.has_field
 
         # Calculate active time delta based on time scale log slider
         dt = self.frame_dt * (10 ** controls.log_time)
@@ -115,7 +117,7 @@ class App:
             self._fps_since = now
 
         # Keys, camera, panel toggles and this frame's brush action
-        intent = self.controller.process(engine, self.palettes, controls, self.panel.ui_w)
+        intent = self.controller.process(engine, view, self.palettes, controls, self.panel.ui_w)
         if intent.spawn:
             engine.add_galaxy(intent.world_x, intent.world_y, intent.world_radius, count=intent.spawn_count,
                               vel_mult=controls.spawn_vel)
@@ -123,14 +125,14 @@ class App:
             engine.remove_particles(intent.world_x, intent.world_y, intent.world_radius)
 
         # The PM step can draw the particles in the same pass that moves them (counts is None if it did not)
-        window = self.mesh_renderer.window(self.camera) if pm and not engine.view.show_potential else None
+        window = self.mesh_renderer.window(self.camera) if has_field and not view.show_potential else None
         counts = engine.step(dt, window)
 
         canvas.set_background_color(BACKGROUND)
-        active_map = self.palettes.get(engine.color_theme)
-        if pm and engine.num_active > 0:
+        active_map = self.palettes.get(view.palette)
+        if has_field and engine.num_active > 0:
             # Density or potential view and force arrows; possibly those of the previous frame (FramePresenter)
-            self.mesh_renderer.render_pm(canvas, engine, self.camera, active_map, view=engine.view, counts=counts)
+            self.mesh_renderer.render_pm(canvas, engine, self.camera, active_map, view, counts)
         else:
             self.mesh_renderer.reset()
             # Circles coloured by speed (or charge in Coulomb mode), computed on the sim device
@@ -199,19 +201,19 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
         engine.warm_up()
     engine.precompute_kernel()
 
-    # Colour themes on the sim device; the active index is engine.color_theme (engine.view)
-    palettes = Palettes(THEMES, engine.device)
+    palettes = Palettes(THEMES, engine.device)      # on the sim device; view.palette is the active one
+    view = ViewState.from_settings(settings)
     camera = SimulationCamera(settings.width, settings.height, engine.universe_w, engine.universe_h)
     circle_renderer = CircleRenderer(settings.circle_buffer_size)
     mesh_renderer = MeshRenderer(engine.kernels, settings, overlap=overlaps_frames(settings.overlap_frames, engine))
-    if warm_up and engine.solver_type == "pm":
-        mesh_renderer.warm_up(engine, camera, palettes.get(engine.color_theme))
+    if warm_up and engine.solver.has_field:
+        mesh_renderer.warm_up(engine, camera, palettes.get(view.palette), view)
     # Brush, spawn, time-scale and panel state shared by input handling and the panel
     controls = Controls.from_settings(settings)
-    panel = SimulationGUI(engine, camera, settings, palettes, controls, mesh_renderer)
+    panel = SimulationGUI(engine, camera, settings, palettes, controls, view, mesh_renderer)
     controller = InputController(window, camera, settings.width, settings.height, settings.param("brush_radius"),
                                  wheel=wheel.take if wheel is not None else None)
-    app = App(window, engine, camera, palettes, controls, controller, panel, brush, circle_renderer, mesh_renderer,
+    app = App(window, engine, camera, palettes, controls, view, controller, panel, brush, circle_renderer, mesh_renderer,
               settings)
     app.wheel = wheel
     app.upload_heap = upload_heap

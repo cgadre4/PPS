@@ -60,6 +60,9 @@ NO_PRESSURE = Pressure()
 
 
 class ParticleMeshSolver:
+    has_field = True        # a potential and a force on a mesh, for the views to show
+    has_gas = True          # gas pressure
+
     def __init__(self, grid: GridSpec, device: torch.device, potentials_manager: PotentialsManager,
                  kernels: ParticleKernels, crowding: Crowding | None = None, cic_deconvolve: bool = False,
                  convolution: Convolution | None = None):

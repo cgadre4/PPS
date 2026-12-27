@@ -14,6 +14,7 @@ from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.settings import Settings
 from particle_mesh.ui.image_loader import browse_custom_image, load_image_particles
 from particle_mesh.ui.state import Controls
+from particle_mesh.view_state import ViewState
 
 IMAGE_PATTERNS = ('*.png', '*.jpg', '*.jpeg', '*.tif', '*.tiff')
 # Zoom factor of the panel's Zoom In / Zoom Out buttons
@@ -39,21 +40,22 @@ def slider(gui: ti.ui.Gui, label: str, value: float, low: float, high: float) ->
 
 class SimulationGUI:
     def __init__(self, engine: SimulationEngine, camera: SimulationCamera, settings: Settings, palettes: Palettes,
-                 controls: Controls, mesh_renderer: MeshRenderer, browse: Callable = browse_custom_image,
+                 controls: Controls, view: ViewState, mesh_renderer: MeshRenderer, browse: Callable = browse_custom_image,
                  load: Callable = load_image_particles, scan: Callable[[], list[str]] = scan_images):
         """
-        The ImGui control panel. It calls engine commands, writes engine parameters and the shared Controls
-        (brush, spawn and time-scale values, requests for another resolution) in place. settings: the slider ranges and
+        The ImGui control panel. It calls engine commands and writes the shared Controls (brush, spawn and time-scale
+        values, requests for another resolution) and the ViewState (what is shown, and how) in place. settings: the slider ranges and
         the panel's size. mesh_renderer: whose resolution it shows. browse / load / scan are the image picker, image
         loader and folder scan (injectable for tests).
         """
         self.engine = engine
         self.mesh_renderer = mesh_renderer
         self.palettes = palettes  # colour themes (render.colormap.Palettes)
-        self.controls = controls  # ui.state.Controls
+        self.controls = controls
+        self.view = view
         self.camera = camera
         self.settings = settings
-        self._owners = {"engine": engine, "controls": controls, "view": engine.view}    # by ParamSpec.owner
+        self._owners = {"engine": engine, "controls": controls, "view": view}    # by ParamSpec.owner
         self._browse = browse
         self._load = load
         self._scan = scan
@@ -116,12 +118,12 @@ class SimulationGUI:
 
     def _resolution_controls(self, gui):
         """The buttons only ask. The app grants it after the next frame, which says so here (ui.state.ResolutionRequest)."""
-        engine, view, request = self.engine, self.mesh_renderer.picture, self.controls.resolution
+        engine, picture, request = self.engine, self.mesh_renderer.picture, self.controls.resolution
         grid = engine.grid
         gui.text("")
         gui.text("--- RESOLUTION ---")
         gui.text(f"Physics mesh {grid.width} x {grid.height}, cell {grid.cell_size:g} (x{engine.physics_multiplier})")
-        gui.text(f"Render {view.width} x {view.height} (x{view.cell})")
+        gui.text(f"Render {picture.width} x {picture.height} (x{picture.cell})")
         gui.text("Preparing the mesh..." if request.pending else request.problem)     # always a line: nothing jumps
         for multiplier in engine.base_grid.multipliers():
             if gui.button(f"Physics x{multiplier}"):
@@ -142,9 +144,8 @@ class SimulationGUI:
             self.engine.load_particles_from_array(np_coords)
 
     def render(self, gui: ti.ui.Gui, fps_display: float) -> None:
-        """Renders the ImGui panel. Its sliders write the engine's parameters and self.controls in place."""
-        engine, controls = self.engine, self.controls
-        pm = engine.solver_type == 'pm'
+        """Renders the ImGui panel."""
+        engine, controls, view = self.engine, self.controls, self.view
         gui.begin("Simulation Controls", 0.0, 0.0, self.ui_w, 1.0)
 
         # --- System Stats ---
@@ -154,7 +155,7 @@ class SimulationGUI:
         self._fps_controls(gui, fps_display)
 
         # The picture of N-body mode is made of dots, not of render cells
-        if pm:
+        if engine.solver.has_field:
             self._resolution_controls(gui)
 
         gui.text("")
@@ -164,8 +165,8 @@ class SimulationGUI:
             if gui.button(f"Force: {potential.label}"):
                 engine.set_potential(potential.key)
 
-        # --- Gas Pressure (PM Mode only) ---
-        if pm:
+        # --- Gas Pressure ---
+        if engine.solver.has_gas:
             gui.text("")
             gui.text("--- GAS PRESSURE ---")
             gui.text(f"Selected: {registry.GAS_MODELS[engine.pressure_model].label}")
@@ -176,13 +177,13 @@ class SimulationGUI:
         # --- Visual Theme Theme ---
         gui.text("")
         gui.text("--- VISUALS ---")
-        gui.text(f"Theme: {self.palettes.names[engine.color_theme]}")
+        gui.text(f"Theme: {self.palettes.names[view.palette]}")
         if gui.button("Next Color Theme"):
-            engine.color_theme = self.palettes.cycle(engine.color_theme)
+            view.palette = self.palettes.cycle(view.palette)
         self._zoom_controls(gui)
 
-        # --- Advanced View Settings (PM Mode only) ---
-        if pm:
+        # --- Advanced View Settings ---
+        if engine.solver.has_field:
             gui.text("")
             gui.text("--- VIEW SETTINGS ---")
             self._param(gui, "potential_min_log")
@@ -197,8 +198,8 @@ class SimulationGUI:
         # Universal Force Range (Yukawa screening)
         self._param(gui, "gravity_range")
 
-        # Gas pressure scaling (PM Mode only)
-        if pm:
+        # Gas pressure scaling
+        if engine.solver.has_gas:
             self._param(gui, "pressure")
             if registry.GAS_MODELS[engine.pressure_model].uses_gamma:
                 self._param(gui, "polytropic_gamma")
@@ -267,7 +268,7 @@ class SimulationGUI:
         gui.text("Space+LMB / MMB Drag: Pan View")
         gui.text("Wheel, Ctrl+LMB Drag or Up/Down: Zoom")
         gui.text("Ctrl+RMB Drag: Brush Size")
-        if pm:
+        if engine.solver.has_field:
             gui.text("P: Toggle Potential View")
             gui.text("F: Toggle Vector Field")
         gui.text("R: Reset View")

@@ -97,8 +97,8 @@ class ScriptedWindow(OffscreenWindow):
             "phase": self.phases.pop(0).name,
             "solver": app.engine.solver_type,
             "num_active": int(app.engine.num_active),
-            "show_potential": bool(app.engine.show_potential),
-            "show_field": bool(app.engine.show_field),
+            "show_potential": bool(app.view.show_potential),
+            "show_field": bool(app.view.show_field),
             "multipliers": [app.engine.physics_multiplier, app.mesh_renderer.render_multiplier],
             "lit_fraction": lit_fraction(self.last_image),
         }), flush=True)

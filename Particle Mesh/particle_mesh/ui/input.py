@@ -17,6 +17,7 @@ from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.ui.state import Controls
+from particle_mesh.view_state import ViewState
 
 # Every key/button the app reads
 DEFAULT_KEYS = (ti.ui.CTRL, 'p', 'f', 'r', 'm', ti.ui.SPACE, ti.ui.RIGHT, ti.ui.LEFT, ti.ui.UP, ti.ui.DOWN,
@@ -139,7 +140,8 @@ class InputController:
         self._last_time = now
         return min(max(dt, 0.0), MAX_KEY_DT)
 
-    def process(self, engine: SimulationEngine, palettes: Palettes, controls: Controls, ui_w: float) -> FrameIntent:
+    def process(self, engine: SimulationEngine, view: ViewState, palettes: Palettes, controls: Controls,
+                ui_w: float) -> FrameIntent:
         """Reads this frame's input, applies view/panel changes, and returns the brush action as a FrameIntent."""
         keys, camera, window = self.keys, self.camera, self.window
         width, height = self.width, self.height
@@ -160,13 +162,13 @@ class InputController:
 
         # Keyboard Toggles (Edge-Triggered)
         if keys.pressed(ti.ui.RIGHT):
-            engine.color_theme = palettes.cycle(engine.color_theme, 1)
+            view.palette = palettes.cycle(view.palette, 1)
         if keys.pressed(ti.ui.LEFT):
-            engine.color_theme = palettes.cycle(engine.color_theme, -1)
-        if keys.pressed('p') and engine.solver_type == 'pm':
-            engine.show_potential = not engine.show_potential
-        if keys.pressed('f') and engine.solver_type == 'pm':
-            engine.show_field = not engine.show_field
+            view.palette = palettes.cycle(view.palette, -1)
+        if keys.pressed('p') and engine.solver.has_field:
+            view.show_potential = not view.show_potential
+        if keys.pressed('f') and engine.solver.has_field:
+            view.show_field = not view.show_field
         if keys.pressed('r'):
             camera.reset()
         if keys.pressed('m'):

@@ -8,6 +8,7 @@ from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.themes import THEMES
+from particle_mesh.view_state import ViewState
 from support import DEVICE
 
 # With the machine's settings: the field solve of the 8192 mesh is not the one of the smaller meshes
@@ -63,6 +64,7 @@ class Scene:
         self.renderer = MR.MeshRenderer(eng.kernels, eng.settings, overlap=True)
         self.palettes = Palettes(THEMES, eng.device)
         self.theme = 0
+        self.view = ViewState.from_settings(eng.settings)
         self.centre = eng.universe_w / 2, eng.universe_h / 2
         self.zoom_in = False
 
@@ -89,13 +91,12 @@ class Scene:
 
     def zoom_with_arrows(self):
         self.zoom()
-        view = self.eng.view
         self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera), self.palettes.get(0),
-                                       view.field_min_log, view.field_max_log)
+                                       self.view.field_min_log, self.view.field_max_log)
 
     def zoom_the_potential(self):
         self.zoom()
-        self.renderer._potential_image(self.eng, self.camera, self.palettes.get(0), self.eng.view)
+        self.renderer._potential_image(self.eng, self.camera, self.palettes.get(0), self.view)
 
     def paint(self):
         self.eng.add_galaxy(*self.centre, 200.0, count=2000, vel_mult=1.0)

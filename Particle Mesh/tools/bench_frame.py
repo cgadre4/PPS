@@ -43,6 +43,7 @@ from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.themes import THEMES
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.runtime.upload_heap import hold_upload_heap
+from particle_mesh.view_state import ViewState
 
 OVERLAP = {"auto": "auto", "on": True, "off": False}
 UPLOAD_HEAP = {"auto": "auto", "off": False}
@@ -84,11 +85,13 @@ class Scene:
         self.dt = 1.0 / settings.fps_target
         self.camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
         self.camera.zoom_around_mouse(settings.width / 2.0, settings.height / 2.0, args.zoom)
-        self.circles = CircleRenderer(settings.circle_buffer_size) if eng.solver_type == "nbody" else None
+        self.circles = CircleRenderer(settings.circle_buffer_size) if not eng.solver.has_field else None
         self.overlap = self.circles is None and overlaps_frames(OVERLAP[args.overlap], eng)
         self.serial = MeshRenderer(eng.kernels, settings, overlap=False)
         self.overlapped = MeshRenderer(eng.kernels, settings, overlap=True) if self.overlap else self.serial
         self._window = window
+        self.view = ViewState.from_settings(settings)
+        self.view.show_field = args.field
         self._depth = None
         if args.present:
             from taichi.ui.staging_buffer import get_depth_ndarray
@@ -103,7 +106,7 @@ class Scene:
         if self.circles is not None:
             self.circles.render_nbody(self.canvas, self.eng, self.camera, self.colors)
         else:
-            renderer.render_pm(self.canvas, self.eng, self.camera, self.colors, counts=counts)
+            renderer.render_pm(self.canvas, self.eng, self.camera, self.colors, self.view, counts)
         if self._depth is not None:
             self._window.window.copy_depth_buffer_to_ndarray(self._depth.arr)
 
@@ -208,7 +211,6 @@ def main(argv=None):
             times, peak = bench_solve(eng, args.frames)
             print(f"{head}  solve {C.summary(times)}  peak {peak:5.2f} GB")
         else:
-            eng.show_field = args.field
             scene = Scene(eng, window, args)
             steps, presents, whole = bench_frame(scene, args.frames, args.warmup)
             fps = 1e3 / C.percentile(whole, 0.5)

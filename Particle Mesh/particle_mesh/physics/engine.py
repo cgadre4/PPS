@@ -13,7 +13,7 @@ from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential
 from particle_mesh.runtime.device import empty_cache, get_torch_device
 from particle_mesh.settings import Settings
-from particle_mesh.view_state import VIEW_FIELDS, ViewState, ViewWindow
+from particle_mesh.view_state import ViewWindow
 
 # Steps between clean-ups of particles that left the mesh, when no sort does it (SORT_INTERVAL 0)
 PARKED_CLEANUP_INTERVAL = 50
@@ -21,10 +21,6 @@ PARKED_CLEANUP_INTERVAL = 50
 
 class MeshError(RuntimeError):
     """The physics mesh could not be changed. The engine goes on with the one it had."""
-
-
-def _forward_to_view(name):
-    return property(lambda self: getattr(self.view, name), lambda self, value: setattr(self.view, name, value))
 
 
 class SimulationEngine:
@@ -71,9 +67,6 @@ class SimulationEngine:
         self.force_range_off = settings.param("gravity_range").high
 
         self.uniform_spawn = False
-
-        # Rendering & Visualization States (view toggles, colour ranges, theme)
-        self.view = ViewState.from_settings(settings)
 
         # Particle State Tensors. Direct N-body is O(N^2) work per step: with the fused Taichi kernel ~25k is interactive
         # on the Arc B390 (10k ~5 ms, 20k ~8-10 ms, 40k ~30 ms); the tiled torch fallback is ~30-100x slower.
@@ -131,6 +124,11 @@ class SimulationEngine:
             self.grid, self.device, self.pot_manager, self.kernels, self.crowding,
             cic_deconvolve=self.settings.cic_deconvolve,
             convolution=make_convolution(self.grid, self.device, fft_kernel))
+
+    @property
+    def solver(self) -> ParticleMeshSolver | DirectNBodySolver:
+        """The one in use. Ask it what there is to see and to set (has_field, has_gas), not solver_type."""
+        return self.nbody_solver if self.pm_solver is None else self.pm_solver
 
     @property
     def physics_multiplier(self) -> int:
@@ -499,8 +497,3 @@ class SimulationEngine:
         if hook is not None:
             self._tidy_particles()      # the pending speeds held it up: while painting, that is in every step
         return counts
-
-
-# View toggles, colour ranges and theme live in engine.view (a ViewState); engine.<name> forwards to it
-for _name in VIEW_FIELDS:
-    setattr(SimulationEngine, _name, _forward_to_view(_name))

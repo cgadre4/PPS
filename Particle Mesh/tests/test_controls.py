@@ -14,6 +14,7 @@ from particle_mesh.render.themes import THEMES
 from particle_mesh.ui.input import KEY_ZOOM_RATE, MAX_KEY_DT, WHEEL_ZOOM_STEP, InputController, KeyEdges
 from particle_mesh.ui.panel import PANEL_ZOOM_STEP, SimulationGUI
 from particle_mesh.ui.state import Controls
+from particle_mesh.view_state import ViewState
 from support import TEST_SETTINGS
 
 W, H = 1000, 500
@@ -42,10 +43,7 @@ class FakeWindow:
 
 class FakeEngine:
     def __init__(self, solver="pm"):
-        self.solver_type = solver
-        self.color_theme = 0
-        self.show_potential = False
-        self.show_field = False
+        self.solver = SimpleNamespace(has_field=solver == "pm")
 
 
 class FakeClock:
@@ -73,7 +71,7 @@ def rig():
     clock = FakeClock()
     controller = InputController(window, camera, W, H, BRUSH, wheel=take, clock=clock)
     controls = Controls.from_settings(TEST_SETTINGS)
-    engine = FakeEngine()
+    engine, view = FakeEngine(), ViewState()
     palettes = SimpleNamespace(cycle=lambda i, step=1: (i + step) % 5)
 
     def frame(held=(), cursor=None, ui_w=0.15, notches=0.0):
@@ -81,9 +79,9 @@ def rig():
         if cursor is not None:
             window.cursor = cursor
         wheel.notches += notches
-        return controller.process(engine, palettes, controls, ui_w)
+        return controller.process(engine, view, palettes, controls, ui_w)
 
-    return SimpleNamespace(window=window, camera=camera, controls=controls, engine=engine, frame=frame,
+    return SimpleNamespace(window=window, camera=camera, controls=controls, engine=engine, view=view, frame=frame,
                            clock=clock, wheel=wheel)
 
 
@@ -103,15 +101,15 @@ def test_key_edges_rising_edge_only():
 def test_toggles_fire_once_per_press(rig):
     rig.frame(held={'p', 'f', ti.ui.RIGHT})
     rig.frame(held={'p', 'f', ti.ui.RIGHT})
-    assert rig.engine.show_potential and rig.engine.show_field and rig.engine.color_theme == 1
+    assert rig.view.show_potential and rig.view.show_field and rig.view.palette == 1
     rig.frame(held={ti.ui.LEFT})
-    assert rig.engine.color_theme == 0
+    assert rig.view.palette == 0
 
 
 def test_pm_only_toggles_ignored_in_nbody(rig):
-    rig.engine.solver_type = "nbody"
+    rig.engine.solver.has_field = False
     rig.frame(held={'p', 'f'})
-    assert not rig.engine.show_potential and not rig.engine.show_field
+    assert not rig.view.show_potential and not rig.view.show_field
 
 
 def test_m_toggles_panel_and_arrow_click_reopens(rig):
@@ -402,7 +400,7 @@ def test_panel_writes_controls_in_place(make_engine):
     eng = make_engine(0)
     controls = Controls.from_settings(TEST_SETTINGS)
     gui = SimulationGUI(eng, SimulationCamera(W, H, eng.universe_w, eng.universe_h), TEST_SETTINGS,
-                        Palettes(THEMES, eng.device), controls, PICTURE, scan=lambda: [])
+                        Palettes(THEMES, eng.device), controls, ViewState(), PICTURE, scan=lambda: [])
     imgui = FakeImGui({"brush_radius": 2.0, "spawn_velocity": -1.0, "spawn_density": -0.5, "time_scale_log": 1.5})
     assert gui.render(imgui, 60.0) is None
     assert (controls.radius, controls.spawn_vel, controls.spawn_density, controls.log_time) == pytest.approx(
@@ -414,7 +412,7 @@ def _panel(make_engine):
     eng = make_engine(0)
     cam = SimulationCamera(W, H, eng.universe_w, eng.universe_h)
     gui = SimulationGUI(eng, cam, TEST_SETTINGS, Palettes(THEMES, eng.device), Controls.from_settings(TEST_SETTINGS),
-                        PICTURE, scan=lambda: [])
+                        ViewState.from_settings(TEST_SETTINGS), PICTURE, scan=lambda: [])
     return gui, cam
 
 

@@ -1,7 +1,7 @@
 """
 What the user has chosen to look at: view toggles, colour ranges and the colour theme (ViewState), and the part of the
 world on screen (ViewWindow).
-Pure Python (bottom layer), so the engine can hold one; the renderers and the panel read and write it.
+The app owns the one ViewState. Input and panel write it, the renderers read it, and the physics knows nothing of it.
 """
 from dataclasses import dataclass
 from typing import NamedTuple
@@ -27,12 +27,8 @@ class ViewState:
     pot_max_log: float = 6.0
     field_min_log: float = 0.0
     field_max_log: float = 3.0
-    color_theme: int = 0
+    palette: int = 0            # index of the colour theme (render.colormap.Palettes)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "ViewState":
         return cls(**{spec.attribute: spec.default for spec in settings.params.values() if spec.owner == "view"})
-
-
-# Names the engine forwards to its ViewState (engine.show_field is engine.view.show_field)
-VIEW_FIELDS = tuple(ViewState.__dataclass_fields__)

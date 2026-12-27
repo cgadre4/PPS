@@ -12,6 +12,7 @@ from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.themes import THEMES
+from particle_mesh.view_state import ViewState
 from support import DEVICE
 
 pytestmark = [pytest.mark.machine,
@@ -78,7 +79,7 @@ def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
     eng.warm_up()
     eng.precompute_kernel()
     before = eng.pos[:2000].clone()
-    renderer.warm_up(eng, camera, colors)
+    renderer.warm_up(eng, camera, colors, ViewState())
     assert eng.num_active == 2000 and torch.equal(eng.pos[:2000], before) and eng.step_count == 0
     done = set(compiled())
     eng.sort_interval = 1

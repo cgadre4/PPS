@@ -59,10 +59,10 @@ class MeshRenderer:
         particle pass draws the particles."""
         return camera.window(self.picture.width, self.picture.height, self.picture.cell)
 
-    def warm_up(self, engine: SimulationEngine, camera: SimulationCamera, color_map: torch.Tensor) -> None:
+    def warm_up(self, engine: SimulationEngine, camera: SimulationCamera, color_map: torch.Tensor,
+                view: ViewState) -> None:
         """Compute the potential view and the force arrows once, without drawing them: torch loads the code of each
         operation when it is first used, which would hold up the first frame that shows them."""
-        view = engine.view
         self._potential_image(engine, camera, color_map, view)
         self._arrows.vertices(engine, self.window(camera), color_map, view.field_min_log, view.field_max_log)
         self._view_grid = self._view_grid_key = None        # 66 MB at 4K, for a view that may never be opened
@@ -95,13 +95,12 @@ class MeshRenderer:
     # ------------------------------------------------------------------ frames
 
     def render_pm(self, canvas: ti.ui.Canvas, engine: SimulationEngine, camera: SimulationCamera,
-                  color_map: torch.Tensor, view: ViewState | None = None, counts: torch.Tensor | None = None) -> None:
+                  color_map: torch.Tensor, view: ViewState, counts: torch.Tensor | None = None) -> None:
         """
         Draws a full PM-mode frame: the particle density (or the potential view) and the optional force arrows.
-        view: a ViewState (default engine.view). counts: the particles per render cell, if engine.step(dt, window)
+        counts: the particles per render cell, if engine.step(dt, window)
         returned them (they are used up); otherwise they are counted here.
         """
-        view = engine.view if view is None else view
         if view.show_potential:
             image = self._potential_image(engine, camera, color_map, view)
         else:

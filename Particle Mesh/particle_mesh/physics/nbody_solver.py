@@ -20,6 +20,9 @@ def own_tile_count(pos: torch.Tensor, sigma: float) -> torch.Tensor:
 
 
 class DirectNBodySolver:
+    has_field = False       # see ParticleMeshSolver
+    has_gas = False
+
     def __init__(self, device: torch.device, crowding: Crowding | None = None, tile_elements: int = TILE_ELEMENTS,
                  use_taichi: bool = True):
         """crowding: potentials.Crowding, which the forces of crowded potentials are divided by; None: the plain pair law."""

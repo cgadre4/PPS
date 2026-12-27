@@ -12,6 +12,7 @@ from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.arrows import VERTICES_PER_ARROW, ForceArrows
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.ui.image_loader import load_image_particles
+from particle_mesh.view_state import ViewState
 from support import DEVICE, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W
 from test_presenter import RecordingCanvas
 
@@ -105,7 +106,7 @@ def test_things_are_drawn_where_the_cursor_put_them(make_engine, headless_canvas
     renderer = _renderer(multiplier)
     eng.pos[:50] = torch.tensor(camera.screen_to_world(pixel[0] + 0.5, pixel[1] + 0.5))
     eng.num_active = 50
-    renderer.render_pm(canvas, eng, camera, ramp)
+    renderer.render_pm(canvas, eng, camera, ramp, ViewState())
     lit = np.argwhere(window.get_image_buffer_as_numpy()[..., 1] > 0.5)
     assert len(lit) >= multiplier ** 2 / 2                  # GGUI blends neighbouring cells, which rounds the corners
     cell = np.array(pixel) // multiplier * multiplier       # its lower left pixel
@@ -159,7 +160,7 @@ def test_a_switch_shows_no_old_picture(make_engine, monkeypatch, ramp):
     """Overlapped frames appear one frame late. The one that is waiting when the size changes never does."""
     canvas = RecordingCanvas(monkeypatch)
     eng = make_engine(5000)
-    eng.show_field = True
+    view = ViewState(show_field=True)
     camera, renderer = _camera(), _renderer(1, overlap=True)
     latest = []
 
@@ -167,7 +168,7 @@ def test_a_switch_shows_no_old_picture(make_engine, monkeypatch, ramp):
         counts = eng.step(1e-2, renderer.window(camera))
         separate = eng.kernels.splat_view(eng.pos, eng.num_active, renderer.window(camera))
         latest.append(renderer._density_image(separate, camera, ramp).cpu().numpy().view(np.uint32))
-        renderer.render_pm(canvas, eng, camera, ramp, counts=counts)
+        renderer.render_pm(canvas, eng, camera, ramp, view, counts)
         return canvas.images[-1]
     draw()
     assert np.array_equal(draw(), latest[0])
@@ -195,16 +196,15 @@ def test_the_current_multiplier_changes_nothing():
 def test_twenty_switches_leave_no_memory_behind(make_engine, headless_canvas, ramp):
     _, canvas = headless_canvas
     eng = make_engine(5000)
-    eng.show_field = True
+    view = ViewState(show_field=True)
     camera, renderer = _camera(), _renderer(1, overlap=True)
 
     def round_trip():
         for multiplier in (2, 4, 1):
             renderer.set_render_multiplier(multiplier)
-            for view in (False, True):
-                eng.show_potential = view
+            for view.show_potential in (False, True):
                 for _ in range(2):
-                    renderer.render_pm(canvas, eng, camera, ramp, counts=eng.step(1e-3, renderer.window(camera)))
+                    renderer.render_pm(canvas, eng, camera, ramp, view, eng.step(1e-3, renderer.window(camera)))
         torch.cuda.synchronize()
         # The pinned memory that torch has, in use or kept for later
         return torch.cuda.memory_allocated(), torch.cuda.host_memory_stats()["allocated_bytes.current"]

@@ -18,7 +18,7 @@ from particle_mesh.render.frame_presenter import FramePresenter
 from particle_mesh.render.themes import THEMES
 from particle_mesh.runtime.device import copy_stream
 from particle_mesh.ui.state import Controls
-from particle_mesh.view_state import ViewWindow
+from particle_mesh.view_state import ViewState, ViewWindow
 from support import DEVICE, TEST_SETTINGS
 
 W, H = 6, 4
@@ -137,12 +137,12 @@ def test_the_copy_stream_changes_nothing_in_the_picture(make_engine, monkeypatch
     settings = eng.settings
     camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
     colors = Palettes(THEMES, eng.device).get(0)
-    eng.view.show_field = True
+    view = ViewState(show_field=True)
     for stream in (copy_stream(eng.device), None):
         monkeypatch.setattr(frame_presenter, "copy_stream", lambda device, stream=stream: stream)
         renderer = MR.MeshRenderer(eng.kernels, settings, overlap=True)
         for _ in range(2):
-            renderer.render_pm(canvas, eng, camera, colors)
+            renderer.render_pm(canvas, eng, camera, colors, view)
     assert len(canvas.images) == len(canvas.lines) == 4 and canvas.images[0].any()
     assert all(np.array_equal(image, canvas.images[0]) for image in canvas.images[1:])
     assert all(np.array_equal(vertices, canvas.lines[0][0]) for vertices, _ in canvas.lines[1:])
@@ -273,7 +273,7 @@ def make_app(eng, canvas, overlap):
     settings = eng.settings
     camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
     return A.App(StubWindow(canvas), eng, camera, Palettes(THEMES, eng.device), Controls.from_settings(settings),
-                 stub, stub, stub, None, MR.MeshRenderer(eng.kernels, settings, overlap=overlap), settings)
+                 ViewState.from_settings(settings), stub, stub, stub, None, MR.MeshRenderer(eng.kernels, settings, overlap=overlap), settings)
 
 
 @pytest.mark.parametrize("overlap", [False, True])
@@ -299,7 +299,7 @@ def check_frames(eng, monkeypatch, overlap):
         app.frame()
         r = app.mesh_renderer
         counts = splat(eng.pos, eng.num_active, r.window(app.camera))
-        image = r._density_image(counts, app.camera, app.palettes.get(eng.color_theme)).cpu().numpy()
+        image = r._density_image(counts, app.camera, app.palettes.get(app.view.palette)).cpu().numpy()
         size = r.picture.width, r.picture.height
         reference.append(np.ascontiguousarray(image).view(np.uint8).reshape(*size, 4)[..., :3])
     assert not separate_splats
