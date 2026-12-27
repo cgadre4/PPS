@@ -19,6 +19,10 @@ class Chord(NamedTuple):
 
 # Sorted as the help lists them
 KEYMAP: tuple[tuple[Chord, str], ...] = (
+    (Chord("space"), "play_pause"),                     # when it is let go: ui.gestures.Tap
+    (Chord("n"), "single_step"), (Chord("period"), "single_step"),
+    (Chord("minus"), "slower"), (Chord("j"), "slower"),
+    (Chord("plus"), "faster"), (Chord("plus", shift=True), "faster"), (Chord("k"), "faster"),   # shifted on some keyboards
     (Chord("p"), "view_potential"),
     (Chord("f"), "arrows"),
     (Chord("left"), "palette_previous"),

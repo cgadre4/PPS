@@ -56,6 +56,16 @@ def _flip(owner, attribute):
     return {"run": flip, "active": lambda session: getattr(getattr(session, owner), attribute)}
 
 
+def _play_pause(session):
+    session.playback.toggle()
+    session.notices.say("Paused" if session.playback.paused else "Running")
+
+
+def _single_step(session):
+    session.playback.single_step()
+    session.notices.say("One step")
+
+
 def _change_palette(step):
     def change(session):
         view, palettes = session.view, session.palettes
@@ -123,6 +133,11 @@ def _choices():
 def build() -> Mapping[str, Command]:
     """The table. For tests that change one of the tables it is made from."""
     rows = [
+        Command("play_pause", "Pause", "Time", "Stop the time, or let it go on. You can paint and erase meanwhile",
+                _play_pause, active=lambda s: s.playback.paused),
+        Command("single_step", "One step", "Time", "Pause, and go on by a single step", _single_step),
+        Command("slower", "Slower", "Time", "Smaller time steps", lambda s: s.change_speed(faster=False)),
+        Command("faster", "Faster", "Time", "Larger time steps", lambda s: s.change_speed(faster=True)),
         Command("view_density", "Density", "View", "Show how many particles there are", _show_density,
                 enabled=_has_field, active=lambda s: not s.view.show_potential, refusal=MESH_ONLY),
         Command("view_potential", "Potential", "View", "Show the potential of the field instead of the particles",

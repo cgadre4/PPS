@@ -38,6 +38,9 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Wheel, Ctrl + left drag, up/down arrows | zoom |
 | Middle drag, Space + left drag | pan |
 | Ctrl + right drag | brush size |
+| Space | pause, and go on. You can paint and erase meanwhile |
+| N or . | one step |
+| - and + (or J and K) | slower, faster |
 | R | reset the view |
 | P, F | potential view, force arrows (particle mesh only) |
 | Left/right arrows | colour theme |

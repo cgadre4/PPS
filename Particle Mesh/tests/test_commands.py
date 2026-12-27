@@ -76,7 +76,7 @@ def _state(session):
     """Everything a command may change, except on the screen."""
     engine = session.engine
     return copy.deepcopy((
-        session.controls, session.view, session.quit, engine.potential_type, engine.pressure_model, engine.uniform_spawn,
+        session.controls, session.view, session.playback, session.quit, engine.potential_type, engine.pressure_model, engine.uniform_spawn,
         (session.camera.cam_x, session.camera.cam_y, session.camera.zoom), session.notices.current, engine.num_active))
 
 

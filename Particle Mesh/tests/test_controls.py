@@ -517,10 +517,10 @@ def _panel(make_engine, **options):
 
 def test_panel_writes_controls_in_place(make_engine):
     session, render = _panel(make_engine)
-    render(FakeImGui({"brush_radius": 2.0, "spawn_velocity": -1.0, "spawn_density": -0.5, "time_scale_log": 1.5}))
+    render(FakeImGui({"brush_radius": 2.0, "spawn_velocity": -1.0, "spawn_density": -0.5, "time_scale": 0.5}))
     controls = session.controls
-    assert (controls.radius, controls.spawn_vel, controls.spawn_density, controls.log_time) == pytest.approx(
-        (100.0, -1.0, 10.0 ** -0.5, 1.5))           # those with a logarithmic scale slide by the exponent
+    assert (controls.radius, controls.spawn_vel, controls.spawn_density, controls.time_scale) == pytest.approx(
+        (100.0, -1.0, 10.0 ** -0.5, 10.0 ** 0.5))           # those with a logarithmic scale slide by the exponent
 
 
 def test_panel_zoom_slider_and_buttons(make_engine):

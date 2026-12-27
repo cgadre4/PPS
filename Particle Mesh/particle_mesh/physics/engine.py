@@ -94,6 +94,7 @@ class SimulationEngine:
         self.sort_interval = settings.sort_interval
         self._last_sort = -math.inf     # step_count when the last sort began; -inf: never, on this mesh
         self.step_count = 0
+        self.sim_time = 0.0             # seconds simulated so far
         # Opt-in multi-rate PM: rebuild the field (deposit + FFT) every FIELD_INTERVAL steps; 1 = every step
         self.field_interval = settings.field_interval
         self._field_dirty = True       # particles added/removed or kernel changed since the last field solve
@@ -482,6 +483,7 @@ class SimulationEngine:
         wants to draw the particles. Returns their counts per render cell, (window.width, window.height), when the
         step's own particle pass could draw them (PM with fused kernels), else None: use kernels.splat_view then.
         """
+        self.sim_time += dt
         self._follow_parameters()
         if self.num_active == 0:
             self.crowding.reset()
@@ -510,6 +512,35 @@ class SimulationEngine:
             self._field_dirty = True
         return counts
 
+    def refresh(self, dt: float, need_field: bool = False) -> None:
+        """
+        Call it instead of step() in a frame while the simulation is paused. No particle moves, but what else a step does
+        goes on: painted disks get their speeds, a changed force law gets its kernel (one stage per call), and with
+        need_field, for the potential view and the force arrows, the field follows the particles and the parameters. dt:
+        what step() would get; the gas depends on it.
+        """
+        self._follow_parameters()
+        if self.num_active == 0:
+            self.crowding.reset()
+            return
+        if self.solver_type == 'nbody':
+            self._flush_pending_orbits()
+        elif need_field or self._pending_orbits:
+            self._prepare_field(dt, self._field_dirty)
+        if self.potential.crowded:
+            self.crowding.poll()
+        if self._parks:
+            self.particles.tick()
+
+    def _prepare_field(self, dt, recompute):
+        self.pm_solver.prepare(self.particles, self.potential, self.force_params, self.pressure, dt, recompute,
+                               self._orbits_hook())
+        self._field_dirty = False
+
+    def _orbits_hook(self):
+        """before_gather for the solver, if there are speeds to set."""
+        return (lambda _solver: self._apply_pending_orbits(self._field_at)) if self._pending_orbits else None
+
     def _step_nbody(self, dt, damping, uniform):
         n = self.num_active
         ax, ay = self.nbody_solver.solve(self.pos[:n], self.masses[:n], self.potential, self.force_params)
@@ -525,10 +556,7 @@ class SimulationEngine:
             self.crowding.reset()
             return None
         recompute = (self._field_dirty or self.field_interval <= 1 or self.step_count % self.field_interval == 0)
-        hook = None
-        if self._pending_orbits:
-            def hook(_solver):
-                self._apply_pending_orbits(self._field_at)
+        hook = self._orbits_hook()
         counts = self.pm_solver.step(
             self.particles,
             self.potential,

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import taichi as ti
 
 from particle_mesh.ui import commands, keymap
-from particle_mesh.ui.gestures import Gesture, TypingGuard
+from particle_mesh.ui.gestures import Gesture, Tap, TypingGuard
 from particle_mesh.ui.session import Session
 from particle_mesh.ui.win32 import KeyPress, WindowHook
 
@@ -91,6 +91,7 @@ class InputController:
         self.wheel = wheel or (hook.take_wheel if hook is not None else lambda: 0.0)
         self.keys = KeyEdges(window, dict.fromkeys(HELD_KEYS + (COMMAND_KEYS if hook is None else ())))
         self.typing = TypingGuard()
+        self.space = Tap()
         self.zoom_anchor = (0.5, 0.5)     # normalised cursor position where the zoom drag started
         self.brush_anchor = (0.5, 0.5)    # normalised cursor position where the brush resize drag started
         self.prev_mouse_norm = (0.0, 0.0)
@@ -117,6 +118,7 @@ class InputController:
         width, height, ui_w = camera.width, camera.height, session.settings.ui_width
 
         # Capture key states
+        dt = self._frame_dt()
         keys.update()
         ctrl_pressed = keys.held(ti.ui.CTRL)
         space_pressed = keys.held(ti.ui.SPACE)
@@ -132,17 +134,20 @@ class InputController:
         if started and on_arrow and not panel_was_open and keys.pressed(ti.ui.LMB):
             commands.run(session, "toggle_panel")       # a click on the "show panel" arrow
 
-        # The keys of commands, unless they are being typed into a slider
-        for press in self.typing.filter(self._presses(), any(map(keys.pressed, buttons)), ctrl_pressed,
-                                        over_ui and panel_was_open):
+        # The keys of commands, unless they are being typed into a slider. Space only counts once it is let go
+        mouse_pressed = any(map(keys.pressed, buttons))
+        presses = self.typing.filter(self._presses(), mouse_pressed, ctrl_pressed, over_ui and panel_was_open)
+        for press in presses:
             command = keymap.command_for(press)
-            if command is not None:
+            if command is not None and press.key != "space":
                 commands.run(session, command)
+        space = any(keymap.command_for(press) and press.key == "space" for press in presses)
+        if self.space.update(space, space_pressed, mouse_pressed, self._last_time):
+            commands.run(session, keymap.command_for(KeyPress("space")))
         gesture = session.gesture.owner                 # a command may have cancelled it
         window.get_events()             # GGUI keeps them until somebody takes them
 
         # Keyboard zoom about the cursor, at a fixed rate per second
-        dt = self._frame_dt()
         key_zoom = 0 if self.typing.active else keys.held(ti.ui.UP) - keys.held(ti.ui.DOWN)
         if key_zoom:
             camera.zoom_around_mouse(mouse_norm[0] * width, mouse_norm[1] * height,

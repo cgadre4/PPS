@@ -188,16 +188,20 @@ class ParticleMeshSolver:
         not change the state) or after merely reordering them."""
         self._density_key = self._density_state(particles)
 
+    def _deposit(self, particles):
+        """Make density_grid that of the particles, unless it is already."""
+        if not self.density_is_current(particles):
+            self.kernels.deposit(particles.pos, particles.masses, particles.num_active, self._row_pad, self.grid.cell_size,
+                                 self.grid.width, particles.tile)
+            self.stamp_density(particles)
+
     def solve_field(self, particles: ParticleStore, potential: Potential, params: ForceParams) -> None:
         """Solve for the field of the particles (physics.particles.ParticleStore) on the open mesh, depositing them
         first unless the density is already theirs. Updates density_grid, phi_pad, phi_scaled and strength."""
         if not self._kernel_is_current(potential):
             self.update_kernel(potential, params)
         self.strength = potential.strength(params, particles.live_count)
-        if not self.density_is_current(particles):
-            self.kernels.deposit(particles.pos, particles.masses, particles.num_active, self._row_pad, self.grid.cell_size,
-                                 self.grid.width, particles.tile)
-            self.stamp_density(particles)
+        self._deposit(particles)
         # Release the previous potential before the convolution allocates the next one (0.5 GB at 8192^2)
         self.field_valid = False
         self.phi_pad = self.phi_scaled = None
@@ -297,7 +301,33 @@ class ParticleMeshSolver:
         self.gas = Gas(density, stride * cell, floor=PRESSURE_DENSITY_FLOOR / cell ** 2,
                        **self._gas_law(particles, potential, params, pressure, dt))
 
+    def _follow_gas(self, particles, potential, params, pressure, dt):
+        """update_gas without a new field: the density is only smoothed again if there is none or its smoothing length has
+        changed, which the model, the sound speed and dt decide."""
+        speed = self._speed_wanted(particles, potential, params, pressure) if pressure.active else 0.0
+        if speed <= 0.0:
+            self.gas = None
+        elif self.gas is None or self._smoothing != self._smoothing_for(params, pressure, speed, dt) * self.grid.cell_size:
+            self._deposit(particles)
+            self.update_gas(particles, potential, params, pressure, dt)
+        else:
+            self.gas = self.gas._replace(**self._gas_law(particles, potential, params, pressure, dt))
+
     # ------------------------------------------------------------------ step
+
+    def prepare(self, particles: ParticleStore, potential: Potential, params: ForceParams, pressure: Pressure, dt: float,
+                recompute_field: bool = True,
+                before_gather: Callable[["ParticleMeshSolver"], None] | None = None) -> None:
+        """Everything of a step but the particle pass: the field, its strength and the gas. Moves no particle, so it is
+        also what shows a change of the parameters while the simulation is paused. The arguments are those of step()."""
+        if recompute_field or not self.field_valid or not self._kernel_is_current(potential):
+            self.solve_field(particles, potential, params)
+            if before_gather is not None:
+                before_gather(self)
+            self.update_gas(particles, potential, params, pressure, dt)
+        else:
+            self.strength = potential.strength(params, particles.live_count)
+            self._follow_gas(particles, potential, params, pressure, dt)
 
     def step(self, particles: ParticleStore, potential: Potential, params: ForceParams, push: Push,
              pressure: Pressure = NO_PRESSURE, recompute_field: bool = True,
@@ -312,17 +342,7 @@ class ParticleMeshSolver:
         3. Add gas pressure, gather the accelerations at the particles, kick and drift.
         Returns the moved particles' splat counts for window (a ViewWindow) if the backend is fused, else None.
         """
-        if recompute_field or not self.field_valid or not self._kernel_is_current(potential):
-            self.solve_field(particles, potential, params)
-            if before_gather is not None:
-                before_gather(self)
-            self.update_gas(particles, potential, params, pressure, push.dt)
-        else:
-            self.strength = potential.strength(params, particles.live_count)
-            if not pressure.active:
-                self.gas = None
-            elif self.gas is not None:
-                self.gas = self.gas._replace(**self._gas_law(particles, potential, params, pressure, push.dt))
+        self.prepare(particles, potential, params, pressure, push.dt, recompute_field, before_gather)
         counts = self.kernels.advance(particles, self.phi_pad, self._row_pad, self.grid.cell_size,
                                       push._replace(strength=self.strength, use_charge=potential.uses_charge),
                                       self.gas, window)

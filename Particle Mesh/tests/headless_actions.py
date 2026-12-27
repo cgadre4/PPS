@@ -364,6 +364,27 @@ step("zoom in button", 1, press=click("zoom_in"))
 step("zoom out button", 1, press=click("zoom_out"))
 step("reset button again", 1, press=click("reset_view"))
 
+# --- time: pause (everything else goes on), single steps, slower and faster
+step("pause", 1, held={SPACE})
+release()
+if not APP.session.playback.paused:
+    FAILURES.append("space did not pause")
+_t = ENG.sim_time
+step("paused: spawn", FRAMES, held={LMB}, cursor=SCENE)
+step("paused: erase", FRAMES, held={RMB}, cursor=SCENE)
+step("paused: views", 3, press=click("view_potential", "arrows") if PM else ())
+step("paused: views off", 1, press=click("view_potential", "arrows") if PM else ())
+if ENG.sim_time != _t:
+    FAILURES.append("the time went on while paused")
+step("one step", 2, press=click("single_step"))
+step("one step (N)", 1, held={'n'})
+release()
+step("go on", 1, press=click("play_pause"))
+step("slower", 1, press=click("slower"))
+step("faster", 1, press=click("faster"))
+if APP.session.playback.paused or APP.controls.time_scale != 1.0:
+    FAILURES.append("the simulation did not go on at its old speed")
+
 # --- panning far away (Space+LMB and MMB), act off the mesh, come back
 for k in range(6):
     drag(f"pan space {k}", {SPACE, LMB}, (0.9, 0.9), (0.2, 0.1))
@@ -412,7 +433,7 @@ if PM:
 
 # --- every potential, with each potential's own sliders at both extremes
 OWN_SLIDERS = {p.key: list(p.params) for p in registry.POTENTIALS.values()}
-SHARED = ["gravity_range", "friction", "softening_length", "time_scale_log", "uniform_gravity_mag", "uniform_gravity_angle",
+SHARED = ["gravity_range", "friction", "softening_length", "time_scale", "uniform_gravity_mag", "uniform_gravity_angle",
           "spawn_velocity", "spawn_density"]
 
 
@@ -515,7 +536,7 @@ if PM:
 
 # --- worst case together: strongest gravity, longest time step, no friction, smallest softening and range
 step("worst case", 1, press=click("potential.gravity"), sliders={
-    "gravity": "max", "time_scale_log": "max", "friction": "min", "softening_length": "min", "gravity_range": "min"})
+    "gravity": "max", "time_scale": "max", "friction": "min", "softening_length": "min", "gravity_range": "min"})
 wait_rebuild("worst case (rebuilt)")
 step("worst case + spawn", 3 * FRAMES, held={LMB}, cursor=SCENE)
 step("worst case run", 2 * FRAMES)
@@ -524,7 +545,7 @@ step("worst case at min zoom", 2 * FRAMES, held={LMB}, cursor=SCENE)
 frame_ok("worst case frame")
 
 # --- fill to capacity, then clear everything, then empty-universe frames
-step("defaults", 1, sliders={**dict.fromkeys(("gravity", "time_scale_log", "gravity_range", "softening_length", "friction"),
+step("defaults", 1, sliders={**dict.fromkeys(("gravity", "time_scale", "gravity_range", "softening_length", "friction"),
                                              "default"), "spawn_density": "max", "brush_radius": "max"})
 step("reset R", 1, held={'r'})
 release()

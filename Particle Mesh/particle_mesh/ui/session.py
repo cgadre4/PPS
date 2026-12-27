@@ -14,6 +14,7 @@ from particle_mesh.settings import Settings
 from particle_mesh.ui.gestures import GestureTracker
 from particle_mesh.ui.image_loader import Images
 from particle_mesh.ui.notices import Notices
+from particle_mesh.ui.playback import Playback, next_speed
 from particle_mesh.ui.state import Controls
 from particle_mesh.view_state import ViewState
 
@@ -39,7 +40,9 @@ class Session:
         self.images = images if images is not None else Images()
         self.notices = Notices(clock)
         self.gesture = GestureTracker()         # the mouse drag that is going on
+        self.playback = Playback()
         self.fps = 0.0                          # frames per second, as measured by the app
+        self.speed = 0.0                        # simulated seconds per second, likewise
         self.fps_caps = (*sorted({settings.fps_target, controls.fps_cap, *FPS_CAPS} - {0.0}), 0.0)     # 0: none
         self.quit = False                       # the app ends after this frame
         self._clock = clock
@@ -74,6 +77,13 @@ class Session:
         self.camera.zoom_around_mouse(*self.scene_centre, factor)
 
     # ------------------------------------------------------------------ what takes more than an assignment
+
+    def change_speed(self, faster: bool) -> None:
+        """The next time scale of playback.SPEEDS, as far as the configured range goes."""
+        speed = next_speed(self.param("time_scale"), faster)
+        if speed is not None:
+            self.set_param("time_scale", speed)
+        self.notices.say(f"Time scale {self.param('time_scale'):.3g}x")
 
     def spawn_image(self, path: str) -> None:
         """Add the particles that a picture stands for, as large as the window shows it."""

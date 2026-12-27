@@ -1,9 +1,9 @@
 """
 Composition root: builds the window, engine, renderers and UI, and runs the frame loop.
 
-Frame: another resolution, if asked for -> input, which runs the commands of keys -> brush spawn/erase -> engine.step(dt)
--> render (PM mesh or N-body circles) -> ImGui panel -> overlays -> window.show() -> FPS throttle (run() only).
-dt = (1 / FPS_TARGET) * 10**controls.log_time, however many frames per second there are.
+Frame: another resolution, if asked for -> input, which runs the commands of keys -> brush spawn/erase -> engine.step(dt),
+or engine.refresh(dt) while paused -> render (PM mesh or N-body circles) -> ImGui panel -> overlays -> window.show() -> FPS throttle (run() only).
+dt = (1 / FPS_TARGET) * controls.time_scale, however many frames per second there are.
 """
 import time
 from collections.abc import Callable
@@ -77,8 +77,8 @@ class App:
         self.hook = None                # ui.win32.WindowHook, set by build_app
         self.upload_heap = None         # runtime.upload_heap.UploadHeapHold, set by build_app
         self.frame_dt = 1.0 / session.settings.fps_target       # simulated seconds per frame at time scale 1
-        # For the FPS readout, refreshed every 0.5 s
-        self._fps_frames = 0
+        # For the readouts of FPS and speed, refreshed every 0.5 s
+        self._fps_frames, self._fps_simulated = 0, 0.0
         self._fps_since = time.time()
 
     def _change_resolution(self):
@@ -105,15 +105,13 @@ class App:
         engine, canvas, controls, view = self.engine, self.canvas, self.controls, self.view
         has_field = engine.solver.has_field
 
-        # Calculate active time delta based on time scale log slider
-        dt = self.frame_dt * (10 ** controls.log_time)
-
-        # FPS calculation
+        # FPS and speed, as measured over half a second
         self._fps_frames += 1
         now = time.time()
         if now - self._fps_since >= 0.5:
             self.session.fps = self._fps_frames / (now - self._fps_since)
-            self._fps_frames = 0
+            self.session.speed = self._fps_simulated / (now - self._fps_since)
+            self._fps_frames, self._fps_simulated = 0, 0.0
             self._fps_since = now
 
         # Keys, camera and this frame's brush action
@@ -126,9 +124,15 @@ class App:
         if intent.erase_ended:
             engine.end_erasing()
 
-        # The PM step can draw the particles in the same pass that moves them (counts is None if it did not)
-        window = self.mesh_renderer.window(self.camera) if has_field and not view.show_potential else None
-        counts = engine.step(dt, window)
+        dt = self.frame_dt * controls.time_scale
+        counts = None
+        if self.session.playback.steps_this_frame():
+            # The PM step can draw the particles in the same pass that moves them (counts is None if it did not)
+            window = self.mesh_renderer.window(self.camera) if has_field and not view.show_potential else None
+            counts = engine.step(dt, window)
+            self._fps_simulated += dt
+        else:
+            engine.refresh(dt, need_field=view.show_potential or view.show_field)
 
         canvas.set_background_color(BACKGROUND)
         active_map = self.palettes.get(view.palette)

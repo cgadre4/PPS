@@ -1,5 +1,5 @@
 """
-What presses mean while something else is going on: who owns a mouse drag, and whether the keyboard belongs to a text field.
+What presses mean while something else is going on: who owns a mouse drag, whether a key was tapped, and whether the keyboard belongs to a text field.
 Pure logic: no window, no camera.
 """
 import enum
@@ -58,6 +58,27 @@ class GestureTracker:
         if ctrl:
             return Gesture.ZOOM if left else Gesture.BRUSH_SIZE
         return Gesture.SPAWN if left else Gesture.ERASE
+
+
+class Tap:
+    """Tells a tap on a key from holding it for something else: Space pauses, but together with a drag it pans."""
+    SECONDS = 0.25          # held for longer, it was no tap
+
+    def __init__(self):
+        self._since = None          # when the press began that may still become a tap
+
+    def update(self, pressed: bool, held: bool, used: bool, now: float) -> bool:
+        """One frame of input. Returns True when a tap has ended. pressed: the key went down since the last frame; it may
+        already be up again. held: it is down. used: something else has happened that the key may have been meant for."""
+        if pressed:
+            self._since = now
+        if self._since is None or used:
+            self._since = None
+            return False
+        if held:
+            return False
+        since, self._since = self._since, None
+        return now - since < self.SECONDS
 
 
 class TypingGuard:

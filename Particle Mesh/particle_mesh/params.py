@@ -88,8 +88,8 @@ PARAMS: Mapping[str, ParamSpec] = _table(
               help="The same acceleration everywhere"),
     ParamSpec("uniform_gravity_angle", "engine", "uniform_gravity_angle", "Field angle", 0.0, 360.0, 270.0, "deg",
               help="Where the uniform field points: 0 is right, 90 is up"),
-    ParamSpec("time_scale_log", "controls", "log_time", "Time scale (log)", -2.0, 2.0, 0.0,
-              help="How fast the simulation runs, as a power of ten"),
+    ParamSpec("time_scale", "controls", "time_scale", "Time scale", 0.01, 10.0, 1.0, "x", "log",
+              help="How fast the simulation runs. Larger steps are less exact"),
     # ---- the brush
     ParamSpec("brush_radius", "controls", "radius", "Brush radius", 20.0, 1000.0, 150.0, "px", "log",
               help="On the screen, whatever the zoom"),

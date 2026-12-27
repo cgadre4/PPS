@@ -83,7 +83,11 @@ class Run(Section):
         engine, controls, target = session.engine, session.controls, session.settings.fps_target
         gui.text(f"Solver: {engine.solver_type.upper()}")
         gui.text(f"Particles: {engine.live_count:,} of {engine.capacity():,}")
-        param_slider(gui, session, "time_scale_log")
+        choice(gui, session, ["play_pause"])
+        for command in ("single_step", "slower", "faster"):
+            button(gui, session, command)
+        param_slider(gui, session, "time_scale")
+        gui.text(f"Time: {engine.sim_time:.2f} s, {session.speed:.2g}x real time")
         button(gui, session, "quit")
         gui.text(f"FPS: {session.fps:.1f} ({f'at most {controls.fps_cap:g}' if controls.fps_cap else 'no cap'})")
         for cap in session.fps_caps:

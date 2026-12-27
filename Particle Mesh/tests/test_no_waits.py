@@ -102,6 +102,22 @@ class Scene:
         self.eng.add_galaxy(*self.centre, 200.0, count=2000, vel_mult=1.0)
         self.step()
 
+    def refresh(self):
+        """A frame while paused: a painted disk gets its speeds, and the arrows follow a slider."""
+        self.eng.add_galaxy(*self.centre, 200.0, count=2000, vel_mult=1.0)
+        self.eng.softening_length += 0.01
+        self.eng.refresh(1e-3, need_field=True)
+        window = self.renderer.window(self.camera)
+        counts = self.eng.kernels.splat_view(self.eng.pos, self.eng.num_active, window)
+        self.renderer._density_image(counts, self.camera, self.palettes.get(0))
+        self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera), self.palettes.get(0),
+                                       self.view.field_min_log, self.view.field_max_log)
+
+    def refresh_with_pressure(self):
+        self.eng.set_pressure_model("isothermal")
+        self.eng.sound_speed *= 0.98
+        self.eng.refresh(1e-3, need_field=True)
+
     def paint_charges(self):
         if self.eng.potential_type != "coulomb":
             self.eng.set_potential("coulomb")
@@ -152,7 +168,7 @@ class Scene:
                                     "zoom_the_potential", "paint", "paint_charges", "erase",
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
-                                    "drag_softening_with_pressure"])
+                                    "drag_softening_with_pressure", "refresh", "refresh_with_pressure"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 
