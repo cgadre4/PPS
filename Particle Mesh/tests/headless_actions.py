@@ -385,6 +385,29 @@ step("faster", 1, press=click("faster"))
 if APP.session.playback.paused or APP.controls.time_scale != 1.0:
     FAILURES.append("the simulation did not go on at its old speed")
 
+# --- strokes: held in one place, across the scene, over the panel, at both ends of the spray rate
+for rate in ("min", "max"):
+    step(f"spray rate {rate}", 1, sliders={"spawn_rate": rate})
+    _n = ENG.num_active
+    step(f"spray in one place, rate {rate}", 12, held={LMB}, cursor=SCENE)
+    release()
+    step(f"spray along a line, rate {rate}", 12, held={LMB}, cursor=(0.95, 0.9), to=(0.3, 0.1))
+    release()
+    step(f"spray over the panel and back, rate {rate}", 4, held={LMB}, cursor=SCENE, to=(0.05, 0.5))
+    step(f"spray over the panel and back, rate {rate}", 4, held={LMB}, cursor=(0.05, 0.5), to=SCENE)
+    release()
+    if not ENG.num_active > _n:
+        FAILURES.append(f"spray rate {rate}: nothing was painted")
+step("spray rate default", 1, sliders={"spawn_rate": "default"})
+
+# --- the panel's title bar: afterwards the panel is a new window in its old place
+_number = APP.controller.panel_guard.number
+drag("drag the panel by its title", {LMB}, (0.05, 0.998), (0.6, 0.6))
+if APP.controller.panel_guard.number != _number + 1:
+    FAILURES.append("the panel was dragged by its title, but is not a new one")
+step("the new panel works", 1, press=click("play_pause"))
+step("the new panel works", 1, press=click("play_pause"))
+
 # --- edits, and undoing them
 step("clear (C)", 1, held={'c'})
 release()
@@ -564,11 +587,15 @@ step("defaults", 1, sliders={**dict.fromkeys(("gravity", "time_scale", "gravity_
                                              "default"), "spawn_density": "max", "brush_radius": "max"})
 step("reset R", 1, held={'r'})
 release()
-fill_frames = 0
-while ENG.num_active < ENG.capacity() and fill_frames < 40:
+for _ in range(60):                 # one disk per click
+    if ENG.num_active >= ENG.capacity():
+        break
     step("fill to capacity", 1, held={LMB}, cursor=SCENE)
-    fill_frames += 1
+    release()
 step("at capacity", FRAMES, held={LMB}, cursor=SCENE)
+_notice = APP.session.notices.current
+if _notice is None or not _notice.text.startswith("Full: "):       # only said once there is no room left
+    FAILURES.append(f"at capacity: {ENG.num_active} particles, and the notice is {_notice}")
 step("zoom out", 1, call=lambda: CAM.zoom_around_mouse(0, 0, 1e-9))
 step("erase everything", 6, held={RMB}, cursor=SCENE)
 step("empty universe", FRAMES)
