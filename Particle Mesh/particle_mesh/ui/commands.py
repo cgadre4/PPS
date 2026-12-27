@@ -126,8 +126,7 @@ def _choices():
         yield Command(f"render.x{multiplier}", f"Render x{multiplier}", "Resolution",
                       "Screen pixels per cell of the picture, along each side: larger ones are faster",
                       run=_ask_for("render", multiplier),
-                      active=lambda s, m=multiplier: s.renderer.render_multiplier == m, enabled=_has_field,
-                      refusal=MESH_ONLY)
+                      active=lambda s, m=multiplier: s.renderer.render_multiplier == m)
 
 
 def build() -> Mapping[str, Command]:

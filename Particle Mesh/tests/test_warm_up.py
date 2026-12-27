@@ -31,7 +31,8 @@ PM_KERNELS = {
     "splat_view_kernel": [()],
     "column_conv": [()],                # on the 8192 mesh only
 }
-NBODY_KERNELS = {"nbody_accel_kernel": list(itertools.product(range(4), (True, False))), "mark_occupied_kernel": [()]}
+NBODY_KERNELS = {"nbody_accel_kernel": list(itertools.product(range(4), (True, False))), "mark_occupied_kernel": [()],
+                 "splat_view_kernel": [()]}
 NOT_ON_CUDA = {"advance_kernel"}
 
 

@@ -1,5 +1,7 @@
 """Nothing a frame does may wait for the GPU: with overlapped presentation (render.frame_presenter) a single wait costs
 the whole overlap. Work is queued on the GPU, then the call has to return while that work still runs."""
+import dataclasses
+
 import pytest
 import torch
 
@@ -87,6 +89,15 @@ class Scene:
         self.zoom()
         self.draw()
 
+    def zoom_deeper_and_draw(self):
+        """Dots of another size in every frame."""
+        self.camera.zoom_around_mouse(self.camera.width / 3, self.camera.height / 3, 1.3 if self.camera.zoom > 7.0 else 8.0)
+        self.draw()
+
+    def draw_without_dots(self):
+        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0)
+        self.draw()
+
     def change_palette_and_draw(self):
         self.palette = self.palettes.cycle(self.palette)
         self.draw()
@@ -109,7 +120,8 @@ class Scene:
         self.draw()
 
     def drag_the_exposure_zoomed_out(self):
-        """And one that averages."""
+        """And one that averages. Without dots, as in a scene of many particles."""
+        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0)
         if self.camera.zoom == 1.0:
             self.camera.zoom_around_mouse(100.0, 100.0, 0.7)
         self.drag_the_exposure()
@@ -215,7 +227,8 @@ class Scene:
         self.step()
 
 
-@pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "change_palette_and_draw", "zoom_with_arrows",
+@pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "zoom_deeper_and_draw", "draw_without_dots",
+                                    "change_palette_and_draw", "zoom_with_arrows",
                                     "zoom_the_potential", "measure_the_exposure", "draw_a_new_scene",
                                     "drag_the_exposure", "drag_the_exposure_zoomed_out", "paint", "paint_charges", "erase",
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",

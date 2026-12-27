@@ -4,6 +4,7 @@
     "HEIGHT": 1800,
     "FPS_TARGET": 120.0,
     "FPS_CAP": null,
+    "POINT_SIZE": "auto",
     "OVERLAP_FRAMES": "auto",
     "HOLD_UPLOAD_HEAP": "auto",
     "pixels_per_arrow": 32,

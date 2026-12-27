@@ -171,7 +171,7 @@ def test_failures_are_quiet_and_leave_nothing(hold_with, vulkan, destroyed):
 
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
 def test_the_app_takes_it_before_the_window(monkeypatch, solver):
-    """GGUI's first uploads would go into that heap otherwise. N-body gains nothing by the hold, so it takes none."""
+    """GGUI's first uploads would go into that heap otherwise."""
     order, hold = [], SimpleNamespace(held_bytes=196 * MIB, close=lambda: order.append("released"))
 
     def take(choice, device):
@@ -184,9 +184,6 @@ def test_the_app_takes_it_before_the_window(monkeypatch, solver):
         return FakeWindow(*args, **kwargs)
     monkeypatch.setattr(A, "hold_upload_heap", take)
     app = build_app(dataclasses.replace(SMALL, solver=solver, hold_upload_heap="auto"), window_factory=window)
-    if solver == "nbody":
-        assert order == ["window"] and app.upload_heap is None
-        return
     assert order == ["heap", "window"] and app.upload_heap is hold
     app.close()
     assert order == ["heap", "window", "released"]

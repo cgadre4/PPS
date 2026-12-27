@@ -1,5 +1,5 @@
 """
-Particle-Mesh frames: the particle density or the potential, with optional force arrows.
+The picture of the world, for both solvers: the particle density or the potential, with optional force arrows.
 """
 import dataclasses
 
@@ -9,6 +9,7 @@ import torch
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.kernels.interface import ParticleKernels
 from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.render import footprint
 from particle_mesh.render.arrows import ForceArrows
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import colorize
@@ -62,6 +63,8 @@ class MeshRenderer:
         """Compute every kind of picture once, without drawing it: torch loads the code of each operation when it is first
         used, which would hold up the first frame that shows it."""
         self._density.warm_up(color_map, view)
+        if not engine.solver.has_field:
+            return
         self._potential_image(engine, camera, color_map, view)
         self._arrows.vertices(engine, self.window(camera), color_map, view.field_min_log, view.field_max_log)
         self._view_grid = self._view_grid_key = None        # 66 MB at 4K, for a view that may never be opened
@@ -78,12 +81,12 @@ class MeshRenderer:
 
     # ------------------------------------------------------------------ frames
 
-    def render_pm(self, canvas: ti.ui.Canvas, engine: SimulationEngine, camera: SimulationCamera,
-                  color_map: torch.Tensor, view: ViewState, counts: torch.Tensor | None = None) -> None:
+    def render_particles(self, canvas: ti.ui.Canvas, engine: SimulationEngine, camera: SimulationCamera,
+                         color_map: torch.Tensor, view: ViewState, counts: torch.Tensor | None = None) -> None:
         """
-        Draws a full PM-mode frame: the particle density (or the potential view) and the optional force arrows.
-        counts: the particles per render cell, if engine.step(dt, window)
-        returned them (they are used up); otherwise they are counted here.
+        Draws a whole frame: the particle density (or the potential view) and the optional force arrows. counts: the
+        particles per render cell, if engine.step(dt, window) returned them (they are used up); otherwise they are
+        counted here.
         """
         if view.show_potential:
             image = self._potential_image(engine, camera, color_map, view)
@@ -99,15 +102,18 @@ class MeshRenderer:
         self._presenter.present(canvas)
 
     def reset(self) -> None:
-        """Call for a frame without a mesh picture (N-body, or no particles left), so that the next one does not start
-        with an old picture."""
+        """Call for a frame without particles, so that the next one does not start with an old picture."""
         self._presenter.reset()
 
     # Images are (picture.width, picture.height) packed RGBA8 int32 on the sim device: GGUI's [x, y] layout
 
     def _density_image(self, counts, engine, camera, color_map, view):
         """The particle counts in colour. Overwrites counts."""
-        return self._density.draw(counts, self.window(camera).scale, color_map, view, engine.scene_version)
+        point = self.settings.point_size
+        if point == "auto":
+            point = footprint.point_size(engine.num_active)
+        return self._density.draw(counts, self.window(camera).scale, color_map, view, engine.scene_version,
+                                  point / self.picture.cell)        # dots are as large with any render cells
 
     def _potential_image(self, engine, camera, color_map, view):
         """|phi| on a log scale. The solver keeps phi per unit strength; rescaling the (small) viewport is cheaper than

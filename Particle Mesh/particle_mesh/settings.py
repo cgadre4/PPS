@@ -26,9 +26,6 @@ from particle_mesh.params import PARAMS, ParamSpec
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.json')
 PROFILE_ENV = "PPS_PROFILE"
 
-# Largest N-body vertex buffer GGUI is given, whatever NBODY_MAX_PARTICLES says
-MAX_CIRCLE_BUFFER = 290000
-
 
 class SettingsError(ValueError):
     """Values that a Settings cannot have. problems: (the fields it is about, what is wrong), all of them."""
@@ -108,6 +105,7 @@ class Option(NamedTuple):
     high: float | None = None
     cast: Callable | None = None    # applied to the value first
     optional: bool = False          # null is a value, too
+    words: tuple[str, ...] = ()     # values beside the numbers
 
     def parse(self, value: object) -> object:
         """The value as the field stores it, or a ValueError whose message continues "<key>: "."""
@@ -115,6 +113,8 @@ class Option(NamedTuple):
             return None
         if self.cast is not None:
             value = self.cast(value)
+        if value in self.words:
+            return value
         if self.choices is not None:
             if any(type(value) is type(c) and value == c for c in self.choices):    # 1 == True, but 1 is no choice
                 return value
@@ -124,7 +124,8 @@ class Option(NamedTuple):
                 return value
             raise ValueError(f"must be true or false, not {json.dumps(value)}")
         if not _is_number(value):
-            raise ValueError(f"must be a number{' or null' * self.optional}, not {json.dumps(value)}")
+            others = [*map(json.dumps, self.words), *["null"] * self.optional]
+            raise ValueError(f"must be {' or '.join(['a number', *others])}, not {json.dumps(value)}")
         if self.kind is int and value != int(value):
             raise ValueError(f"must be a whole number, not {json.dumps(value)}")
         if self.low is not None and value < self.low:
@@ -135,10 +136,13 @@ class Option(NamedTuple):
 
 
 def option(default: object, section: str, key: str, *, choices: tuple | None = None, low: float | None = None,
-           high: float | None = None, cast: Callable | None = None, optional: type | None = None) -> Any:
-    """A Settings field that config.json's section.key sets. optional: the type of a value whose default is None."""
-    return field(default=default, metadata={"option": Option(section, key, optional or type(default), choices, low, high,
-                                                             cast, optional is not None)})
+           high: float | None = None, cast: Callable | None = None, optional: type | None = None,
+           words: tuple[str, ...] = ()) -> Any:
+    """A Settings field that config.json's section.key sets. optional: the type of a value whose default is None. words:
+    what it can be instead of a number."""
+    kind = optional or (float if words else type(default))
+    return field(default=default, metadata={"option": Option(section, key, kind, choices, low, high, cast,
+                                                             optional is not None, words)})
 
 
 def _lower(value):
@@ -184,6 +188,8 @@ class Settings:
     arrow_length_scale: float = option(1.0, "display", "arrow_length_scale", low=0)
     arrow_head_size: float = option(0.25, "display", "arrow_head_size", low=0)      # of the shaft
     arrow_head_angle: float = option(0.5, "display", "arrow_head_angle")            # radians
+    # The radius of the smallest dot that stands for a particle, in screen pixels (render.footprint). 0: a single pixel
+    point_size: float | str = option("auto", "display", "POINT_SIZE", low=0, high=10, cast=_lower, words=("auto",))
     overlap_frames: bool | str = option("auto", "display", "OVERLAP_FRAMES", choices=("auto", True, False), cast=_lower)
     hold_upload_heap: bool | str = option("auto", "display", "HOLD_UPLOAD_HEAP", choices=("auto", False), cast=_lower)
 
@@ -267,11 +273,6 @@ class Settings:
     @property
     def nbody_capacity(self) -> int:
         return min(self.max_particles, self.nbody_max_particles)
-
-    @property
-    def circle_buffer_size(self) -> int:
-        """N-body mode is capped at nbody_max_particles, so the circle vertex buffers are sized to that."""
-        return min(MAX_CIRCLE_BUFFER, self.nbody_max_particles)
 
     @functools.cached_property
     def params(self) -> Mapping[str, ParamSpec]:

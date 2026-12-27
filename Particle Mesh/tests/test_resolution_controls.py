@@ -116,12 +116,12 @@ def test_only_what_the_mesh_allows_is_offered(start):
     assert [label for label in buttons if label.startswith("Render")] == ["Render x1", "Render x2", "Render x4"]
 
 
-def test_nbody_has_no_resolution_section(start):
+def test_nbody_has_only_render_cells(start):
     app, frame = start(solver="nbody", nbody_initial_particles=0)
     buttons = []
     app.window.gui.checkbox = lambda label, value: buttons.append(label) or value
-    assert "--- RESOLUTION ---" not in frame()
-    assert "FPS cap: off" in buttons and not any(label.startswith(("Physics", "Render")) for label in buttons)
+    assert not any("mesh" in line for line in frame())
+    assert [label for label in buttons if label.startswith(("Physics", "Render"))] == ["Render x1", "Render x2", "Render x4"]
 
 
 # ---------------------------------------------------------------------- the frame rate cap

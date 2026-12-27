@@ -24,7 +24,7 @@ def test_splat_and_colormap_reach_the_frame(make_engine, headless_canvas):
     eng.num_active = 500
     cam = SimulationCamera(VIEW.screen_w, VIEW.screen_h, eng.universe_w, eng.universe_h)
     cam.cam_x, cam.cam_y, cam.zoom = cam_x, cam_y, 1.0
-    renderer.render_pm(canvas, eng, cam, red, ViewState())
+    renderer.render_particles(canvas, eng, cam, red, ViewState())
     img = window.get_image_buffer_as_numpy()                     # [x, y, rgba], y = 0 at the bottom
     assert img[gx, gy, 0] > 0.9 and img[gx, gy, 1] < 0.1        # clump drawn at its render cell
     assert float(img[1300, 100, :3].max()) == 0.0               # empty cells stay black

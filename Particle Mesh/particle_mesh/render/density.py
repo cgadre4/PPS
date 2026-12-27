@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 import torch
 
-from particle_mesh.render import tone
+from particle_mesh.render import footprint, tone
 from particle_mesh.render.exposure import AutoExposure, Measured
 from particle_mesh.view_state import ViewState
 
@@ -21,15 +21,22 @@ class DensityPicture:
         self._table = self._table_key = self._table_map = None
 
     def draw(self, counts: torch.Tensor, scale: float, color_map: torch.Tensor, view: ViewState,
-             scene: int = 0) -> torch.Tensor:
+             scene: int = 0, point: float = 0.0) -> torch.Tensor:
         """
         The packed RGBA8 image of integer counts, which are used up. scale: render cells per world unit. scene: another
-        number means that these are other particles than in the last frame (engine.scene_version).
+        number means that these are other particles than in the last frame (engine.scene_version). point: the smallest dot
+        of a particle, a standard deviation in render cells; 0: one cell will do.
         """
         if scene != self._scene:
             self._scene = scene
             self.exposure.jump()
-        share = min(1.0, scale ** 2)            # of a world unit squared, per cell
+        if scale > 1.0 or point > 0.0:
+            u = footprint.spread(counts, scale, point)
+            # Lit: not by the outskirts of a dot alone
+            top = self.exposure.follow(u, Measured(1.0, lit=tone.SMALLEST), view.auto_exposure)
+            curve = tone.tone(top, view.exposure, view.contrast)
+            return tone.color_densities(u, self._table_for(tone.density_table, color_map, curve), curve.top)
+        share = scale ** 2                      # of a world unit squared, per cell
         top = self.exposure.follow(counts, Measured(share, scatter=scatter(scale)), view.auto_exposure)
         curve = tone.tone(top, view.exposure, view.contrast)
         return tone.color_counts(counts, self._table_for(tone.count_table, color_map, curve, share))
@@ -37,9 +44,9 @@ class DensityPicture:
     @staticmethod
     def warm_up(color_map: torch.Tensor, view: ViewState) -> None:
         """Run each operation once on a tiny picture: torch loads the code of an operation when it is first used."""
-        for scale in (1.0, 0.5):
+        for scale, point in ((1.0, 0.0), (0.5, 0.0), (1.0, 1.0)):
             counts = torch.zeros((8, 8), dtype=torch.int32, device=color_map.device)
-            DensityPicture().draw(counts, scale, color_map, view)
+            DensityPicture().draw(counts, scale, color_map, view, point=point)
 
     def _table_for(self, make, color_map, *key):
         """make(color_map, *key), kept until one of them is another."""

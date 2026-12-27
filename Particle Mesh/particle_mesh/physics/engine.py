@@ -302,6 +302,7 @@ class SimulationEngine:
         lattice = spawner.Lattice(self.grid.world_w, self.grid.world_h, self.grid.world_w)
         places, free = spawner.lattice_places(lattice, np.zeros((2, 1), dtype=np.int64), scratch, self.kernels)
         scratch.append_some(places, spawner.thermal_velocities(1, 1.0, self.device), self._new_masses(1), free, self._parks)
+        self.kernels.splat_view(scratch.pos, 1, ViewWindow(0.0, 0.0, 1.0, 1, 1))        # N-body frames launch it, too
 
     def precompute_kernel(self) -> None:
         """Build the PM field kernel for the present parameters now, in one go (N-body has none). For the start, another

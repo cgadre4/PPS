@@ -44,7 +44,6 @@ def test_the_app_is_as_big_as_its_settings(solver):
         assert engine.pm_solver.phi_pad.shape == (512, 1024)
     assert renderer.picture == ViewSpec(640, 360)
     assert (renderer._presenter.view_w, renderer._presenter.view_h) == (640, 360)
-    assert app.circle_renderer.capacity == 300 and app.circle_renderer.render_pos_field.shape == (300,)
 
 
 def test_the_app_starts_with_the_configured_cell_sizes():

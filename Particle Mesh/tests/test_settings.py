@@ -66,7 +66,7 @@ def test_values_have_the_declared_type():
     settings = load_settings()
     for name, option in OPTIONS.items():
         value = getattr(settings, name)
-        if option.choices is None and not (option.optional and value is None):
+        if option.choices is None and value not in option.words and not (option.optional and value is None):
             assert type(value) is option.kind, name
 
 
@@ -83,8 +83,7 @@ def test_derived_sizes():
     assert settings.base_grid == GridSpec(128, 64, 2.0) and settings.grid == GridSpec(32, 16, 8.0)
     assert (settings.grid.world_w, settings.grid.world_h) == (256.0, 128.0)
     assert settings.view == ViewSpec(1000, 600, 2)
-    assert (settings.nbody_capacity, settings.circle_buffer_size) == (300, 400)
-    assert Settings(nbody_max_particles=10 ** 6).circle_buffer_size == SM.MAX_CIRCLE_BUFFER
+    assert settings.nbody_capacity == 300
 
 
 # ---- however it is made, it is checked
@@ -318,3 +317,10 @@ def test_load_settings_applies_the_profile(load):
     assert cuda == dataclasses.replace(base, width=900, grid_w=256, profile="cuda")
     assert cuda.sliders["gravity"] == (0.1, 1.0, 0.5) and cuda.sort_interval == 5
     assert cuda.param("gravity").default == 0.5
+
+
+def test_the_point_size_is_a_number_or_auto(load):
+    assert load({"display": {"POINT_SIZE": "Auto"}}).point_size == "auto" == Settings().point_size
+    assert load({"display": {"POINT_SIZE": 1}}).point_size == 1.0
+    for wrong, message in (("big", 'a number or "auto", not "big"'), (-1, "at least 0, not -1"), (99, "at most 10, not 99")):
+        assert _problems({"display": {"POINT_SIZE": wrong}}) == [f"display.POINT_SIZE: must be {message}"]

@@ -1,46 +1,8 @@
-"""Render pieces extracted from main.py / MeshRenderer: N-body colouring, overlays."""
+"""The overlays: brush ring and panel arrow."""
 import pytest
-import torch
 
-from particle_mesh.render.circle_renderer import CircleRenderer
 from particle_mesh.render.overlays import BrushOverlay
-from particle_mesh.render.palettes import Palettes
-from support import TEST_SETTINGS, VIEW
-from test_colors import reference_nbody_colors
-
-
-@pytest.fixture(scope="module")
-def circles():
-    return CircleRenderer(TEST_SETTINGS.circle_buffer_size)
-
-
-@pytest.mark.parametrize("potential", ["gravity", "coulomb"])
-def test_nbody_colors_match_reference(make_engine, circles, potential):
-    eng = make_engine(3000, solver="nbody")
-    eng.vel[:3000] = torch.randn(3000, 2, device=eng.device) * 40.0
-    if potential == "coulomb":
-        eng.set_potential("coulomb")
-    cmap = Palettes(eng.device).get(0)
-    got = circles._nbody_colors(eng, cmap)
-    assert torch.allclose(got, reference_nbody_colors(eng, cmap))
-
-
-def test_render_nbody_passes_main_arguments(make_engine, circles, monkeypatch):
-    eng = make_engine(100, solver="nbody")
-    calls = []
-    monkeypatch.setattr(circles, "render", lambda *a: calls.append(a))
-
-    class Cam:
-        cam_x, cam_y, width, height, zoom = 10.0, 20.0, 800.0, 600.0, 2.0
-
-    cmap = Palettes(eng.device).get(0)
-    circles.render_nbody("canvas", eng, Cam, cmap)
-    (canvas, pos, colors, n, cx, cy, sw, sh, radius), = calls
-    assert canvas == "canvas" and n == 100 and pos.shape == (100, 2) and colors.shape == (100, 3)
-    assert (cx, cy, sw, sh, radius) == (10.0, 20.0, 400.0, 300.0, 0.001)     # dots grow with zoom (2x)
-    eng.num_active = 0
-    circles.render_nbody("canvas", eng, Cam, cmap)
-    assert len(calls) == 1
+from support import VIEW
 
 
 def test_brush_overlay_host_buffers_skip_taichi_kernels():

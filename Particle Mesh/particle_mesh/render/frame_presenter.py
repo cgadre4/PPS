@@ -68,7 +68,7 @@ class FramePresenter:
         self.view_h = view_h
         self.overlap = overlap
         self.line_width = line_width
-        self._slots = []                # allocated by the first frame: 33 MB each at 4K, and N-body needs none
+        self._slots = []                # allocated by the first frame: 33 MB each at 4K
         self._submitted = 0             # frames since the last reset
         self._fallback = ggui_present.FallbackFields()
 

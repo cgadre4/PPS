@@ -59,8 +59,8 @@ def _at_pixels(camera, pixels):
 
 @pytest.fixture
 def no_scene():
-    """Stands for an engine whose scene is always the same."""
-    return SimpleNamespace(scene_version=0)
+    """Stands for an engine whose scene is always the same. It has so many particles that they get no dots."""
+    return SimpleNamespace(scene_version=0, num_active=10 ** 6)
 
 
 @pytest.mark.parametrize("automatic", [False, True])
@@ -100,11 +100,11 @@ def test_things_are_drawn_where_the_cursor_put_them(make_engine, headless_canvas
     window, canvas = headless_canvas
     canvas.set_background_color((0.0, 0.0, 0.0))
     eng = make_engine(0)
-    camera, pixel = _camera(3.0), (1810, 605)
-    renderer = _renderer(multiplier)
+    camera, pixel = _camera(3.0 if multiplier == 4 else 1.0), (1810, 605)       # not so near that they become dots
+    renderer = _renderer(multiplier, point_size=0)
     eng.pos[:50] = torch.tensor(camera.screen_to_world(pixel[0] + 0.5, pixel[1] + 0.5))
     eng.num_active = 50
-    renderer.render_pm(canvas, eng, camera, ramp, ViewState())
+    renderer.render_particles(canvas, eng, camera, ramp, ViewState())
     lit = np.argwhere(window.get_image_buffer_as_numpy()[..., 1] > 0.5)
     assert len(lit) >= multiplier ** 2 / 2                  # GGUI blends neighbouring cells, which rounds the corners
     cell = np.array(pixel) // multiplier * multiplier       # its lower left pixel
@@ -166,7 +166,7 @@ def test_a_switch_shows_no_old_picture(make_engine, monkeypatch, ramp):
         counts = eng.step(1e-2, renderer.window(camera))
         separate = eng.kernels.splat_view(eng.pos, eng.num_active, renderer.window(camera))
         latest.append(renderer._density_image(separate, eng, camera, ramp, view).cpu().numpy().view(np.uint32))
-        renderer.render_pm(canvas, eng, camera, ramp, view, counts)
+        renderer.render_particles(canvas, eng, camera, ramp, view, counts)
         return canvas.images[-1]
     draw()
     assert np.array_equal(draw(), latest[0])
@@ -202,7 +202,7 @@ def test_twenty_switches_leave_no_memory_behind(make_engine, headless_canvas, ra
             renderer.set_render_multiplier(multiplier)
             for view.show_potential in (False, True):
                 for _ in range(2):
-                    renderer.render_pm(canvas, eng, camera, ramp, view, eng.step(1e-3, renderer.window(camera)))
+                    renderer.render_particles(canvas, eng, camera, ramp, view, eng.step(1e-3, renderer.window(camera)))
         torch.cuda.synchronize()
         # The pinned memory that torch has, in use or kept for later
         return torch.cuda.memory_allocated(), torch.cuda.host_memory_stats()["allocated_bytes.current"]

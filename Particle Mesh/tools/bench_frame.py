@@ -10,7 +10,7 @@ Frame-time benchmark on an offscreen window: medians and percentiles over the fr
           uv run python tools/bench_frame.py 1e6 --pressure isothermal
           uv run python tools/bench_frame.py 1e6 --present --physics-multiplier 2 --render-multiplier 2
           uv run python tools/bench_frame.py 1e6 --zoom 4             (zoomed-in camera: most particles off screen)
-          uv run python tools/bench_frame.py 1e4 2e4 --solver nbody   (direct N-body step + circles)
+          uv run python tools/bench_frame.py 1e4 2e4 --solver nbody   (direct N-body step)
 
 What the columns mean (the GPU is synchronised after each step and each present, never inside a frame):
   step     engine.step, including the splat of the view when the kernels are fused (Taichi backend).
@@ -37,7 +37,6 @@ from _offscreen import OffscreenWindow
 from particle_mesh.app import build_app, overlaps_frames
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.circle_renderer import CircleRenderer
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.runtime.device import get_torch_device
@@ -84,8 +83,7 @@ class Scene:
         self.dt = 1.0 / settings.fps_target
         self.camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
         self.camera.zoom_around_mouse(settings.width / 2.0, settings.height / 2.0, args.zoom)
-        self.circles = CircleRenderer(settings.circle_buffer_size) if not eng.solver.has_field else None
-        self.overlap = self.circles is None and overlaps_frames(OVERLAP[args.overlap], eng)
+        self.overlap = overlaps_frames(OVERLAP[args.overlap], eng)
         self.serial = MeshRenderer(eng.kernels, settings, overlap=False)
         self.overlapped = MeshRenderer(eng.kernels, settings, overlap=True) if self.overlap else self.serial
         self._window = window
@@ -98,14 +96,10 @@ class Scene:
 
     def step(self):
         """Returns the step's splat, or None."""
-        window = None if self.circles is not None else self.serial.window(self.camera)
-        return self.eng.step(self.dt, window)
+        return self.eng.step(self.dt, self.serial.window(self.camera))
 
     def draw(self, renderer, counts):
-        if self.circles is not None:
-            self.circles.render_nbody(self.canvas, self.eng, self.camera, self.colors)
-        else:
-            renderer.render_pm(self.canvas, self.eng, self.camera, self.colors, self.view, counts)
+        renderer.render_particles(self.canvas, self.eng, self.camera, self.colors, self.view, counts)
         if self._depth is not None:
             self._window.window.copy_depth_buffer_to_ndarray(self._depth.arr)
 

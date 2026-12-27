@@ -51,12 +51,6 @@ def taichi_shares_memory(device: torch.device) -> bool:
     return False
 
 
-def to_taichi(tensor: torch.Tensor) -> torch.Tensor:
-    """Tensor to hand to field.from_torch(): as-is when Taichi shares its memory, else one explicit host copy
-    (passing a device tensor would make Taichi copy it to the host AND back again after the kernel)."""
-    return tensor if taichi_shares_memory(tensor.device) else tensor.cpu()
-
-
 def record_event(device: torch.device) -> torch.Event | None:
     """An event on the device's current stream that completes when all work queued so far has (None on the CPU, where
     everything has already happened)."""

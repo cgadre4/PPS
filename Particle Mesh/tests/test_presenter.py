@@ -140,7 +140,7 @@ def test_the_copy_stream_changes_nothing_in_the_picture(make_engine, monkeypatch
         monkeypatch.setattr(frame_presenter, "copy_stream", lambda device, stream=stream: stream)
         renderer = MR.MeshRenderer(eng.kernels, settings, overlap=True)
         for _ in range(2):
-            renderer.render_pm(canvas, eng, camera, colors, view)
+            renderer.render_particles(canvas, eng, camera, colors, view)
     assert len(canvas.images) == len(canvas.lines) == 4 and canvas.images[0].any()
     assert all(np.array_equal(image, canvas.images[0]) for image in canvas.images[1:])
     assert all(np.array_equal(vertices, canvas.lines[0][0]) for vertices, _ in canvas.lines[1:])
@@ -271,7 +271,7 @@ def make_app(eng, canvas, overlap):
     stub = SimpleNamespace(process=lambda session: intent, draw_ring=lambda *a, **k: None, render=lambda *a: None)
     session = make_session(eng, eng.settings, palettes=Palettes(eng.device),
                            renderer=MR.MeshRenderer(eng.kernels, eng.settings, overlap=overlap))
-    return A.App(StubWindow(canvas), session, stub, stub, stub, None)
+    return A.App(StubWindow(canvas), session, stub, stub, stub)
 
 
 @pytest.mark.parametrize("overlap", [False, True])
@@ -323,7 +323,7 @@ def test_app_forgets_queued_frames_when_the_universe_empties(make_engine):
     eng.num_active = 10
     app.frame()
     lit = (canvas.images[-1] > 0).any(axis=-1)
-    assert 0 < lit.sum() <= 10                      # the new particles, not the 5000 of the queued frame
+    assert 0 < lit.sum() < 20 ** 2                  # the dot of the new particles, not the 5000 of the queued frame
 
 
 def test_overlap_setting(make_engine):

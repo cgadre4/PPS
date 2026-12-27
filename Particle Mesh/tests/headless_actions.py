@@ -160,7 +160,7 @@ def _sync_sections():
                           file=sys.stderr, flush=True)
         setattr(obj, name, timed)
     for obj, name in ((APP.engine, "step"), (APP.engine, "add_disk"), (APP.engine, "remove_particles"),
-                      (APP.mesh_renderer, "render_pm"), (APP.circle_renderer, "render_nbody"),
+                      (APP.mesh_renderer, "render_particles"),
                       (APP.brush, "draw_ring"), (APP.panel, "render")):
         wrap(obj, name)
 
@@ -537,6 +537,17 @@ def resolution(physics, render):
     if now != (physics, render):
         FAILURES.append(f"physics x{physics}, render x{render}: the multipliers are {now}")
 
+
+if not PM:
+    for render in reversed(RENDER_MULTIPLIERS):
+        step(f"render x{render}", 3, press=click(f"render.x{render}"))
+        if APP.mesh_renderer.render_multiplier != render:
+            FAILURES.append(f"render x{render}: the multiplier is {APP.mesh_renderer.render_multiplier}")
+        step(f"render x{render}: spawn", FRAMES, held={LMB}, cursor=SCENE)
+        step(f"render x{render}: wheel in", FRAMES, cursor=SCENE, call=lambda: WHEEL.add(5))
+        frame_ok(f"render x{render}")
+        step("reset R", 1, held={'r'})
+        release()
 
 if PM:
     PHYSICS_MULTIPLIERS = ENG.base_grid.multipliers()

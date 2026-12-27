@@ -201,16 +201,15 @@ class Resolution(Section):
     """The choices only ask. The app grants it after the next frame, which says so here (ui.state.ResolutionRequest)."""
     title = "RESOLUTION"
 
-    def visible(self, session: Session) -> bool:
-        return session.engine.solver.has_field      # N-body draws dots, not render cells
-
     def draw(self, gui: ti.ui.Gui, session: Session) -> None:
         engine, picture = session.engine, session.renderer.picture
-        grid = engine.grid
-        gui.text(f"Physics mesh {grid.width} x {grid.height}, cell {grid.cell_size:g} (x{engine.physics_multiplier})")
+        meshed, grid = engine.solver.has_field, engine.grid
+        if meshed:
+            gui.text(f"Physics mesh {grid.width} x {grid.height}, cell {grid.cell_size:g} (x{engine.physics_multiplier})")
         gui.text(f"Render {picture.width} x {picture.height} (x{picture.cell})")
         gui.text("Preparing the mesh..." if session.controls.resolution.pending else "")      # always a line: nothing jumps
-        choice(gui, session, [f"physics.x{multiplier}" for multiplier in engine.base_grid.multipliers()])
+        if meshed:
+            choice(gui, session, [f"physics.x{multiplier}" for multiplier in engine.base_grid.multipliers()])
         choice(gui, session, [f"render.x{multiplier}" for multiplier in RENDER_MULTIPLIERS])
 
 

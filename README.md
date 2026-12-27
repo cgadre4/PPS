@@ -79,7 +79,8 @@ stay where they are.
   distance out, so clumps come out softer; forces over longer distances stay the same. Lennard-Jones needs a sigma of
   about 20 cells. The default sigma of 40 gives that up to x2 on the desktop, and only 10 cells at x1 on the laptop.
 - **Render x1, x2, x4** makes the cells of the picture that many screen pixels wide. It changes only what you see: the
-  picture gets coarser. Its brightness stays the same, except that single particles look bigger.
+  picture gets coarser. Its brightness stays the same, except that single particles look bigger. It works with the exact
+  solver, too.
 
 Milliseconds per frame on an RTX 5090 with a 3840 x 2160 picture, gravity. They were measured without a visible window,
 so the real ones may differ. 8.3 ms are 120 frames per second.
@@ -102,7 +103,8 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 | `display.WIDTH`, `HEIGHT` | window size in pixels |
 | `display.FPS_TARGET` | one frame simulates 1/`FPS_TARGET` seconds |
 | `display.FPS_CAP` | most frames per second; `0` is no limit, `null` is the same as `FPS_TARGET`. Every frame simulates the same time, so above `FPS_TARGET` the simulation also runs faster |
-| `display.HOLD_UPLOAD_HEAP` | `"auto"` fills about 200 MB of GPU memory that slow down the picture's upload otherwise, which about halves the frame time at 4K with a few million particles. Only with the particle mesh, on NVIDIA cards under Windows without Resizable BAR. Other programs cannot use that memory meanwhile; `false` turns it off |
+| `display.HOLD_UPLOAD_HEAP` | `"auto"` fills about 200 MB of GPU memory that slow down the picture's upload otherwise, which about halves the frame time at 4K with a few million particles. Only on NVIDIA cards under Windows without Resizable BAR. Other programs cannot use that memory meanwhile; `false` turns it off |
+| `display.POINT_SIZE` | radius of the smallest dot for a particle, in screen pixels. `"auto"`: 2 with up to 100,000 particles, less with more, single pixels from 700,000 on |
 | `simulation.initial_particles`, `MAX_PARTICLES` | particles at the start, and at most |
 | `simulation.START_SCENE` | `"two_disks"` (two galaxies that fall past each other) or `"rectangle"` (evenly filled) |
 | `simulation.SOLVER` | `"pm"` (particle mesh) or `"nbody"` (exact, at most `NBODY_MAX_PARTICLES`; starts with `NBODY_INITIAL_PARTICLES`) |
