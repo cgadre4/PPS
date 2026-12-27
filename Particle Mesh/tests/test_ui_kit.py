@@ -19,7 +19,15 @@ sys.path.insert(0, PM_DIR)
 from particle_mesh.ui.kit import fonts, icons, painter
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.layout import Column, Rect, Row
+from particle_mesh.ui.kit.model import SimpleAction, SimpleValue, format_number, parse_number
 from particle_mesh.ui.kit.painter import Painter
+from particle_mesh.ui.kit.panel import Panel
+from particle_mesh.ui.kit.surface import Surface
+from particle_mesh.ui.kit.widgets.buttons import Button, IconButton, SectionHeader, Toggle, ToolButton
+from particle_mesh.ui.kit.widgets.choices import IconTiles, Segmented, Swatches
+from particle_mesh.ui.kit.widgets.readouts import ColorBar, Divider, Glyph, Keycaps, Meter, Sparkline
+from particle_mesh.ui.kit.widgets.sliders import Dial, InlineSlider, Slider
+from particle_mesh.ui.kit.widgets.text import Text
 
 KIT_DIR = os.path.join(PM_DIR, "particle_mesh", "ui", "kit")
 
@@ -178,3 +186,216 @@ def test_rectangle_helpers():
     assert r.split_top(10) == ((10, 20, 100, 10), (10, 30, 100, 40))
     assert r.split_bottom(10) == ((10, 60, 100, 10), (10, 20, 100, 40))
     assert Rect(-5, 90, 20, 20).fitted(Rect(0, 0, 100, 100)) == (0, 80, 20, 20)
+
+
+# ---- widgets: a repaint of one equals painting everything
+
+RAMP = np.stack([np.linspace(0, 255, 32)] * 3, 1).astype(np.uint8)
+
+
+def value(**kwargs):
+    return SimpleValue(**{"label": "Softening", "value": 1.5, "low": .1, "high": 10, "unit": "cells"} | kwargs)
+
+
+def options(count, active=1, **kwargs):
+    """Actions of which one is active; running another one changes that."""
+    chosen = [active]
+    names = ("None", "Isothermal", "Polytropic", "Bounce", "Free")
+    return [SimpleAction(f"o{i}", names[i], icon="gravity", command=lambda i=i: chosen.__setitem__(0, i),
+                         active_when=lambda i=i: chosen[0] == i, **kwargs) for i in range(count)]
+
+
+def switch(**kwargs):
+    """An action that is on or off."""
+    on = [False]
+    return SimpleAction(**{"id": "s", "label": "Auto exposure", "icon": "panel", "shortcut": "3",
+                           "command": lambda: on.__setitem__(0, not on[0]), "active_when": lambda: on[0]} | kwargs)
+
+
+OFF = {"enabled_when": lambda: False}
+SAMPLES = {
+    "slider": lambda r: Slider("w", r._replace(h=44), value()),
+    "slider across zero": lambda r: Slider("w", r._replace(h=44), value(low=-4, high=4, value=1, default=0)),
+    "slider, off": lambda r: Slider("w", r._replace(h=44), value(), enabled=lambda: False),
+    "inline slider": lambda r: InlineSlider("w", r, value(label="Size"), 56),
+    "dial": lambda r: Dial("w", r._replace(w=48, h=48), value(label="Direction", low=0, high=360, value=250)),
+    "button": lambda r: Button("w", r, switch(), trailing="chevron"),
+    "main button": lambda r: Button("w", r, switch(), primary=True),
+    "button, off": lambda r: Button("w", r, switch(**OFF)),
+    "icon button": lambda r: IconButton("w", r._replace(w=36, h=36), switch()),
+    "round icon button": lambda r: IconButton("w", r._replace(w=36, h=36), switch(), primary=True),
+    "tool button": lambda r: ToolButton("w", r._replace(w=44, h=44), switch()),
+    "toggle": lambda r: Toggle("w", r, switch()),
+    "section header": lambda r: SectionHeader("w", r, "Uniform field", "Off"),
+    "segments": lambda r: Segmented("w", r, options(3)),
+    "tiles": lambda r: IconTiles("w", r._replace(h=62), options(3)),
+    "swatches": lambda r: Swatches("w", r._replace(h=Swatches.height(5)), options(5), [RAMP] * 5),
+    "colour bar": lambda r: ColorBar("w", r._replace(h=44), RAMP, "Particles", [(0, "0"), (.5, "10"), (1, "87")], "log"),
+    "meter": lambda r: Meter("w", r._replace(h=4), .95),
+    "sparkline": lambda r: Sparkline("w", r, lambda: [3, 5, 2, 8, 6, 6, 1], 0, 10),
+    "text": lambda r: Text("w", r, "Too long a text for this place by far, whatever the font", "label"),
+    "keys": lambda r: Keycaps("w", r, ["Ctrl", "Shift", "Z"]),
+    "divider": lambda r: Divider("w", r._replace(h=1)),
+    "icon": lambda r: Glyph("w", r._replace(w=24, h=24), "eye"),
+}
+
+
+def card_with(make, scale):
+    """A small card with the widget between two others, on its surface."""
+    middle = make(Rect(12, 30, 156, 32))
+    surface = Surface("cards", round(236 * scale), round(196 * scale), scale)
+    surface.panels = [Panel("p", Rect(28, 28, 180, 140), [
+        Text("above", Rect(12, 12, 156, 16), "Above it"), middle,
+        Text("below", Rect(12, middle.rect.bottom + 2, 156, 18), "Below it")])]
+    surface.settle()
+    return surface, middle
+
+
+def painted_whole(surface):
+    """What the image would be if everything was painted now."""
+    before = surface.pixels.copy()
+    surface.panels[0].stale = True
+    surface.settle()
+    whole = surface.pixels.copy()
+    surface.pixels[...] = before
+    return whole
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.46, 1.75])
+@pytest.mark.parametrize("name", SAMPLES)
+def test_a_repaint_equals_painting_everything(name, scale):
+    surface, widget = card_with(SAMPLES[name], scale)
+    plain = surface.pixels.copy()
+    for flags in ("hover", "hover pressed", "focused", ""):
+        for flag in ("hover", "pressed", "focused"):
+            setattr(widget, flag, flag in flags)
+        if isinstance(widget, Swatches | Segmented):
+            widget.part = 2 if "hover" in flags else -1
+        surface.panels[0].redraw(widget)
+        assert np.array_equal(surface.pixels, painted_whole(surface)), flags
+    assert np.array_equal(surface.pixels, plain)
+    action = getattr(widget, "action", None)
+    if action:                                              # and switched on
+        action.run()
+        surface.panels[0].refresh()
+        assert np.array_equal(surface.pixels, painted_whole(surface))
+
+
+@pytest.mark.parametrize("name", [n for n, make in SAMPLES.items() if make(Rect(0, 0, 160, 32)).interactive
+                                  and "off" not in n])
+def test_every_state_looks_different(name):
+    surface, widget = card_with(SAMPLES[name], 1.75)
+    seen = [surface.pixels.copy()]
+    for flags in ((True, False, False), (True, True, False), (False, False, True)):
+        widget.hover, widget.pressed, widget.focused = flags
+        if isinstance(widget, Swatches | Segmented):
+            widget.part = 2
+        surface.panels[0].refresh()
+        seen.append(surface.pixels.copy())
+    for a, b in itertools.combinations(seen, 2):
+        if name not in ("section header", "toggle", "segments", "tiles", "swatches", "dial"):
+            assert not np.array_equal(a, b)
+    assert not np.array_equal(seen[0], seen[1]) and not np.array_equal(seen[0], seen[3])
+
+
+def test_a_hover_changes_little_more_than_the_widget():
+    surface, widget = card_with(SAMPLES["slider"], 1.75)
+    surface.take()
+    widget.hover = True
+    surface.panels[0].refresh()
+    dirty, = surface.take()
+    h, w = dirty.pixels.shape[:2]
+    assert w <= (widget.rect.w + 2 * T.REACH) * 1.75 + 2 and h <= (widget.rect.h + 2 * T.REACH) * 1.75 + 2
+    assert dirty.pixels.flags.c_contiguous and dirty.pixels.dtype == np.uint8
+    assert surface.take() == []
+
+
+def test_a_change_from_outside_shows_up_in_refresh():
+    v = value()
+    surface, widget = card_with(lambda r: Slider("w", r._replace(h=44), v), 1.0)
+    surface.take()
+    surface.panels[0].refresh()
+    assert surface.take() == []
+    v.set(7)
+    surface.panels[0].refresh()
+    assert len(surface.take()) == 1 and np.array_equal(surface.pixels, painted_whole(surface))
+
+
+def test_cut_text_is_known_and_becomes_the_tooltip():
+    _, widget = card_with(SAMPLES["text"], 1.0)
+    assert widget.tip().title.endswith("whatever the font")
+    _, widget = card_with(lambda r: Text("w", r, "Short"), 1.0)
+    assert widget.tip() is None
+
+
+# ---- cards on a surface
+
+
+def two_cards(scale=1.5):
+    surface = Surface("cards", 400, 330, scale)
+    surface.panels = [Panel("a", Rect(20, 20, 200, 60), [Text("t", Rect(8, 8, 80, 20), "First")]),
+                      Panel("b", Rect(20, 92, 200, 100), [Text("t", Rect(8, 8, 80, 20), "Second")])]
+    surface.settle()
+    return surface
+
+
+def test_no_shadow_lies_on_a_neighbouring_card():
+    surface = two_cards()
+    plain = np.array([round(v * T.SURFACE.a) for v in T.SURFACE[:3]] + [round(255 * T.SURFACE.a)])
+    top_of_b = surface.pixels[round(96 * 1.5), 150:300]     # 12 px under a, whose shadow reaches 28
+    assert np.abs(top_of_b.astype(int) - plain).max() <= 1
+    assert surface.pixels[round(86 * 1.5), 200, 3] > 60     # between them there is one
+
+
+def test_showing_and_hiding_a_card_is_exact_and_local():
+    surface = two_cards()
+    both = surface.pixels.copy()
+    surface.take()
+    a, b = surface.panels
+    b.visible = False
+    surface.settle()
+    alone = Surface("cards", 400, 330, 1.5)
+    alone.panels = [Panel("a", a.rect, [Text("t", Rect(8, 8, 80, 20), "First")])]
+    alone.settle()
+    assert np.array_equal(surface.pixels, alone.pixels)
+    assert len(surface.take()) == 1
+    b.visible = True
+    surface.settle()
+    assert np.array_equal(surface.pixels, both)
+
+
+def test_a_card_that_reaches_over_the_edge_is_cut():
+    surface = Surface("cards", 200, 100, 1.0)
+    surface.panels = [Panel("p", Rect(-30, 60, 300, 90), [Slider("s", Rect(16, 10, 268, 44), value())])]
+    surface.settle()
+    surface.panels[0].get("s").hover = True
+    surface.panels[0].refresh()
+    assert np.array_equal(surface.pixels, painted_whole(surface))
+
+
+def test_two_widgets_with_one_key_are_refused():
+    with pytest.raises(ValueError, match="'t'"):
+        Panel("p", Rect(0, 0, 50, 50), [Text("t", Rect(0, 0, 9, 9), ""), Text("t", Rect(0, 0, 9, 9), "")])
+
+
+# ---- numbers
+
+
+def test_numbers_as_typed_and_as_shown():
+    for text, number in {"1.5k": 1500, "1,5": 1.5, "-.5": -.5, "2e3": 2000, "3 M": 3e6, "200 px": 200, "+7": 7,
+                         "1K": 1000, "": None, "abc": None, "1.2.3": None, "1,000.5": None, "5 cm": None, "-": None,
+                         "1e999": None}.items():
+        assert parse_number(text, "px") == number, text
+    for number, text in {.64: "0.64", 8192: "8.19 k", 1.5e6: "1.5 M", 0: "0", -3000: "-3 k", 999.6: "1 k",
+                         12: "12", 100e6: "100 M"}.items():
+        assert format_number(number) == text
+
+
+def test_slider_scales_reach_both_ends_exactly():
+    v = SimpleValue("Range", 8192, 1, 8192, log=True)
+    assert (v.from_unit(0), v.from_unit(1), v.from_unit(-1)) == (1, 8192, 1)
+    assert v.to_unit(v.from_unit(.3)) == pytest.approx(.3) and v.zero is None
+    v = SimpleValue("Exposure", 0, -4, 4)
+    assert v.zero == .5 and v.default == 0
+    v.set(99)
+    assert v.get() == 4
