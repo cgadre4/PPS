@@ -25,9 +25,7 @@ class ViewState:
     show_field: bool = False
     exposure: float = 0.0           # stops: +1 shows the picture as if there were twice as many particles
     contrast: float = 1.0           # exponent of the curve from density to colour
-    auto_exposure: bool = True      # follow the densest places; otherwise the exposure stays where it is
-    pot_min_log: float = 2.0
-    pot_max_log: float = 6.0
+    auto_exposure: bool = True      # follow the picture; otherwise the exposure and the ends of the colours stay as they are
     field_min_log: float = 0.0
     field_max_log: float = 3.0
     palette: int = 0            # index of the palette (render.palettes.Palettes)

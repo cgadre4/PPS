@@ -130,7 +130,7 @@ class View(Section):
         for command in ("zoom_in", "zoom_out", "reset_view"):
             button(gui, session, command)
         if session.engine.solver.has_field:
-            for key in ("potential_min_log", "potential_max_log", "field_min_log", "field_max_log"):
+            for key in ("field_min_log", "field_max_log"):
                 param_slider(gui, session, key)
 
 

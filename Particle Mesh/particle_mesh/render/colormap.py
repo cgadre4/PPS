@@ -1,9 +1,8 @@
 """
-Colour mapping: gradients through a palette, log normalisation, packed RGBA8 words and the 257-entry table of each palette.
+Colour mapping: gradients through a palette, linear light, log normalisation and packed RGBA8 words.
 A palette is an (n, 3) float tensor of sRGB colours, 0 to 255 (render.palettes).
 """
 import torch
-from torch.utils.weak import WeakTensorKeyDictionary
 
 # Opaque alpha in the packed RGBA8 word (little-endian bytes R, G, B, A), as a signed int32
 ALPHA = -(1 << 24)  # 0xFF000000
@@ -40,24 +39,3 @@ def pack(rgb: torch.Tensor) -> torch.Tensor:
     """(..., 3) float 0-255 -> (...) int32 packed RGBA8 (R in the low byte, alpha 255)."""
     rgb = rgb.round().to(torch.int32)
     return rgb[..., 0] | (rgb[..., 1] << 8) | (rgb[..., 2] << 16) | ALPHA
-
-
-# Palette tensor -> its table. Weak keys: an address would be reused by the next tensor once a palette is freed
-_LUT_CACHE = WeakTensorKeyDictionary()
-
-
-def color_lut(color_map: torch.Tensor) -> torch.Tensor:
-    """257-entry packed-RGBA8 table for a palette: 256 gradient steps plus opaque black for empty cells."""
-    lut = _LUT_CACHE.get(color_map)
-    if lut is None:
-        steps = gradient(torch.linspace(0.0, 1.0, 256, device=color_map.device), color_map)
-        lut = pack(torch.cat((steps, torch.zeros((1, 3), device=color_map.device))))
-        _LUT_CACHE[color_map] = lut
-    return lut
-
-
-def colorize(values: torch.Tensor, color_map: torch.Tensor, min_log: float, max_log: float) -> torch.Tensor:
-    """Float values (any shape) -> packed RGBA8 int32 of the same shape via their log10; zero/empty -> black."""
-    idx = (log_norm(values, min_log, max_log) * 255.0).round_().to(torch.int64)
-    idx = torch.where(values > 0, idx, 256)
-    return color_lut(color_map)[idx]

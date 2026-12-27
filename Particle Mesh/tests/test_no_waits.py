@@ -152,6 +152,12 @@ class Scene:
         self.zoom()
         self.renderer._potential_image(self.eng, self.camera, self.palettes.get(0), self.view)
 
+    def measure_the_potential(self):
+        """In dots of a frame: its range is measured, collected and followed."""
+        for _ in range(EVERY + 1):
+            self.eng.step(1e-3)
+            self.renderer._potential_image(self.eng, self.camera, self.palettes.get(0), self.view)
+
     def paint(self):
         self.eng.add_disk(*self.centre, 200.0, count=2000, vel_mult=1.0)
         self.step()
@@ -246,7 +252,7 @@ class Scene:
 
 @pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "zoom_deeper_and_draw", "draw_without_dots",
                                     "change_palette_and_draw", "zoom_with_arrows",
-                                    "zoom_the_potential", "measure_the_exposure", "draw_a_new_scene",
+                                    "zoom_the_potential", "measure_the_potential", "measure_the_exposure", "draw_a_new_scene",
                                     "drag_the_exposure", "drag_the_exposure_zoomed_out",
                                     "measure_every_color_mode", "draw_charges", "paint", "paint_charges", "erase",
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",

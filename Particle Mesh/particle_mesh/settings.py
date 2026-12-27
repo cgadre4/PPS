@@ -295,6 +295,8 @@ _REMOVED = {("display", "FONT_SIZE"): "delete the line", ("simulation", "TORCH_C
             ("simulation", "MIN_LOG_DENSITY"): "a single particle is always visible now",
             ("simulation", "MAX_LOG_DENSITY"): "the exposure is automatic now; the slider exposure adds to it",
             ("simulation", "ZOOM_INTENSITY_SCALE"): "zooming does not change the brightness any more",
+            ("sliders", "potential_min_log"): "the colours of the potential follow what is on the screen now",
+            ("sliders", "potential_max_log"): "the colours of the potential follow what is on the screen now",
             ("sliders", "time_scale_log"): "use time_scale, which is the factor itself and not its logarithm",
             ("sliders", "pressure"): "use sound_speed, which is relative to the typical speed of the scene"}
 

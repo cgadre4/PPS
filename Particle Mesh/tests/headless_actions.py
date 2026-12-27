@@ -488,10 +488,10 @@ step("rescan images", 1, press={"Rescan Images"})
 for name in sorted(APP.session.images.files):
     step(f"spawn image {name}", 2, press={f"Spawn {name}"})
 
-# --- PM views: potential and field colour ranges at the extremes
+# --- PM views: field colour ranges at the extremes
 if PM:
-    for lab in ("potential_min_log", "potential_max_log", "field_min_log", "field_max_log"):
-        step(f"{lab} min", 1, sliders={lab: "min"}, held={'p', 'f'} if lab.startswith("potential") else ())
+    for lab in ("field_min_log", "field_max_log"):
+        step(f"{lab} min", 1, sliders={lab: "min"}, held={'p', 'f'})
         step(f"{lab} max", 1, sliders={lab: "max"})
     release()
 
@@ -518,6 +518,12 @@ for kind in registry.POTENTIALS:
     step(f"potential {kind}", FRAMES, press=click(f"potential.{kind}"))
     step(f"{kind}: spawn", FRAMES, held={LMB}, cursor=SCENE)
     step(f"{kind}: erase", 1, held={RMB}, cursor=SCENE)
+    release()
+    if PM:                      # with the range that follows the picture, and with one that stays
+        step(f"{kind}: potential view", FRAMES, press=click("view_potential"))
+        frame_ok(f"{kind}: potential view")
+        step(f"{kind}: potential view, the colours stay", FRAMES, press=click("auto_exposure"))
+        step(f"{kind}: potential view off", 1, press=click("view_potential", "auto_exposure"))
     if registry.POTENTIALS[kind].uses_charge:
         for charge in ("mixed", "minus", "plus"):       # ends with the default
             step(f"{kind}: paint {charge}", FRAMES, press=click(f"charge.{charge}"), held={LMB}, cursor=SCENE)

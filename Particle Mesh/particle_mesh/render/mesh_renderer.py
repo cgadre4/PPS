@@ -12,10 +12,11 @@ from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render import color_modes, footprint
 from particle_mesh.render.arrows import ForceArrows
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.colormap import colorize
+from particle_mesh.render.colormap import ALPHA
 from particle_mesh.render.density import DensityPicture
 from particle_mesh.render.frame_presenter import FramePresenter
-from particle_mesh.render.viewport import build_view_grid, sample_view
+from particle_mesh.render.potential import PotentialPicture
+from particle_mesh.render.viewport import build_view_grid, cells_on_mesh, sample_view
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewState, ViewWindow
 
@@ -28,6 +29,7 @@ class MeshRenderer:
         self.settings = settings
         self.overlap = overlap
         self._density = DensityPicture()
+        self._potential = PotentialPicture()
         self._use_picture(settings.view)
 
     def _use_picture(self, picture):
@@ -67,6 +69,7 @@ class MeshRenderer:
             return
         self._potential_image(engine, camera, color_map, view)
         self._arrows.vertices(engine, self.window(camera), color_map, view.field_min_log, view.field_max_log)
+        self._potential = PotentialPicture()                # what it has just seen is not a picture to follow
         self._view_grid = self._view_grid_key = None        # 66 MB at 4K, for a view that may never be opened
 
     # ------------------------------------------------------------------ caches
@@ -123,10 +126,17 @@ class MeshRenderer:
                                   mode, sums)
 
     def _potential_image(self, engine, camera, color_map, view):
-        """|phi| on a log scale. The solver keeps phi per unit strength; rescaling the (small) viewport is cheaper than
-        rescaling the whole grid."""
+        """The potential as a landscape, black beyond the mesh. The solver keeps phi per unit strength; rescaling the
+        (small) viewport is cheaper than rescaling the whole grid."""
         solver = engine.pm_solver
-        phi = sample_view(solver.phi_scaled, self._view_grid_for(camera, engine)).abs_()
+        phi = sample_view(solver.phi_scaled, self._view_grid_for(camera, engine))
         phi.mul_(solver.phi_unit * solver.strength)
+        x, y = cells_on_mesh(self.window(camera), engine.universe_w, engine.universe_h)
         # Coloured through the transposed view, so the packed image comes out in GGUI's [x, y] layout
-        return colorize(phi.t(), color_map, view.pot_min_log, view.pot_max_log)
+        inside = self._potential.draw(phi[y, x].t(), color_map, engine.potential.uses_charge, view.auto_exposure,
+                                      engine.scene_version, self.picture.cell)
+        if inside.shape == (self.picture.width, self.picture.height):
+            return inside
+        image = torch.full((self.picture.width, self.picture.height), ALPHA, dtype=torch.int32, device=inside.device)
+        image[x, y] = inside
+        return image

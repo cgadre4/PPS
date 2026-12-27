@@ -25,14 +25,15 @@ Measurement = tuple[torch.Tensor, Callable[[float | list], Sequence[float] | Non
 
 class Follower:
     def __init__(self, clock: Callable[[], float] = time.perf_counter,
-                 octave: Callable[[Sequence[float]], float] = lambda values: 1.0):
+                 octave: Callable[[Sequence[float]], float] = lambda values: 1.0, time_constant: float = TIME_CONSTANT):
         """clock: seconds. octave: how far apart two values are that count as an octave, given the present ones. The default
-        is for logarithms to base 2."""
+        is for logarithms to base 2. time_constant: see TIME_CONSTANT."""
         self.values: tuple[float, ...] | None = None    # to be used now; None: nothing has been measured yet
         self.jumped = False         # the values of this frame do not follow from those of the last one
         self._goals = None
         self._clock, self._last = clock, clock()
         self._octave = octave
+        self._time_constant = time_constant
         self._frames = 0            # since the last measurement began
         self._reading = None        # (Readback, conversion) of the measurement under way
         self._jump = True           # the next measurement counts at once
@@ -67,7 +68,7 @@ class Follower:
         if self.values is not None:
             octave = self._octave(self.values)
             self.values = tuple(
-                value - (goal - value) * math.expm1(-seconds * (1.0 + abs(goal - value) / octave) / TIME_CONSTANT)
+                value - (goal - value) * math.expm1(-seconds * (1.0 + abs(goal - value) / octave) / self._time_constant)
                 for value, goal in zip(self.values, self._goals, strict=True))
         return self.values
 

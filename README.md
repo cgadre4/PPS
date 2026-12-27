@@ -49,7 +49,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | P, F | potential view, force arrows (particle mesh only) |
 | V | what the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the density with the particle mesh, the speed with N-body |
 | Left/right arrows | colour palette |
-| E | automatic exposure: the densest places are just below white. Off: the exposure stays as it is |
+| E | automatic exposure: the densest places are just below white, and the colours of the potential cover what is on the screen. Off: both stay as they are |
 | M | show or hide the panel; twice puts it back at the left edge |
 | F1, H, ? | list of all keys |
 | Esc | end a drag; twice in a row: quit |
