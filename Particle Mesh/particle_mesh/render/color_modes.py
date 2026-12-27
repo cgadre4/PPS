@@ -138,10 +138,16 @@ def stride(count: int) -> int:
     return max(1, -(-count // MAX_SAMPLES))
 
 
-def crowd_window(mode: ColorMode, window: ViewWindow, count: int, area: float) -> ViewWindow:
-    """The window with larger cells, in each of which there are about mode.crowd of `count` particles that are strewn over
-    `area` world units squared. The first cell begins where that of the window does."""
-    size = max(1, round(math.sqrt(mode.crowd * area / max(count, 1)) * window.scale))
+def crowd_cell(mode: ColorMode, window: ViewWindow, count: int, area: float) -> int:
+    """The side of a cell, in cells of the window, in which there are about mode.crowd of `count` particles that are strewn
+    over `area` world units squared; at most that of the whole window."""
+    size = round(math.sqrt(mode.crowd * area / max(count, 1)) * window.scale)
+    return min(max(1, size), max(window.width, window.height))
+
+
+def crowd_window(window: ViewWindow, size: int) -> ViewWindow:
+    """The window with cells `size` times as large. The first one begins where that of the window does; the last ones may
+    reach beyond it."""
     return window._replace(scale=window.scale / size, width=-(-window.width // size), height=-(-window.height // size))
 
 

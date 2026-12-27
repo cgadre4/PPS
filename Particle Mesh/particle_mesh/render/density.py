@@ -39,13 +39,14 @@ class DensityPicture:
             self._hue.end.jump()
 
     def draw(self, counts: torch.Tensor | None, scale: float, color_map: torch.Tensor, view: ViewState, scene: int = 0,
-             point: float = 0.0, mode: ColorMode = color_modes.MODES["density"], sums: torch.Tensor | None = None) -> torch.Tensor:
+             point: float = 0.0, mode: ColorMode = color_modes.MODES["density"], sums: torch.Tensor | None = None,
+             crowd_cell: int = 1) -> torch.Tensor:
         """
         The packed RGBA8 image of integer counts, which are used up. scale: render cells per world unit. scene: another
         number means that these are other particles than in the last frame (engine.scene_version). point: the smallest dot
         of a particle, a standard deviation in render cells; 0: one cell will do. mode: what the colours stand for, and
-        sums what it needs for that (kernels.splat_sums; used up as well), for a mode with a `crowd` in larger cells
-        (color_modes.crowd_window). counts may be None if the last of the sums, their number, is about all the particles
+        sums what it needs for that (kernels.splat_sums; used up as well), for a mode with a `crowd` in cells
+        crowd_cell times as large (color_modes.crowd_window). counts may be None if the last of the sums, their number, is about all the particles
         in these same cells.
         """
         first = self._scene is None
@@ -69,7 +70,7 @@ class DensityPicture:
             curve = tone.tone(top, view.exposure, view.contrast)
             image = tone.color_counts(counts, self._table_for(tone.count_table, greys if hue else color_map, curve, share))
         if hue:
-            image = hue.color(image, sums, view.auto_exposure, wait=first)
+            image = hue.color(image, sums, crowd_cell, view.auto_exposure, wait=first)
             self.scale = hue.scale
         else:
             self.scale = ColorScale(Legend(mode.label, mode.unit, 1.0, curve.top, "log"),
@@ -123,8 +124,8 @@ class _HueScale:
         rows = self.mode.bar(torch.linspace(0.0, 1.0, length, device=self._shades.device)).round_().int()
         return self._shades[rows.mul_(color_modes.LEVELS).add_(color_modes.BAR_LEVEL)]
 
-    def color(self, image, sums, automatic, wait):
-        """Give a grey picture the hues for these sums. As long as the scale is not known, that is that of `unknown`."""
+    def color(self, image, sums, crowd_cell, automatic, wait):
+        """Give a grey picture the hues for these sums, whose cells are crowd_cell times as large. As long as the scale is not known, that is that of `unknown`."""
         mode, part = self.mode, thinned
         if mode.crowd:
             sums, part = torch.nn.functional.avg_pool2d(sums[None], 3, stride=1, padding=1)[0], lambda means: means
@@ -142,13 +143,12 @@ class _HueScale:
         last = len(self._shades) // color_modes.LEVELS - 1
         rows = mode.row(means, top).nan_to_num_(mode.unknown).clamp_(0, last)
         if mode.crowd:
-            rows = _enlarged(rows, *image.shape)
+            rows = _enlarged(rows, crowd_cell, *image.shape)
         return self._shades[(image & 0xFF).add_(rows.round_().int(), alpha=color_modes.LEVELS)]
 
 
-def _enlarged(picture, width, height):
-    """A picture with cells as large as they have to be to cover width x height, smoothly between their centres."""
-    size = -(-width // picture.shape[0])
+def _enlarged(picture, size, width, height):
+    """width x height cells of a picture whose cells are `size` times as large, smoothly between their centres."""
     whole = [cells * size for cells in picture.shape]
     return torch.nn.functional.interpolate(picture[None, None], whole, mode="bilinear")[0, 0, :width, :height]
 

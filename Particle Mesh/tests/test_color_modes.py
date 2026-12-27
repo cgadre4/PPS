@@ -11,7 +11,7 @@ from particle_mesh.render import color_modes
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.color_modes import MODES
 from particle_mesh.render.colormap import to_linear
-from particle_mesh.render.density import DensityPicture
+from particle_mesh.render.density import DensityPicture, _enlarged
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import PALETTES, Palettes
 from particle_mesh.ui import commands
@@ -43,12 +43,13 @@ def crowd(n=20_000, seed=1):
 
 def draw(mode, store, window=WINDOW, palette=0):
     """The picture of these particles, as (width, height, 3) sRGB in 0..1."""
-    picture, sums = DensityPicture(), None
+    picture, sums, cell = DensityPicture(), None, 1
     counts = KERNELS.splat_view(store.pos, store.num_active, window).clone()
     if mode.sums:
-        cells = color_modes.crowd_window(mode, window, store.num_active, 320.0 * 180.0) if mode.crowd else window
-        sums = KERNELS.splat_sums(store, cells, mode.sums)
-    image = picture.draw(counts, window.scale, COLORS.get(palette), ViewState(), mode=mode, sums=sums)
+        if mode.crowd:
+            cell = color_modes.crowd_cell(mode, window, store.num_active, 320.0 * 180.0)
+        sums = KERNELS.splat_sums(store, color_modes.crowd_window(window, cell), mode.sums)
+    image = picture.draw(counts, window.scale, COLORS.get(palette), ViewState(), mode=mode, sums=sums, crowd_cell=cell)
     return torch.stack([(image >> shift) & 0xFF for shift in (0, 8, 16)], dim=-1) / 255.0
 
 
@@ -114,6 +115,22 @@ def test_fast_and_slow_particles_differ_and_so_do_calm_and_agitated_ones():
     image = to_linear(draw(MODES["spread"], particles(pos, vel)))
     hot, cold = image[:70].mean(dim=(0, 1)), image[90:].mean(dim=(0, 1))
     assert float((hot / hot.sum() - cold / cold.sum()).abs().max()) > 0.2 and hot @ LUMINANCE > 1.2 * (cold @ LUMINANCE)
+
+
+@pytest.mark.parametrize("zoom", [1.0, 2.6, 7.3, 1e4])
+def test_calm_and_agitated_places_stay_where_they_are_at_any_zoom(zoom):
+    """The means of the spread are over larger cells. 2.6: as many fit across the window as if they were a little smaller,
+    which once moved the hues and left the top of the picture without any."""
+    window = ViewWindow(0.0, 0.0, zoom, 384, 216)
+    cell = color_modes.crowd_cell(MODES["spread"], window, 1200, 384.0 * 216.0)
+    cells = color_modes.crowd_window(window, cell)
+    assert cells.width * cell >= 384 and cells.height * cell >= 216 and cell <= 384
+    rows = torch.arange(cells.width, device=DEVICE, dtype=torch.float32)[:, None].expand(-1, cells.height)
+    picture = _enlarged(rows, cell, 384, 216)
+    assert picture.shape == (384, 216)
+    at = torch.arange(384, device=DEVICE)
+    wanted = ((at + 0.5) / cell - 0.5).clamp(0.0, cells.width - 1.0)
+    torch.testing.assert_close(picture[:, 200], wanted, atol=1e-3, rtol=1e-4)
 
 
 @pytest.mark.parametrize("mode", HUES, ids=lambda mode: mode.key)

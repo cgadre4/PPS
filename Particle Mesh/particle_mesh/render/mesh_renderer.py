@@ -130,19 +130,20 @@ class MeshRenderer:
         point = self.settings.point_size
         if point == "auto":
             point = footprint.point_size(engine.num_active)
-        window, sums, counted = self.window(camera), None, False
+        window, sums, counted, crowd_cell = self.window(camera), None, False, 1
         mode = color_modes.in_use(view.color_by, engine.potential, engine.solver.has_field)
         if mode.sums:
-            cells = window if not mode.crowd else color_modes.crowd_window(
-                mode, window, engine.live_count, self.settings.width * self.settings.height)        # as the start scenes
+            if mode.crowd:          # as if they were spread over a window, like those of the start scenes
+                area = self.settings.width * self.settings.height
+                crowd_cell = color_modes.crowd_cell(mode, window, engine.live_count, area)
             stride = color_modes.stride(engine.num_active)
-            sums = self.kernels.splat_sums(engine.particles, cells, mode.sums, stride)
+            sums = self.kernels.splat_sums(engine.particles, color_modes.crowd_window(window, crowd_cell), mode.sums, stride)
             counted = stride == 1 and not mode.crowd        # the last of the sums is what counts would be
         if counts is None and not counted:
             counts = self.kernels.splat_view(engine.pos, engine.num_active, window)
         return self._density.draw(counts, window.scale, color_map, view, engine.scene_version,
                                   point / self.picture.cell,        # dots are as large with any render cells
-                                  mode, sums)
+                                  mode, sums, crowd_cell)
 
     def _potential_image(self, engine, camera, color_map, view):
         """The potential as a landscape, black beyond the mesh. The solver keeps phi per unit strength; rescaling the
