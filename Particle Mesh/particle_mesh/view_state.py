@@ -1,5 +1,5 @@
 """
-What the user has chosen to look at: view toggles, colour ranges and the colour theme (ViewState), and the part of the
+What the user has chosen to look at: view toggles, colour ranges and the palette (ViewState), and the part of the
 world on screen (ViewWindow).
 The app owns the one ViewState. Input and panel write it, the renderers read it, and the physics knows nothing of it.
 """
@@ -27,7 +27,7 @@ class ViewState:
     pot_max_log: float = 6.0
     field_min_log: float = 0.0
     field_max_log: float = 3.0
-    palette: int = 0            # index of the colour theme (render.colormap.Palettes)
+    palette: int = 0            # index of the palette (render.palettes.Palettes)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "ViewState":

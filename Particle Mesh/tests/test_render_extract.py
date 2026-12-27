@@ -4,7 +4,7 @@ import torch
 
 from particle_mesh.render.circle_renderer import CircleRenderer
 from particle_mesh.render.overlays import BrushOverlay
-from particle_mesh.render.themes import THEMES
+from particle_mesh.render.palettes import Palettes
 from support import TEST_SETTINGS, VIEW
 from test_colors import reference_nbody_colors
 
@@ -20,7 +20,7 @@ def test_nbody_colors_match_reference(make_engine, circles, potential):
     eng.vel[:3000] = torch.randn(3000, 2, device=eng.device) * 40.0
     if potential == "coulomb":
         eng.set_potential("coulomb")
-    cmap = torch.tensor(THEMES["Standard Theme"], dtype=torch.float32, device=eng.device)
+    cmap = Palettes(eng.device).get(0)
     got = circles._nbody_colors(eng, cmap)
     assert torch.allclose(got, reference_nbody_colors(eng, cmap))
 
@@ -33,7 +33,7 @@ def test_render_nbody_passes_main_arguments(make_engine, circles, monkeypatch):
     class Cam:
         cam_x, cam_y, width, height, zoom = 10.0, 20.0, 800.0, 600.0, 2.0
 
-    cmap = torch.tensor(THEMES["Standard Theme"], dtype=torch.float32, device=eng.device)
+    cmap = Palettes(eng.device).get(0)
     circles.render_nbody("canvas", eng, Cam, cmap)
     (canvas, pos, colors, n, cx, cy, sw, sh, radius), = calls
     assert canvas == "canvas" and n == 100 and pos.shape == (100, 2) and colors.shape == (100, 3)

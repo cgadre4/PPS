@@ -13,9 +13,8 @@ from particle_mesh.render import frame_presenter
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.arrows import VERTICES_PER_ARROW, ForceArrows
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.frame_presenter import FramePresenter
-from particle_mesh.render.themes import THEMES
+from particle_mesh.render.palettes import Palettes
 from particle_mesh.runtime.device import copy_stream
 from particle_mesh.view_state import ViewState, ViewWindow
 from support import DEVICE, TEST_SETTINGS, make_session
@@ -135,7 +134,7 @@ def test_the_copy_stream_changes_nothing_in_the_picture(make_engine, monkeypatch
     eng.step(1e-3)
     settings = eng.settings
     camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
-    colors = Palettes(THEMES, eng.device).get(0)
+    colors = Palettes(eng.device).get(0)
     view = ViewState(show_field=True)
     for stream in (copy_stream(eng.device), None):
         monkeypatch.setattr(frame_presenter, "copy_stream", lambda device, stream=stream: stream)
@@ -270,7 +269,7 @@ def make_app(eng, canvas, overlap):
     intent = SimpleNamespace(spawn=False, erase=False, held=True, seconds=0.01, erase_ended=False, ring_norm=(0.5, 0.5),
                              panel_number=0)
     stub = SimpleNamespace(process=lambda session: intent, draw_ring=lambda *a, **k: None, render=lambda *a: None)
-    session = make_session(eng, eng.settings, palettes=Palettes(THEMES, eng.device),
+    session = make_session(eng, eng.settings, palettes=Palettes(eng.device),
                            renderer=MR.MeshRenderer(eng.kernels, eng.settings, overlap=overlap))
     return A.App(StubWindow(canvas), session, stub, stub, stub, None)
 

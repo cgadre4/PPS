@@ -9,9 +9,8 @@ import torch
 from particle_mesh import kernels as K
 from particle_mesh.kernels import taichi_launch
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.mesh_renderer import MeshRenderer
-from particle_mesh.render.themes import THEMES
+from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState
 from support import DEVICE
 
@@ -76,7 +75,7 @@ def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
     settings = eng.settings
     camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
     renderer = MeshRenderer(eng.kernels, settings, overlap=True)
-    colors = Palettes(THEMES, eng.device).get(0)
+    colors = Palettes(eng.device).get(0)
     eng.warm_up()
     eng.precompute_kernel()
     before = eng.pos[:2000].clone()

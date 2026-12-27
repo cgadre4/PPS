@@ -64,8 +64,8 @@ uv run python main.py              # from this folder
   - `test_multipliers.py`: another mesh at run time: sizes, forces, untouched particles, memory, and the way back when memory runs out.
   - `test_deconvolution.py`: the capped CIC deconvolution (near-field bias down, far field still isotropic, no self-force).
   - `test_render_multiplier.py`: another size of the render cells at run time: brightness, places on the screen, arrows, queued frames, memory.
-  - `test_rendering.py`, `test_render_extract.py`, `test_colors.py`: frame contents, view alignment, the extracted render pieces, and how counts and speeds become colours.
-  - `test_no_waits.py` (CUDA only): stepping, drawing, zooming, changing the theme, painting, erasing and dragging a slider return while the GPU is still busy. Add a case for anything new that runs inside a frame.
+  - `test_rendering.py`, `test_render_extract.py`, `test_colors.py`: frame contents, view alignment, the extracted render pieces, and how counts and speeds become colours. `test_palettes.py`: every palette gets lighter from end to end.
+  - `test_no_waits.py` (CUDA only): stepping, drawing, zooming, changing the palette, painting, erasing and dragging a slider return while the GPU is still busy. Add a case for anything new that runs inside a frame.
   - `test_presenter.py`: which frame is shown with and without overlap, the force arrows' vertices, `App.frame` drawing from the step's own splat.
   - `test_params.py`: the parameter table: scales, texts, start values.
   - `test_engine_commands.py`, `test_view_state.py`, `test_controls.py`, `test_settings.py`: engine commands, view state and palettes, input handling with a scripted fake window and clock (wheel, frame-rate independent key zoom, Esc, typing into a slider, panel zoom controls), settings vs `config.json`.
@@ -184,7 +184,7 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 | `settings.py` | `Settings` (frozen, checked), `load_settings`, `ConfigError`. |
 | `geometry.py` | `GridSpec` (the mesh) and `ViewSpec` (the picture): sizes and what follows from them. |
 | `params.py` | `ParamSpec` and `PARAMS`: the table of everything on a slider. |
-| `view_state.py` | `ViewState`: view toggles, colour ranges, theme index. `ViewWindow`: the part of the world on screen, in render cells. Pure Python. |
+| `view_state.py` | `ViewState`: view toggles, colour ranges, index of the palette. `ViewWindow`: the part of the world on screen, in render cells. Pure Python. |
 | `runtime/bootstrap.py` | `configure_torch_env`, idempotent `init_taichi`, `print_status`. The only place that calls `ti.init`/`ti.reset`. |
 | `runtime/device.py` | `get_torch_device`, `taichi_shares_memory`, `to_taichi`, `const_tensor`, `record_event`, `copy_stream`, `host_buffer` (pinned if possible), `AsyncCounter` (reads a device counter without waiting), `Readback` (the same for one value, once). |
 | `runtime/upload_heap.py` | `hold_upload_heap`: keeps GGUI's uploads out of the small CPU-visible GPU heap. |
@@ -204,8 +204,8 @@ Ideas for more speed, and those already tried and rejected, are at the end of `A
 | `physics/potentials.py`, `kernel_build.py` | Crowding and the parts of a Fourier kernel; `KernelBuild`: a kernel made in stages. |
 | `render/mesh_renderer.py`, `arrows.py` | `MeshRenderer.render_pm`: PM density and potential views; `ForceArrows`. |
 | `render/frame_presenter.py`, `ggui_present.py` | `FramePresenter`: device image to window, overlapped or serial. The calls into Taichi's private canvas API. |
-| `render/colormap.py`, `viewport.py` | Colour LUTs and `Palettes`; viewport `grid_sample` coordinates. |
-| `render/circle_renderer.py`, `overlays.py`, `camera.py`, `themes.py` | N-body circles (`render_nbody`), brush ring and panel arrow, camera, colour themes. |
+| `render/palettes.py`, `colormap.py`, `viewport.py` | The colour ramps; colour LUTs; viewport `grid_sample` coordinates. |
+| `render/circle_renderer.py`, `overlays.py`, `camera.py` | N-body circles (`render_nbody`), brush ring and panel arrow, camera. |
 | `ui/session.py`, `ui/state.py`, `ui/commands.py`, `ui/keymap.py`, `ui/playback.py`, `ui/notices.py` | `Session`: everything the user can see, set and ask for, without a window or ImGui; `Controls`, `ResolutionRequest`; the table of commands; which key runs which, and the help; pause and single steps; messages to the user. |
 | `ui/input.py`, `ui/gestures.py`, `ui/painter.py`, `ui/win32.py` | `KeyEdges`/`InputController`/`FrameIntent`; who owns a mouse drag and the keyboard, and whether the panel was moved; what a brush drag does; wheel, keys and text from Windows (Win32 hook). |
 | `ui/panel.py`, `ui/image_loader.py` | The ImGui panel, a tuple of `SECTIONS`; image spawning. |
@@ -369,8 +369,8 @@ All image math runs in PyTorch on the simulation device; Taichi only receives fi
   - `render/ggui_present.py` is the only module touching Taichi's private canvas API (`PyCanvas.set_image(host_info)` and the like: what `Canvas.set_image` does after its to_rgba8 conversion, minus that conversion and the `from_torch` upload). A public-API fallback covers the case where the PyCanvas attribute disappears.
 - **Overlays:** the brush ring and the "show panel" arrow are GGUI primitives drawn afterwards from host vertex buffers (`render/overlays.BrushOverlay`; the ring is recomputed only when the cursor or brush size changes).
 - **Force arrows** (`render/arrows.ForceArrows`), `pixels_per_arrow` screen pixels apart whatever the size of a render cell, sample the field and the gas pressure only at the arrows' feet (`solver.sample_forces`; the cells around the feet are kept while the camera is still). Their line vertices are built on the device in GGUI's layout and travel with their frame through the presenter.
-- **N-body mode:** `CircleRenderer.render_nbody` colours particles by speed (theme gradient over 0 to `MAX_SPEED`, 50) or by charge in Coulomb mode, normalises on-screen particles on the device and uploads them into buffers sized `min(290000, NBODY_MAX_PARTICLES)`. Dot radius is `circle_renderer.dot_radius(zoom)`: `DOT_RADIUS` (0.0005) up to zoom 1, then growing with the zoom like a world object, capped at `DOT_MAX_SCALE` (16×).
-- Colour themes (`render/themes.py`) must have exactly **9** RGB entries in 0-255; the gradient interpolates between indices 0-8.
+- **N-body mode:** `CircleRenderer.render_nbody` colours particles by speed (the palette over 0 to `MAX_SPEED`, 50) or by charge in Coulomb mode, normalises on-screen particles on the device and uploads them into buffers sized `min(290000, NBODY_MAX_PARTICLES)`. Dot radius is `circle_renderer.dot_radius(zoom)`: `DOT_RADIUS` (0.0005) up to zoom 1, then growing with the zoom like a world object, capped at `DOT_MAX_SCALE` (16×).
+- **Palettes** (`render/palettes.PALETTES`): ramps of 256 sRGB colours, given by a few knots in OKLCH. The lightness of each rises evenly from near black to near white, so a lighter place means more in all of them (`tests/test_palettes.py`). A new one is a row there. `DIVERGING` (below and above zero) and `CYCLIC` (directions) are for views that need them, not for the user to pick. On the device a palette is an `(n, 3)` float tensor, 0 to 255.
 
 ## Known issues
 

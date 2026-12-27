@@ -11,8 +11,8 @@ from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.history import History
 from particle_mesh.physics.outcome import short
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.mesh_renderer import MeshRenderer
+from particle_mesh.render.palettes import Palettes
 from particle_mesh.settings import Settings
 from particle_mesh.ui.gestures import GestureTracker
 from particle_mesh.ui.image_loader import ImageError, Images

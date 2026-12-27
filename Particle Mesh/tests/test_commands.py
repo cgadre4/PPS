@@ -7,9 +7,8 @@ import pytest
 
 from particle_mesh.params import PARAMS
 from particle_mesh.physics import registry
-from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.mesh_renderer import MeshRenderer
-from particle_mesh.render.themes import THEMES
+from particle_mesh.render.palettes import Palettes
 from particle_mesh.ui import commands, keymap, panel
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.input import GGUI_KEYS
@@ -24,7 +23,7 @@ def session(request, make_engine):
     """A real session, with the solver that the test is parametrised with."""
     engine = make_engine(500, request.param)
     engine.precompute_kernel()
-    return make_session(engine, palettes=Palettes(THEMES, engine.device),
+    return make_session(engine, palettes=Palettes(engine.device),
                         renderer=MeshRenderer(engine.kernels, TEST_SETTINGS))
 
 

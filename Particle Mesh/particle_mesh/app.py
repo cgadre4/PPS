@@ -13,10 +13,9 @@ import taichi as ti
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.circle_renderer import CircleRenderer
-from particle_mesh.render.colormap import Palettes
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.overlays import BrushOverlay
-from particle_mesh.render.themes import THEMES
+from particle_mesh.render.palettes import Palettes
 from particle_mesh.runtime import bootstrap
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.runtime.upload_heap import hold_upload_heap
@@ -206,7 +205,7 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
         engine.warm_up()
     engine.precompute_kernel()
 
-    palettes = Palettes(THEMES, engine.device)      # on the sim device; view.palette is the active one
+    palettes = Palettes(engine.device)      # on the sim device; view.palette is the active one
     view = ViewState.from_settings(settings)
     camera = SimulationCamera(settings.width, settings.height, engine.universe_w, engine.universe_h)
     circle_renderer = CircleRenderer(settings.circle_buffer_size)

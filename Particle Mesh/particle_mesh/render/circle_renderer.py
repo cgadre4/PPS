@@ -10,7 +10,7 @@ from particle_mesh.runtime.device import to_taichi
 # DOT_MAX_SCALE times this, so a zoomed-in view shows bigger dots rather than the same specks spread apart.
 DOT_RADIUS = 0.0005
 DOT_MAX_SCALE = 16.0
-MAX_SPEED = 50.0        # world units per time unit: the last colour of the theme
+MAX_SPEED = 50.0        # world units per time unit: the last colour of the palette
 
 
 def dot_radius(zoom: float) -> float:
@@ -43,7 +43,7 @@ class CircleRenderer:
         )
 
     def _nbody_colors(self, engine, color_map):
-        """(N, 3) colours 0-255 on the sim device: red/blue for +/- charges in Coulomb mode, else the theme
+        """(N, 3) colours 0-255 on the sim device: red/blue for +/- charges in Coulomb mode, else the palette
         gradient over speed (0 to MAX_SPEED)."""
         n = engine.num_active
         if engine.potential.uses_charge:

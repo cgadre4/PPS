@@ -18,9 +18,10 @@ def reference_nbody_colors(engine, color_map):
         return color
     speed = torch.norm(engine.vel[:n], dim=1)
     norm_speed = torch.clamp(speed / 50.0, 0.0, 1.0)
-    idx_f = norm_speed * 8.0
-    idx_lower = torch.clamp(idx_f.long(), 0, 7)
-    idx_upper = torch.clamp(idx_lower + 1, 0, 8)
+    last = len(color_map) - 1
+    idx_f = norm_speed * last
+    idx_lower = torch.clamp(idx_f.long(), 0, last - 1)
+    idx_upper = idx_lower + 1
     weight = (idx_f - idx_lower.float()).unsqueeze(1)
     return color_map[idx_lower] * (1.0 - weight) + color_map[idx_upper] * weight
 

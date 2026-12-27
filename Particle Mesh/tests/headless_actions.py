@@ -433,21 +433,21 @@ for k in range(6):
 step("reset R", 1, held={'r'})
 release()
 
-# --- keyboard toggles, panel hide / arrow click, themes
+# --- keyboard toggles, panel hide / arrow click, palettes
 for key in ('p', 'f', 'p', 'f'):
     step(f"key {key}", 1, held={key})
     release()
-step("theme right", 1, held={RIGHT})
+step("palette right", 1, held={RIGHT})
 release()
-step("theme left", 1, held={LEFT})
+step("palette left", 1, held={LEFT})
 release()
-step("previous theme button", 1, press=click("palette_previous"))
+step("previous palette button", 1, press=click("palette_previous"))
 step("list of keys", 1, press=click("help"))
 step("list of keys away", 1, press=click("help"))
 if PM:
     step("potential in the panel", 1, press=click("view_potential", "arrows"))
     step("density in the panel", 1, press=click("view_density", "arrows"))
-step("next theme button", 1, press=click("palette_next"))
+step("next palette button", 1, press=click("palette_next"))
 step("hide panel (M)", 1, held={'m'})
 release()
 step("spawn with panel hidden", FRAMES, held={LMB}, cursor=(0.1, 0.5))

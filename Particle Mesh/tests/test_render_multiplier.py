@@ -21,7 +21,7 @@ EACH = pytest.mark.parametrize("multiplier", RENDER_MULTIPLIERS)
 
 @pytest.fixture
 def ramp():
-    """A theme whose red is the place on the colour scale, 0 to 255, so that a pixel tells its colour index. Its green
+    """A palette whose red is the place on the colour scale, 0 to 255, so that a pixel tells its colour index. Its green
     marks everything that is not empty."""
     return torch.tensor([[i * 255.0 / 8.0, 255.0, 0.0] for i in range(9)], device=DEVICE)
 
@@ -38,10 +38,10 @@ def _renderer(multiplier, overlap=False, **settings):
     return renderer
 
 
-def _image(renderer, positions, camera, theme):
+def _image(renderer, positions, camera, palette):
     """(red, green) of the density picture of these positions, per render cell."""
     counts = renderer.kernels.splat_view(positions, len(positions), renderer.window(camera))
-    image = renderer._density_image(counts, camera, theme)
+    image = renderer._density_image(counts, camera, palette)
     return (image & 0xFF).cpu(), (image >> 8 & 0xFF).cpu()
 
 

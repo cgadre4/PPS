@@ -8,8 +8,7 @@ from particle_mesh.physics.history import History
 from particle_mesh.physics.strokes import Stroke
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.colormap import Palettes
-from particle_mesh.render.themes import THEMES
+from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState
 from support import DEVICE
 
@@ -64,8 +63,8 @@ class Scene:
         eng.precompute_kernel()
         self.camera = SimulationCamera(eng.settings.width, eng.settings.height, eng.universe_w, eng.universe_h)
         self.renderer = MR.MeshRenderer(eng.kernels, eng.settings, overlap=True)
-        self.palettes = Palettes(THEMES, eng.device)
-        self.theme = 0
+        self.palettes = Palettes(eng.device)
+        self.palette = 0
         self.view = ViewState.from_settings(eng.settings)
         self.centre = eng.universe_w / 2, eng.universe_h / 2
         self.zoom_in = False
@@ -75,7 +74,7 @@ class Scene:
 
     def draw(self):
         """Everything of a density frame up to GGUI's hand-off, which has to wait for the frame before."""
-        colors = self.palettes.get(self.theme)
+        colors = self.palettes.get(self.palette)
         image = self.renderer._density_image(self.step(), self.camera, colors)
         self.renderer._presenter.submit(image)
 
@@ -87,8 +86,8 @@ class Scene:
         self.zoom()
         self.draw()
 
-    def change_theme_and_draw(self):
-        self.theme = self.palettes.cycle(self.theme)
+    def change_palette_and_draw(self):
+        self.palette = self.palettes.cycle(self.palette)
         self.draw()
 
     def zoom_with_arrows(self):
@@ -192,7 +191,7 @@ class Scene:
         self.step()
 
 
-@pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "change_theme_and_draw", "zoom_with_arrows",
+@pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "change_palette_and_draw", "zoom_with_arrows",
                                     "zoom_the_potential", "paint", "paint_charges", "erase",
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",

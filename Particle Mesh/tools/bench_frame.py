@@ -31,7 +31,6 @@ import functools
 import time
 
 import taichi as ti
-import torch
 
 import _common as C  # first: starts Taichi and torch the way the app does
 from _offscreen import OffscreenWindow
@@ -40,7 +39,7 @@ from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.circle_renderer import CircleRenderer
 from particle_mesh.render.mesh_renderer import MeshRenderer
-from particle_mesh.render.themes import THEMES
+from particle_mesh.render.palettes import Palettes
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.runtime.upload_heap import hold_upload_heap
 from particle_mesh.view_state import ViewState
@@ -80,7 +79,7 @@ class Scene:
     def __init__(self, eng, window, args):
         self.eng = eng
         self.canvas = window.get_canvas()
-        self.colors = torch.tensor(THEMES["Standard Theme"], dtype=torch.float32, device=eng.device)
+        self.colors = Palettes(eng.device).get(0)
         settings = eng.settings
         self.dt = 1.0 / settings.fps_target
         self.camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
