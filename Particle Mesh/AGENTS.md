@@ -105,6 +105,7 @@ At x1 the field solve is ~6 ms at any count; the particle pass is ~0.3 ms at 1M 
   - `FFT_KERNEL`: `"auto"` takes the fused Taichi column kernel for 8192² on CUDA. It compiles for ~20 s on a machine's first start, then loads in ~1 s.
   - `SORT_INTERVAL`: steps between sorts by tile (12 with CUDA, 50 otherwise). `FIELD_INTERVAL`: steps that share one field (1). `UNDO_MEMORY_MB`: for undo and redo together, 17 bytes per particle and level.
   - `PHYSICS_CELL_MULTIPLIER` (1, 2, 4, 8) and `RENDER_CELL_MULTIPLIER` (1, 2, 4): start values; the panel changes them. Lennard-Jones needs σ ≳ 20 cells.
+  - `nbody_sliders`: start values of single sliders for `SOLVER: "nbody"`. The mass of a scene is its number of particles, so 8,000 need 100 times the G of a million to move as fast.
   - `SOLVER`: `"pm"` or `"nbody"`, only at the start. N-body is O(N²): at most 25,000 particles; it starts with 8,000 so that there is room to paint. `NBODY_KERNEL: "torch"` is the reference, 30-100× slower.
 
 ## Architecture
@@ -197,7 +198,7 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 **Picture:**
 - `counts` (integers per render cell) come from the step's own splat, or are `None`: then the renderer counts.
 - The viewport is measured in **render cells**, everything the user points at in screen pixels. Multiply a cell index by `view.cell` before you divide by the zoom, and test with multipliers 2 and 4: at 1 this kind of bug does not show.
-- A colour means particles per world unit squared, the same at every zoom and render multiplier; averages are taken in linear light. The brightness is always the density, colour modes only add a hue. Few particles, or many from near by, are drawn as dots (a Gaussian blur of the counts).
+- A colour means particles per world unit squared, the same at every zoom and render multiplier; averages are taken in linear light. The more the densest places hold, the darker the middle of the ramp (`tone.DEEP`). The brightness is always the density, colour modes only add a hue. Few particles, or many from near by, are drawn as dots (a Gaussian blur of the counts). Those are brighter than their density says; the legend's numbers are not (`footprint.spread` returns the factor).
 - Exposure, colour scales and arrow lengths are measured on the picture, read back without a wait and followed smoothly. Whatever replaces all particles at once raises `engine.scene_version`, so that they jump instead.
 - Whoever changes a curve or a scale changes its `ColorScale` with it: `test_legend.py` compares bar and picture.
 - Never write to an image after `FramePresenter.submit`: its copy is still running.
