@@ -66,12 +66,13 @@ from particle_mesh.ui import commands
 from particle_mesh.ui.adapters import ParamValue
 from particle_mesh.ui.canvas_layer import RING_COLORS
 from particle_mesh.ui.commands import COMMANDS
-from particle_mesh.ui.image_loader import Images
+from particle_mesh.ui.image_loader import ImageLoader
 from particle_mesh.ui.input import GGUI_KEYS, InputReader
 from particle_mesh.ui.keymap import KEYMAP
 from particle_mesh.ui.kit.events import KeyPress
 from particle_mesh.ui.kit.tokens import Motion
 from particle_mesh.ui.kit.widgets.sliders import Dial
+from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.session import QUIT_SECONDS
 from support import NO_WIDGET, lit_fraction, machine_settings
 
@@ -93,7 +94,7 @@ RNG = random.Random(ARGS.seed)
 
 APP = build_app(SETTINGS, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible, read_back=False))
 ENG, CAM, WIN, SESSION, VIEW, UI = APP.engine, APP.camera, APP.window, APP.session, APP.view, APP.app_ui
-SESSION.images = Images(browse=lambda: (None, None))        # nobody is there to answer the file dialog
+SESSION.pictures = Pictures(ImageLoader(ask=lambda owner: None))        # nobody is there to answer the file dialog
 HOOK = FakeHook()
 APP.reader = InputReader(WIN, CAM.width, CAM.height, HOOK)
 _CARD = UI.inspector.rect
@@ -267,7 +268,7 @@ def _close_what_is_open():
 
 
 # Which button opens the menu that has rows with these beginnings
-MENUS = {"scene.": "scene", "image.": "scene", "fps_cap.": "more", "reset_view": "more", "quit": "more"}
+MENUS = {"scene.": "scene", "image.": "options.menu", "fps_cap.": "more", "reset_view": "more", "quit": "more"}
 
 
 def _settle(name):
@@ -296,6 +297,13 @@ def _reach(name):
     _close_what_is_open()
     if not APP.controls.ui_open and name != "toggle_panel":
         tap("show the panels", 'm')
+    if "details" in UI._parts.opened and name != "status":      # that card lies over others, and has lines of the same names
+        _open("close the numbers", "status")
+    if name in ("picture_size", "image.browse") or name.startswith("image."):
+        if APP.controls.tool != "picture":
+            press("picture", "tool.picture")
+        if name == "image.browse":                      # it has a button of its own, too
+            return place_of(UI, name)
     button = next((button for start, button in MENUS.items() if name.startswith(start)), None)
     if button:
         _open(f"open the menu {button}", button)
@@ -304,7 +312,7 @@ def _reach(name):
         return found
     for section in list(UI.inspector.folded):                   # the walk folds them
         _open(f"unfold {section}", section)
-    if name == "spawn_mode" or name.startswith("charge.") or name in SETTINGS.params:
+    if name == "spawn_mode" or name.startswith("charge.") or (name in SETTINGS.params and name != "picture_size"):
         if APP.controls.tool != "paint" and place_of(UI, name) is None:
             press("paint", "tool.paint")
         if place_of(UI, name) is None and UI.options.has_more and not UI.options.card.visible:
@@ -551,7 +559,8 @@ def sliders_at_their_ends():
     """Every slider, those of the forces with each potential and each gas model, painting at both ends."""
     own = {key for potential in registry.POTENTIALS.values() for key in potential.params} | GAS_PARAMS
     pictures = ["exposure", "contrast"]
-    elsewhere = {"brush_radius", "spawn_rate", *pictures}               # brush_and_zoom, time_and_strokes
+    # brush_and_zoom, time_and_strokes, place_pictures
+    elsewhere = {"brush_radius", "spawn_rate", "picture_size", *pictures}
     shared = [key for key in SETTINGS.params if key not in own | elsewhere]
     for kind, potential in registry.POTENTIALS.items():
         press(f"potential {kind}", f"potential.{kind}", frames=FRAMES)
@@ -604,12 +613,45 @@ def sliders_at_their_ends():
 
 
 def other_widgets():
-    """Those that are no commands: images and caps. The script does not throttle, so the caps are only set."""
-    for path, name in SESSION.images.offered:
-        press(f"spawn image {name}", f"image.{path}", frames=2)
+    """Those that are no commands: caps. The script does not throttle, so they are only set."""
     for cap in SESSION.fps_caps:
         press(f"FPS cap {cap:g}", f"fps_cap.{cap:g}")
         expect(APP.controls.fps_cap == cap, f"FPS cap {cap:g}: the cap is {APP.controls.fps_cap}")
+
+
+def _until(label, done, seconds=5.0):
+    """Frames until something is done that a thread does."""
+    end = time.perf_counter() + seconds
+    while not done():
+        step(label)
+        if time.perf_counter() > end:
+            return expect(False, f"{label}: nothing came of it")
+
+
+def place_pictures():
+    """Every picture on offer, at both ends of its size: placed and undone, taken back, and placed in the middle of a zoom."""
+    pictures = SESSION.pictures
+    tap("clear", 'c')
+    offered = pictures.offered()
+    expect(offered, "there is no picture on offer")
+    for _, name in offered:
+        press(f"choose {name}", f"image.{name}")
+        _until(f"read {name}", lambda name=name: pictures.image is not None and pictures.image.name == name)
+        for size in ("max", "min", "default"):
+            slide(f"{name}: its size {size}", picture_size=size)
+            before = ENG.live_count
+            step(f"{name}: a click", held={LMB}, cursor=SCENE)
+            release(SCENE)
+            expect(pictures.placement is not None, f"{name}: the click did not start it")
+            tap(f"{name}: undone before it is there", CTRL, "z")
+            expect(pictures.placement is None and ENG.live_count == before, f"{name}: it came all the same")
+            paint(f"{name}: place it", 1)
+            _until(f"{name}: wait for it", lambda: pictures.placement is None)
+            expect(ENG.live_count > before, f"{name}: nothing was added")
+            press(f"{name}: undo it", "undo")
+            expect(ENG.live_count == before, f"{name}: {ENG.live_count} particles after undo, not {before}")
+    press("the paint tool again", "tool.paint")
+    paint("something to go on with")
 
 
 # ====================================================================== the scenes
@@ -981,9 +1023,11 @@ def _some_resolution():
 
 
 def _some_image():
-    if SESSION.images.offered:
-        path, name = RNG.choice(SESSION.images.offered)
-        press(f"spawn image {name}", f"image.{path}", frames=2)
+    offered = SESSION.pictures.offered()
+    if offered:
+        _, name = RNG.choice(offered)
+        press(f"choose {name}", f"image.{name}", frames=2)
+        paint(f"place {name}", 1)
 
 
 def _escape():
@@ -1021,8 +1065,8 @@ def random_walk():
 # ====================================================================== all of it
 
 step("the first frames", 3)
-for part in (commands_by_key, commands_by_widget, sliders_at_their_ends, other_widgets, brush_and_zoom, wheel_and_views,
-             time_and_strokes, tools_in_hand, cards, edits, resolutions, worst_case, full_and_empty, random_walk,
+for part in (commands_by_key, commands_by_widget, sliders_at_their_ends, other_widgets, place_pictures, brush_and_zoom,
+             wheel_and_views, time_and_strokes, tools_in_hand, cards, edits, resolutions, worst_case, full_and_empty, random_walk,
              without_a_hook, leave):
     started = time.perf_counter()
     part()

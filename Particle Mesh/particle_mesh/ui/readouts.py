@@ -98,6 +98,18 @@ def brush_count(session: Session) -> str:
     return f"{format_number(count)} particle{'s' * (count != 1)}"
 
 
+def picture_size(session: Session) -> tuple[int, int] | None:
+    """How large the picture would be on the screen, in pixels. None: there is none."""
+    pictures = session.pictures
+    return pictures.size(session.param("picture_size"), session.free_area()) if pictures.image else None
+
+
+def picture_count(session: Session) -> str:
+    """About how many particles the picture stands for."""
+    size = picture_size(session)
+    return f"about {format_number(session.pictures.count(size, session.param('spawn_density')), 2)} particles" if size else ""
+
+
 def zoom(session: Session) -> str:
     """How large the world is on the screen."""
     return f"{session.camera.zoom * 100.0:.3g}%" if session.camera.zoom < 10.0 else f"{session.camera.zoom:.3g}x"

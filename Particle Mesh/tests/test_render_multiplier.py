@@ -13,7 +13,6 @@ from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.arrows import VERTICES_PER_ARROW
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.palettes import Palettes
-from particle_mesh.ui.image_loader import load_image_particles
 from particle_mesh.view_state import ViewState
 from support import DEVICE, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W
 from test_presenter import RecordingCanvas
@@ -118,7 +117,7 @@ def test_things_are_drawn_where_the_cursor_put_them(make_engine, headless_canvas
     assert (lit >= cell - 1).all() and (lit <= cell + multiplier).all()
 
 
-# ---------------------------------------------------------------------- arrows, images
+# ---------------------------------------------------------------------- arrows
 
 def test_the_arrows_stay_as_they_are_on_the_screen(make_engine):
     eng = make_engine(0)
@@ -143,19 +142,6 @@ def test_the_arrows_stay_as_they_are_on_the_screen(make_engine):
         assert torch.allclose(v[~near], drawn[0][~near], atol=2.5)
         assert torch.allclose((v - v[:, :1])[~near], (drawn[0] - drawn[0][:, :1])[~near], atol=1.0)
     assert float((drawn[0][:, 1] - drawn[0][:, 0]).norm(dim=1).max()) > step / 2
-
-
-def test_images_do_not_depend_on_the_render_cells(tmp_path):
-    """The loader works in screen pixels: spawn_density particles in each under a white image, wherever that is."""
-    from PIL import Image
-    path = tmp_path / "white.png"
-    Image.new("RGB", (40, 20), (255, 255, 255)).save(path)
-    camera = _camera(4.0)
-    coords = load_image_particles(str(path), camera.cam_x, camera.cam_y, camera.zoom, 0.5, 400, 300, WORLD_W, WORLD_H)
-    assert len(coords) == pytest.approx(400 * 200 * 0.5, rel=0.02)              # as wide as the window, half as high
-    x, y = (coords[:, 0] - camera.cam_x) * camera.zoom, (coords[:, 1] - camera.cam_y) * camera.zoom
-    assert x.min() == pytest.approx(0, abs=1) and x.max() == pytest.approx(400, abs=1)
-    assert y.min() == pytest.approx(50, abs=1) and y.max() == pytest.approx(250, abs=1)
 
 
 # ---------------------------------------------------------------------- switching

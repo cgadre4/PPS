@@ -16,18 +16,19 @@ from particle_mesh.ui.kit.layout import Column, Rect, Row
 from particle_mesh.ui.kit.model import SimpleAction
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.widgets.base import Widget
-from particle_mesh.ui.kit.widgets.buttons import Area, Toggle
+from particle_mesh.ui.kit.widgets.buttons import Area, Button, Toggle
 from particle_mesh.ui.kit.widgets.choices import Segmented
 from particle_mesh.ui.kit.widgets.readouts import ColorBar, Divider, Figure, Glyph, Meter, Sparkline
 from particle_mesh.ui.kit.widgets.sliders import Slider
 from particle_mesh.ui.kit.widgets.text import Text
 from particle_mesh.ui.screens.layout import DOCK, PAD, RAMP, STATUS, Places
-from particle_mesh.ui.screens.parts import Parts, icon_buttons, inline_slider, line
+from particle_mesh.ui.screens.parts import OpenMenu, Parts, icon_buttons, inline_slider, line
 from particle_mesh.ui.tools import Tool
 
-FIRST = 3                       # so many settings of the tool stay in the bar, whatever its room
+FIRST, FEWEST = 3, 2            # so many settings of the tool stay in the bar if it has not enough room, and if it has less
 TRACK, SHORT_TRACK = 96, 60     # of a slider in the bar
 OPTIONS = 300                   # width of the card with the others
+CHOSEN = 170                    # width of the button with what the tool is used with
 DETAILS, DETAIL = STATUS, 25       # width of the card with all numbers, height of a row
 
 
@@ -122,10 +123,9 @@ class ToolOptions:
     def _build_bar(self, panel: Panel) -> list[Widget]:
         tool, places, right = self.tool, self._places, self._legend.rect.w
         everything = [*tool.params, *self._choices()]
-        attempts = [(everything, []), (tool.params[:FIRST], everything[FIRST:])] if len(everything) > FIRST \
-            else [(everything, [])]
-        for room in (lambda width: places.bottom_middle(width, right), places.second_row):
-            for shown, rest in attempts:
+        counts = [len(everything), *(count for count in (FIRST, FEWEST) if count < len(everything))]
+        for room, most in ((lambda width: places.bottom_middle(width, right), 2), (places.second_row, 3)):
+            for shown, rest in ((everything[:count], everything[count:]) for count in counts[:most]):
                 for track in (TRACK, SHORT_TRACK):
                     widgets, width = self._bar_of(shown, rest, track)
                     if place := room(width):
@@ -142,6 +142,10 @@ class ToolOptions:
         widgets: list[Widget] = [Glyph("options.icon", row.take(22, 22), tool.icon, T.ACCENT),
                                  Text("options.name", row.take(parts.width(tool.label, "strong") + 2), tool.label,
                                       "strong")]
+        if tool.menu:
+            widgets.append(line(row, "options.menu.line", 28, 4))
+            action = OpenMenu(parts, "options.menu", lambda: tool.title(parts.session), tool.help, tool.menu, None)
+            widgets.append(Button("options.menu", row.take(CHOSEN, T.CTRL_H), action, trailing="chevron"))
         for item in shown:
             widgets.append(line(row, f"options.line{len(widgets)}", 28, 4))
             if isinstance(item, str):
@@ -152,7 +156,7 @@ class ToolOptions:
             widgets.append(line(row, "options.line", 28, 4))
             widgets.append(Text("options.help", row.take(parts.width(tool.help, "label") + 2), tool.help, "label", T.TEXT_2))
         if rest:
-            widgets.append(line(row, "options.line", 28, 0))
+            widgets.append(line(row, "options.more.line", 28, 0))
             more = SimpleAction("options.more", "More settings", "Everything else that this tool can be told", "more",
                                 command=lambda: parts.flip("options"), active_when=lambda: "options" in parts.opened)
             row.skip(-6)
@@ -171,7 +175,7 @@ class ToolOptions:
             if isinstance(item, str):
                 widgets.append(Slider(item, column.take(T.ROW), parts.value(item)))
             elif len(item) == 1:
-                widgets.append(Toggle(item[0], column.take(34), parts.action(item[0])))
+                widgets.append(_single(item[0], column.take(34), parts.action(item[0])))
             else:
                 name, choice = column.take(T.CTRL_H + 4).split_left(92)
                 widgets += [Text(f"{item[0]}.name", name, parts.action(item[0]).label.split(":")[0], "label", T.TEXT_2),
@@ -181,12 +185,16 @@ class ToolOptions:
         return widgets
 
 
+def _single(key, place, action):
+    return Toggle(key, place, action) if action.is_choice else Button(key, place, action)
+
+
 def _choice(parts: Parts, ids: Sequence[str], row: Row) -> list[Widget]:
-    """A switch, or commands of which one is active, for the bar."""
+    """A switch or a button, or commands of which one is active, for the bar."""
     options = parts.options(ids)
     if len(ids) == 1:
-        width = parts.width(options[0].label, "label") + 12 + 34
-        return [Toggle(ids[0], row.take(width, T.CTRL_H), options[0])]
+        width = parts.width(options[0].label, "body") + 50
+        return [_single(ids[0], row.take(width, T.CTRL_H), options[0])]
     width = len(options) * max(parts.width(option.label, "strong") + 14 for option in options) + 4
     return [Segmented(f"{ids[0]}.kind", row.take(width, T.CTRL_H), options)]
 

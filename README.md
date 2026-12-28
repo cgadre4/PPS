@@ -45,15 +45,16 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Middle drag, Space + left drag | **Pan** |
 | Wheel | **Zoom to the pointer**. Out until the whole world is in view |
 | Ctrl + left drag, Up/Down | **Zoom evenly**. The drag about where it began, the keys about the pointer |
-| Ctrl + right drag | **Size of the brush** |
+| Ctrl + right drag | **Size of the brush**, or of the picture |
 | 1 | **Paint**. Click: one disk of particles. Hold or drag: spray more (Spray rate, disks per second) |
 | 2 | **Erase**. For the left button, too |
+| 3 | **Picture**. Click: a picture made of particles, more of them where it is brighter. Its settings are the file, how high it is on the screen, and particles per pixel |
 | 4 | **Move view**. The left button pans |
 | Space | **Pause**. Stop the time, or let it go on. You can paint and erase meanwhile |
 | N, . | **One step**. Pause, and go on by a single step |
 | -, J | **Slower**. Smaller time steps |
 | +, K | **Faster**. Larger time steps |
-| Ctrl+Z, U | **Undo**. Back to before the last edit: painting, erasing, an image, another force or scene, clear, restart |
+| Ctrl+Z, U | **Undo**. Back to before the last edit: painting, erasing, a picture, another force or scene, clear, restart |
 | Ctrl+Y, Ctrl+Shift+Z, Y | **Redo**. Undo the undo |
 | C | **Clear**. Remove all particles |
 | T | **Restart**. The start scene again. The force and all settings stay |
@@ -70,8 +71,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Esc | **Cancel or close**. End a drag, or close what is open; twice in a row: quit |
 | Ctrl+Q | **Quit**. Close the program. If you have changed the scene, it asks once |
 
-Around the scene are, at the top, the scene to start from (and pictures that become particles), undo, the time, and what is
-shown; on the left the tools; on the right the forces, gas, colours and resolution; and at the bottom the numbers of the
+Around the scene are, at the top, the scene to start from, undo, the time, and what is shown; on the left the tools; on the right the forces, gas, colours and resolution; and at the bottom the numbers of the
 simulation, the settings of the tool, and what the colours stand for. A click on the numbers shows all of them. The frame rate cap
 is behind the three dots.
 

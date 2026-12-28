@@ -40,10 +40,11 @@ class Dirty(Protocol):
 
 
 class Ring(NamedTuple):
-    """The brush: a circle around the pointer."""
+    """What the tool would touch: a circle around the pointer, or the outline of a picture."""
     centre: tuple[float, float]             # screen pixels, y down
     radius: float
     color: tuple[int, int, int]             # sRGB, 0 to 255
+    half_height: float = 0.0                # not 0: a rectangle, twice this high and twice `radius` wide
 
 
 class Change(NamedTuple):
@@ -157,10 +158,11 @@ class UiTiles:
         image where the texels of this begin."""
         header[W.MAP], header[W.ATLAS] = first, first + self._cards + self._room
         header[W.WIDTH], header[W.HEIGHT] = self.width, self.height
-        header[W.RING_COLOR] = 0
+        header[W.RING_COLOR] = header[W.RING_HEIGHT] = 0
         if ring := self._ring:
             sixteenths = ring.centre[0], self.height - ring.centre[1], ring.radius
             header[W.RING_X:W.RING_RADIUS + 1] = np.array([round(v * 16) for v in sixteenths], np.int32).view(np.uint32)
+            header[W.RING_HEIGHT] = round(16 * ring.half_height)
             header[W.RING_COLOR] = 0xFF000000 | ring.color[2] << 16 | ring.color[1] << 8 | ring.color[0]
         header[W.DIM] = round(255 * self._dim)
         header[W.ABOVE] = bool(self._layers or header[W.DIM])

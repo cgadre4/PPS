@@ -3,12 +3,11 @@ import numpy as np
 import pytest
 import taichi as ti
 import torch
-from PIL import Image
 
 from fakes import FakeClock, Hands
+from particle_mesh.physics import engine as engine_module
 from particle_mesh.runtime.device import Readback
-from particle_mesh.ui.image_loader import ImageError, Images, load_image_particles
-from support import DEVICE, WORLD_H, WORLD_W, dense_disk, depths, make_session
+from support import DEVICE, SlowEvent, dense_disk, depths, make_session
 
 DT = 1e-3
 LMB, RMB = ti.ui.LMB, ti.ui.RMB
@@ -62,7 +61,6 @@ def test_what_does_not_fit_is_nothing_to_undo(app):
     for _ in range(3):
         assert frame(LMB, LMB).startswith("Full: ")
         frame()
-        assert _spawn(session, np.full((5, 2), 1000.0, dtype=np.float32)).startswith("galaxy.png: Full: ")
     assert depths(session.history) == (2, 0)
     session.undo()
     assert depths(session.history) == (1, 1) and session.engine.num_active == left
@@ -111,49 +109,34 @@ def test_a_readback_does_not_wait():
     assert value == 7
 
 
-# ---- images
+# ---- arrays of points
 
-def _spawn(session, points):
-    session.images = Images(scan=lambda: [], load=lambda *a: points)
-    session.spawn_image("folder/galaxy.png")
-    return session.notices.current.text
-
-
-def test_an_image_that_does_not_fit_is_thinned_out(app):
-    """A random choice, not its first rows."""
+def test_points_that_do_not_fit_are_thinned_out(app):
+    """A random choice, not the first of them."""
     session, _ = app(n=0, solver="nbody", nbody_max_particles=1000)
+    engine = session.engine
     y, x = np.mgrid[0:100, 0:100].reshape(2, -1)
     points = np.stack((x * 10.0, y * 10.0), axis=1).astype(np.float32)
-    assert _spawn(session, points[:500]) == "galaxy.png: 500 particles"
-    assert _spawn(session, points) == "galaxy.png: 500 of 10 k points, thinned out to fit"
-    pos = session.engine.pos[500:1000]
+    assert engine.load_particles_from_array(points[:500]) == (500, 500, "", None)
+    assert engine.load_particles_from_array(points).reason == "500 of 10 k points, thinned out to fit"
+    pos = engine.pos[500:1000]
     assert float(pos[:, 1].min()) < 100.0 and float(pos[:, 1].max()) > 900.0
     assert len(torch.unique(pos, dim=0)) == 500
-    assert _spawn(session, points) == "galaxy.png: Full: 1,000 of 1,000. Erase or clear to add more"
-    assert _spawn(session, points[:0]) == "galaxy.png: no particles. It is too dark, or beside the mesh"
-    session.engine.clear()
-    assert _spawn(session, points + 1e6) == "galaxy.png: Outside the mesh"
+    assert engine.load_particles_from_array(points).reason == "Full: 1,000 of 1,000. Erase or clear to add more"
+    engine.clear()
+    assert engine.load_particles_from_array(points + 1e6).reason == "Outside the mesh"
 
 
-def test_a_broken_image(app, tmp_path):
-    session, _ = app()
-    session.images = Images(scan=lambda: [])
-    (tmp_path / "text.png").write_text("no picture")
-    Image.fromarray(np.random.randint(0, 255, (50, 50, 3), dtype=np.uint8)).save(tmp_path / "whole.png")
-    (tmp_path / "cut.png").write_bytes((tmp_path / "whole.png").read_bytes()[:3000])
-    for name, reason in (("text.png", "not a picture"), ("missing.png", "No such file"), ("cut.png", "truncated")):
-        session.spawn_image(str(tmp_path / name))
-        text = session.notices.current.text
-        assert text.startswith(f"{name} cannot be read: ") and reason in text
-        with pytest.raises(ImageError):
-            load_image_particles(str(tmp_path / name), 0.0, 0.0, 1.0, 1.0, 400, 300, WORLD_W, WORLD_H)
-    assert session.engine.num_active == 1000 and depths(session.history) == (0, 0)
-
-
-def test_only_the_part_on_the_mesh_is_loaded(tmp_path):
-    path = tmp_path / "white.png"
-    Image.new("L", (40, 30), 255).save(path)
-    points = load_image_particles(str(path), -200.0, WORLD_H - 150.0, 1.0, 2.0, 400, 300, WORLD_W, WORLD_H)
-    assert len(points) == pytest.approx(200 * 150 * 2, rel=0.01) and points.dtype == np.float32
-    assert points.min() >= 0.0 and points[:, 0].max() < 200.0 and points[:, 1].max() < WORLD_H
-    assert points[:, 1].min() == pytest.approx(WORLD_H - 150.0, abs=1.0)
+def test_points_in_pieces(app, monkeypatch):
+    """Through one piece of memory, which is not touched before the device has read it."""
+    monkeypatch.setattr(engine_module, "PIECE", 400)
+    session, _ = app(n=0, max_particles=1000)
+    engine, points = session.engine, np.random.default_rng(0).random((1200, 2), np.float32) * 1000.0
+    assert engine.add_points(points) == (1200, 400, "", None)
+    engine._points_sent = SlowEvent(1)
+    assert engine.add_points(points[400:]) == (800, 0, "", None) and engine.num_active == 400
+    assert engine.add_points(points[400:]).done == 400
+    engine._points_sent = slow = SlowEvent(9)
+    last = engine.add_points(points[800:], wait=True)
+    assert slow.waited and last == (400, 200, "Full: 1,000 of 1,000. Erase or clear to add more", None)
+    assert np.array_equal(engine.pos[:1000].cpu().numpy(), points[:1000]) and not engine.vel[:1000].any()

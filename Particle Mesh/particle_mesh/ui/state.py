@@ -25,6 +25,7 @@ class Controls:
     spawn_vel: float        # spawn velocity multiplier (x circular orbit speed for gravity)
     spawn_density: float    # spawned particles per screen pixel^2
     spawn_rate: float       # disks per second that a brush sprays
+    picture_size: float     # height of a placed picture, percent of what the panels leave free
     time_scale: float       # simulated time per frame, relative to 1 / FPS_TARGET s
     fps_cap: float          # frames per second at most; 0: as many as possible
     tool: str = "paint"     # what the left button does in the scene: a key of ui.tools.TOOLS

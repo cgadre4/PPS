@@ -7,7 +7,6 @@ import torch
 from fakes import Hands
 from particle_mesh.physics.history import MAX_LEVELS, History
 from particle_mesh.ui import commands
-from particle_mesh.ui.image_loader import Images
 from support import WORLD_H, WORLD_W, depths, make_session
 
 DT = 1e-3
@@ -34,7 +33,8 @@ def history(engine, snapshots=100.0):
 EDITS = {
     "paint": lambda engine: engine.add_disk(*CENTRE, 200.0, count=500, vel_mult=1.0),
     "erase": lambda engine: engine.remove_particles(*CENTRE, 500.0),
-    "image": lambda engine: engine.load_particles_from_array(np.full((50, 2), 1000.0, dtype=np.float32)),
+    "picture": lambda engine: engine.add_points(np.full((50, 2), 1000.0, dtype=np.float32)),
+    "points": lambda engine: engine.load_particles_from_array(np.full((50, 2), 1000.0, dtype=np.float32)),
     "coulomb": lambda engine: engine.set_potential("coulomb"),
     "lennard_jones": lambda engine: engine.set_potential("lennard_jones"),
     "clear": lambda engine: engine.clear(),
@@ -251,16 +251,6 @@ def test_undo_is_off_is_said_once(make_engine):
     session.notices.say("something else")
     session.record("erase")
     assert session.notices.current.text == "something else"
-
-
-def test_an_image_can_be_undone(make_engine):
-    points = [np.full((50, 2), 1000.0, dtype=np.float32), np.empty((0, 2), dtype=np.float32)]
-    session = make_session(make_engine(100), images=Images(scan=lambda: [], load=lambda *a: points.pop(0)))
-    session.spawn_image("a.png")
-    session.spawn_image("dark.png")                 # not an edit
-    assert session.engine.num_active == 150 and depths(session.history) == (1, 0)
-    session.undo()
-    assert session.engine.num_active == 100
 
 
 @pytest.fixture

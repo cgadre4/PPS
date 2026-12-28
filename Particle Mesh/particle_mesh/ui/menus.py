@@ -49,16 +49,17 @@ def frame_rates(session: Session) -> list[MenuRow]:
 
 def pictures(session: Session) -> list[str | MenuRow]:
     """The file dialog, and what is in the working folder now."""
-    session.images.rescan()
-    return ["image.browse", *(MenuRow(f"image.{path}", name, "Add the particles that this picture stands for",
-                                      lambda path=path: session.spawn_image(path), "image")
-                              for path, name in session.images.offered)]
+    chosen = session.pictures.image and session.pictures.image.path
+    return ["image.browse", *(MenuRow(f"image.{name}", name, "Place this one next",
+                                      lambda path=path: session.pictures.choose(path), "image", ticked=path == chosen)
+                              for path, name in session.pictures.offered())]
 
 
 SCENE_MENU: tuple[MenuGroup, ...] = (
     MenuGroup("Scenes", lambda session: [f"scene.{key}" for key in START_SCENES]),
-    MenuGroup("Pictures", pictures),
 )
+# Of the tool that places one of them
+PICTURE_MENU: tuple[MenuGroup, ...] = (MenuGroup("Pictures", pictures),)
 # What has no place of its own
 MORE_MENU: tuple[MenuGroup, ...] = (
     MenuGroup("Frame rate", frame_rates),

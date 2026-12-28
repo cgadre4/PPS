@@ -8,8 +8,13 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import NamedTuple, Protocol
 
+import numpy as np
+
+from particle_mesh.physics.outcome import full
 from particle_mesh.physics.strokes import Stroke
 from particle_mesh.ui import readouts
+from particle_mesh.ui.image_loader import Placement
+from particle_mesh.ui.menus import PICTURE_MENU, MenuGroup
 from particle_mesh.ui.session import Session
 
 
@@ -20,6 +25,13 @@ class Spot(NamedTuple):
     radius: float                       # world units
     screen: tuple[float, float]         # pixels, y down
     screen_radius: float
+
+
+class Outline(NamedTuple):
+    """A rectangle around the pointer in the place of a ring."""
+    width: float                        # screen pixels
+    height: float
+    at: tuple[float, float] | None = None       # world units: it stays there instead of following the pointer
 
 
 class ToolUse(Protocol):
@@ -53,6 +65,10 @@ class Tool:
     note: Callable[[Session], str] = lambda session: ""     # what to know about it now, in a sentence
     adds: Callable[[Session], str] | None = None    # how many particles one use adds. None: it adds none
     ring: str | None = "accent"                     # the colour role of the ring around the pointer. None: there is none
+    outline: Callable[[Session], Outline | None] | None = None      # what there is instead of the ring; it may be nothing now
+    menu: tuple[MenuGroup, ...] = ()                # what it can be used with...
+    title: Callable[[Session], str] = lambda session: ""            # ...and which of that is chosen
+    chosen: Callable[[Session], None] = lambda session: None        # called when the user takes it
     enabled: Callable[[Session], bool] = lambda session: True
     refusal: str = "Not possible now"
 
@@ -123,12 +139,53 @@ class EraseUse:
     cancel = end
 
 
+class PictureUse:
+    """A click puts the picture there. Without one it asks for one."""
+
+    def __init__(self, session: Session):
+        self._session = session
+        self._asks = False
+
+    def begin(self, spot: Spot) -> None:
+        session, pictures = self._session, self._session.pictures
+        engine = session.engine
+        if pictures.loader.opening is not None:
+            session.notices.say(pictures.status, "warning")
+        elif pictures.image is None:
+            self._asks = True
+        elif engine.is_full:
+            session.notices.say(full(engine.num_active, engine.capacity()), "warning")
+        else:
+            pictures.place(Placement((spot.x, spot.y), readouts.picture_size(session), session.camera.zoom,
+                                     session.param("spawn_density"), (engine.universe_w, engine.universe_h),
+                                     int(np.random.randint(1 << 31))), session.notices)
+
+    def move(self, spot: Spot | None, seconds: float) -> None:
+        pass
+
+    def end(self) -> None:
+        if self._asks:                  # not before: the window of the dialog would never see the button come up
+            self._session.pictures.choose(None)
+
+    def cancel(self) -> None:
+        pass
+
+
+def _picture_outline(session):
+    """Of the picture that a click would place, or of the one that is on its way, where that will be."""
+    if placement := session.pictures.placement:
+        larger = session.camera.zoom / placement.zoom
+        return Outline(placement.size[0] * larger, placement.size[1] * larger, placement.centre)
+    size = readouts.picture_size(session)
+    return size and Outline(*size)
+
+
 def _reaches(session, spot):
     """Whether the brush is over the mesh at all: otherwise there is nothing to do, and so nothing to undo."""
     return session.engine.particles.reaches_mesh(spot.x, spot.y, spot.radius)
 
 
-# In the order of their keys. 3 is kept for pictures, 5 to 9 for tools that push particles around
+# In the order of their keys. 5 to 9 are kept for tools that push particles around
 TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
     Tool("paint", "Paint", "A click adds a disk of particles. Hold or drag to spray more", "spray", "1", PaintUse,
          params=("brush_radius", "spawn_velocity", "spawn_density", "spawn_rate"),
@@ -136,6 +193,10 @@ TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
          adds=readouts.brush_count),
     Tool("erase", "Erase", "Remove all particles under the brush. The right button does this with every tool", "erase", "2",
          EraseUse, params=("brush_radius",), ring="danger"),
+    Tool("picture", "Picture", "A click puts a picture there, made of particles: more of them where it is brighter", "image",
+         "3", PictureUse, params=("picture_size", "spawn_density"), choices=(("image.browse",),), size="picture_size",
+         note=lambda session: session.pictures.status, adds=readouts.picture_count, outline=_picture_outline,
+         menu=PICTURE_MENU, title=lambda session: session.pictures.title, chosen=lambda session: session.engine.expect_points()),
     Tool("move", "Move view", "Drag the picture. With every other tool: middle drag, or Space and left drag", "hand", "4",
          None, size=None, ring=None),
 )})

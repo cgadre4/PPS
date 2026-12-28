@@ -107,9 +107,11 @@ PARAMS: Mapping[str, ParamSpec] = _table(
     ParamSpec("spawn_velocity", "controls", "spawn_vel", "Spin", -2.0, 2.0, 1.0, "x orbit",
               help="Speed of painted particles. At 1, a disk turns and holds its size. Negative: it turns the other way"),
     ParamSpec("spawn_density", "controls", "spawn_density", "Density", 0.001, 2.0, 1.0, "per px\u00b2", "log",
-              help="Particles that the brush paints per screen pixel"),
+              help="Particles that the brush paints per screen pixel, and that a picture has where it is white"),
     ParamSpec("spawn_rate", "controls", "spawn_rate", "Spray rate", 0.5, 20.0, 2.0, "disks/s", "log",
               help="What a brush that is held down or moved adds. A click always adds one disk"),
+    ParamSpec("picture_size", "controls", "picture_size", "Picture size", 10.0, 100.0, 80.0, "%",
+              help="Height of a picture that is placed, compared with what the panels leave free"),
     # ---- the picture of the particles
     ParamSpec("exposure", "view", "exposure", "Exposure", -4.0, 4.0, 0.0, "EV",
               help="Brighter or darker: at +1, half as many particles look the same"),

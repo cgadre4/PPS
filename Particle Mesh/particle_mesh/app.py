@@ -231,6 +231,7 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     session.reset_view(seconds=0.0)         # only the app knows what its cards leave free
     session.notices.say(HOW_TO_GET_HELP, seconds=8.0)
     app.hook = hook
+    session.pictures.loader.owner = hook.hwnd if hook is not None else None
     app.upload_heap = upload_heap
     return app
 

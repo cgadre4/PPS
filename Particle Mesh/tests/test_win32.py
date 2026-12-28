@@ -1,6 +1,7 @@
 """The window hook (ui/win32.py): Win32 window subclassing, exercised on a plain STATIC window made with ctypes. Also
 what stands in for its keys where there is no hook."""
 import ctypes
+import os
 import sys
 
 import pytest
@@ -188,3 +189,15 @@ def test_without_a_hook_the_edges_of_the_keys_do():
     assert presses(ti.ui.CTRL, ti.ui.SHIFT, "z", "y") == [KeyPress("y", ctrl=True, shift=True)]
     assert presses() == []
     assert {press.key for press in presses(*GGUI_KEYS)} == set(GGUI_KEYS.values()) <= set(WH.KEY_NAMES.values())
+
+
+@windows_only
+def test_a_file_dialog_that_does_not_open_is_an_error(monkeypatch):
+    """Windows takes the structure only at the size that commdlg.h gives it. (With the right one a dialog would open.)"""
+    folder, right = os.getcwd(), WH._open_file_name()
+    assert ctypes.sizeof(right) == (152 if ctypes.sizeof(ctypes.c_void_p) == 8 else 88)
+    wrong = type("Wrong", (right,), {"_fields_": [("more", ctypes.c_uint64)]})
+    monkeypatch.setattr(WH, "_open_file_name", lambda: wrong)
+    with pytest.raises(OSError, match="0x0001"):
+        WH.ask_for_file(None, "Choose", "Pictures", ("*.png",))
+    assert os.getcwd() == folder

@@ -122,15 +122,16 @@ def _over(color, image):
 
 
 def _draw_ring(color, ring, height):
-    """A light line on a darker, wider one."""
+    """A light line on a darker, wider one: a circle or a rectangle."""
     # The shader gets them in sixteenths of a pixel
-    *centre, radius = (round(16 * v) / 16 for v in (ring.centre[0], height - ring.centre[1], ring.radius))
-    outer = radius + W.HALO_WIDTH / 2 + 1.0
-    spans = [slice(max(int(at - outer), 0), max(min(int(at + outer) + 1, size), 0))
-             for at, size in zip(centre, color.shape[:2], strict=True)]
+    *centre, radius, up = (round(16 * v) / 16 for v in (ring.centre[0], height - ring.centre[1], ring.radius, ring.half_height))
+    rim = W.HALO_WIDTH / 2 + 1.0
+    spans = [slice(max(int(at - half - rim), 0), max(min(int(at + half + rim) + 1, size), 0))
+             for at, half, size in zip(centre, (radius, up or radius), color.shape[:2], strict=True)]
     x, y = (torch.arange(span.start, max(span.stop, span.start), device=color.device) + 0.5 - at
             for span, at in zip(spans, centre, strict=True))
-    away = (torch.hypot(x[:, None], y) - radius).abs_()
+    away = torch.maximum(x.abs()[:, None] - radius, y.abs() - up) if up else torch.hypot(x[:, None], y) - radius
+    away.abs_()
     line, halo = ((width / 2 - away).clamp_(0.0, 1.0)[..., None].to(color.dtype) for width in (W.RING_WIDTH, W.HALO_WIDTH))
     part = color[spans[0], spans[1]]
     part.mul_(1.0 - W.HALO * halo).mul_(1.0 - line)

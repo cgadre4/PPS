@@ -168,17 +168,26 @@ class CanvasLayer:
         """The ring around the pointer, unless it would only be in the way: over the panels, while the view moves, and
         before the mouse has been touched at all."""
         self.ring = self.tag = None
+        camera, outline = self.session.camera, None
+        if tool.outline is not None:
+            outline = tool.outline(self.session)
+            if outline is None:
+                return
         resizes = gesture is Gesture.SIZE and tool.size is not None
         hidden = gesture in (Gesture.PAN, Gesture.ZOOM) or not (self._moved and over_scene)
-        if tool.ring is None or (hidden and not resizes):
+        stays = outline is not None and outline.at is not None
+        if tool.ring is None or (hidden and not resizes and not stays):
             return
         # It stays where a resize began, so that its size can be judged against the scene instead of chasing the cursor
         x, y = self._anchor if resizes else (self._state.x, self._state.y)
+        if stays:
+            x, y = (outline.at[0] - camera.cam_x) * camera.zoom, camera.height - (outline.at[1] - camera.cam_y) * camera.zoom
         refused = tool.adds is not None and (self.session.refused or self.session.engine.is_full)
-        self.ring = Ring((x, y), size, RING_COLORS["warning" if refused else tool.ring])
+        half_width, half_height = (outline.width / 2, outline.height / 2) if outline else (size, 0.0)
+        self.ring = Ring((x, y), half_width, RING_COLORS["warning" if refused else tool.ring], half_height)
         if resizes:
             words = [ParamValue(self.session, tool.size).text(size), *([tool.adds(self.session)] if tool.adds else [])]
-            self.tag = ", ".join(words), x, y + size + TAG_GAP * self.session.camera.height
+            self.tag = ", ".join(words), x, y + (half_height or size) + TAG_GAP * camera.height
 
     def _go_on(self, spot, seconds):
         """The tool at work. It begins as soon as the pointer is over the scene, and rests while it is not."""

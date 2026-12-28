@@ -3,7 +3,6 @@ Everything the user can see, set and ask for, in one object. It knows neither a 
 the cards (ui.app_ui) and scripts all work on a Session, mostly through the table of commands (ui.commands).
 """
 import math
-import os
 import time
 from collections.abc import Callable
 
@@ -18,8 +17,8 @@ from particle_mesh.render.legend import Legend
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.settings import Settings
-from particle_mesh.ui.image_loader import ImageError, Images
 from particle_mesh.ui.notices import Notices
+from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.playback import Playback, next_speed
 from particle_mesh.ui.state import Controls
 from particle_mesh.view_state import ViewState
@@ -27,6 +26,7 @@ from particle_mesh.view_state import ViewState
 # A second Esc within this many seconds quits
 QUIT_SECONDS = 2.0
 LOSS_SECONDS = 6.0              # the same for quitting in one step, which would lose an edited scene
+CANCELLED = "Picture cancelled"
 CLEARED = "Cleared. T brings the start scene back"
 HOW_TO_RETURN = "Press M to show the panels"
 HOW_TO_GET_HELP = "F1 shows what all keys and the mouse do"
@@ -37,10 +37,11 @@ FPS_CAPS = (240.0,)
 
 class Session:
     def __init__(self, engine: SimulationEngine, camera: SimulationCamera, controls: Controls, view: ViewState,
-                 palettes: Palettes, renderer: MeshRenderer, settings: Settings, images: Images | None = None,
+                 palettes: Palettes, renderer: MeshRenderer, settings: Settings, pictures: Pictures | None = None,
                  clock: Callable[[], float] = time.perf_counter):
-        """renderer: the mesh renderer, whose resolution can be changed. images: the pictures that can be turned into
-        particles; default: those in the working folder. clock: seconds, for messages and the second Esc."""
+        """renderer: the mesh renderer, whose resolution can be changed. pictures: those that can be turned
+        into particles; default: any, and those in the working folder are on offer. clock: seconds, for messages and the
+        second Esc."""
         self.engine = engine
         self.camera = camera
         self.controls = controls
@@ -48,7 +49,7 @@ class Session:
         self.palettes = palettes
         self.renderer = renderer
         self.settings = settings
-        self.images = images if images is not None else Images()
+        self.pictures = pictures or Pictures()
         self.notices = Notices(clock)
         # Ends the mouse drag in the scene, and says whether there was one. ui.canvas_layer puts its own here
         self.cancel_drag: Callable[[], bool] = lambda: False
@@ -175,16 +176,18 @@ class Session:
         self._arriving = outcome.arriving
 
     def look_for_answers(self) -> None:
-        """Call once per frame, for watch()."""
+        """Call once per frame, for watch() and for the pictures."""
         free = self._arriving.poll() if self._arriving is not None else None
         if free is not None:
             self._arriving = None
             if free == 0:
                 self.notices.say(NO_FREE_PLACE, "warning")
+        self.pictures.follow(self.engine, self.record, self.notices)
 
     def record(self, edit: str) -> None:
         """Call before every change of the particles, with what it is about to do. If it cannot be undone, the user is
         told so, once."""
+        self.pictures.finish(self.engine, self.notices)     # or the rest of it would belong to this edit
         self.edited = True
         worked, self._undo_works = self._undo_works, self.history.record(edit)
         if worked and not self._undo_works:
@@ -193,6 +196,10 @@ class Session:
                              f"{format_number(engine.snapshot_bytes, 2)}B", "warning")
 
     def undo(self) -> None:
+        if self.pictures.cancel():      # a picture that is not there yet: this is all that there is to undo
+            self.notices.say(CANCELLED)
+            return
+        self.pictures.drop()
         self.end_drag()                 # or the button that is still down would go on
         done = self.history.undo()
         self.edited |= done is not None
@@ -212,16 +219,19 @@ class Session:
 
     def clear(self) -> None:
         self.end_drag()
+        cancelled = self.pictures.cancel()
+        self.pictures.drop()
         if self.engine.num_active > 0:
             self.record("clear")
             self.engine.clear()
             self.notices.say(CLEARED)
         else:
-            self.notices.say("There are no particles")
+            self.notices.say(CANCELLED if cancelled else "There are no particles")
 
     def restart(self, scene: str | None = None) -> None:
         """The start scene again, with the present force law and parameters. scene: another one, a key of START_SCENES."""
         self.end_drag()
+        self.pictures.drop()
         self.record("restart" if scene is None else "scene")
         self.engine.restart(scene)
         self.edited = False
@@ -251,32 +261,6 @@ class Session:
             raise ValueError(f"FPS cap {cap!r}: use one of {self.fps_caps}")
         self.controls.fps_cap = cap
 
-    def browse_image(self) -> None:
-        """Let the user pick a picture, which is offered from now on."""
-        name = self.images.browse()
-        if name:
-            self.notices.say(f"{name} can be spawned now")
-
-    def spawn_image(self, path: str) -> None:
-        """Add the particles that a picture stands for, as large as the window shows it."""
-        camera, engine, name = self.camera, self.engine, os.path.basename(path)
-        try:
-            points = self.images.load(path, camera.cam_x, camera.cam_y, camera.zoom, self.controls.spawn_density,
-                                      camera.width, camera.height, engine.universe_w, engine.universe_h)
-        except ImageError as error:
-            self.notices.say(f"{name} cannot be read: {error}", "error", seconds=8.0)
-            return
-        if len(points) == 0:
-            self.notices.say(f"{name}: no particles. It is too dark, or beside the mesh", "warning")
-            return
-        if engine.free_slots(1):            # otherwise nothing comes of it, so there is nothing to undo
-            self.record("image")
-        outcome = engine.load_particles_from_array(points)
-        if outcome.reason:
-            self.notices.say(f"{name}: {outcome.reason}", "warning")
-        else:
-            self.notices.say(f"{name}: {format_number(outcome.done)} particles")
-
     def toggle_panels(self) -> None:
         """Hide the panels, or show them again. How to get them back is said once."""
         self.controls.ui_open = not self.controls.ui_open
@@ -289,8 +273,9 @@ class Session:
     def cancel(self) -> None:
         """End the drag that is going on, or close what is open. If there is neither, ask whether to quit, and quit if that
         has just been asked: nothing is saved, so one Esc too many must not close the app."""
-        if self.end_drag():
-            self.notices.say("Cancelled")
+        cancelled = self.pictures.cancel()
+        if self.end_drag() or cancelled:
+            self.notices.say(CANCELLED if cancelled else "Cancelled")
         elif self.close_card():
             pass
         elif self._clock() - self._quit_asked <= QUIT_SECONDS:

@@ -6,12 +6,13 @@ letters, arrows, Esc, Tab, Return, Backspace, Space and the modifiers, as keys t
 The window procedure of the GGUI (GLFW) window is subclassed (comctl32 SetWindowSubclass), and every message is still
 passed on to GLFW. The hook runs on the thread that pumps the window's messages (the main thread, inside
 GGUI's event polling), so it only takes notes; ui.input reads them once per frame. Elsewhere, or if the window cannot be
-found, attach() returns None, and ui.input makes do with what GGUI reports.
+found, attach() returns None, and ui.input makes do with what GGUI reports. The file dialog is here, too.
 """
 import atexit
 import ctypes
 import os
 import sys
+from collections.abc import Sequence
 
 from particle_mesh.ui.kit.events import KeyPress
 
@@ -158,6 +159,56 @@ def find_window(title: str) -> int | None:
 
     user32.EnumWindows(enum_proc_type(visit), 0)
     return found[0] if found else None
+
+
+OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_FILEMUSTEXIST = 0x4, 0x8, 0x1000
+_COINIT_APARTMENTTHREADED = 0x2
+_MAX_PATH = 32_768              # characters
+
+
+def _open_file_name():
+    """OPENFILENAMEW of commdlg.h."""
+    from ctypes import wintypes as w
+
+    class OpenFileName(ctypes.Structure):
+        _fields_ = [("lStructSize", w.DWORD), ("hwndOwner", w.HWND), ("hInstance", w.HINSTANCE), ("lpstrFilter", w.LPCWSTR),
+                    ("lpstrCustomFilter", w.LPWSTR), ("nMaxCustFilter", w.DWORD), ("nFilterIndex", w.DWORD),
+                    ("lpstrFile", w.LPWSTR), ("nMaxFile", w.DWORD), ("lpstrFileTitle", w.LPWSTR), ("nMaxFileTitle", w.DWORD),
+                    ("lpstrInitialDir", w.LPCWSTR), ("lpstrTitle", w.LPCWSTR), ("Flags", w.DWORD), ("nFileOffset", w.WORD),
+                    ("nFileExtension", w.WORD), ("lpstrDefExt", w.LPCWSTR), ("lCustData", w.LPARAM),
+                    ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", w.LPCWSTR), ("pvReserved", ctypes.c_void_p),
+                    ("dwReserved", w.DWORD), ("FlagsEx", w.DWORD)]
+    return OpenFileName
+
+
+def ask_for_file(owner: int | None, title: str, kind: str, patterns: Sequence[str]) -> str | None:
+    """
+    The path of a file that the user picks in the dialog of Windows. None: the user has closed it. OSError if there is none.
+    owner: the window that takes no input meanwhile. kind, patterns: "Pictures", ("*.png", "*.jpg"). Runs until the dialog
+    is closed, so call it in a thread of its own: our window goes on with its frames, which also answers the messages that
+    the dialog sends to its owner.
+    """
+    if sys.platform != "win32":
+        raise OSError("only on Windows")
+    dialogs, com = ctypes.WinDLL("comdlg32"), ctypes.WinDLL("ole32")
+    structure, path = _open_file_name(), ctypes.create_unicode_buffer(_MAX_PATH)
+    filters = ctypes.create_unicode_buffer("\0".join((kind, ";".join(patterns), "All files", "*.*")) + "\0")
+    request = structure(lStructSize=ctypes.sizeof(structure), hwndOwner=owner, nFilterIndex=1, nMaxFile=_MAX_PATH,
+                        lpstrFilter=ctypes.cast(filters, ctypes.c_wchar_p), lpstrFile=ctypes.cast(path, ctypes.c_wchar_p),
+                        lpstrTitle=title, Flags=OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST)
+    dialogs.GetOpenFileNameW.argtypes = [ctypes.POINTER(structure)]
+    folder = os.getcwd()                        # OFN_NOCHANGEDIR does nothing for this dialog, says its documentation
+    started = com.CoInitializeEx(None, _COINIT_APARTMENTTHREADED) >= 0      # for the shell's extensions, which use COM
+    try:
+        if dialogs.GetOpenFileNameW(ctypes.byref(request)):
+            return path.value
+        if error := dialogs.CommDlgExtendedError():
+            raise OSError(f"Windows says 0x{error:04X}")
+        return None
+    finally:
+        if started:
+            com.CoUninitialize()
+        os.chdir(folder)
 
 
 def attach(title: str) -> WindowHook | None:

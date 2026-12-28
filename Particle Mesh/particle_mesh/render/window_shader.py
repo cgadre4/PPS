@@ -29,14 +29,16 @@ WIDTH, HEIGHT = 3, 4                    # of the screen in pixels
 GLASS_AT = 5                            # first texel of the glass picture. 0: the cards are flat
 ATLAS = 6                               # first texel of the tiles
 RING_X, RING_Y, RING_RADIUS = 7, 8, 9   # of the brush, in sixteenths of a pixel, y up
-RING_COLOR = 10                         # packed. 0: no ring
+RING_COLOR = 10                         # packed. 0: no ring. See also RING_HEIGHT
 DIM = 11                                # how dark everything under the layers is, 0 to 255
 LAYER = 12                              # of the first layer; the others follow
 LAYER_MAP, LAYER_X, LAYER_Y, LAYER_ACROSS, LAYER_DOWN, LAYER_OPACITY = range(6)
 # first texel of its map or 0, place and size in tiles (y down), opacity 0 to 255
 LAYER_FIELDS = 6
 ABOVE = LAYER + LAYER_FIELDS * len(LAYERS)              # 1: there is something to draw over the cards, a layer or the dim
-SIZE = ABOVE + 1
+RING_HEIGHT = ABOVE + 1                 # 0: the ring is a circle. Otherwise the outline of a picture: half its height in
+# sixteenths of a pixel, and RING_RADIUS is half its width
+SIZE = RING_HEIGHT + 1
 MIN_HALF = SIZE + 1
 
 RING_WIDTH, HALO_WIDTH, HALO = 3.5, 7.0, 0.5            # screen pixels of the line and of the shade around it; how dark that is
@@ -71,7 +73,7 @@ def program() -> bytes:
                 return;
             }
             vec4 c = H(NUMBERS) != 0 ? looked up : textureLod(image, its place, clamped to the rows of the picture, 0.0);
-            if (H(RING_COLOR) != 0) c = ring over halo over c;
+            if (H(RING_COLOR) != 0) c = ring or outline over its halo over c;
             if (H(MAP) != 0) {
                 vec4 u = tile(H(MAP), (screen.x + 7) >> 3, pixel);
                 if (H(GLASS_AT) != 0 && u.a > FROSTED) c = the glass picture;
@@ -99,7 +101,9 @@ def program() -> bytes:
     op("Label", "start")
     for name in ("shown", "piece"):
         op("Variable", "local vec4", name, 7)
+    op("Variable", "local float", "away", 7)
     shown, piece = (spirv.Variable(code, name, "vec4") for name in ("shown", "piece"))
+    away = spirv.Variable(code, "away", "float")
     uv = code.value("Load", "vec2", "uv")
     sampler = code.value("Load", "sampler2D", "image")
     texels = code.value("Image", "texture", sampler)
@@ -165,9 +169,13 @@ def program() -> bytes:
         color = last(RING_COLOR)
         with code.when(packed(color).is_set()):
             place = join("ivec2", header(RING_X), header(RING_Y)).to_float() * code.const("float", 1 / 16)
-            away = call("length", "float", pixel - place) - header(RING_RADIUS).to_float() / 16.0
-            away = call("abs", "float", away)
-            line, halo = (call("clamp", "float", wide / 2 - away, 0.0, 1.0) for wide in (RING_WIDTH, HALO_WIDTH))
+            across, up = (header(k).to_float() / 16.0 for k in (RING_RADIUS, RING_HEIGHT))
+            away.set(call("length", "float", pixel - place) - across)
+            with code.when(header(RING_HEIGHT).is_set()):
+                apart = call("abs", "vec2", pixel - place)
+                away.set(call("max", "float", apart[0] - across, apart[1] - up))
+            line, halo = (call("clamp", "float", wide / 2 - call("abs", "float", away.get()), 0.0, 1.0)
+                          for wide in (RING_WIDTH, HALO_WIDTH))
             shown.set(over(color * line, over(black(halo * HALO), shown.get())))
 
         pixel = pixel.to_int()
@@ -246,7 +254,8 @@ def _declare(code):
     op("TypeSampledImage", "sampler2D", "texture")
     for pointer, storage, kind in (("in vec2", 1, "vec2"), ("out vec4", 3, "vec4"), ("uniform UBO", 2, "UBO"),
                                    ("uniform vec2", 2, "vec2"), ("uniform float", 2, "float"),
-                                   ("uniform sampler2D", 0, "sampler2D"), ("local vec4", 7, "vec4")):
+                                   ("uniform sampler2D", 0, "sampler2D"), ("local vec4", 7, "vec4"),
+                                   ("local float", 7, "float")):
         op("TypePointer", pointer, storage, kind)
     for name, pointer, storage in (("uv", "in vec2", 1), ("color", "out vec4", 3), ("ubo", "uniform UBO", 2),
                                    ("image", "uniform sampler2D", 0)):

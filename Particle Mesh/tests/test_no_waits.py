@@ -253,6 +253,13 @@ class Scene:
         self.eng.sound_speed *= 0.98
         self.eng.refresh(1e-3, need_field=True)
 
+    def add_a_picture(self):
+        """Two pieces of one. The second finds that the first is still being read, and leaves it at that."""
+        points = np.full((50_000, 2), 4000.0, np.float32)
+        for _ in range(2):
+            self.eng.add_points(points)
+        self.step()
+
     def edit_and_undo(self):
         """The first frame of a click, and undoing it. Restoring asks for a sort, which must not wait either."""
         self.history = getattr(self, "history", None) or History(self.eng, 2 ** 30)
@@ -337,7 +344,7 @@ class Scene:
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",
-                                    "edit_and_undo", "spray", "spray_while_sorting", "spray_over_the_edge"])
+                                    "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 

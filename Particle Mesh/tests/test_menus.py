@@ -7,9 +7,10 @@ from particle_mesh.number_text import format_number
 from particle_mesh.physics.scenes import START_SCENES
 from particle_mesh.physics.strokes import Stroke, disk_limit
 from particle_mesh.ui.commands import COMMANDS
-from particle_mesh.ui.image_loader import Images
+from particle_mesh.ui.image_loader import SourceImage
 from particle_mesh.ui.kit.icons import ICONS
-from particle_mesh.ui.menus import MORE_MENU, SCENE_MENU
+from particle_mesh.ui.menus import MORE_MENU, PICTURE_MENU, SCENE_MENU
+from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.readouts import NOTES, READOUTS, brush_count, stamp
 from support import TEST_SETTINGS, make_session
 
@@ -28,19 +29,21 @@ def _rows(menu, session):
 
 
 def test_the_scene_menu(make_engine):
-    files, loaded = ["a.png"], []
-    images = Images(browse=lambda: ("C:/x/c.png", "c.png"), scan=lambda: list(files),
-                    load=lambda path, *a: loaded.append(path) or [])
-    session = make_session(make_engine(0), images=images)
-    images.browse()
+    assert _rows(SCENE_MENU, make_session(make_engine(0))) == {"Scenes": [f"scene.{key}" for key in START_SCENES]}
+
+
+def test_the_menu_of_the_pictures(make_engine):
+    files, chosen = ["a.png"], []
+    session = make_session(make_engine(0), pictures=Pictures(scan=lambda folder: list(files)))
+    session.pictures.choose = chosen.append
+    session.pictures.image = SourceImage("c.png", "C:/x/c.png", None, 0.5)
     files.append("b.png")                               # it is there when the menu opens the next time
-    groups = _rows(SCENE_MENU, session)
-    assert groups["Scenes"] == [f"scene.{key}" for key in START_SCENES]
-    first, *rows = groups["Pictures"]
+    first, *rows = _rows(PICTURE_MENU, session)["Pictures"]
     assert first == "image.browse" and [row.label for row in rows] == ["c.png", "a.png", "b.png"]
+    assert [row.active() for row in rows] == [True, False, False]
     rows[0].run()
     rows[2].run()
-    assert loaded == ["C:/x/c.png", "b.png"]
+    assert chosen[0] == "C:/x/c.png" and chosen[1].endswith("b.png")
 
 
 def test_every_scene_has_a_picture_of_its_own():

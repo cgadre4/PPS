@@ -18,12 +18,14 @@ from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential
 from particle_mesh.physics.scenes import START_SCENES, StartArea
-from particle_mesh.runtime.device import Readback, empty_cache, get_torch_device, random_state
+from particle_mesh.runtime.device import Readback, empty_cache, get_torch_device, host_buffer, random_state, record_event
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewWindow
 
 # Steps between clean-ups of particles that left the mesh, when no sort does it (SORT_INTERVAL 0)
 PARKED_CLEANUP_INTERVAL = 50
+# add_points() takes so many at once: 8 MB, which the CPU copies in less than a millisecond
+PIECE = 1_000_000
 
 
 class Snapshot(NamedTuple):
@@ -87,6 +89,7 @@ class SimulationEngine:
         self.force_range_off = settings.param("gravity_range").high
 
         self.uniform_spawn = False
+        self._points = self._points_sent = None     # for add_points: pinned memory, and the event of the copy out of it
 
         # Particle State Tensors. Direct N-body is O(N^2) work per step: with the fused Taichi kernel ~25k is interactive
         # on the Arc B390 (10k ~5 ms, 20k ~8-10 ms, 40k ~30 ms); the tiled torch fallback is ~30-100x slower.
@@ -556,6 +559,32 @@ class SimulationEngine:
         self._add(pos, torch.zeros_like(pos), self._new_masses(room))
         return Outcome(wanted, room, "" if room == wanted else
                        f"{format_number(room)} of {format_number(wanted)} points, thinned out to fit")
+
+    def expect_points(self) -> None:
+        """Prepare for add_points(), whose first call would take longer otherwise."""
+        if self._points is None:
+            self._points = host_buffer((PIECE, 2), torch.float32)
+
+    def add_points(self, points: np.ndarray, wait: bool = False) -> Outcome:
+        """
+        Add particles at rest at the first PIECE of these (n, 2) float32 world positions, which all have to be on the mesh.
+        For many of them call it once per frame with the rest, `done` further on each time: it does not wait for the device,
+        and does nothing while that still reads the piece before. wait: rather wait for it.
+        """
+        self.expect_points()
+        if self._points_sent is not None and not self._points_sent.query():
+            if not wait:
+                return Outcome(len(points), 0)
+            self._points_sent.synchronize()
+        wanted = min(len(points), PIECE)
+        room = self.free_slots(wanted)
+        if room > 0:
+            host = self._points[:room]
+            np.copyto(host.numpy(), points[:room])
+            pos = host.to(self.device, non_blocking=True, copy=True)
+            self._points_sent = record_event(self.device)
+            self._add(pos, torch.zeros_like(pos), self._new_masses(room))
+        return Outcome(len(points), room, "" if room == wanted else full(self.num_active, self.capacity()))
 
     def clear(self) -> None:
         """Remove all particles, and start the time again."""

@@ -76,9 +76,9 @@ NO_WIDGET = {"cancel": "Esc", "slower": "the slider of the time scale", "faster"
 
 def make_session(engine, settings=TEST_SETTINGS, camera=None, renderer=None, palettes=None, **options):
     """A ui.session.Session around an engine (or something like one), without a window. renderer: default, one that has a
-    picture and nothing else. options: of the Session; without images, its folder is empty and the file dialog a stand-in."""
+    picture and nothing else. options: of the Session; without pictures, none is on offer."""
     from particle_mesh.render.camera import SimulationCamera
-    from particle_mesh.ui.image_loader import Images
+    from particle_mesh.ui.pictures import Pictures
     from particle_mesh.ui.session import Session
     from particle_mesh.ui.state import Controls
     camera = camera or SimulationCamera(settings.width, settings.height, settings.grid.world_w, settings.grid.world_h)
@@ -86,7 +86,7 @@ def make_session(engine, settings=TEST_SETTINGS, camera=None, renderer=None, pal
                                            scale=None, legend=None, frosted=False)
     palettes = palettes or SimpleNamespace(names=["one", "two", "three"], cycle=lambda index, step=1: (index + step) % 3)
     return Session(engine, camera, Controls.from_settings(settings), ViewState.from_settings(settings), palettes, renderer,
-                   settings, **{"images": Images(browse=lambda: ("C:/x/picked.png", "picked.png"), scan=lambda: []), **options})
+                   settings, **{"pictures": Pictures(scan=lambda folder: []), **options})
 
 
 def depths(history):

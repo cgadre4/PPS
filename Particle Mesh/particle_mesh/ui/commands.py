@@ -117,6 +117,7 @@ def _ask_for(kind, multiplier):
 def _use_tool(tool):
     def choose(session):
         session.controls.tool = tool.key
+        tool.chosen(session)
         _say_without_panels(session, tool.label)
     return choose
 
@@ -178,8 +179,9 @@ def build() -> Mapping[str, Command]:
         Command("single_step", "One step", "Time", "Pause, and go on by a single step", _single_step),
         Command("slower", "Slower", "Time", "Smaller time steps", lambda s: s.change_speed(faster=False)),
         Command("faster", "Faster", "Time", "Larger time steps", lambda s: s.change_speed(faster=True)),
-        Command("undo", "Undo", "Edit", "Back to before the last edit: painting, erasing, clearing, an image, another force or "
-                "scene", Session.undo, enabled=lambda s: s.history.can_undo, refusal="Nothing to undo"),
+        Command("undo", "Undo", "Edit", "Back to before the last edit: painting, erasing, clearing, a picture, another force "
+                "or scene", Session.undo, refusal="Nothing to undo",
+                enabled=lambda s: s.history.can_undo or s.pictures.placement is not None),
         Command("redo", "Redo", "Edit", "Undo the undo", Session.redo, enabled=lambda s: s.history.can_redo,
                 refusal="Nothing to redo"),
         Command("clear", "Clear", "Edit", "Remove all particles", Session.clear),
@@ -204,8 +206,8 @@ def build() -> Mapping[str, Command]:
         Command("zoom_out", "Zoom out", "View", "Further away", lambda s: s.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),
         Command("spawn_mode", "Even disks", "Brush", "Paint disks that are as dense at the edge as in the middle",
                 **_flip("engine", "uniform_spawn")),
-        Command("image.browse", "Choose a picture...", "Image", "Offer a picture from any folder",
-                lambda s: s.browse_image()),
+        Command("image.browse", "Choose a picture...", "Picture", "Take a picture from any folder",
+                lambda s: s.pictures.choose(None)),
         Command("toggle_panel", "Show the panels", "Program", "Hide them for a view of the scene alone",
                 Session.toggle_panels, active=lambda s: s.controls.ui_open),
         Command("help", "Keys and mouse", "Program", "What every key and every button does",

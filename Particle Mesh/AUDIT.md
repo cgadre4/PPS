@@ -898,6 +898,23 @@ Targets were 0.15 for the cards, 0.25 with glass and 0.6 for the drag. **Both we
 - **A change of the force** misses it with the mesh solver: one frame is 17 to 27 ms longer. 9 to 13 ms of that are the CPU's part of the new kernel, made by the same code as in `master`, about 5 are waited for when the picture is shown, and the rest is the interface. With N-body the first change to Coulomb, which gives out charges, is 11 to 15 ms over, the others 5 to 8.
 - **Menu, messages and overlay** are at their full strength 125 to 170 ms after the click (target 150), of which 120 are the fade.
 
+### Pictures that become particles (2026-12-28)
+
+Choosing a file, reading it and making the points are jobs of one thread (`ui/image_loader.py`); before, the program stood still meanwhile. The points go to the device through one pinned buffer, at most a million per frame (8 MB, copied in under a millisecond). A picture is one level of the undo history, recorded when its first piece arrives. Undo or Esc before that only takes it back. An edit while it arrives adds the rest first, because otherwise the history would hold half a picture.
+
+Python lets only one thread run at a time, so what counts is for how long one call of the thread keeps the others out. Freeing or copying 24 MB at once is a millisecond. The picture is therefore turned into brightness and resampled 64 to 100 rows at a time, and Pillow's memory goes back in blocks of 16 MB.
+
+A picture of 24 megapixels, 1M particles, 4K, density 1 and 2, JPEG and PNG, 16 rounds, offscreen. The target was that no frame takes 3 ms more than the median:
+
+| | Time | Frames over 3 ms | The worst |
+|---|---|---|---|
+| nothing going on | | 5 of 9,600 | +3.4 |
+| reading | 0.9 s (JPEG), 1.8 s (PNG) | 4 of 2,444: **just missed** | +4.0 |
+| making the points | 0.2 s | 5 of 369: **missed** | +4.7 |
+| arriving | 3 or 4 frames | none | +1.7 |
+
+A shorter `sys.setswitchinterval` (0.3 instead of 5 ms) made points better (1 of 648 against 7 of 759) and reading worse (12 of 2,952 against 7 of 3,250), so it stays as it is. The dialog of Windows itself has not been seen by a test, which must not open windows: only its structure and its errors are tested.
+
 ### What was tried and rejected
 
 | Idea | Why |

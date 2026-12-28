@@ -16,6 +16,7 @@ from support import DEVICE
 
 SIZES = (640, 360), (633, 355)
 RINGS = Ring((300.5, 120.0), 60.0, (122, 184, 255)), Ring((3.0, 350.0), 25.3, (255, 107, 107))
+OUTLINES = Ring((311.3, 140.5), 170.2, (122, 184, 255), 90.7), Ring((630.0, 4.0), 40.0, (255, 107, 107), 0.1)
 # x, y, across, down in pixels. Most lie between the tiles, and the last one ends at the corner of the smaller screen
 PLACES = {"toasts": (203, 61, 130, 90), "menu": (240, 80, 160, 120), "tooltip": (3, 0, 64, 24), "overlay": (473, 195, 160, 160)}
 GONE = SimpleNamespace(x=0, y=0, pixels=np.zeros((0, 0, 4), np.uint8))
@@ -111,7 +112,7 @@ def test_the_window_shows_what_torch_makes(screen, kind, frosted):
     picture = numbers(w, h) if kind == "numbers" else colors(w // kind, h // kind, contrast=256 if kind == 1 else 64)
     glass = colors(*W.glass_size(w, h), seed=2) if frosted else None
     assert screen.apart(picture, glass) <= 1.0
-    for ring in RINGS:
+    for ring in RINGS + OUTLINES:
         screen.tell("ring", ring)
         assert screen.apart(picture, glass) <= 1.0
     screen.tell("dim", 0.4)

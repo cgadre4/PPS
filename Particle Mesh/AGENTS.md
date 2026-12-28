@@ -136,10 +136,10 @@ Layers, lowest first; a module imports only from its own or lower ones (`test_la
 | `render/frame_presenter.py`, `ggui_present.py` | from device image to window; the only use of Taichi's private canvas API |
 | `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `readouts.py`, `menus.py` | everything the user can see, set and ask for, without a window |
 | `ui/input.py`, `win32.py`, `router.py`, `canvas_layer.py` | what keys and mouse report, the window hook, which layer gets it, what the mouse does in the scene |
-| `ui/tools.py` | what the left button does, as a table: paint, erase, move the view. A `ToolUse` lasts from press to release and is one undo |
+| `ui/tools.py` | what the left button does, as a table: paint, erase, put a picture there, move the view. A `ToolUse` lasts from press to release and is one undo |
 | `ui/app_ui.py`, `screens/` | the cards on the screen as a layer of the router: what each holds, and where it is for every size of the window. They read the tables through `ui/adapters.py` and hold no settings |
 | `ui/kit/` | our own widgets, painted with Pillow and NumPy: it knows nothing of the app |
-| `ui/image_loader.py` | pictures that become particles |
+| `ui/image_loader.py`, `pictures.py` | pictures that become particles: the thread that asks for a file, reads it and makes the points; and the picture in hand, whose points go into the scene in pieces, one per frame |
 | `app.py` | `build_app()`, `App.frame()` and `run()`, `main()` |
 
 Only `particle_mesh.kernels` imports the `taichi_*` modules. Importing never initialises Taichi: call `configure_torch_env()` and `init_taichi()` before you make an engine, and keep Taichi fields out of module scope.

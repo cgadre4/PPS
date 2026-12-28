@@ -119,6 +119,11 @@ class CommandAction:
         return self._command.help if self.enabled() else f"{self._command.refusal}. {self._command.help}"
 
     @property
+    def is_choice(self) -> bool:
+        """Whether it can be on or off."""
+        return self._command.active is not None
+
+    @property
     def shortcut(self) -> str:
         return keymap.shortcut(self.id)
 

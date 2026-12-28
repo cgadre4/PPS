@@ -15,14 +15,14 @@ from particle_mesh.ui import commands
 from particle_mesh.ui.adapters import CommandAction, ParamValue
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.commands import COMMANDS
-from particle_mesh.ui.image_loader import Images
 from particle_mesh.ui.kit import fonts
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.ui import TURNS
 from particle_mesh.ui.kit.widgets.base import Ctx
-from particle_mesh.ui.menus import MORE_MENU, SCENE_MENU
+from particle_mesh.ui.menus import MORE_MENU, PICTURE_MENU, SCENE_MENU
+from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.session import HOW_TO_GET_HELP
 from particle_mesh.ui.tools import TOOLS
 from support import NO_WIDGET, TEST_SETTINGS, make_engine, make_session
@@ -30,7 +30,7 @@ from support import NO_WIDGET, TEST_SETTINGS, make_engine, make_session
 SIZES = (3840, 2160), (2880, 1800), (2560, 1440), (1920, 1080), (1600, 900), (1280, 720)
 SOLVERS = "pm", "nbody"
 # What belongs to the user interface alone: it opens something, and is in no table
-OWN = {"scene", "more", "status", "options.more"}
+OWN = {"scene", "more", "status", "options.more", "options.menu"}
 LEGEND = Legend("Density", "per px at zoom 1", 1.0, 87.0, "log")
 
 
@@ -120,9 +120,9 @@ def _menu(ui, button):
 
 def test_every_row_of_the_tables_can_be_reached(interface):
     seen, values = set(), set()
-    pictures = Images(browse=lambda: (None, None), scan=lambda: ["a.png", "b.png"])
+    pictures = Pictures(scan=lambda folder: ["a.png", "b.png"])
     for solver in SOLVERS:
-        ui = interface(solver, images=pictures)
+        ui = interface(solver, pictures=pictures)
         ui._parts.opened = {"details", "options"}
         for potential, model, tool in itertools.product(registry.POTENTIALS, registry.GAS_MODELS, TOOLS):
             ui.session.engine.set_potential(potential)
@@ -135,7 +135,9 @@ def test_every_row_of_the_tables_can_be_reached(interface):
                     assert all(isinstance(value, ParamValue) for value in numbers), widget.key
                     seen |= {action.id for action in actions}
                     values |= {value.key for value in numbers}
-        for button, menu in (("scene", SCENE_MENU), ("more", MORE_MENU)):
+        ui.session.controls.tool = "picture"
+        follow(ui)
+        for button, menu in (("scene", SCENE_MENU), ("more", MORE_MENU), ("options.menu", PICTURE_MENU)):
             offered = _menu(ui, button)
             wanted = [row if isinstance(row, str) else row.id for group in menu for row in group.rows(ui.session)]
             assert offered == wanted and len(set(offered)) == len(offered)
