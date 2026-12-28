@@ -154,7 +154,7 @@ def test_the_numbers_are_densities_also_with_dots(zoom):
         scale, cells = zoom / multiplier, 1024 // multiplier
         counts = splat_view(pos, len(pos), 0.0, 0.0, scale, cells, cells)
         picture = DensityPicture()
-        picture.draw(Picture(counts, scale, multiplier, 2.0 / multiplier), COLORS, ViewState())
+        picture.draw(Picture(counts, scale, multiplier, 2.0), COLORS, ViewState())
         # The brightest dots stand for some more than the mean. They used to stand for 28 times as many and more
         assert 3.0 < picture.scale.legend.high < 6.0
         assert picture.scale.legend.low < 1.0

@@ -27,7 +27,8 @@ class Picture(NamedTuple):
     counts: torch.Tensor | None     # how many there are, integers. None: the last of the sums says so
     scale: float                    # render cells per world unit
     cell: int = 1                   # how many screen pixels wide a render cell is
-    point: float = 0.0              # the smallest dot of a particle, a standard deviation in render cells; 0: one cell will do
+    point: float = 0.0              # the smallest dot of a particle, a standard deviation in screen pixels; 0: one cell will do
+    size: float = footprint.SPREAD  # the dot of a particle, a standard deviation in world units: seen from near by
     typical: float = 0.0            # particles per world unit squared, if all were spread over the window at zoom 1
     scene: int = 0                  # another number: other particles than in the last frame (engine.scene_version)
     mode: ColorMode = color_modes.MODES["density"]      # what the colours stand for
@@ -55,7 +56,7 @@ class DensityPicture:
 
     def draw(self, picture: Picture, color_map: torch.Tensor, view: ViewState) -> Indexed:
         """The particles in the colours of a palette."""
-        counts, scale, cell, point, typical, scene, mode, sums, crowd_cell = picture
+        counts, scale, cell, point, size, typical, scene, mode, sums, crowd_cell = picture
         first = self._scene is None
         if scene != self._scene:
             self._scene = scene
@@ -63,13 +64,13 @@ class DensityPicture:
         hue = self._hue_scale(mode, color_map)
         greys = hue and hue.greys           # then only the brightness is taken from the density
         share = min(scale, 1.0) ** 2        # of a world unit squared, per cell
-        least = tone.floor(share, typical)
+        least = tone.floor(share, typical, scale * cell)
         excess = 1.0                        # how much higher the numbers are that get coloured than the density
         if scale > 1.0 or point > 0.0:
             if hue and not mode.crowd:
-                sums, excess = footprint.spread(sums, scale, point, cell, least)
+                sums, excess = footprint.spread(sums, scale, point, cell, least, size)
             if counts is not None:
-                u, excess = footprint.spread(counts, scale, point, cell, least)
+                u, excess = footprint.spread(counts, scale, point, cell, least, size)
             else:
                 u = sums[-1].clone()
             # Lit: not by the outskirts of a dot alone

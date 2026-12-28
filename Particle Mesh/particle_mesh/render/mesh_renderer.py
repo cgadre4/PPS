@@ -182,11 +182,11 @@ class MeshRenderer:
 
     def _density_image(self, counts, engine, camera, color_map, view):
         """The particles in colour. Overwrites counts; None: they are counted here."""
-        point = self.settings.point_size
+        point, size = self.settings.point_size, footprint.SPREAD
         if point == "auto":
             point = footprint.point_size(engine.live_count)
             if engine.potential.crowded and engine.live_count <= FEW_ATOMS:         # atoms that fill some of their place
-                point = max(point, ATOM * engine.sigma * camera.zoom)
+                size = max(size, ATOM * engine.sigma)
         window, sums, counted, crowd_cell = self.window(camera), None, False, 1
         mode = color_modes.in_use(view.color_by, engine.potential, engine.solver.has_field)
         if mode.sums:
@@ -200,9 +200,7 @@ class MeshRenderer:
             counts = None           # or they would be blurred twice, as counts and among the sums
         elif counts is None:
             counts = self.kernels.splat_view(engine.pos, engine.num_active, window)
-        cell = self.picture.cell
-        picture = Picture(counts, window.scale, cell,
-                          point / cell,             # dots are as large with any render cells
+        picture = Picture(counts, window.scale, self.picture.cell, point, size,
                           engine.live_count / (self.picture.screen_w * self.picture.screen_h),
                           engine.scene_version, mode, sums, crowd_cell)
         return self._density.draw(picture, color_map, view)

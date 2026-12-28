@@ -214,7 +214,7 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 
 - Nothing of the present picture, brush and gas has run on the Intel Arc. Its path (torch kernels, serial frames) is tested on the desktop only. Frame times were never measured in a visible window.
 - N-body frames take 0.4 ms more at 4K than when they were drawn as circles (4.2 instead of 3.8 ms at 8,000 particles), because a whole picture is handed over.
-- In thin scenes that are drawn as dots, the default 1M scene among them, the picture gets darker between zoom 1 and 2 (3.5 times for an even patch).
+- Scenes of a few 100,000 particles get darker beyond zoom 8 (to a quarter at zoom 32 for 200,000), because only single dots are left in view.
 - At 16M particles and more with gravity the gas is weaker than asked, because of the time step.
 - Below about two cells the mesh's force is too weak and its direction a few percent off.
 - The ends of `AUDIT.md` §12 to §14 list what else is known, and ideas for more speed.

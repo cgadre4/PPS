@@ -8,7 +8,7 @@ from particle_mesh.kernels.torch_impl import splat_view
 from particle_mesh.render import footprint
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.density import DensityPicture, Picture
-from particle_mesh.render.footprint import FEW, MAX_POINT, point_size, spread
+from particle_mesh.render.footprint import FEW, MAX_POINT, MAX_SIGMA, SPREAD, STEP, dot, point_size, spread
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState
@@ -18,13 +18,17 @@ from test_tone import EACH_PALETTE, PALETTES, brightness
 SIZE = 768
 
 
-def drawn(positions, scale, top=None, point=0.0, palette=0):
-    """The brightness of a picture of SIZE x SIZE render cells. top: the exposure; None: the picture's own."""
+def colored(counts, scale, top=None, point=0.0, palette=0, cell=1):
+    """The brightness of a picture. top: the exposure; None: the picture's own."""
     picture = DensityPicture()
     if top is not None:
         picture.exposure = SimpleNamespace(follow=lambda *_: top, jump=lambda: None)
-    counts = splat_view(positions, len(positions), 0.0, 0.0, scale, SIZE, SIZE)
-    return brightness(picture.draw(Picture(counts, scale, point=point), PALETTES.get(palette), ViewState()).image())
+    return brightness(picture.draw(Picture(counts, scale, cell, point), PALETTES.get(palette), ViewState()).image())
+
+
+def drawn(positions, scale, *args, **kwargs):
+    """The same of SIZE x SIZE render cells with these particles."""
+    return colored(splat_view(positions, len(positions), 0.0, 0.0, scale, SIZE, SIZE), scale, *args, **kwargs)
 
 
 def strewn(count, side):
@@ -45,13 +49,45 @@ def test_a_patch_is_as_bright_at_every_zoom(density, top):
     assert means == pytest.approx([means[0]] * len(means), rel=0.10)
 
 
+NOTCH = 1.2         # of the wheel
+
+
+@pytest.mark.parametrize("count, density", [(200_000, 0.024), (1_000_000, 0.12), (1_600_000, 0.19)])
+def test_zooming_does_not_darken_the_scene(count, density):
+    """Thin scenes, whose dots are larger than what they stand for: zooming in used to spread their light until the default
+    scene was 3.5 times darker. With the exposure of a scene that has dense places, held. density: as if the particles were
+    spread over a 4K window."""
+    torch.manual_seed(1)
+
+    def light(zoom):
+        counts = torch.poisson(torch.full((4, 3 * SIZE, 3 * SIZE), density / zoom ** 2, device=DEVICE)).int()
+        return sum(float(colored(some, zoom, 30.0, point_size(count)).mean()) for some in counts) / len(counts)
+    zooms = [NOTCH ** notch for notch in range(-4, 20)]
+    lights = [light(zoom) for zoom in zooms]
+    start = lights[zooms.index(1.0)]
+    for zoom, before, after in zip(zooms[1:], lights, lights[1:], strict=False):
+        assert after == pytest.approx(before, rel=0.10), f"the notch to {zoom:.2f}"
+        if 1.0 < zoom <= 8.0:
+            assert after == pytest.approx(start, rel=0.15), f"at {zoom:.2f}"
+
+
+def test_the_size_of_a_dot():
+    assert dot(1.0, 0.0) == (pytest.approx(SPREAD), 1.0)                    # that shows the density and nothing else
+    assert dot(4.0, 0.0) == (pytest.approx(4.0 * SPREAD), 16.0)
+    sizes = [dot(zoom, 0.7)[0] for zoom in (0.5, 1.0, 2.0, 4.0, 10.0, 100.0)]
+    assert sizes == pytest.approx([0.7, 0.7, 0.7 * 2.0 ** 0.6, 0.7 * 4.0 ** 0.6, 3.5, MAX_SIGMA], abs=STEP / 2 + 1e-9)
+    assert dot(3.0, 2.0, 6.0)[0] == MAX_SIGMA and dot(0.5, 2.0, 6.0)[0] == pytest.approx(3.0)       # an atom
+    # Few sizes while the zoom glides: their weights are kept
+    assert len({dot(1.0 + step / 1000.0, 2.0)[0] for step in range(1000)}) <= 1.1 / STEP
+
+
 @pytest.mark.parametrize("zoom", [1.0, 2.0, 9.0, 32.0])
 @pytest.mark.parametrize("multiplier", [1, 2, 4])
 @EACH_PALETTE
 def test_a_lone_particle_can_be_seen(palette, multiplier, zoom):
     """Alone in the world, but in the exposure of a scene with dense places."""
     particle = torch.tensor([[200.4, 150.7]], device=DEVICE) / zoom
-    light = drawn(particle, zoom / multiplier, 300.0, point_size(1) / multiplier, palette)
+    light = drawn(particle, zoom / multiplier, 300.0, point_size(1), palette, multiplier)
     assert (float(light.max()) + 0.05) / 0.05 >= 3.0
     assert light[200 // multiplier, 150 // multiplier] == light.max()
 
@@ -142,10 +178,11 @@ def test_atoms_fill_their_place(make_engine, monkeypatch, zoom):
     renderer = MeshRenderer(eng.kernels, TEST_SETTINGS)
     camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, eng.universe_w, eng.universe_h)
     camera.zoom_around_mouse(100.0, 100.0, zoom)
-    points = []
-    monkeypatch.setattr(footprint, "spread", lambda counts, scale, point, *_: points.append(point) or (counts.float(), 1.0))
+    dots = []
+    monkeypatch.setattr(footprint, "spread", lambda counts, scale, point, cell, least, size:
+                        dots.append((point, size)) or (counts.float(), 1.0))
     for many in (False, True):
         if many:
             monkeypatch.setattr("particle_mesh.render.mesh_renderer.FEW_ATOMS", 50)
         renderer._density_image(None, eng, camera, PALETTES.get(0), ViewState(auto_exposure=False))
-    assert points == [pytest.approx(max(MAX_POINT, 0.15 * 40.0 * zoom)), MAX_POINT]
+    assert dots == [(MAX_POINT, pytest.approx(0.15 * 40.0)), (MAX_POINT, SPREAD)]

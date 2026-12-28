@@ -22,6 +22,7 @@ MIN_TOP = 4.0
 LOWEST, HIGHEST = 0.35, 0.65
 # A cell that shows more than one world unit squared is never darker than this part of a single particle's light
 FLOOR = 0.5
+AWAY = 1.75             # zoomed out, it is at most this power of the zoom
 # With a top of more than this the ramp gets darker in its middle, by up to a power of 1 + DEEPER: a picture whose places
 # all have many particles would be pale and flat otherwise
 DEEP, DEEPER = 30.0, 0.6
@@ -66,14 +67,15 @@ def _light(ramp, curve, u):
     return light.mul_(u.clamp(max=1.0)[..., None]).mul_(curve.gain)
 
 
-def floor(share: float, typical: float) -> float:
+def floor(share: float, typical: float, zoom: float = 1.0) -> float:
     """
     What is to stand for FLOOR: less in a picture whose cells hold several particles nearly everywhere. A floor that
     all of them reach would paint thin and empty areas in the same flat colour. share: as in count_light. typical: the
-    density of the whole scene (particles per world unit squared). Rounded, because a table goes with it.
+    density of the whole scene (particles per world unit squared). zoom: screen pixels per world unit; below 1 the floor
+    gets lower, or zooming out would brighten the scene. Rounded, because a table goes with it.
     """
     part = min(1.0, share / typical) if typical > 0.0 else 1.0
-    return FLOOR * 2.0 ** (round(14.0 * math.log2(part)) / 14.0)
+    return min(FLOOR, zoom ** AWAY) * 2.0 ** (round(14.0 * math.log2(part)) / 14.0)
 
 
 def within_table(curve: Tone, share: float) -> Tone:
