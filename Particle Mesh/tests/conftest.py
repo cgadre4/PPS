@@ -7,6 +7,7 @@ headless; tests that need a full app loop (test_smoke.py) start it in a subproce
 per process. Such processes run beside the other tests (support.Beside).
 """
 import functools
+import gc
 import os
 import sys
 from types import SimpleNamespace
@@ -35,6 +36,8 @@ def pytest_collection_finish(session):
         for module in {item.module for item in session.items}:
             for process in getattr(module, "BESIDE", ()):
                 process.start()
+        gc.collect()
+        gc.freeze()             # what is imported stays: no collection has to look at it again, which took 0.1 s each
 
 
 @pytest.fixture
