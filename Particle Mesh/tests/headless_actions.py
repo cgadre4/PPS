@@ -197,6 +197,8 @@ def _sync_sections():
 if os.environ.get("ACTIONS_SYNC") and torch.xpu.is_available():
     _sync_sections()
 FAILURES = []
+LEAVING = None                      # (particle store, slots, step) of some that have left the mesh: see _all_leave
+LEAVE_WITHIN = 6                    # steps
 STATS = {"frames": 0, "max_active": 0, "min_zoom": CAM.zoom, "max_zoom": CAM.zoom, "steps": 0, "seconds_of": {}}
 T0 = time.perf_counter()
 
@@ -204,6 +206,21 @@ T0 = time.perf_counter()
 def expect(true, message):
     if not true:
         FAILURES.append(message)
+
+
+def _all_leave(inside):
+    """N-body deletes who is off the mesh without a wait, so a few steps late. In a scene that blows up somebody is outside
+    all the time, so this follows those of one step: none of them may still be there after LEAVE_WITHIN steps."""
+    global LEAVING
+    if LEAVING is None or LEAVING[0] is not ENG.particles:
+        slots = (~inside).nonzero().flatten()
+        LEAVING = (ENG.particles, ENG.particles.track(slots), ENG.step_count) if len(slots) else None
+        return True
+    _, tracked, since = LEAVING
+    if ENG.step_count < since + LEAVE_WITHIN:
+        return True
+    LEAVING = None
+    return bool(inside[tracked.index[tracked.index >= 0]].all())        # one that came back may stay
 
 
 def check(label):
@@ -216,14 +233,15 @@ def check(label):
         p = ENG.pos[:n]
         # Every row is on the mesh, or parked at exactly PARKED until the next sort and counted as such
         parked = (p == PARKED).all(dim=1)
+        inside = ENG.particles.inside(p)
         finite_pos, finite_vel, at_home, dead, counted = torch.stack([       # one wait for all of them
-            torch.isfinite(p).all(), torch.isfinite(ENG.vel[:n]).all(), (ENG.particles.inside(p) | parked).all(),
+            torch.isfinite(p).all(), torch.isfinite(ENG.vel[:n]).all(), (inside | parked).all(),
             parked.sum(), ENG.particles.escaped.reshape(())]).tolist()
         if not finite_pos:
             problems.append("non-finite positions")
         if not finite_vel:
             problems.append("non-finite velocities")
-        if not at_home:
+        if not (_all_leave(inside) if ENG.solver_type == "nbody" else at_home):
             problems.append("particle outside the mesh (open boundary)")
         if dead != counted:
             problems.append(f"{dead} parked particles, but {counted} counted")
