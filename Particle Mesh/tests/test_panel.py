@@ -7,6 +7,8 @@ import pytest
 from fakes import LMB, FakeImGui
 from particle_mesh.params import PARAMS
 from particle_mesh.physics import registry
+from particle_mesh.physics.strokes import Stroke, disk_limit
+from particle_mesh.ui import status
 from particle_mesh.ui.commands import ZOOM_STEP
 from particle_mesh.ui.gestures import PanelGuard
 from particle_mesh.ui.image_loader import Images
@@ -242,3 +244,14 @@ def test_the_panel_is_forgotten_between_runs(tmp_path):
     forget_windows(str(path))
     forget_windows(str(tmp_path / "missing.ini"))
     assert path.read_text() == other and len(list(tmp_path.iterdir())) == 1
+
+
+def test_the_brush_says_what_nbody_takes(make_engine):
+    """The slider for the density goes far beyond it."""
+    engine = make_engine(100, "nbody")
+    limit = disk_limit(engine)
+    assert limit == engine.capacity() // 20 and Stroke(engine, 100.0, 10 ** 6).count_per_disk == limit
+    assert status.stamp(make_session(engine)) == f"N-body: a disk is at most {limit:,} particles"
+    engine = make_engine(100)
+    assert disk_limit(engine) is None and Stroke(engine, 100.0, 10 ** 6).count_per_disk == 10 ** 6
+    assert status.stamp(make_session(engine)) == ""

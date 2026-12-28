@@ -142,3 +142,19 @@ def test_a_scene_stays_inside_its_area():
     for scene in START_SCENES.values():
         scene(pos, vel, StartArea(100.0, 50.0, 200.0, 100.0, None))
         assert float(pos.min()) >= 0.0 and float(pos[:, 0].max()) <= 200.0 and float(pos[:, 1].max()) <= 100.0
+
+
+def test_the_galaxies_of_nbody_meet(start):
+    """With the default settings, in the first seconds: with the gravity of a million particles 8,000 of them stood still."""
+    engine = start(solver="nbody", nbody_initial_particles=8000)
+    before = _distance(engine)
+    for _ in range(240):
+        engine.step(DT)
+    engine.settle()
+    assert engine.num_active > 7900
+    assert _distance(engine) < 0.5 * before
+
+
+def _distance(engine):
+    (left, _), (right, _) = _halves(engine)
+    return float((left.median(dim=0).values - right.median(dim=0).values).norm())

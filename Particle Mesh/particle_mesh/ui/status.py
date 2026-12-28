@@ -3,6 +3,7 @@ What the program tells the user all the time, in sentences: how fast it is, and 
 nothing to say. How they are shown is up to the panel (ui.panel).
 """
 from particle_mesh.physics.spawner import crystal_count
+from particle_mesh.physics.strokes import disk_limit
 from particle_mesh.ui.session import Session
 
 
@@ -35,6 +36,7 @@ def stamp(session: Session) -> str:
     """What the brush adds, if that is not what its density says."""
     engine = session.engine
     if not engine.potential.crowded:
-        return ""
+        limit = disk_limit(engine)
+        return f"N-body: a disk is at most {limit:,} particles" if limit is not None else ""
     places = crystal_count(session.controls.radius / session.camera.zoom, engine.crystal_spacing)
     return f"A stamp is a crystal of about {places} (whatever the density)"

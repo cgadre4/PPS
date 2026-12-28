@@ -160,6 +160,16 @@ _SLIDER_DEFAULTS = {spec.key: (spec.low, spec.high, spec.default) for spec in PA
 _POSITIVE_SLIDERS = {spec.key for spec in PARAMS.values() if spec.scale == "log"} | {"softening_length", "sigma"}
 
 
+# What the few particles of N-body start with instead: with the forces of a million they would hardly move
+_NBODY_DEFAULTS = {"gravity": 64.0, "coulomb": 50.0}
+
+
+def _parse_start_value(value):
+    if not _is_number(value):
+        raise ValueError(f"must be a number, not {json.dumps(value)}")
+    return value
+
+
 def _parse_slider(name, value):
     """(min, max, default), or a ValueError like Option.parse."""
     if not (isinstance(value, (list, tuple)) and len(value) == 3 and all(map(_is_number, value))):
@@ -217,6 +227,8 @@ class Settings:
 
     # Name -> (min, max, default); param() has the rest
     sliders: Mapping[str, tuple] = field(default_factory=lambda: MappingProxyType(_SLIDER_DEFAULTS))
+    # Name -> the default with the N-body solver, for some of them. One outside of the slider's range is moved into it
+    nbody_sliders: Mapping[str, float] = field(default_factory=lambda: MappingProxyType(_NBODY_DEFAULTS))
     profile: str = "base"           # the per-machine profile these came from
 
     def __post_init__(self):
@@ -275,8 +287,11 @@ class Settings:
 
     @functools.cached_property
     def params(self) -> Mapping[str, ParamSpec]:
-        """The parameter table (params.PARAMS) with the configured ranges and defaults."""
-        return MappingProxyType({key: PARAMS[key].with_range(*triple) for key, triple in self.sliders.items()})
+        """The parameter table (params.PARAMS) with the configured ranges and defaults for this solver."""
+        table = {key: PARAMS[key].with_range(*triple) for key, triple in self.sliders.items()}
+        if self.solver == "nbody":
+            table |= {key: replace(table[key], default=table[key].clamp(value)) for key, value in self.nbody_sliders.items()}
+        return MappingProxyType(table)
 
     def param(self, name: str) -> ParamSpec:
         return self.params[name]
@@ -285,7 +300,8 @@ class Settings:
 # ---------------------------------------------------------------------- reading the file
 
 _OPTIONS = {f.name: f.metadata["option"] for f in fields(Settings) if "option" in f.metadata}
-_SECTIONS = {"display": {}, "simulation": {}, "sliders": {name: name for name in _SLIDER_DEFAULTS}}
+_SECTIONS = {"display": {}, "simulation": {}, "sliders": {name: name for name in _SLIDER_DEFAULTS},
+             "nbody_sliders": {name: name for name in _SLIDER_DEFAULTS}}
 for _name, _option in _OPTIONS.items():
     _SECTIONS[_option.section][_option.key] = _name         # section -> key -> Settings field (or slider)
 # Keys of older versions, and what a local config that still has one is told to do
@@ -314,7 +330,7 @@ def _suggestion(name, known):
 def _read_sections(config, where="", others=()):
     """(problems, the Settings fields that are set) from a config dict. where: prefix for the messages. others: names
     that may stand next to the sections."""
-    problems, values, sliders = [], {}, dict(_SLIDER_DEFAULTS)
+    problems, values, sliders, for_nbody = [], {}, dict(_SLIDER_DEFAULTS), dict(_NBODY_DEFAULTS)
     for section, entries in config.items():
         if section in others:
             continue
@@ -333,11 +349,13 @@ def _read_sections(config, where="", others=()):
                     raise ValueError(f"unknown key{_suggestion(key, known)}")
                 if section == "sliders":
                     sliders[key] = _parse_slider(key, value)
+                elif section == "nbody_sliders":
+                    for_nbody[key] = _parse_start_value(value)
                 else:
                     values[known[key]] = _OPTIONS[known[key]].parse(value)
             except ValueError as error:
                 problems.append(f"{where}{section}.{key}: {error}")
-    return problems, {**values, "sliders": MappingProxyType(sliders)}
+    return problems, {**values, "sliders": MappingProxyType(sliders), "nbody_sliders": MappingProxyType(for_nbody)}
 
 
 def _conflicts(config):

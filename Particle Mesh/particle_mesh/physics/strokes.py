@@ -18,6 +18,11 @@ SPRAY_MOVE = 0.5
 NBODY_SHARE = 20
 
 
+def disk_limit(engine: SimulationEngine) -> int | None:
+    """The most particles in one disk of the brush. None: as many as one asks for."""
+    return max(1, engine.capacity() // NBODY_SHARE) if engine.solver_type == "nbody" else None
+
+
 class Stroke:
     """
     One press of the paint button: begin(), then spray() in every frame, then end(). Coordinates and radius are in world
@@ -31,8 +36,8 @@ class Stroke:
         """vel_mult, charge: as for SimulationEngine.add_disk. rate: disks sprayed per real second."""
         self.engine = engine
         self.radius = radius
-        limit = engine.capacity() // NBODY_SHARE if engine.solver_type == "nbody" else count_per_disk
-        self.count_per_disk = min(int(count_per_disk), max(1, limit))
+        limit = disk_limit(engine)
+        self.count_per_disk = int(count_per_disk) if limit is None else min(int(count_per_disk), limit)
         self.vel_mult = vel_mult
         self.charge = charge
         self.rate = rate

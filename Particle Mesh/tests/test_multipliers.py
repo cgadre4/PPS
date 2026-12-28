@@ -114,6 +114,7 @@ def test_the_force_of_a_pair_on_every_mesh(make_engine, backend, potential, char
         return float(eng.vel[0, 0]) / 1e-3
     pm, nbody = make_engine(2, kernel_backend=backend), make_engine(2, "nbody")
     for eng in (pm, nbody):
+        eng.G = eng.coulomb = 2.0
         eng.set_potential(potential)
     for m in (1, 2, 4, 8, 1):
         pm.set_physics_multiplier(m)

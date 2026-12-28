@@ -55,7 +55,7 @@ def test_every_field_has_a_key_and_every_key_a_field():
     assert len(set(keys)) == len(keys)
     shipped = {(section, key) for section in ("display", "simulation") for key in SHIPPED[section]}
     assert shipped == set(keys) - {("simulation", "TAICHI_BACKEND")}        # not in the file: null, as by default
-    assert {f.name for f in dataclasses.fields(Settings)} - set(OPTIONS) == {"sliders", "profile"}
+    assert {f.name for f in dataclasses.fields(Settings)} - set(OPTIONS) == {"sliders", "nbody_sliders", "profile"}
 
 
 def test_fallbacks_are_the_shipped_values():
@@ -324,3 +324,16 @@ def test_the_point_size_is_a_number_or_auto(load):
     assert load({"display": {"POINT_SIZE": 1}}).point_size == 1.0
     for wrong, message in (("big", 'a number or "auto", not "big"'), (-1, "at least 0, not -1"), (99, "at most 10, not 99")):
         assert _problems({"display": {"POINT_SIZE": wrong}}) == [f"display.POINT_SIZE: must be {message}"]
+
+
+def test_nbody_has_start_values_of_its_own(load):
+    config = copy.deepcopy(SHIPPED)
+    config["nbody_sliders"] = {"gravity": 20, "friction": 100.0}
+    for solver, gravity, friction in (("pm", 0.64, 0.0), ("nbody", 20, 5.0)):
+        config["simulation"]["SOLVER"] = solver
+        settings = load(config)
+        assert settings.param("gravity").default == gravity and settings.param("friction").default == friction
+        assert settings.param("coulomb").default == (0.5 if solver == "pm" else 50.0)               # not in the file
+        assert settings.param("gravity").high == 100.0
+    assert _problems({"nbody_sliders": {"gravty": 1.0, "coulomb": "much"}}) == [
+        "nbody_sliders.gravty: unknown key; did you mean gravity?", 'nbody_sliders.coulomb: must be a number, not "much"']

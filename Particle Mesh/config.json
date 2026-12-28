@@ -33,6 +33,10 @@
     "NBODY_INITIAL_PARTICLES": 8000,
     "START_SCENE": "two_disks"
   },
+  "nbody_sliders": {
+    "gravity": 64.0,
+    "coulomb": 50.0
+  },
   "sliders": {
     "gravity": [
       0.01,
@@ -112,7 +116,7 @@
     "coulomb": [
       0.01,
       1000.0,
-      5.0
+      0.5
     ],
     "polytropic_gamma": [
       1.0,

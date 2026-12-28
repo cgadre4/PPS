@@ -48,7 +48,7 @@ def test_set_param(make_engine, solver):
     for key, value in (("brush_radius", 100.0), ("no_such", 1.0), ("gravity", float("nan")), ("gravity", float("inf"))):
         with pytest.raises(ValueError):
             eng.set_param(key, value)
-    assert eng.G == TEST_SETTINGS.param("gravity").default
+    assert eng.G == eng.settings.param("gravity").default == {"pm": 0.64, "nbody": 64.0}[solver]
 
 
 def test_pressure_model(make_engine):

@@ -74,13 +74,14 @@ def test_a_charged_disk_blows_itself_up(make_engine):
     """One stroke of positive charges is at least 20 % wider after half a second than it would be without the force. And
     gravity's constant has nothing to do with it."""
     radius = []
-    for coulomb in (1e-9, None):
+    for coulomb in (1e-9, 5.0):
         eng = make_engine()
         eng.set_potential("coulomb")
         eng.G = 0.0
         x, y = WORLD_W / 2, WORLD_H / 2
-        eng.add_disk(x, y, 150.0, count=20000, vel_mult=1.0)      # with the default constant's thermal speed
-        eng.coulomb = coulomb or eng.coulomb
+        eng.coulomb = 5.0
+        eng.add_disk(x, y, 150.0, count=20000, vel_mult=1.0)      # with the same thermal speed
+        eng.coulomb = coulomb
         for _ in range(60):
             eng.step(1.0 / 120.0)
         eng.settle()
