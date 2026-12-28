@@ -195,6 +195,19 @@ class ParticleMeshSolver:
                                  self.grid.width)
         self.stamp_density(particles)
 
+    def park_disk(self, particles: ParticleStore, x: float, y: float, radius: float, charged: bool) -> None:
+        """ParticleStore.park_disk, and takes them out of density_grid if that is the deposit of these particles, so that the
+        next solve needs no other one. charged: there may be less than nothing in a cell. With fused kernels only."""
+        current = self.density_is_current(particles)
+        particles.park_disk(x, y, radius, self._row_pad if current else None, -math.inf if charged else 0.0)
+        if current:
+            self.stamp_density(particles)
+
+    def set_orbits(self, particles: ParticleStore, where: slice | torch.Tensor, centre: tuple[float, float] | torch.Tensor,
+                   vel_mult: float, drift: tuple[float, float], kick: float) -> None:
+        """Orbit speeds in the present field: an orbits.Turn, but for the particles. With fused kernels only."""
+        self.kernels.set_orbits(particles, self.phi_pad, self.strength, where, centre, vel_mult, drift, kick)
+
     def _deposit(self, particles):
         """Make density_grid that of the particles, unless it is already."""
         if not self.density_is_current(particles):

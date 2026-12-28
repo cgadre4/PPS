@@ -9,7 +9,7 @@ from particle_mesh.kernels.grid_ops import neg_gradient
 from particle_mesh.physics import engine as E
 from particle_mesh.physics import particles
 from particle_mesh.runtime import device
-from support import CS, DEVICE, WORLD_H, WORLD_W, SlowEvent
+from support import CS, DEVICE, WORLD_H, WORLD_W, SlowEvent, dense_disk
 
 
 def test_neg_gradient_matches_reference():
@@ -308,7 +308,7 @@ def test_sort_is_due_not_scheduled(make_engine, monkeypatch):
             eng.add_disk(CX, CY, 50.0, count=100, vel_mult=1.0)
         eng.step(1e-3)
         assert eng.pm_solver.density_is_current(eng.particles) == eng.kernels.fused
-    assert sorts == [0, 4, 8]
+    assert sorts == [4, 8]                  # the start scene is in order
 
 
 @pytest.mark.parametrize("potential", ["gravity", "coulomb"])
@@ -333,10 +333,40 @@ def test_added_particles_are_added_to_the_density(make_engine, monkeypatch, pote
     assert deposits
 
 
+@pytest.mark.parametrize("potential", ["gravity", "coulomb"])
+@pytest.mark.parametrize("x,radius", [(CX, 300.0), (CX + 1.3, 3.0), (60.0, 200.0), (WORLD_W - 5.0, 40.0)])
+def test_erased_particles_are_taken_out_of_the_density(make_engine, monkeypatch, potential, x, radius):
+    """Fused: the deposit of all the others does not have to be repeated, also in the middle of a dense scene and at the edge
+    of the mesh. Where only erased particles were there is nothing left, and nowhere less than nothing: the gas takes a
+    power of the density, and Lennard-Jones takes what is left over for particles."""
+    eng = make_engine(5000)
+    if not eng.kernels.fused:
+        pytest.skip("needs the fused kernels")
+    eng.set_potential(potential)
+    for _ in range(3):
+        dense_disk(eng, x, CY, 1.3 * radius, 30000)
+    eng.masses[:eng.num_active:3] = 1
+    eng.step(1e-5)
+    deposits, real = [], eng.kernels.deposit
+    monkeypatch.setattr(eng.kernels, "deposit", lambda *a: deposits.append(1) or real(*a))
+    before, peak = eng.pm_solver.density_grid.abs().sum(), float(eng.pm_solver.density_grid.abs().max())
+    eng.remove_particles(x, CY, radius)
+    density, expected = eng.pm_solver.density_grid.clone(), _fresh_density(eng)
+    assert eng.pm_solver.density_is_current(eng.particles) and float(density.abs().sum()) < float(before) - 1000
+    assert float((density - expected).abs().max()) < 2e-5 * peak            # either is a sum of up to 28,000 floats
+    dx, dy = ((torch.arange(n, device=DEVICE) + 0.5) * eng.grid.cell_size - at
+              for n, at in ((eng.grid.width, x), (eng.grid.height, CY)))
+    inside = torch.hypot(dx, dy[:, None]) <= radius - 1.5 * eng.grid.cell_size
+    assert not density[inside].any()
+    if potential == "gravity":
+        assert float(density.min()) == 0.0
+    eng.step(1e-5)
+    assert not deposits
+
+
 @pytest.mark.skipif(DEVICE.type != "cuda", reason="only here a sort has an event to poll")
 def test_a_sort_is_spread_over_steps(make_engine, monkeypatch):
-    """It begins when it is due and ends in the first step that finds the GPU done, here the third one after that. The
-    very first one is worth waiting for."""
+    """It begins when it is due and ends in the first step that finds the GPU done, here the third one after that."""
     eng = make_engine(5000)
     if not eng.kernels.fused:
         pytest.skip("needs the fused kernels")
@@ -360,8 +390,8 @@ def test_a_sort_is_spread_over_steps(make_engine, monkeypatch):
 
 
 @pytest.mark.skipif(DEVICE.type != "cuda", reason="only here a sort has an event to poll")
-def test_the_first_sort_of_a_scene_is_waited_for(make_engine, monkeypatch):
-    """At the start and after a restart no more than one step goes over particles in no order."""
+def test_the_first_sort_on_a_mesh_is_waited_for(make_engine, monkeypatch):
+    """No more than one step goes over particles in no order. A start scene is made in order, so it needs no sort at all."""
     eng = make_engine(5000)
     if not eng.kernels.fused:
         pytest.skip("needs the fused kernels")
@@ -370,14 +400,14 @@ def test_the_first_sort_of_a_scene_is_waited_for(make_engine, monkeypatch):
     eng.precompute_kernel()
     sorts, take = [], eng.particles._take
     monkeypatch.setattr(eng.particles, "_take", lambda order: sorts.append(1) or take(order))
-    for begin in (lambda: None, eng.restart):
+    for begin, expected in ((lambda: None, 0), (lambda: eng.set_physics_multiplier(2), 1), (eng.restart, 0)):
         begin()
         del sorts[:]
         eng.step(1e-4)
-        assert sorts and not eng.particles.sorting
+        assert len(sorts) == expected and not eng.particles.sorting
         for _ in range(5):
             eng.step(1e-4)
-        assert len(sorts) == 1
+        assert len(sorts) == expected
 
 
 def test_step_returns_the_splat_of_the_moved_particles(make_engine):

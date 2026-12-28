@@ -98,6 +98,18 @@ def test_a_restart_brings_it_back(make_engine, solver, scene):
     assert not engine.orbits
 
 
+@pytest.mark.parametrize("scene", START_SCENES)
+def test_a_scene_starts_in_the_order_of_its_tiles(make_engine, scene):
+    """Each disk by itself. Sorting them later takes longer than the first step does."""
+    engine = make_engine(5000, start_scene=scene)
+    for begin in (lambda: None, engine.restart):
+        begin()
+        store = engine.particles
+        keys = store.kernels.sort_keys(store.pos, 5000, store.grid.cell_size * store.tile, store.tiles_x, store.tiles_y)
+        for part in keys.int().split([2500, 2500] if scene == "two_disks" else [5000]):
+            assert bool((part.diff() >= 0).all())
+
+
 @pytest.mark.parametrize("potential", ["harmonic", "coulomb", "lennard_jones"])
 def test_a_restart_under_another_force(start, potential):
     """Disks turn only where there are orbits; their way past each other is slower than a circle would be."""

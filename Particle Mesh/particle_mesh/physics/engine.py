@@ -10,7 +10,7 @@ from particle_mesh.kernels.convolution import make_convolution
 from particle_mesh.kernels.interface import SUMS
 from particle_mesh.physics import registry, spawner
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
-from particle_mesh.physics.orbits import CHUNK, Disk, Orbits
+from particle_mesh.physics.orbits import CHUNK, Disk, Orbits, turn_with
 from particle_mesh.physics.outcome import NOTHING_THERE, OUTSIDE, Outcome, full, short
 from particle_mesh.physics.particles import ParticleStore, SavedParticles
 from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
@@ -92,13 +92,13 @@ class SimulationEngine:
         self.particles = ParticleStore(self.capacity(), self.grid, self.device, self.kernels,
                                        sorts=self.solver_type == 'pm')
 
-        self.orbits = Orbits(self.particles)    # new particles that wait for the next field to get their orbit speeds
+        self.orbits = Orbits()                  # new particles that wait for the next field to get their orbit speeds
         self._start = random_state(self.device)         # for restart()
         self._make_start()
 
         # Re-sort particles by grid tile every N steps so CIC scatter/gather hit memory coherently (0 = off)
         self.sort_interval = settings.sort_interval
-        self._last_sort = -math.inf     # step_count when the last sort began; -inf: these particles never were, on this mesh
+        self._last_sort = 0             # step_count when the last sort began; -inf: these particles never were, on this mesh
         self.step_count = 0
         self.sim_time = 0.0             # seconds simulated so far
         # Opt-in multi-rate PM: rebuild the field (deposit + FFT) every FIELD_INTERVAL steps; 1 = every step
@@ -124,6 +124,9 @@ class SimulationEngine:
         self.orbits.disks.extend(START_SCENES[settings.start_scene](self.pos[:n], self.vel[:n], area))
         self.masses[:n] = self._new_masses(n, generator=generator)
         self.particles.num_active = n
+        if self.solver_type == 'pm':            # in order from the start, or the first step would have to wait for a sort
+            for start, end in [(disk.start, disk.end) for disk in self.orbits.disks] or [(0, n)]:
+                self.particles.sort_new(start, end)
 
     def _circling_speed(self, count, distance):
         """Of two bodies with count / 2 particles each that circle each other at this distance."""
@@ -280,7 +283,7 @@ class SimulationEngine:
             if particles.sorting:
                 self._finish_sort()
             elif self.step_count - self._last_sort >= self.sort_interval:
-                # The first sort of a scene on a mesh is worth waiting for: the order is of no use at all until then. Any
+                # The first sort on another mesh is worth waiting for: the order is of no use at all until then. Any
                 # other one is spread over two steps or more, half of its work in each, and never waits
                 first = self._last_sort == -math.inf
                 self._last_sort = self.step_count
@@ -400,12 +403,19 @@ class SimulationEngine:
         parts = [solver.sample_forces(solver.corners(pos)) for pos in self.pos[where].split(CHUNK)]
         return parts[0] if len(parts) == 1 else tuple(map(torch.cat, zip(*parts, strict=True)))
 
+    @property
+    def _turn(self):
+        """What gives particles their orbit speeds in the PM field: an orbits.Turn."""
+        if self.kernels.fused:
+            return functools.partial(self.pm_solver.set_orbits, self.particles)
+        return turn_with(self.particles, self._field_at)
+
     def _solve_nbody(self, dt=0.0):
         """(ax, ay) of every particle, and the orbit speeds of those who wait for them. dt: of the step it is for."""
         n = self.num_active
         ax, ay = self.nbody_solver.solve(self.pos[:n], self.masses[:n], self.potential, self.force_params)
         if self.orbits:
-            self.orbits.apply(lambda where: (ax[where], ay[where]), dt)
+            self.orbits.apply(turn_with(self.particles, lambda where: (ax[where], ay[where])), dt)
         return ax, ay
 
     def _flush_pending_orbits(self):
@@ -417,7 +427,7 @@ class SimulationEngine:
             self._solve_nbody()
         else:
             self.pm_solver.solve_field(self.particles, self.potential, self.force_params)
-            self.orbits.apply(self._field_at)
+            self.orbits.apply(self._turn)
 
     def free_slots(self, wanted: int) -> int:
         """How many of `wanted` particles may be added. If not all, this first drops the ones that have left the mesh."""
@@ -507,7 +517,7 @@ class SimulationEngine:
             return Outcome(0, 0, OUTSIDE)
         self._flush_pending_orbits()   # a compaction would invalidate their index ranges, and parked ones have no speed
         if self._parks:
-            self.particles.park_disk(world_x, world_y, world_radius)
+            self.pm_solver.park_disk(self.particles, world_x, world_y, world_radius, self.potential.uses_charge)
             self._field_dirty = True
             return Outcome(-1, -1)
         before, p = self.num_active, self.pos[:self.num_active]
@@ -551,7 +561,7 @@ class SimulationEngine:
         generator = torch.Generator(self.device)
         generator.set_state(self._start)
         self._make_start(generator)
-        self._last_sort = -math.inf             # they are in no order at all
+        self._last_sort = self.step_count       # they are in order
 
     @property
     def snapshot_bytes(self) -> int:
@@ -642,7 +652,7 @@ class SimulationEngine:
 
     def _orbits_hook(self, dt):
         """before_gather for the solver, if there are speeds to set."""
-        return (lambda _solver: self.orbits.apply(self._field_at, dt)) if self.orbits else None
+        return (lambda _solver: self.orbits.apply(self._turn, dt)) if self.orbits else None
 
     def _step_nbody(self, dt, damping, uniform):
         n = self.num_active

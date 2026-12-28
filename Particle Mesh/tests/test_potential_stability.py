@@ -184,7 +184,9 @@ def test_a_sigma_drag_measures_the_scene_again(make_engine):
     for sigma in (200.0, 40.0):
         eng.sigma = sigma
         before = _held(eng)
-        assert step()[0] == before                  # the field still comes from the old kernel, so its tiles count
+        # The field still comes from the old kernel, so its tiles count. Not exactly equal: the GPU adds up the density in
+        # another order every time
+        assert step()[0] == pytest.approx(before, rel=1e-6)
         eng.precompute_kernel()
         there = step()
     assert before > 10.0 * held

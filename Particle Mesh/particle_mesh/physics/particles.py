@@ -245,10 +245,11 @@ class ParticleStore:
         One sync. Returns whether anything was removed."""
         return self._compact(mask & self._live() if self.kernels.fused else mask)
 
-    def park_disk(self, x: float, y: float, radius: float) -> None:
+    def park_disk(self, x: float, y: float, radius: float, density: torch.Tensor | None = None, lowest: float = 0.0) -> None:
         """Delete the particles within radius of (x, y) without a sync and without moving the others: they are parked, as
-        a fused pass does with escapes. Only for particles that such a pass advances."""
-        self.kernels.park_disk(self, x, y, radius)
+        a fused pass does with escapes. Only for particles that such a pass advances. density, lowest: their deposit, to
+        take them out of, and what no cell of it can be below (ParticleKernels.park_disk)."""
+        self.kernels.park_disk(self, x, y, radius, density, lowest)
         increment_version(self.pos)         # key() cannot see what a Taichi kernel writes
 
     def _compact(self, mask):
@@ -268,6 +269,14 @@ class ParticleStore:
     def drop_outside(self) -> bool:
         """Delete the particles outside the mesh (one sync): for steps that do not park their escapes."""
         return self._compact(self.inside(self.pos[:self.num_active]))
+
+    def sort_new(self, start: int, end: int) -> None:
+        """Put the positions of the particles start:end into the order of their tiles. Only for new ones, whose velocities
+        and masses have nothing to do with where they are, because those stay in place."""
+        if start < end:
+            pos = self.pos[start:end]
+            keys = self.kernels.sort_keys(pos, end - start, self.grid.cell_size * self.tile, self.tiles_x, self.tiles_y)
+            pos.copy_(torch.index_select(pos, 0, torch.sort(keys).indices))
 
     def sort(self) -> None:
         """Reorder the particles by tile, which makes deposit and gather 2-4x faster (they then walk the grids

@@ -305,16 +305,74 @@ def deposit_local_kernel(
 
 @ti.kernel
 def park_disk_kernel(
-    pos: ndarray(), vel: ndarray(), escaped: ndarray(), n: ti.i32, x: ti.f32, y: ti.f32, radius: ti.f32
+    pos: ndarray(), vel: ndarray(), mass: ndarray(), escaped: ndarray(), density: ndarray(), n: ti.i32, x: ti.f32,
+    y: ti.f32, radius: ti.f32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, subtract: ti.template()
 ):
+    """interface.ParticleKernels.park_disk. subtract: whether there is a density to take the particles out of."""
+    inv_cell = 1.0 / cell_size
     for p in range(n):
         dx = pos[p, 0] - x
         dy = pos[p, 1] - y
         if pos[p, 0] >= ALIVE_MIN and dx * dx + dy * dy <= radius * radius:
             ti.atomic_add(escaped[0], 1)
+            if ti.static(subtract):
+                i0, j0, i1, j1, wx, wy = _cic_corners(pos[p, 0], pos[p, 1], inv_cell, grid_w, grid_h)
+                _add_to_grid(density, -ti.cast(mass[p], ti.f32), i0, j0, i1, j1, wx, wy)
             for k in range(2):
                 pos[p, k] = PARKED
                 vel[p, k] = 0.0
+
+
+@ti.kernel
+def tidy_disk_kernel(
+    density: ndarray(), rows: ti.i32, columns: ti.i32, first_row: ti.i32, first_column: ti.i32, x: ti.f32, y: ti.f32,
+    inside: ti.f32, lowest: ti.f32
+):
+    """What is left of a density where park_disk_kernel has subtracted, in a rectangle of cells: exactly 0 within `inside` of
+    the point (x, y), and at least `lowest` elsewhere. All in cells, whose centres are at whole numbers."""
+    for v, u in ti.ndrange(rows, columns):
+        j = first_row + v
+        i = first_column + u
+        dx = i - x
+        dy = j - y
+        if inside > 0.0 and dx * dx + dy * dy <= inside * inside:
+            density[j, i] = 0.0
+        else:
+            density[j, i] = ti.max(density[j, i], lowest)
+
+
+@ti.kernel
+def orbit_kernel(
+    pos: ndarray(), vel: ndarray(), phi: ndarray(), slots: ndarray(), centres: ndarray(), n: ti.i32, first: ti.i32,
+    grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, strength: ti.f32, centre_x: ti.f32, centre_y: ti.f32,
+    vel_mult: ti.f32, drift_x: ti.f32, drift_y: ti.f32, kick: ti.f32, indexed: ti.template()
+):
+    """interface.ParticleKernels.set_orbits for the particles first, first + 1, ... around one centre, or, if indexed, for
+    those in `slots` around one of `centres` each."""
+    inv_cell = 1.0 / cell_size
+    for k in range(n):
+        p = first + k
+        cx = centre_x
+        cy = centre_y
+        if ti.static(indexed):
+            p = ti.cast(slots[k, 0], ti.i32)
+            cx = centres[k, 0]
+            cy = centres[k, 1]
+        if p >= 0:
+            x = pos[p, 0]
+            y = pos[p, 1]
+            if x >= ALIVE_MIN:
+                i0, j0, i1, j1, wx, wy = _cic_corners(x, y, inv_cell, grid_w, grid_h)
+                ax, ay = _gradient_at(phi, i0, j0, i1, j1, wx, wy, grid_w, grid_h)
+                ax *= strength
+                ay *= strength
+                # As physics.spawner.orbital_velocities: a speed of sqrt(r * inward acceleration), along (dy, -dx) / r
+                dx = x - cx
+                dy = y - cy
+                r = ti.max(ti.sqrt(dx * dx + dy * dy), 1e-6)
+                turn = ti.sqrt(ti.max(-(ax * dx + ay * dy), 0.0)) * vel_mult / r
+                vel[p, 0] = dy * turn + drift_x - kick * ax
+                vel[p, 1] = -dx * turn + drift_y - kick * ay
 
 
 @ti.kernel

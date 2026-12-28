@@ -9,6 +9,7 @@ import torch
 from fakes import FakeClock, FakeWindow
 from particle_mesh.kernels.interface import ALIVE_MIN
 from particle_mesh.physics import particles as P
+from particle_mesh.physics.orbits import turn_with
 from particle_mesh.physics.outcome import Outcome
 from particle_mesh.physics.strokes import NBODY_SHARE, Stroke
 from particle_mesh.ui.input import InputController
@@ -176,7 +177,7 @@ def test_an_erased_particle_of_the_stroke_is_forgotten(make_engine):
     engine.settle()
     assert 0 < _marked(engine, stroke) < 1000
     first = engine.vel[0].clone()
-    engine.orbits.apply(engine._field_at)
+    engine.orbits.apply(engine._turn)
     assert torch.equal(engine.vel[0], first)            # which is where all lost slots point
 
 
@@ -222,6 +223,35 @@ def test_nothing_is_left_of_a_stroke_after_undo(make_engine):
 
 
 # ---- how they turn
+
+@pytest.mark.parametrize("where", ["a disk", "slots"])
+def test_the_fused_kernel_turns_as_torch_does(make_engine, where):
+    """A disk that drifts, or slots with a centre each, among them lost particles and parked ones."""
+    engine = make_engine(20000)
+    if not engine.kernels.fused:
+        pytest.skip("needs the fused kernels")
+    engine.step(DT)
+    engine.remove_particles(CX, CY, 100.0)
+    generator = torch.Generator(DEVICE).manual_seed(1)
+    start = torch.randn((20000, 2), generator=generator, device=DEVICE)
+    if where == "a disk":
+        args = slice(3000, 19000), (CX + 50.0, CY), 0.7, (30.0, -10.0), 0.0
+    else:
+        slots = torch.randperm(20000, generator=generator, device=DEVICE)[:9000]
+        slots[::7] = -1
+        args = slots, torch.rand((9000, 2), generator=generator, device=DEVICE) * 300.0 + CX, 1.3, (0.0, 0.0), 0.5 * DT
+    found = []
+    for turn in (engine._turn, turn_with(engine.particles, engine._field_at)):
+        engine.vel[:20000] = start
+        turn(*args)
+        found.append(engine.vel[:20000].clone())
+    parked = engine.pos[:20000, 0] < ALIVE_MIN
+    assert int(parked.sum()) > 50
+    assert float((found[0] - found[1])[~parked].abs().max()) < 1e-3 * float(found[1].abs().max())
+    assert 5000 < int((found[0] != start).any(dim=1).sum()) < 17000
+    if where == "slots":
+        assert torch.equal(found[0][parked], start[parked])
+
 
 def _radii(engine, start, centre=(CX, CY)):
     return (engine.pos[start:engine.num_active] - torch.tensor(centre, device=DEVICE)).norm(dim=1)

@@ -92,8 +92,19 @@ class ParticleKernels(Protocol):
     def add_deposit(self, pos: torch.Tensor, mass: torch.Tensor, density: torch.Tensor, cell_size: float, grid_w: int) -> None:
         """Fused backends only: add the deposit of these particles to density, which is laid out as for deposit()."""
 
-    def park_disk(self, particles: Particles, x: float, y: float, radius: float) -> None:
-        """Fused backends only: park the live particles within radius of (x, y), and count them in particles.escaped."""
+    def park_disk(self, particles: Particles, x: float, y: float, radius: float, density: torch.Tensor | None = None,
+                  lowest: float = 0.0) -> None:
+        """Fused backends only: park the live particles within radius of (x, y), and count them in particles.escaped.
+        density: their deposit, laid out as for deposit(). They are taken out of it, and what rounding leaves of such a
+        difference as well: cells that only they were in become 0, and none on the disk's rim stays below `lowest`."""
+
+    def set_orbits(self, particles: Particles, phi_pad: torch.Tensor, strength: float, where: slice | torch.Tensor,
+                   centre: tuple[float, float] | torch.Tensor, vel_mult: float, drift: tuple[float, float] = (0.0, 0.0),
+                   kick: float = 0.0) -> None:
+        """Fused backends only: give particles the speeds of physics.spawner.orbital_velocities in the field that advance()
+        would make of phi_pad and strength, plus the velocity `drift` and minus `kick` seconds of that field. where: a slice
+        with a start and a stop, or (m,) int64 slots with (m, 2) centres; slots below 0 and parked particles are left
+        alone."""
 
     def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
         """Set occupied[row, column] (int32) to something above 0 for every site of the lattice (see LATTICE_MARGIN; spacing:

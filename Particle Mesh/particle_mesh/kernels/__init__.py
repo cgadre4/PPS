@@ -7,6 +7,7 @@ particle store and the renderers.
 "torch":  pure PyTorch on the torch device (fused grid_sample CIC), one pass per task. Used for Intel XPU, where Taichi
           (Vulkan) cannot see torch memory.
 """
+import math
 from types import SimpleNamespace
 
 import taichi as ti
@@ -136,7 +137,10 @@ class TaichiBackend:
         self.deposit(parked.pos, parked.masses, 1, density, 1.0, 1, parked.tile)
         self.add_deposit(parked.pos, parked.masses, density, 1.0, 1)
         self.smooth(density, 1, torch.ones(1, device=device))
-        self.park_disk(parked, 0.0, 0.0, 1.0)
+        for grid in (None, density):
+            self.park_disk(parked, 0.0, 0.0, 1.0, grid)
+        for where, centre in ((slice(0, 1), (0.0, 0.0)), (torch.zeros(1, dtype=torch.int64, device=device), parked.pos)):
+            self.set_orbits(parked, phi, 1.0, where, centre, 1.0)
         self.splat_view(parked.pos, 1, window)
         self.sort_keys(parked.pos, 1, 1.0, 1, 1)
 
@@ -159,9 +163,35 @@ class TaichiBackend:
     def add_deposit(self, pos: torch.Tensor, mass: torch.Tensor, density: torch.Tensor, cell_size: float, grid_w: int) -> None:
         launch(KTI.deposit_kernel, (pos, mass, density), len(pos), (grid_w, density.shape[0], float(cell_size)))
 
-    def park_disk(self, particles: Particles, x: float, y: float, radius: float) -> None:
-        launch(KTI.park_disk_kernel, (particles.pos, particles.vel, particles.escaped), particles.num_active,
-               (float(x), float(y), float(radius)))
+    def park_disk(self, particles: Particles, x: float, y: float, radius: float, density: torch.Tensor | None = None,
+                  lowest: float = 0.0) -> None:
+        w, h, cell = particles.grid.width, particles.grid.height, float(particles.grid.cell_size)
+        subtract = density is not None
+        launch(KTI.park_disk_kernel, (particles.pos, particles.vel, particles.masses, particles.escaped,
+                                      density if subtract else self._dummy(torch.float32, particles.pos.device)),
+               particles.num_active, (float(x), float(y), float(radius), w, h, cell), (subtract,))
+        if not subtract:
+            return
+        x, y, radius = x / cell - 0.5, y / cell - 0.5, radius / cell        # in cells, as the kernel wants them
+        columns, rows = (range(min(max(math.floor(at - radius) - 1, 0), size), min(max(math.ceil(at + radius) + 2, 0), size))
+                         for at, size in ((x, w), (y, h)))
+        if len(rows) and len(columns):
+            # A particle reaches the centres of cells up to sqrt(2) of them away
+            launch(KTI.tidy_disk_kernel, (density,), len(rows),
+                   (len(columns), rows.start, columns.start, float(x), float(y), radius - 1.5, float(lowest)))
+
+    def set_orbits(self, particles: Particles, phi_pad: torch.Tensor, strength: float, where: slice | torch.Tensor,
+                   centre: tuple[float, float] | torch.Tensor, vel_mult: float, drift: tuple[float, float] = (0.0, 0.0),
+                   kick: float = 0.0) -> None:
+        grid, device, indexed = particles.grid, particles.pos.device, isinstance(where, torch.Tensor)
+        if indexed:
+            slots, centres, first, count, centre = where[:, None], centre, 0, len(where), (0.0, 0.0)
+        else:
+            slots, centres = self._dummy(torch.int64, device), self._dummy(torch.float32, device)
+            first, count = where.start, where.stop - where.start
+        launch(KTI.orbit_kernel, (particles.pos, particles.vel, phi_pad, slots, centres), count,
+               (first, grid.width, grid.height, float(grid.cell_size), float(strength), float(centre[0]), float(centre[1]),
+                float(vel_mult), float(drift[0]), float(drift[1]), float(kick)), (indexed,))
 
     def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
         launch(KTI.mark_occupied_kernel, (pos, occupied), n, (*occupied.shape, float(spacing), float(reach)))

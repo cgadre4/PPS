@@ -137,6 +137,7 @@
       },
       "simulation": {
         "MAX_PARTICLES": 100000000,
+        "SORT_INTERVAL": 12,
         "PHYSICS_GRID_W": 8192,
         "PHYSICS_GRID_H": 8192,
         "PHYSICS_CELL_SIZE": 1.0

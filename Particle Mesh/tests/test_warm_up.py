@@ -29,11 +29,13 @@ PM_KERNELS = {
     "deposit_kernel": [()],
     "deposit_local_kernel": [()],
     "mark_occupied_kernel": [()],
-    "park_disk_kernel": [()],
+    "orbit_kernel": [(True,), (False,)],
+    "park_disk_kernel": [(True,), (False,)],
     "smooth_kernel": [(True,), (False,)],
     "sort_keys_kernel": [()],
     "splat_view_kernel": [()],
     "splat_sums_kernel": [(what,) for what in range(len(SUMS))],
+    "tidy_disk_kernel": [()],
     "column_conv": [()],                # on the 8192 mesh only
 }
 NBODY_KERNELS = {"nbody_accel_kernel": [(row.taichi_kind, row.uses_charge, screened) for row in POTENTIALS.values()
