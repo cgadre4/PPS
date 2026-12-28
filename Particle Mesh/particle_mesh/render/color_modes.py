@@ -11,17 +11,18 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
+import numpy as np
 import torch
 
 from particle_mesh.physics.registry import Potential
-from particle_mesh.render.colormap import pack, to_linear, to_srgb
+from particle_mesh.render.colormap import MAX_COLORS, pack, to_linear, to_srgb
 from particle_mesh.render.palettes import CYCLIC, SIGNED_HUES
 from particle_mesh.runtime.device import const_tensor
 from particle_mesh.view_state import ViewWindow
 
 AUTO = "auto"
 LEVELS = 256                    # brightnesses per hue: the sRGB grey with the same luminance
-HUES = 256                      # rows of the modes with a single number
+HUES = MAX_COLORS // LEVELS     # rows of the modes with a single number
 ANGLES, FRESHNESS = 128, 16     # those of the directions: hues, and steps from grey to the full hue
 # More particles than this are not needed for a mean: of larger scenes only every so many-th is looked at
 MAX_SAMPLES = 25_000_000
@@ -62,6 +63,11 @@ class ColorMode:
 def _constant(ramp):
     """(n, 3) linear light of a uint8 ramp, on the palette's device."""
     return lambda color_map: to_linear(const_tensor(tuple(map(tuple, ramp.tolist())), color_map.device, torch.float32) / 255.0)
+
+
+def _resized(ramp):
+    """HUES of the colours of a ramp."""
+    return ramp[np.linspace(0, len(ramp) - 1, HUES).round().astype(int)]
 
 
 def _palette_hues(color_map):
@@ -116,7 +122,7 @@ MODES: Mapping[str, ColorMode] = _table(
               amount=_spread, row=lambda means, top: _spread(means).mul_((HUES - 1) / top), hues=_palette_hues,
               unit="units per second", emphasis=EMPHASIS, crowd=12),
     ColorMode("charge", "Charge", "Orange: positive, blue: negative, grey: as many of both", "charge",
-              row=lambda means, top: (means[0] + 1.0).mul_((HUES - 1) / 2.0), hues=_constant(SIGNED_HUES.ramp),
+              row=lambda means, top: (means[0] + 1.0).mul_((HUES - 1) / 2.0), hues=_constant(_resized(SIGNED_HUES.ramp)),
               ends=lambda top: (-1.0, 1.0), unit="charge per particle", uses_charge=True),
 )
 

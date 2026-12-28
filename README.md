@@ -116,6 +116,7 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 | `display.WIDTH`, `HEIGHT` | window size in pixels |
 | `display.FPS_TARGET` | one frame simulates 1/`FPS_TARGET` seconds |
 | `display.FPS_CAP` | most frames per second; `0` is no limit, `null` is the same as `FPS_TARGET`. Every frame simulates the same time, so above `FPS_TARGET` the simulation also runs faster |
+| `display.INDEXED_IMAGE` | `"auto"` hands the picture over as numbers of colours on NVIDIA cards, which saves about 1 ms of a 4K frame; `false` hands over the colours themselves. Both look the same |
 | `display.HOLD_UPLOAD_HEAP` | `"auto"` fills about 200 MB of GPU memory that slow down the picture's upload otherwise, which about halves the frame time at 4K with a few million particles. Only on NVIDIA cards under Windows without Resizable BAR. Other programs cannot use that memory meanwhile; `false` turns it off |
 | `display.POINT_SIZE` | radius of the smallest dot for a particle, in screen pixels. `"auto"`: 2 with up to 100,000 particles, less with more, single pixels from 700,000 on |
 | `simulation.initial_particles`, `MAX_PARTICLES` | particles at the start, and at most |

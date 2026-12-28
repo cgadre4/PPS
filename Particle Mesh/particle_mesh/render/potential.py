@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 import torch
 
-from particle_mesh.render.colormap import ALPHA, gradient, pack, to_linear, to_srgb
+from particle_mesh.render.colormap import ALPHA, Indexed, gradient, pack, to_linear, to_srgb
 from particle_mesh.render.follow import Follower
 from particle_mesh.render.legend import ColorScale, Legend
 from particle_mesh.render.palettes import DIVERGING
@@ -23,6 +23,7 @@ LINE = 1.5              # their width in screen pixels
 LINE_LIGHT = 0.3        # of the light under them
 SHADES = 8              # how much of a line covers a cell, in this many steps
 COLORS = 256            # from end to end
+BLACK = COLORS * SHADES # the number of the colour for everything else
 
 
 class PotentialPicture:
@@ -46,9 +47,9 @@ class PotentialPicture:
             self.scale.colors(8)
 
     def draw(self, phi: torch.Tensor, color_map: torch.Tensor, signed: bool = False, automatic: bool = True,
-             scene: int = 0, cell: int = 1) -> torch.Tensor:
+             scene: int = 0, cell: int = 1) -> Indexed:
         """
-        The packed RGBA8 image of the potential, of the same shape. signed: it is that of charges, whose zero means
+        The picture of the potential, of the same shape. signed: it is that of charges, whose zero means
         something. automatic: follow the range of the picture, otherwise it stays. scene: another number means that this
         has nothing to do with the last picture. cell: screen pixels per render cell, for the width of the lines.
         """
@@ -63,8 +64,9 @@ class PotentialPicture:
             return ends, lambda ends: ends if ends[1] > ends[0] else None
         ends = self.range.follow(measure, automatic, wait=True) if min(phi.shape) > STEP else self.range.values
         self.scale = None
+        table = self._table_for(color_map, signed)
         if ends is None:
-            return torch.full(phi.shape, ALPHA, dtype=torch.int32, device=phi.device)         # the same everywhere: black
+            return Indexed(torch.full(phi.shape, BLACK, dtype=torch.int32, device=phi.device), table)     # the same everywhere
         # 0 to 1 along the colours: upwards for charges, down into the wells for everything else
         first, last = _signed_ends(*ends) if signed else ends[::-1]
         at = (phi - first).div_(last - first)
@@ -72,7 +74,6 @@ class PotentialPicture:
         # On one side of zero there is no other colour, not even for the few cells beyond the range
         lowest, highest = (0.5 if signed and ends[0] > 0.0 else 0.0), (0.5 if signed and ends[1] < 0.0 else 1.0)
         index = at.clamp_(lowest, highest).mul_(COLORS - 1).round_().add_(lines.mul_(SHADES - 1).round_(), alpha=COLORS)
-        table = self._table_for(color_map, signed)
         # The bar has the lowest potential on the left, and of two halves only those that there are
         if signed:
             low, high = max(first, ends[0]) if lowest else first, min(last, ends[1]) if highest < 1.0 else last
@@ -84,17 +85,18 @@ class PotentialPicture:
             return table[torch.linspace(start, end, length, device=table.device).mul_(COLORS - 1).round_().int()]
         legend = Legend("Potential", "(units per second)\u00b2", low, high)
         self.scale = ColorScale(legend, colors, (signed, start, end), color_map)
-        return table[index.int()]
+        return Indexed(index.int(), table)
 
     def _table_for(self, color_map, signed):
-        """The colours, once for each shade of a line."""
+        """The colours, once for each shade of a line, and black."""
         if self._table_map is not color_map or self._table_key != signed:
             colors = color_map
             if signed:
                 colors = const_tensor(tuple(map(tuple, DIVERGING.ramp.tolist())), color_map.device, torch.float32)
             light = to_linear(gradient(torch.linspace(0.0, 1.0, COLORS, device=color_map.device), colors) / 255.0)
             shade = torch.linspace(1.0, LINE_LIGHT, SHADES, device=color_map.device)[:, None, None]
-            self._table = pack(to_srgb(light * shade) * 255.0).view(-1)
+            colors = pack(to_srgb(light * shade) * 255.0).view(-1)
+            self._table = torch.nn.functional.pad(colors, (0, 1), value=ALPHA)
             self._table_map, self._table_key = color_map, signed
         return self._table
 

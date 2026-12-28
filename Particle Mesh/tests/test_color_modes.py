@@ -49,7 +49,7 @@ def draw(mode, store, window=WINDOW, palette=0):
         if mode.crowd:
             cell = color_modes.crowd_cell(mode, window, store.num_active, 320.0 * 180.0)
         sums = KERNELS.splat_sums(store, color_modes.crowd_window(window, cell), mode.sums)
-    image = picture.draw(counts, window.scale, COLORS.get(palette), ViewState(), mode=mode, sums=sums, crowd_cell=cell)
+    image = picture.draw(counts, window.scale, COLORS.get(palette), ViewState(), mode=mode, sums=sums, crowd_cell=cell).image()
     return torch.stack([(image >> shift) & 0xFF for shift in (0, 8, 16)], dim=-1) / 255.0
 
 
@@ -158,7 +158,7 @@ def test_cells_without_a_sampled_particle_have_a_hue(mode):
     """The counts are those of all particles, the sums those of some."""
     counts = torch.ones((8, 8), dtype=torch.int32, device=DEVICE)
     sums = torch.zeros((SUMS[mode.sums], 8, 8), device=DEVICE)
-    image = DensityPicture().draw(counts, 1.0, COLORS.get(0), ViewState(), mode=mode, sums=sums)
+    image = DensityPicture().draw(counts, 1.0, COLORS.get(0), ViewState(), mode=mode, sums=sums).image()
     assert (image & 0xFFFFFF).unique().numel() == 1 and int((image & 0xFFFFFF)[0, 0]) != 0
 
 
@@ -220,7 +220,7 @@ def test_the_picture_is_the_same_whoever_counts(make_engine, monkeypatch, key, p
     for given in (True, False):
         renderer = MeshRenderer(engine.kernels, dataclasses.replace(TEST_SETTINGS, point_size=point))
         counts = splat(engine.pos, engine.num_active, renderer.window(camera)).clone() if given else None
-        images.append(renderer._density_image(counts, engine, camera, COLORS.get(0), ViewState(color_by=key)))
+        images.append(renderer._density_image(counts, engine, camera, COLORS.get(0), ViewState(color_by=key)).image())
     # Not equal: the order in which the GPU adds up velocities is another every time, and so is the rounding
     assert float((images[0] != images[1]).float().mean()) < 1e-3
     assert len(splats) == (key in ("density", "spread"))
@@ -234,5 +234,5 @@ def test_a_potential_without_a_field_or_charges_is_drawn_in_every_mode(make_engi
     counts = engine.kernels.splat_view(engine.pos, engine.num_active, renderer.window(camera)).clone()
     for key in ("auto", *MODES):
         view = dataclasses.replace(ViewState(), color_by=key)
-        image = renderer._density_image(counts.clone(), engine, camera, COLORS.get(0), view)
+        image = renderer._density_image(counts.clone(), engine, camera, COLORS.get(0), view).image()
         assert torch.equal((image & 0xFFFFFF) != 0, counts > 0), key

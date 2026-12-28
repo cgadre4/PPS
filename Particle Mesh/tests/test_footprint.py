@@ -24,7 +24,7 @@ def drawn(positions, scale, top=None, point=0.0, palette=0):
     if top is not None:
         picture.exposure = SimpleNamespace(follow=lambda *_: top, jump=lambda: None)
     counts = splat_view(positions, len(positions), 0.0, 0.0, scale, SIZE, SIZE)
-    return brightness(picture.draw(counts, scale, PALETTES.get(palette), ViewState(), point=point))
+    return brightness(picture.draw(counts, scale, PALETTES.get(palette), ViewState(), point=point).image())
 
 
 def strewn(count, side):
@@ -129,5 +129,5 @@ def test_both_solvers_draw_a_particle_in_the_same_place(make_engine):
         renderer = MeshRenderer(eng.kernels, TEST_SETTINGS)
         camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, eng.universe_w, eng.universe_h)
         counts = eng.kernels.splat_view(eng.pos, 500, renderer.window(camera))
-        images.append(renderer._density_image(counts, eng, camera, PALETTES.get(0), ViewState(color_by="density")))
+        images.append(renderer._density_image(counts, eng, camera, PALETTES.get(0), ViewState(color_by="density")).image())
     assert torch.equal(*images) and int((brightness(images[0]) > 0.1).sum()) > 500

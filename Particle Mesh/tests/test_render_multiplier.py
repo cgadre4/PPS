@@ -44,7 +44,7 @@ def _renderer(multiplier, overlap=False, **settings):
 def _image(renderer, eng, positions, camera):
     """The brightness of the density picture of these positions, per render cell."""
     counts = renderer.kernels.splat_view(positions, len(positions), renderer.window(camera))
-    return brightness(renderer._density_image(counts, eng, camera, Palettes(DEVICE).get(0), ViewState())).cpu()
+    return brightness(renderer._density_image(counts, eng, camera, Palettes(DEVICE).get(0), ViewState()).image()).cpu()
 
 
 def _fixed_exposure(renderer, top):

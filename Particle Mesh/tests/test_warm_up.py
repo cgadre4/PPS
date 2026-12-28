@@ -13,6 +13,7 @@ from particle_mesh.kernels.interface import SUMS
 from particle_mesh.physics.registry import POTENTIALS
 from particle_mesh.render import footprint
 from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.ggui_window import join
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState
@@ -123,7 +124,7 @@ def test_no_view_has_operations_of_its_own(make_machine_engine):
     eng = make_machine_engine(3000)
     settings = eng.settings
     camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
-    renderer = MeshRenderer(eng.kernels, settings, overlap=True)
+    renderer = MeshRenderer(eng.kernels, settings, overlap=True, indexed=True)
     colors = Palettes(eng.device).get(0)
     footprint._weights.cache_clear()                    # from other tests
     with Operations() as warmed:
@@ -141,7 +142,7 @@ def test_no_view_has_operations_of_its_own(make_machine_engine):
             camera.zoom_around_mouse(settings.width / 2, settings.height / 2, zoom / camera.zoom)
             with Operations() as used:
                 for _ in range(6):                      # in one of them the ranges are measured again
-                    renderer._image(eng, camera, colors, view)
+                    join(renderer._image(eng, camera, colors, view))
                     assert renderer._arrows.vertices(eng, renderer.window(camera)) is not None
             assert not view.show_potential or renderer.legend.quantity == "Potential"
             late |= {name: (potential, view.show_potential) for name in used.names - warmed.names}

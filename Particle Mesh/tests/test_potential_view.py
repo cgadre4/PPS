@@ -23,7 +23,7 @@ def slope(width=480, height=80, low=-300.0, high=-100.0):
 
 
 def test_deep_wells_are_bright():
-    y = brightness(PotentialPicture().draw(slope(), COLORS))[:, 40]
+    y = brightness(PotentialPicture().draw(slope(), COLORS).image())[:, 40]
     assert y[:3].min() > 0.9 and y[-4:].max() < 0.02
     between_lines = [round(5 + (line + 0.5) * 470 / CONTOURS) for line in range(CONTOURS)]
     assert (y[between_lines].diff() < 0.0).all()
@@ -33,7 +33,7 @@ def test_deep_wells_are_bright():
 @pytest.mark.parametrize("width", [480, 1900])
 def test_contours_are_as_wide_on_any_slope(cell, width):
     """What a line takes from the light along a row adds up to its width: 1.5 screen pixels."""
-    y = brightness(PotentialPicture().draw(slope(width), WHITE, cell=cell))[:, 40]
+    y = brightness(PotentialPicture().draw(slope(width), WHITE, cell=cell).image())[:, 40]
     lines = (1.0 - y[1:-1]).sum() / (1.0 - LINE_LIGHT)
     assert float(lines) == pytest.approx((CONTOURS + 1) * 1.5 / cell, rel=0.25)
     assert ((1.0 - y[1:-1]) > 0.05).sum() < 5 * (CONTOURS + 1)
@@ -43,12 +43,12 @@ def test_lines_that_would_touch_are_left_out():
     cliff = slope(480)
     cliff[:200], cliff[210:] = -300.0, -100.0
     cliff[200:210] = torch.linspace(-300.0, -100.0, 10, device=DEVICE)[:, None]
-    y = brightness(PotentialPicture().draw(cliff, WHITE))[202:208, 40]
+    y = brightness(PotentialPicture().draw(cliff, WHITE).image())[202:208, 40]
     assert y.min() > 0.999
 
 
 def test_charges_have_a_dark_middle_and_two_hues():
-    image = unpack(PotentialPicture().draw(slope(low=-50.0, high=100.0), COLORS, signed=True))[:, 40]
+    image = unpack(PotentialPicture().draw(slope(low=-50.0, high=100.0), COLORS, signed=True).image())[:, 40]
     red, blue = image[:, 0], image[:, 2]
     assert image[158:163].max() < 0.2                           # zero, a third of the way
     assert (red[-8:] > blue[-8:]).all() and (blue[4:12] > red[4:12]).all()
@@ -59,7 +59,7 @@ def test_charges_on_one_side_of_zero_use_all_of_it():
     assert _signed_ends(-50.0, 100.0) == (-100.0, 100.0) and _signed_ends(0.0, 100.0) == (-100.0, 100.0)
     assert _signed_ends(80.0, 100.0) == (60.0, 100.0) and _signed_ends(-100.0, -80.0) == (-100.0, -60.0)
     for low, high in ((80.0, 100.0), (-80.0, -100.0)):
-        image = unpack(PotentialPicture().draw(slope(low=low, high=high), COLORS, signed=True))[:, 40]
+        image = unpack(PotentialPicture().draw(slope(low=low, high=high), COLORS, signed=True).image())[:, 40]
         red, blue = image[:, 0], image[:, 2]
         assert (red >= blue - 0.05).all() if low > 0.0 else (blue >= red - 0.05).all()
         assert image[:4].max() < 0.2 and image[-4:].max() > 0.8
@@ -84,8 +84,8 @@ def test_the_range_follows_and_can_be_locked():
 
 def test_without_a_potential_it_is_black():
     picture = PotentialPicture()
-    assert int((picture.draw(torch.zeros((80, 60), device=DEVICE), COLORS) & 0xFFFFFF).max()) == 0
-    assert picture.draw(torch.zeros((0, 0), device=DEVICE), COLORS).shape == (0, 0)
+    assert int((picture.draw(torch.zeros((80, 60), device=DEVICE), COLORS).image() & 0xFFFFFF).max()) == 0
+    assert picture.draw(torch.zeros((0, 0), device=DEVICE), COLORS).image().shape == (0, 0)
 
 
 def test_which_cells_are_on_the_mesh():
@@ -131,5 +131,5 @@ def test_beyond_the_mesh_it_is_black(make_engine):
     engine.step(1e-3)
     renderer, camera = _renderer(engine)
     camera.cam_x = -100.0
-    image = renderer._potential_image(engine, camera, COLORS, ViewState()) & 0xFFFFFF
+    image = renderer._potential_image(engine, camera, COLORS, ViewState()).image() & 0xFFFFFF
     assert int(image[:100].max()) == 0 and int(image[100:].min()) > 0

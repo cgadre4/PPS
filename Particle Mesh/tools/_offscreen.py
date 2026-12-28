@@ -4,13 +4,15 @@ user. Starting Taichi is up to the caller.
 """
 from collections.abc import Callable
 
-from taichi.ui import Window
+from taichi.ui import Window as GguiWindow
 from taichi.ui.staging_buffer import get_depth_ndarray
+
+from particle_mesh.render.ggui_window import Window
 
 SCENE = (0.6, 0.5)      # a cursor position over the scene, right of the panel
 
 
-def drawing(window: Window) -> Callable[[], None]:
+def drawing(window: GguiWindow) -> Callable[[], None]:
     """A function that makes GGUI draw the frame it has been given, as show() would: it reads the depth buffer (33 MB at 4K).
     Much faster than get_image_buffer_as_numpy (0.16 s at 4K), for frames that nobody looks at."""
     depth = get_depth_ndarray(window.window)

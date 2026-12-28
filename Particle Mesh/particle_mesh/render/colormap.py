@@ -2,10 +2,25 @@
 Colour mapping: gradients through a palette, linear light and packed RGBA8 words.
 A palette is an (n, 3) float tensor of sRGB colours, 0 to 255 (render.palettes).
 """
+from typing import NamedTuple
+
 import torch
 
 # Opaque alpha in the packed RGBA8 word (little-endian bytes R, G, B, A), as a signed int32
 ALPHA = -(1 << 24)  # 0xFF000000
+# A window takes pictures of up to this many colours as 16-bit numbers. The numbers above are for what is drawn over them
+MAX_COLORS = 252 * 256
+
+
+class Indexed(NamedTuple):
+    """A picture of numbers and the colours that they stand for."""
+    index: torch.Tensor                 # integers, [x, y]
+    colors: torch.Tensor                # (n,) packed RGBA8
+    marks: torch.Tensor | None = None   # the colours of the numbers from MAX_COLORS on
+
+    def image(self) -> torch.Tensor:
+        """The picture in packed colours. Not for one with marks."""
+        return self.colors[self.index]
 
 
 def gradient(norm: torch.Tensor, color_map: torch.Tensor) -> torch.Tensor:

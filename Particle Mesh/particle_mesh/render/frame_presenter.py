@@ -11,14 +11,18 @@ no added latency.
 
 On CUDA the queued copies have a stream of their own. A 4K image takes over a millisecond to copy, and on the stream of the
 kernels the next step would have to wait for it.
+
+An image can also be one of numbers (colormap.Indexed) for a window that takes those (ggui_window): half as many bytes.
 """
+from collections.abc import Callable
 from typing import NamedTuple
 
 import numpy as np
 import taichi as ti
 import torch
 
-from particle_mesh.render import ggui_present
+from particle_mesh.render import ggui_present, ggui_window
+from particle_mesh.render.colormap import Indexed
 from particle_mesh.runtime.device import copy_stream, host_buffer, record_event
 
 
@@ -32,8 +36,9 @@ class _Slot:
     """Host memory for one frame, and the event that completes with the copies into it."""
 
     def __init__(self, view_w, view_h):
-        self.image = host_buffer((view_w, view_h), torch.int32)
-        self.image_array = self.image.numpy().view(np.uint32)
+        self._memory = host_buffer((view_w * view_h,), torch.int32)
+        self.image = None               # what GGUI gets: a uint32 array
+        self.pixels = None              # the picture in it, [x, y]: the same, or uint16 numbers
         self.lines = None               # allocated by the first frame that has lines
         self.has_lines = False
         self.event = None
@@ -43,6 +48,14 @@ class _Slot:
         """stream: queue the copies there, behind what the current stream has been given so far. None: on the current
         stream."""
         self.wait()                     # only after a reset: otherwise a slot is presented before its next turn
+        if indexed := isinstance(image, Indexed):
+            height = image.index.shape[1]
+            image = ggui_window.join(image)
+        if image.numel() > self._memory.numel():
+            self._memory = host_buffer((image.numel(),), torch.int32)       # a tiny picture: its colours take more
+        self._host = self._memory[:image.numel()].view(image.shape)
+        self.image = self._host.numpy().view(np.uint32)
+        self.pixels = ggui_window.numbers(self.image, height) if indexed else self.image
         if stream is None:
             self._copy(image, lines, blocking)
             return
@@ -55,7 +68,7 @@ class _Slot:
         self._sources = image, lines
 
     def _copy(self, image, lines, blocking):
-        self.image.copy_(image, non_blocking=not blocking)
+        self._host.copy_(image, non_blocking=not blocking)
         self.has_lines = lines is not None
         if self.has_lines:
             if self.lines is None or self.lines.shape != lines.shape:
@@ -80,25 +93,37 @@ class FramePresenter:
         self._submitted = 0             # frames since the last reset
         self._fallback = ggui_present.FallbackFields()
 
-    def submit(self, image: torch.Tensor, lines: torch.Tensor | None = None) -> None:
+    def warm_up(self, device: torch.device, indexed: bool) -> None:
+        """Join a small picture of numbers, if they are to come: see MeshRenderer.warm_up."""
+        if indexed:
+            blank = torch.zeros((8, 8), dtype=torch.int32, device=device)
+            ggui_window.join(Indexed(blank, blank[0], blank[0]))
+
+    def submit(self, image: torch.Tensor | Indexed, lines: torch.Tensor | None = None) -> None:
         """
         Queue a frame. image: (view_w, view_h) packed RGBA8 int32 on the sim device, GGUI [x, y] layout, y = 0 at the
-        bottom. lines: None, or (n, VERTEX_STRIDE) float32 vertices on the sim device, two per line; their colours are not
-        used. Both may be dropped right away, but not written to: with overlap the copy may not have started.
+        bottom, or Indexed for a window that takes it. lines: None, or (n, VERTEX_STRIDE) float32 vertices on the sim device,
+        two per line; their colours are not used. Both may be dropped right away, but not written to: with overlap the copy
+        may not have started.
         """
         if not self._slots:
             self._slots = [_Slot(self.view_w, self.view_h) for _ in range(2 if self.overlap else 1)]
+        device = (image.index if isinstance(image, Indexed) else image).device
         self._slots[self._submitted % len(self._slots)].fill(
-            image, lines, blocking=not self.overlap, stream=copy_stream(image.device) if self.overlap else None)
+            image, lines, blocking=not self.overlap, stream=copy_stream(device) if self.overlap else None)
         self._submitted += 1
 
-    def present(self, canvas: ti.ui.Canvas) -> None:
+    def present(self, canvas: ti.ui.Canvas, paint: Callable[[np.ndarray], Callable[[], None]] | None = None) -> None:
         """Draw the newest frame or, when overlapping, the one before it (the first frame after a reset draws itself).
-        Needs a submitted frame."""
+        Needs a submitted frame. paint: may still change its picture, [x, y], uint32 packed RGBA8 or uint16 numbers,
+        and returns what undoes that: the first frame is drawn twice."""
         age = min(self._submitted, len(self._slots))
         slot = self._slots[(self._submitted - age) % len(self._slots)]
         slot.wait()
-        ggui_present.draw_host_image(canvas, slot.image_array)
+        undo = paint(slot.pixels) if paint is not None else None
+        ggui_present.draw_host_image(canvas, slot.image)        # GGUI has copied it when this returns
+        if undo is not None:
+            undo()
         if slot.has_lines:
             self._draw_lines(canvas, slot.lines.numpy())
 

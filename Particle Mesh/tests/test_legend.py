@@ -33,7 +33,8 @@ def test_the_bar_is_as_large_on_every_screen(screen, cell, length, thickness):
     image = torch.zeros((view.width, view.height), dtype=torch.int32)
     picture = DensityPicture()
     picture.draw(torch.ones((8, 8), dtype=torch.int32), 1.0, COLORS.cpu(), ViewState())
-    LegendBar(view).draw(image, picture.scale)
+    bar = LegendBar(view)
+    bar.draw(image, bar.colors(picture.scale))
     lit = (image != 0) & (image != EDGE_COLOR)
     x, y = lit.any(dim=1).nonzero().view(-1), lit.any(dim=0).nonzero().view(-1)
     assert (len(x), len(y)) == (length, thickness) and lit.sum() == length * thickness
@@ -46,7 +47,7 @@ def test_the_bar_ends_where_a_table_that_would_be_too_long_does():
     counts = torch.full((64, 64), int(5000.0 / scale ** 2), dtype=torch.int32, device=DEVICE)
     counts[:, 32:] //= 4
     picture = DensityPicture()
-    image = picture.draw(counts.clone(), scale, COLORS, ViewState(exposure=-2.0))
+    image = picture.draw(counts.clone(), scale, COLORS, ViewState(exposure=-2.0)).image()
     top = picture.scale.legend.high
     assert top == pytest.approx(0.9 * MAX_ENTRIES * scale ** 2)
     colors = picture.scale.colors(501)
@@ -58,7 +59,7 @@ def test_the_bar_ends_where_a_table_that_would_be_too_long_does():
 def test_the_density_bar_has_the_colours_of_the_picture():
     counts = torch.tensor([1, 1, 1, 10, 100, 100], dtype=torch.int32, device=DEVICE).repeat(64, 16)
     picture = DensityPicture()
-    image = picture.draw(counts.clone(), 1.0, COLORS, ViewState(auto_exposure=True))
+    image = picture.draw(counts.clone(), 1.0, COLORS, ViewState(auto_exposure=True)).image()
     legend, colors = picture.scale.legend, picture.scale.colors(201)
     assert (legend.low, legend.high, legend.scale) == (1.0, pytest.approx(100.0, rel=0.05), "log")
 
@@ -91,7 +92,7 @@ def test_every_mode_has_a_bar(key):
 def test_the_bar_of_the_potential(low, high, signed, ends):
     phi = torch.linspace(low, high, 400, device=DEVICE)[:, None].repeat(1, 100)
     picture = PotentialPicture()
-    image = picture.draw(phi, COLORS, signed)
+    image = picture.draw(phi, COLORS, signed).image()
     legend, colors = picture.scale.legend, picture.scale.colors(101)
     assert (legend.low, legend.high) == pytest.approx(ends, abs=0.02 * (high - low))
     place = min(range(400), key=lambda k: abs(low + (high - low) * k / 399 - (ends[0] + 0.3 * (ends[1] - ends[0]))))

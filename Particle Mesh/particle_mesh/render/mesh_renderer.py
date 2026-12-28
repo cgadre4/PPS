@@ -2,6 +2,7 @@
 The picture of the world, for both solvers: the particle density or the potential, with optional force arrows.
 """
 import dataclasses
+from typing import NamedTuple
 
 import taichi as ti
 import torch
@@ -12,25 +13,54 @@ from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render import color_modes, footprint
 from particle_mesh.render.arrows import ForceArrows, strokes
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.colormap import ALPHA
+from particle_mesh.render.colormap import ALPHA, MAX_COLORS
 from particle_mesh.render.density import DensityPicture
 from particle_mesh.render.frame_presenter import FramePresenter
-from particle_mesh.render.legend import Legend, LegendBar
-from particle_mesh.render.potential import PotentialPicture
-from particle_mesh.render.viewport import build_view_grid, cells_on_mesh, draw_mesh_edge, sample_view
+from particle_mesh.render.legend import EDGE_COLOR, Legend, LegendBar
+from particle_mesh.render.overlays import ERASE_COLOR, RING_COLOR, RingPainter
+from particle_mesh.render.potential import BLACK, PotentialPicture
+from particle_mesh.render.viewport import EDGE, build_view_grid, cells_on_mesh, draw_mesh_edge, sample_view
+from particle_mesh.runtime.device import const_tensor
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewState, ViewWindow
 
 EDGE_WIDTH = 2          # screen pixels of the outline of the mesh, on a screen of 2160 lines
 
 
+class Ring(NamedTuple):
+    """The brush."""
+    centre: tuple[float, float]     # in 0 to 1
+    radius: float                   # screen pixels
+    erasing: bool
+
+
+class _Marks(NamedTuple):
+    """What is drawn over a picture: packed colours, or in an Indexed one the numbers of these."""
+    outline: int
+    legend: int
+    ring: int
+    erasing: int
+
+
+def _packed(color):
+    return ALPHA + sum(round(part * 255.0) << 8 * i for i, part in enumerate(color))
+
+
+MARK_COLORS = _Marks(EDGE, EDGE_COLOR, _packed(RING_COLOR), _packed(ERASE_COLOR))
+MARK_NUMBERS = _Marks(*range(MAX_COLORS, MAX_COLORS + len(_Marks._fields)))     # the bar of the legend has those after them
+BAR = MAX_COLORS + len(_Marks._fields)
+
+
 class MeshRenderer:
-    def __init__(self, kernels: ParticleKernels, settings: Settings, overlap: bool = False):
+    def __init__(self, kernels: ParticleKernels, settings: Settings, overlap: bool = False, indexed: bool = False):
         """kernels: the particle backend (its splat_view draws the frames whose step did not). overlap: show each frame
-        one frame late, so that the GPU computes the next one meanwhile (see FramePresenter)."""
+        one frame late, so that the GPU computes the next one meanwhile (see FramePresenter). indexed: the window takes
+        pictures of numbers (ggui_window)."""
         self.kernels = kernels
         self.settings = settings
         self.overlap = overlap
+        self.indexed = indexed
+        self._ring = RingPainter()
         self._density = DensityPicture()
         self._potential = PotentialPicture()
         self.legend: Legend | None = None       # what the colours of the last picture stand for, if that is known
@@ -42,6 +72,9 @@ class MeshRenderer:
         self.picture = picture              # its size in render cells
         self._view_grid = self._view_grid_key = None
         self._bar = LegendBar(picture)
+        # Only where a cell is a pixel: GGUI would have to mix the colours of cells, and numbers cannot be mixed
+        self._numbers = self.indexed and picture.cell == 1 and picture.height % 2 == 0 and BAR + self._bar.length < 0xFFFF
+        self._bar_numbers = None
         self._arrows = ForceArrows(picture, self.settings, avoid=self._bar.around)
         self._presenter = FramePresenter(picture.width, picture.height, self.overlap, strokes(picture.screen_h))
 
@@ -69,6 +102,7 @@ class MeshRenderer:
         """Compute every kind of picture once, without drawing it: torch loads the code of each operation when it is first
         used, which would hold up the first frame that shows it."""
         self._density.warm_up(color_map, view)
+        self._presenter.warm_up(engine.device, self._numbers)
         if not engine.solver.has_field:
             return
         self._potential_image(engine, camera, color_map, view)
@@ -91,38 +125,58 @@ class MeshRenderer:
     # ------------------------------------------------------------------ frames
 
     def render_particles(self, canvas: ti.ui.Canvas, engine: SimulationEngine, camera: SimulationCamera,
-                         color_map: torch.Tensor, view: ViewState, counts: torch.Tensor | None = None) -> None:
+                         color_map: torch.Tensor, view: ViewState, counts: torch.Tensor | None = None,
+                         ring: Ring | None = None) -> None:
         """
         Draws a whole frame: the particle density (or the potential view) and the optional force arrows. counts: the
         particles per render cell, if engine.step(dt, window) returned them (they are used up); otherwise they are
-        counted here.
+        counted here. ring: the brush, where it is now, although the picture may be the one before; only if paints_ring.
         """
         image = self._image(engine, camera, color_map, view, counts)
         lines = None
         if view.show_field:
             lines = self._arrows.vertices(engine, self.window(camera), view.auto_exposure)
         self._presenter.submit(image, lines)
-        self._presenter.present(canvas)
+        self._presenter.present(canvas, ring and (lambda pixels: self._paint_ring(pixels, ring)))
+
+    @property
+    def paints_ring(self) -> bool:
+        """Whether render_particles can draw the brush. In coarser pictures it would not be round."""
+        return self.picture.cell == 1
+
+    def _paint_ring(self, pixels, ring):
+        marks = MARK_NUMBERS if pixels.dtype == "uint16" else MARK_COLORS
+        color = marks.erasing if ring.erasing else marks.ring
+        return self._ring.paint(pixels, ring.centre, ring.radius, color & 0xFFFFFFFF)
 
     def reset(self) -> None:
         """Call for a frame without particles, so that the next one does not start with an old picture."""
         self.legend = None
         self._presenter.reset()
 
-    # Images are (picture.width, picture.height) packed RGBA8 int32 on the sim device: GGUI's [x, y] layout
+    # Pictures are (picture.width, picture.height) on the sim device: GGUI's [x, y] layout
 
     def _image(self, engine, camera, color_map, view, counts=None):
-        """All but the arrows: the particles or the potential, the edge of the mesh and the legend."""
+        """All but the arrows and the ring: the particles or the potential, the edge of the mesh and the legend. In packed
+        RGBA8, or as numbers if the window takes them and the colours are not too many."""
         if view.show_potential:
-            image, scale = self._potential_image(engine, camera, color_map, view), self._potential.scale
+            picture, scale = self._potential_image(engine, camera, color_map, view), self._potential.scale
         else:
-            image, scale = self._density_image(counts, engine, camera, color_map, view), self._density.scale
-        width = max(round(EDGE_WIDTH * self.picture.screen_h / 2160 / self.picture.cell), 1)
-        draw_mesh_edge(image, self.window(camera), engine.universe_w, engine.universe_h, width)
+            picture, scale = self._density_image(counts, engine, camera, color_map, view), self._density.scale
         self.legend = scale and scale.legend
-        if scale is not None:
-            self._bar.draw(image, scale)
-        return image
+        bar = self._bar.colors(scale) if scale is not None else None
+        numbers = self._numbers and len(picture.colors) <= MAX_COLORS
+        image, marks = (picture.index, MARK_NUMBERS) if numbers else (picture.image(), MARK_COLORS)
+        width = max(round(EDGE_WIDTH * self.picture.screen_h / 2160 / self.picture.cell), 1)
+        draw_mesh_edge(image, self.window(camera), engine.universe_w, engine.universe_h, width, marks.outline)
+        colors = const_tensor(tuple(MARK_COLORS), engine.device, torch.int32) if numbers else None
+        if bar is not None:
+            if numbers:
+                if self._bar_numbers is None:
+                    self._bar_numbers = torch.arange(BAR, BAR + len(bar), dtype=torch.int32, device=bar.device)
+                colors = torch.cat((colors, bar))
+            self._bar.draw(image, self._bar_numbers if numbers else bar, marks.legend)
+        return picture._replace(marks=colors) if numbers else image
 
     def _density_image(self, counts, engine, camera, color_map, view):
         """The particles in colour. Overwrites counts; None: they are counted here."""
@@ -154,8 +208,8 @@ class MeshRenderer:
         # Coloured through the transposed view, so the packed image comes out in GGUI's [x, y] layout
         inside = self._potential.draw(phi[y, x].t(), color_map, engine.potential.uses_charge, view.auto_exposure,
                                       engine.scene_version, self.picture.cell)
-        if inside.shape == (self.picture.width, self.picture.height):
+        if inside.index.shape == (self.picture.width, self.picture.height):
             return inside
-        image = torch.full((self.picture.width, self.picture.height), ALPHA, dtype=torch.int32, device=inside.device)
-        image[x, y] = inside
-        return image
+        index = torch.full((self.picture.width, self.picture.height), BLACK, dtype=torch.int32, device=engine.device)
+        index[x, y] = inside.index
+        return inside._replace(index=index)

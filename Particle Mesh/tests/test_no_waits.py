@@ -66,7 +66,7 @@ class Scene:
         self.eng = eng
         eng.precompute_kernel()
         self.camera = SimulationCamera(eng.settings.width, eng.settings.height, eng.universe_w, eng.universe_h)
-        self.renderer = MR.MeshRenderer(eng.kernels, eng.settings, overlap=True)
+        self.renderer = MR.MeshRenderer(eng.kernels, eng.settings, overlap=True, indexed=True)
         self.palettes = Palettes(eng.device)
         self.palette = 0
         self.view = ViewState.from_settings(eng.settings)

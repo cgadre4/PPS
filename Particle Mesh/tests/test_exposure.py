@@ -141,7 +141,7 @@ def test_a_collapse_neither_flickers_nor_pulses(make_engine, clock):
         if counts is None:
             counts = eng.kernels.splat_view(eng.pos, eng.num_active, window)
         clock.time += 1.0 / 120.0
-        light.append(brightness(density.draw(counts, 1.0, colors, view, eng.scene_version)).mean())
+        light.append(brightness(density.draw(counts, 1.0, colors, view, eng.scene_version).image()).mean())
         tops.append(density.exposure.top)
     light = torch.stack(light).cpu()
     assert (light[1:] / light[:-1] - 1.0).abs().max() < 0.03

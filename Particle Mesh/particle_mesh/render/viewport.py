@@ -23,21 +23,22 @@ def cells_on_mesh(window: ViewWindow, universe_w: float, universe_h: float) -> t
     return (x, y) if x.stop > x.start and y.stop > y.start else (slice(0, 0), slice(0, 0))
 
 
-def draw_mesh_edge(image: torch.Tensor, window: ViewWindow, universe_w: float, universe_h: float, width: int) -> None:
+def draw_mesh_edge(image: torch.Tensor, window: ViewWindow, universe_w: float, universe_h: float, width: int,
+                   color: int = EDGE) -> None:
     """A faint line around the mesh where its edge is in view, `width` render cells wide and outside of it. image: packed
-    colours, [x, y]."""
+    colours, [x, y], or numbers like `color`."""
     x, y = cells_on_mesh(window, universe_w, universe_h)
     if x.start == x.stop:
         return
     along_x = slice(max(x.start - width, 0), x.stop + width)
     if x.start > 0:
-        image[max(x.start - width, 0):x.start, y] = EDGE
+        image[max(x.start - width, 0):x.start, y] = color
     if x.stop < window.width:
-        image[x.stop:x.stop + width, y] = EDGE
+        image[x.stop:x.stop + width, y] = color
     if y.start > 0:
-        image[along_x, max(y.start - width, 0):y.start] = EDGE
+        image[along_x, max(y.start - width, 0):y.start] = color
     if y.stop < window.height:
-        image[along_x, y.stop:y.stop + width] = EDGE
+        image[along_x, y.stop:y.stop + width] = color
 
 
 def build_view_grid(view: ViewSpec, camera: SimulationCamera, universe_w: float, universe_h: float,

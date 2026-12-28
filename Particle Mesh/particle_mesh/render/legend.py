@@ -59,11 +59,15 @@ class LegendBar:
         self.around = slice(x - edge, x + self.length + edge), slice(y - edge, y + thickness + edge)
         self._colors = self._scale = None
 
-    def draw(self, image: torch.Tensor, scale: ColorScale) -> None:
-        """image: packed colours, [x, y]."""
+    def colors(self, scale: ColorScale) -> torch.Tensor:
+        """(length,) the packed colours of the bar."""
         last = self._scale
         if last is None or last.key != scale.key or last.color_map is not scale.color_map:
-            self._colors = scale.colors(self.length)[:, None]
+            self._colors = scale.colors(self.length)
         self._scale = scale
-        image[self.around] = EDGE_COLOR
-        image[self._bar] = self._colors
+        return self._colors
+
+    def draw(self, image: torch.Tensor, colors: torch.Tensor, edge: int = EDGE_COLOR) -> None:
+        """image: [x, y], packed colours like `colors` and `edge`; or all of them are numbers."""
+        image[self.around] = edge
+        image[self._bar] = colors[:, None]

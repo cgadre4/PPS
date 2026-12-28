@@ -40,9 +40,9 @@ def make_machine_engine():
 
 @pytest.fixture(scope="session")
 def headless_canvas():
-    """One offscreen GGUI window sized to the render-cell viewport (never call window.show() on it)."""
-    import taichi as ti
-    window = ti.ui.Window("tests", (support.VIEW.width, support.VIEW.height), show_window=False)
+    """One offscreen GGUI window sized to the render-cell viewport (never call window.show() on it), with our shader."""
+    from particle_mesh.render.ggui_window import Window
+    window = Window("tests", (support.VIEW.width, support.VIEW.height), show_window=False)
     return window, window.get_canvas()
 
 

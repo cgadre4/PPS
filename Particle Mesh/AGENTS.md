@@ -100,6 +100,7 @@ At x1 the field solve is ~6 ms at any count; the particle pass is ~0.3 ms at 1M 
 - Keys that need an explanation:
   - `FPS_TARGET`: a frame simulates 1/FPS_TARGET s at time scale 1, whatever the real rate. `FPS_CAP`: 0 is none, `null` the same as the target.
   - `OVERLAP_FRAMES`: show each frame one late while the GPU computes the next. `"auto"`: with CUDA and the fused kernels, where it saves 0.9-1.6 ms (§13).
+  - `INDEXED_IMAGE`: give the window 16-bit numbers and their colours instead of RGBA (`ggui_window`, §14). `"auto"`: with CUDA, where it saves 0.7-1.5 ms.
   - `HOLD_UPLOAD_HEAP`: without Resizable BAR, GGUI puts every image into a small CPU-visible GPU heap, which costs ~9 ms of a 4K frame. `build_app` fills that heap before the window exists, all but `LEAVE_FREE` (5 MiB; 3 and 7 are both worse, §13). Other programs cannot use it meanwhile.
   - `FFT_KERNEL`: `"auto"` takes the fused Taichi column kernel for 8192² on CUDA. It compiles for ~20 s on a machine's first start, then loads in ~1 s.
   - `SORT_INTERVAL`: steps between sorts by tile (12 with CUDA, 50 otherwise). `FIELD_INTERVAL`: steps that share one field (1). `UNDO_MEMORY_MB`: for undo and redo together, 17 bytes per particle and level.
@@ -122,6 +123,7 @@ Layers, lowest first; a module imports only from its own or lower ones (`test_la
 | `physics/strokes.py`, `spawner.py`, `orbits.py`, `scenes.py`, `history.py`, `outcome.py` | what the brush adds, where, and how fast it turns; start scenes; undo; what came of a request |
 | `render/mesh_renderer.py` | `MeshRenderer.render_particles`: the whole picture, for both solvers |
 | `render/density.py`, `tone.py`, `footprint.py`, `color_modes.py`, `exposure.py`, `follow.py`, `palettes.py`, `colormap.py` | from counts to colours: the curve, dots, hues, exposure |
+| `render/ggui_window.py` | the window with our shader for pictures of numbers, only for Taichi 1.7.4 |
 | `render/potential.py`, `arrows.py`, `legend.py`, `viewport.py`, `overlays.py`, `camera.py` | potential view, force arrows, legend bar, sampling the mesh, brush ring, camera |
 | `render/frame_presenter.py`, `ggui_present.py` | from device image to window; the only use of Taichi's private canvas API |
 | `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `status.py` | everything the user can see, set and ask for, without a window |
@@ -132,7 +134,7 @@ Only `particle_mesh.kernels` imports the `taichi_*` modules. Importing never ini
 
 ### A frame (`App.frame`)
 
-Pending resolution change → input (commands, camera, brush) → paint or erase → `engine.step(dt, window)`, or `engine.refresh` while paused → `render_particles` → panel → brush ring → `window.show()`. `App.run` adds the frame-rate cap. With the fused kernels, a step and its picture on the GPU are:
+Pending resolution change → input (commands, camera, brush) → paint or erase → `engine.step(dt, window)`, or `engine.refresh` while paused → `render_particles` (with the brush ring) → panel → `window.show()`. `App.run` adds the frame-rate cap. With the fused kernels, a step and its picture on the GPU are:
 
 ```
 density of the current positions is already in the padded buffer (left there by the previous pass)

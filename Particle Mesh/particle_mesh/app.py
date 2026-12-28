@@ -12,7 +12,8 @@ import taichi as ti
 
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.mesh_renderer import MeshRenderer
+from particle_mesh.render.ggui_window import Window
+from particle_mesh.render.mesh_renderer import MeshRenderer, Ring
 from particle_mesh.render.overlays import BrushOverlay
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.runtime import bootstrap
@@ -128,9 +129,12 @@ class App:
 
         canvas.set_background_color(BACKGROUND)
         active_map = self.palettes.get(view.palette)
+        ring = Ring(intent.ring_norm, controls.radius, intent.erase)
+        painted = engine.num_active > 0 and self.mesh_renderer.paints_ring
         if engine.num_active > 0:
             # Density or potential view and force arrows; possibly those of the previous frame (FramePresenter)
-            self.mesh_renderer.render_particles(canvas, engine, self.camera, active_map, view, counts)
+            self.mesh_renderer.render_particles(canvas, engine, self.camera, active_map, view, counts,
+                                                ring if painted else None)
         else:
             self.mesh_renderer.reset()
 
@@ -139,8 +143,8 @@ class App:
         panel_open = controls.ui_open
         if panel_open:
             self.panel.render(self.imgui, self.session, intent.panel_number)
-        self.brush.draw_ring(canvas, intent.ring_norm, controls.radius, self.camera.width, self.camera.height,
-                             erasing=intent.erase)
+        if not painted:
+            self.brush.draw_ring(canvas, *ring[:2], self.camera.width, self.camera.height, erasing=ring.erasing)
         if not panel_open:
             self.brush.draw_arrow(canvas)
 
@@ -174,15 +178,23 @@ def overlaps_frames(choice: bool | str, engine: SimulationEngine) -> bool:
     return choice
 
 
+def takes_indexed(choice: bool | str, window: ti.ui.Window) -> bool:
+    """Whether to give this window pictures of numbers instead of colours (display.INDEXED_IMAGE). "auto": where it was
+    measured to pay off (AUDIT §14), on CUDA."""
+    wanted = get_torch_device().type == "cuda" if choice == "auto" else choice
+    return wanted and getattr(window, "takes_indexed", False)
+
+
 def build_app(settings: Settings, window_factory: WindowFactory | None = None,
               engine_factory: Callable[[Settings], SimulationEngine] = SimulationEngine, warm_up: bool = True) -> App:
     """
     Wires the app together: everything it makes gets its sizes and start values from `settings`. Requires
     bootstrap.init_taichi() first (the engine reads the active arch).
-    window_factory: ti.ui.Window by default. engine_factory(settings) makes the engine. warm_up: prepare everything a
-    frame can need, so that no first use of anything stalls; False starts sooner, for tests.
+    window_factory: a window that takes pictures of numbers by default (ggui_window). engine_factory(settings) makes the
+    engine. warm_up: prepare everything a frame can need, so that no first use of anything stalls; False starts sooner, for
+    tests.
     """
-    window_factory = window_factory or ti.ui.Window
+    window_factory = window_factory or (ti.ui.Window if settings.indexed_image is False else Window)
     # Before the window, whose first uploads would otherwise go into that heap. Released by App.close, or at exit
     upload_heap = hold_upload_heap(settings.hold_upload_heap, get_torch_device())
     if upload_heap is not None:
@@ -201,7 +213,8 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     palettes = Palettes(engine.device)      # on the sim device; view.palette is the active one
     view = ViewState.from_settings(settings)
     camera = SimulationCamera(settings.width, settings.height, engine.universe_w, engine.universe_h)
-    mesh_renderer = MeshRenderer(engine.kernels, settings, overlap=overlaps_frames(settings.overlap_frames, engine))
+    mesh_renderer = MeshRenderer(engine.kernels, settings, overlap=overlaps_frames(settings.overlap_frames, engine),
+                                 indexed=takes_indexed(settings.indexed_image, window))
     if warm_up:
         mesh_renderer.warm_up(engine, camera, palettes.get(view.palette), view)
     session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, settings)

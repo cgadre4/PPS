@@ -73,8 +73,8 @@ def test_the_exposure_brightens_step_by_step():
 def test_counts_and_densities_have_the_same_colours():
     colors, curve = PALETTES.get(0), T.tone(200.0, contrast=1.3)
     counts = torch.arange(0, 250, device=DEVICE, dtype=torch.int32)
-    by_count = T.color_counts(counts.clone(), T.count_table(colors, curve, 1.0))
-    by_density = T.color_densities(counts.float(), T.density_table(colors, curve), curve.top)
+    by_count = T.color_counts(counts.clone(), T.count_table(colors, curve, 1.0)).image()
+    by_density = T.color_densities(counts.float(), T.density_table(colors, curve), curve.top).image()
     assert (unpack(by_count) - unpack(by_density)).abs().max() < 2.5 / 255.0
     assert by_count[0] == by_density[0] == -(1 << 24)           # opaque black
 

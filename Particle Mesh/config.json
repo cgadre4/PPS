@@ -6,6 +6,7 @@
     "FPS_CAP": null,
     "POINT_SIZE": "auto",
     "OVERLAP_FRAMES": "auto",
+    "INDEXED_IMAGE": "auto",
     "HOLD_UPLOAD_HEAP": "auto",
     "arrow_length_scale": 1,
     "arrow_head_size": 0.35,

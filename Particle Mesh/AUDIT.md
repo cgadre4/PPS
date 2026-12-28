@@ -829,12 +829,16 @@ Pairs of runs that alternate, before and after; 3840×2160, whole `App.frame` in
 | First frame of an erase click at 100M, over the median | +5.4 | +3.3 |
 | Every frame while the erase brush is held, 100M | 19.4 | 15.8 |
 | A step at 1M during a stroke of 2M particles | 9.2 | 7.1 |
-| N-body, 8,000 / 25,000 particles | 5.96 / 6.99 | 5.61 / 5.86 |
+| N-body, 8,000 / 25,000 particles: no wait for the escapes | 5.96 / 6.99 | 5.61 / 5.86 |
+| Then the picture as numbers, with the ring in it: N-body, 8,000 / 25,000 | 5.73 / 5.87 | 4.18 / 5.11 |
+| The same at 1M / 16M / 100M | 9.47 / 10.41 / 16.17 | 8.63 / 9.49 / 15.30 |
 
 - **Gas** mixes the particles much faster than gravity alone, and the pass over particles that are out of order is what gets slow. The interval of 50 was chosen before there was gas. The torch kernels keep 50, since each of their sorts is waited for and nothing was measured on the Arc.
 - **The first frame** was slow for its orbit speeds (every tile of an unsorted scene misses the cache) and a sort that the CPU waited for. Start scenes are now made in the order of their tiles, and `orbit_kernel` gathers and turns in one pass.
 - **Erasing** takes the erased particles' share out of the density (`park_disk_kernel`) and then sets the nodes that only they can have touched to exactly 0 (`tidy_disk_kernel`), so that no rounding is left where nothing is.
 - **N-body** no longer waits for the number of its escapes in every step.
+- **The picture as numbers** (`display.INDEXED_IMAGE`): every kind of picture is a table of colours and a number for each pixel. GGUI copies an image twice on the CPU, 33 MB each at 4K. Two 16-bit numbers per texel and the table in the last rows of the same image are 17 MB; a fragment shader of our own looks the colours up (`render/ggui_window.py`, which has the GLSL and puts the SPIR-V together). It is only used with exactly the shader of Taichi 1.7.4 in place, at render x1, and for at most 64,512 colours: the directions have more and stay RGBA. Both ways give the same pixels (`test_indexed_image.py`).
+- **The brush ring** is painted into the host image just before GGUI gets it. As GGUI lines, its upload waited for the GPU in every frame. At render x2 and x4 it is still made of lines.
 
 ### What was tried and rejected
 
@@ -854,7 +858,6 @@ Pairs of runs that alternate, before and after; 3840×2160, whole `App.frame` in
 
 ### What is left
 
-- **N-body at 4K:** handing over the picture costs 2.2 ms. Starting at render x2 would avoid it, for a coarser picture; giving GGUI the image on the GPU is not possible (§12).
 - **The slowest steps at 100M** are the first halves of sorts (keys and order, ~5 ms), which cannot be split further this way.
 - **Gas at 16M and more** is weaker than asked. A real fix are shorter time steps.
 - **Long strokes** set the speeds of their last 2M particles again in every step: up to 0.8 ms at 1M (`orbits.STROKE_LIMIT`).
@@ -866,7 +869,7 @@ What AGENTS.md said until December 2026 and is too long for it: the design of th
 
 ### Frame loop and simulation
 
-A pending resolution change → input (`InputController.process(session)` runs the commands of keys and moves the camera → `FrameIntent`) → brush spawn/erase (`Painter.frame`) → `engine.step(dt, window)`, or `engine.refresh(dt, need_field)` while paused → render (`MeshRenderer.render_particles`) → ImGui panel (GGUI draws it on top whatever the order) → brush ring, whose upload waits for the GPU, so everything that does not comes before it → "show panel" arrow while the panel is hidden → `window.show()`. `App.run()` adds the FPS throttle (`FrameLimiter` with `controls.fps_cap`, 0 = none); it keeps a schedule, because `time.sleep` wakes up 0.2-0.3 ms late and that would add up. `dt = (1/FPS_TARGET) * controls.time_scale` (the previous frame's slider value), whatever the cap: a higher frame rate than FPS_TARGET makes the simulation run faster in real time.
+A pending resolution change → input (`InputController.process(session)` runs the commands of keys and moves the camera → `FrameIntent`) → brush spawn/erase (`Painter.frame`) → `engine.step(dt, window)`, or `engine.refresh(dt, need_field)` while paused → render (`MeshRenderer.render_particles`, which paints the brush ring into the picture at render x1) → ImGui panel (GGUI draws it on top whatever the order) → brush ring as lines at render x2 and x4 or without particles; their upload waits for the GPU, so everything that does not comes before it → "show panel" arrow while the panel is hidden → `window.show()`. `App.run()` adds the FPS throttle (`FrameLimiter` with `controls.fps_cap`, 0 = none); it keeps a schedule, because `time.sleep` wakes up 0.2-0.3 ms late and that would add up. `dt = (1/FPS_TARGET) * controls.time_scale` (the previous frame's slider value), whatever the cap: a higher frame rate than FPS_TARGET makes the simulation run faster in real time.
 
 **Paused** (`ui/playback.Playback`; Space, which counts when it is let go and only if it was a tap, `ui/gestures.Tap`): no particle moves and `engine.sim_time` stands still, but everything else goes on. `engine.refresh` gives painted disks their speeds, builds a changed kernel one stage per frame and, if the potential or the arrows are shown, keeps the field, its strength and the gas up to date (`ParticleMeshSolver.prepare`, the part of a step before the particle pass). Without that the sliders would seem dead exactly when a user compares settings. The picture then comes from `kernels.splat_view`.
 
@@ -1000,7 +1003,7 @@ All image math runs in PyTorch on the simulation device; Taichi only receives fi
   - On CUDA the overlapped copies run on `runtime.device.copy_stream`, beside the next step's kernels. The slot therefore keeps the image and the lines until the copy is done: the allocator would give their memory to the next step at once. Never write to a submitted image. Elsewhere the copies stay on the current stream.
   - Serial (one slot, the default of `MeshRenderer`): a blocking copy, so tests and tools see the frame they just rendered.
   - `render/ggui_present.py` is the only module touching Taichi's private canvas API (`PyCanvas.set_image(host_info)` and the like: what `Canvas.set_image` does after its to_rgba8 conversion, minus that conversion and the `from_torch` upload). A public-API fallback covers the case where the PyCanvas attribute disappears.
-- **Overlays:** the brush ring and the "show panel" arrow are GGUI primitives drawn afterwards from host vertex buffers (`render/overlays.BrushOverlay`; the ring is recomputed only when the cursor or brush size changes).
+- **Overlays:** the "show panel" arrow and, where it is not painted into the picture (`overlays.RingPainter`), the brush ring are GGUI primitives drawn afterwards from host vertex buffers (`render/overlays.BrushOverlay`; the ring is recomputed only when the cursor or brush size changes).
 - **Force arrows** (`render/arrows.ForceArrows`): 72 screen pixels apart on a 4K screen, less on smaller ones but at least 40, whatever the size of a render cell. They show the field, the uniform field and the gas pressure, sampled only at their feet (`solver.sample_forces`; the cells around the feet are kept while the camera is still). Their length goes from 0.25 to 0.9 of the distance, by the logarithm of the force, between the forces that 5 % and 95 % of the arrows do not exceed; that range is followed like the exposure (time constant 0.3 s, and key E stops it). Their line vertices are built on the device in GGUI's layout and travel with their frame through the presenter, which draws them twice (`strokes()`): a dark line, and a narrower light one on it, so that they show on black and on white. GGUI draws the widths it is asked for, but with hard edges, so 2.4 pixels are asked for where 2 are wanted.
 - **Palettes** (`render/palettes.PALETTES`): ramps of 256 sRGB colours, given by a few knots in OKLCH. The lightness of each rises evenly from near black to near white, so a lighter place means more in all of them (`tests/test_palettes.py`). A new one is a row there, and gets its command and its place in the panel by itself. `DIVERGING` and `SIGNED_HUES` (below and above zero) and `CYCLIC` (directions) are for views that need them, not for the user to pick. On the device a palette is an `(n, 3)` float tensor, 0 to 255.
 

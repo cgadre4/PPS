@@ -318,6 +318,7 @@ def check_frames(eng, monkeypatch, overlap):
     canvas = PublicCanvas()
     app = make_app(eng, canvas, overlap)
     app.view.auto_exposure = False          # the reference is one more picture for it to follow
+    app.mesh_renderer._paint_ring = lambda *_: None         # the reference has no ring
     reference, separate_splats = [], []
     splat = eng.kernels.splat_view
     if eng.kernels.fused:
@@ -349,6 +350,7 @@ def test_app_forgets_queued_frames_when_the_universe_empties(make_engine):
     eng.pos[:10] = torch.tensor([wx, wy])
     eng.vel[:10] = 0.0
     eng.num_active = 10
+    app.mesh_renderer._paint_ring = lambda *_: None
     app.frame()
     lit = (without_legend(canvas.images[-1]) > 0).any(axis=-1)
     assert 0 < lit.sum() < 20 ** 2                  # the dot of the new particles, not the 5000 of the queued frame
