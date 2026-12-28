@@ -83,8 +83,8 @@ class FramePresenter:
     def submit(self, image: torch.Tensor, lines: torch.Tensor | None = None) -> None:
         """
         Queue a frame. image: (view_w, view_h) packed RGBA8 int32 on the sim device, GGUI [x, y] layout, y = 0 at the
-        bottom. lines: None, or (n, VERTEX_STRIDE) float32 vertices on the sim device, two per line; their colours are not used. Both may be dropped
-        right away, but not written to: with overlap the copy may not have started.
+        bottom. lines: None, or (n, VERTEX_STRIDE) float32 vertices on the sim device, two per line; their colours are not
+        used. Both may be dropped right away, but not written to: with overlap the copy may not have started.
         """
         if not self._slots:
             self._slots = [_Slot(self.view_w, self.view_h) for _ in range(2 if self.overlap else 1)]

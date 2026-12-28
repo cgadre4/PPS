@@ -105,7 +105,8 @@ def main():
         sys.exit("[setup] uv sync failed")
 
     check = ("import torch; "
-             "dev = 'cuda' if torch.cuda.is_available() else 'xpu' if hasattr(torch, 'xpu') and torch.xpu.is_available() else 'cpu'; "
+             "has_xpu = hasattr(torch, 'xpu') and torch.xpu.is_available(); "
+             "dev = 'cuda' if torch.cuda.is_available() else 'xpu' if has_xpu else 'cpu'; "
              "name = torch.cuda.get_device_name() if dev == 'cuda' else torch.xpu.get_device_name() if dev == 'xpu' else ''; "
              "print(f'[setup] torch {torch.__version__} -> device {dev} {name}'.rstrip())")
     subprocess.run([uv, "run", "--no-sync", "python", "-c", check], cwd=ROOT)

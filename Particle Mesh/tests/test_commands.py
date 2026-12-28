@@ -7,6 +7,7 @@ import re
 
 import pytest
 
+from fakes import FakeImGui
 from particle_mesh.params import PARAMS
 from particle_mesh.physics import registry
 from particle_mesh.render.mesh_renderer import MeshRenderer
@@ -17,7 +18,6 @@ from particle_mesh.ui.input import GGUI_KEYS
 from particle_mesh.ui.keymap import GESTURES, KEYMAP, Chord
 from particle_mesh.ui.win32 import KEY_NAMES, KeyPress
 from support import TEST_SETTINGS, make_session
-from test_controls import FakeImGui
 
 
 @pytest.fixture
@@ -83,8 +83,9 @@ def _state(session):
     """Everything a command may change, except on the screen."""
     engine = session.engine
     return copy.deepcopy((
-        session.controls, session.view, session.playback, session.quit, engine.potential_type, engine.pressure_model, engine.uniform_spawn,
-        (session.camera.cam_x, session.camera.cam_y, session.camera.zoom), session.notices.current, engine.num_active))
+        session.controls, session.view, session.playback, session.quit, engine.potential_type, engine.pressure_model,
+        engine.uniform_spawn, (session.camera.cam_x, session.camera.cam_y, session.camera.zoom), session.notices.current,
+        engine.num_active))
 
 
 @BOTH

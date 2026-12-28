@@ -5,13 +5,13 @@ import pytest
 import taichi as ti
 import torch
 
+from fakes import SCENE
 from particle_mesh.ui import commands
 from particle_mesh.ui.gestures import Tap
 from particle_mesh.ui.playback import SPEEDS, Playback, next_speed
 from particle_mesh.ui.win32 import KeyPress
 from particle_mesh.view_state import ViewWindow
 from support import TEST_SETTINGS, WORLD_H, WORLD_W, make_session
-from test_controls import SCENE, rig  # noqa: F401  (a fixture)
 from test_presenter import PublicCanvas, make_app
 
 DT = 1e-3

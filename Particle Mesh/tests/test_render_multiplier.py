@@ -61,7 +61,8 @@ def _at_pixels(camera, pixels):
 @pytest.fixture
 def no_scene():
     """Stands for an engine whose scene is always the same. It has so many particles that they get no dots."""
-    return SimpleNamespace(scene_version=0, num_active=10 ** 6, live_count=10 ** 6, potential=POTENTIALS["gravity"], solver=SimpleNamespace(has_field=True))
+    return SimpleNamespace(scene_version=0, num_active=10 ** 6, live_count=10 ** 6, potential=POTENTIALS["gravity"],
+                           solver=SimpleNamespace(has_field=True))
 
 
 @pytest.mark.parametrize("automatic", [False, True])

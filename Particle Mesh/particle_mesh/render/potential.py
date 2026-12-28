@@ -82,7 +82,8 @@ class PotentialPicture:
 
         def colors(length):
             return table[torch.linspace(start, end, length, device=table.device).mul_(COLORS - 1).round_().int()]
-        self.scale = ColorScale(Legend("Potential", "(units per second)\u00b2", low, high), colors, (signed, start, end), color_map)
+        legend = Legend("Potential", "(units per second)\u00b2", low, high)
+        self.scale = ColorScale(legend, colors, (signed, start, end), color_map)
         return table[index.int()]
 
     def _table_for(self, color_map, signed):

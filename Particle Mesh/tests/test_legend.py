@@ -4,6 +4,7 @@ import math
 import pytest
 import torch
 
+from fakes import FakeImGui
 from particle_mesh.geometry import ViewSpec
 from particle_mesh.kernels.interface import SUMS
 from particle_mesh.render import color_modes
@@ -15,7 +16,6 @@ from particle_mesh.render.potential import PotentialPicture
 from particle_mesh.render.tone import MAX_ENTRIES
 from particle_mesh.view_state import ViewState
 from support import DEVICE, TEST_SETTINGS, make_session
-from test_controls import FakeImGui
 
 COLORS = Palettes(DEVICE).get(0)
 

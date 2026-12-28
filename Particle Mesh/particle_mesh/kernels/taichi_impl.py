@@ -172,9 +172,9 @@ def _splat(counts: ti.template(), x, y, cam_x, cam_y, scale, view_w, view_h):
 
 @ti.func
 def _push_particle(p, pos: ti.template(), vel: ti.template(), mass: ti.template(), phi: ti.template(),
-                   rho: ti.template(), pressure: ti.template(), escaped: ti.template(), grid_w, grid_h, inv_cell, size_x, size_y, dt, damping,
-                   strength, use_charge, uniform_x, uniform_y, gas_w, gas_h, gas_inv_cell, gas_scale, gas_floor,
-                   with_gas: ti.template()):
+                   rho: ti.template(), pressure: ti.template(), escaped: ti.template(), grid_w, grid_h, inv_cell,
+                   size_x, size_y, dt, damping, strength, use_charge, uniform_x, uniform_y, gas_w, gas_h, gas_inv_cell,
+                   gas_scale, gas_floor, with_gas: ti.template()):
     """Gather, kick and drift particle p. Returns its new (x, y), its mass and whether it is still on the mesh; one that
     leaves (or whose state is not finite) is parked and counted."""
     x = pos[p, 0]

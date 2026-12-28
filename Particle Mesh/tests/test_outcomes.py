@@ -5,12 +5,12 @@ import taichi as ti
 import torch
 from PIL import Image
 
+from fakes import FakeClock, FakeWindow
 from particle_mesh.runtime.device import Readback
 from particle_mesh.ui.image_loader import ImageError, Images, load_image_particles
 from particle_mesh.ui.input import InputController
 from particle_mesh.ui.painter import Painter
 from support import DEVICE, WORLD_H, WORLD_W, dense_disk, make_session
-from test_controls import FakeClock, FakeWindow
 
 DT = 1e-3
 LMB, RMB = ti.ui.LMB, ti.ui.RMB

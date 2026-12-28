@@ -4,13 +4,13 @@ import pytest
 import taichi as ti
 import torch
 
+from fakes import FakeWindow
 from particle_mesh.physics.history import MAX_LEVELS, History
 from particle_mesh.ui import commands
 from particle_mesh.ui.image_loader import Images
 from particle_mesh.ui.input import InputController
 from particle_mesh.ui.painter import Painter
 from support import WORLD_H, WORLD_W, make_session
-from test_controls import FakeWindow
 
 DT = 1e-3
 CENTRE = WORLD_W / 2, WORLD_H / 2

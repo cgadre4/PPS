@@ -59,7 +59,7 @@ uv run python main.py              # from this folder; the same as python -m par
 
 `uv run pytest` from this folder: ~47 s on the desktop, all headless. Run it before and after any change, and `uv run ruff check`, which has to stay clean (don't run `ruff format`: it would rewrite every file). Public functions have type hints (`test_layering.py`); nothing checks that they are right.
 
-- **Settings:** tests take settings, sizes and engines from `tests/support.py`: the **base** profile (2048² mesh) and the rectangle scene, whatever the machine. Those marked `machine` use the machine's own. `PPS_PROFILE=xpu uv run pytest -m machine` (~14 s) repeats them with the laptop's settings.
+- **Settings:** tests take settings, sizes and engines from `tests/support.py`: the **base** profile (2048² mesh) and the rectangle scene, whatever the machine. A window, a clock and an ImGui to script are in `tests/fakes.py`; the `rig` fixture is a whole user interface on them. Those marked `machine` use the machine's own. `PPS_PROFILE=xpu uv run pytest -m machine` (~14 s) repeats them with the laptop's settings.
 - **One subprocess per window:** GGUI allows one window per process. `test_smoke.py` (via `headless_main.py`) runs the whole app in phases, because starting it takes most of the time: a new one is a line in `PHASES`. `test_tools.py` runs both tools in `headless_tools.py`.
 - **`uv run pytest -m actions`** (~2 min, not part of the default run): `tests/headless_actions.py` drives the real panel, keys and mouse with both solvers: every command by key and by widget, every slider at both ends, a list of scenes, then 1,500 random actions. After every frame it checks particles, counts, camera and legend, and now and then the picture. It takes new rows of the tables by itself. Run it after changes to input, panel, camera, rendering or the step. `--seed N --walk N` for other walks, `--visible` for a real window, `--torch-kernels` with `PPS_PROFILE=xpu` for the laptop's path; `ACTIONS_TRACE=1` prints every step.
 - **Don't loosen a physics tolerance** to make a test pass.
@@ -70,7 +70,7 @@ uv run python main.py              # from this folder; the same as python -m par
 | kernels: torch against Taichi, sorting, parking | `test_kernels`, `test_particle_pass`, `test_particle_store`, `test_taichi_launch`, `test_step_paths` |
 | brush, crystals, scenes, gas, what is said when something fails | `test_strokes`, `test_crystal`, `test_scenes`, `test_gas`, `test_outcomes` |
 | picture: tone, dots, exposure, colours, legend, potential, arrows | `test_tone`, `test_footprint`, `test_exposure`, `test_color_modes`, `test_legend`, `test_palettes`, `test_potential_view`, `test_render*`, `test_presenter`, `test_overlays` |
-| input, camera, commands, panel, undo, pause | `test_controls`, `test_camera`, `test_commands`, `test_resolution_controls`, `test_history`, `test_playback`, `test_win32`, `test_engine_commands`, `test_view_state` |
+| input, camera, commands, panel, undo, pause | `test_controls`, `test_camera`, `test_commands`, `test_panel`, `test_resolution_controls`, `test_history`, `test_playback`, `test_win32`, `test_engine_commands`, `test_view_state` |
 | structure: layers, imports, settings, tables, meshes | `test_layering`, `test_imports`, `test_injection`, `test_settings`, `test_params`, `test_registry`, `test_geometry`, `test_multipliers` |
 | speed: nothing waits for the GPU or compiles late, the upload heap | `test_no_waits`, `test_warm_up`, `test_upload_heap`, `test_device` |
 

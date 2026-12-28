@@ -39,7 +39,8 @@ def _pixels(size, screen_h):
 
 def strokes(screen_h: int) -> tuple[Stroke, ...]:
     """How to draw the arrows on a screen of this height: first the dark lines, then the light ones."""
-    return tuple(Stroke(_pixels(width, screen_h) / screen_h, color) for width, color in ((DARK_WIDTH, DARK), (LIGHT_WIDTH, LIGHT)))
+    lines = (DARK_WIDTH, DARK), (LIGHT_WIDTH, LIGHT)
+    return tuple(Stroke(_pixels(width, screen_h) / screen_h, color) for width, color in lines)
 
 
 class ForceArrows:

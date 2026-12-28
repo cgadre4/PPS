@@ -9,6 +9,7 @@ per process.
 import functools
 import os
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -49,3 +50,39 @@ def headless_canvas():
 def centre():
     """World coordinates of a physics-cell centre near the middle of the universe."""
     return support.WORLD_W / 2.0 + support.CS / 2.0, support.WORLD_H / 2.0 + support.CS / 2.0
+
+
+@pytest.fixture
+def rig():
+    """A window that a test holds the keys and buttons of, and the session and the camera behind it. frame() is one frame of
+    input."""
+    from fakes import FakeClock, FakeEngine, FakeWindow, H, W
+    from particle_mesh.render.camera import SimulationCamera
+    from particle_mesh.ui.input import InputController
+    window = FakeWindow()
+    camera = SimulationCamera(W, H, 8192, 8192)
+    wheel = SimpleNamespace(notches=0.0)
+
+    def take():
+        n, wheel.notches = wheel.notches, 0.0
+        return n
+
+    clock = FakeClock()
+    engine = FakeEngine()
+    session = support.make_session(engine, camera=camera, clock=clock)
+    controller = InputController(window, wheel=take, clock=clock)
+
+    def frame(held=(), cursor=None, notches=0.0):
+        window.held = set(held)
+        if cursor is not None:
+            window.cursor = cursor
+        wheel.notches += notches
+        return controller.process(session)
+
+    def settle():
+        """The camera arrives."""
+        while camera.gliding:
+            frame()
+
+    return SimpleNamespace(window=window, camera=camera, controls=session.controls, engine=engine, view=session.view,
+                           frame=frame, settle=settle, clock=clock, wheel=wheel, session=session)

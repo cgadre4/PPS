@@ -108,7 +108,8 @@ def test_the_colours_fit_every_potential(make_engine, potential):
     engine.precompute_kernel()
     renderer, camera = _renderer(engine)
     renderer._potential = PotentialPicture(clock := Clock())
-    x, y = cells_on_mesh(camera.window(TEST_SETTINGS.width // 4, TEST_SETTINGS.height // 4, 4), engine.universe_w, engine.universe_h)
+    window = camera.window(TEST_SETTINGS.width // 4, TEST_SETTINGS.height // 4, 4)
+    x, y = cells_on_mesh(window, engine.universe_w, engine.universe_h)
     corner = round(camera.cam_x / 4.0), round(camera.cam_y / 4.0)           # the mesh has cells of 4 units
     for steps in (1, 60):
         for _ in range(steps):

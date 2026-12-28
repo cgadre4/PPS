@@ -105,8 +105,8 @@ class SimulationEngine:
         self.field_interval = settings.field_interval
         self._field_dirty = True       # particles added/removed or kernel changed since the last field solve
 
-        # What potentials with `crowded` (Lennard-Jones) divide their force by. Survives kernel rebuilds and, unless its tiles change, mesh changes;
-        # starts again when the potential is selected, sigma changes or the scene is empty
+        # What potentials with `crowded` (Lennard-Jones) divide their force by. Survives kernel rebuilds and, unless its
+        # tiles change, mesh changes; starts again when the potential is selected, sigma changes or the scene is empty
         self.crowding = Crowding(self.device)
         # Direct N-body: fused Taichi kernel by default, tiled torch path if NBODY_KERNEL is "torch"
         self.nbody_solver = DirectNBodySolver(

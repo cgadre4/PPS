@@ -6,6 +6,7 @@ import pytest
 import taichi as ti
 import torch
 
+from fakes import FakeClock, FakeWindow
 from particle_mesh.kernels.interface import ALIVE_MIN
 from particle_mesh.physics import particles as P
 from particle_mesh.physics.outcome import Outcome
@@ -13,7 +14,6 @@ from particle_mesh.physics.strokes import NBODY_SHARE, Stroke
 from particle_mesh.ui.input import InputController
 from particle_mesh.ui.painter import Painter
 from support import DEVICE, WORLD_H, WORLD_W, SlowEvent, make_session
-from test_controls import FakeClock, FakeWindow
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2

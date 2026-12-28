@@ -110,7 +110,8 @@ def test_fast_and_slow_particles_differ_and_so_do_calm_and_agitated_ones():
     fast, slow = blobs((300.0, 0.0), (30.0, 0.0))("speed")
     assert float((fast / fast.sum() - slow / slow.sum()).abs().max()) > 0.2 and fast @ LUMINANCE > 1.5 * (slow @ LUMINANCE)
     torch.manual_seed(3)
-    pos = torch.rand((20_000, 2), device=DEVICE) * torch.tensor([320.0, 180.0], device=DEVICE) + torch.tensor([100.0, 50.0], device=DEVICE)
+    size, corner = torch.tensor([[320.0, 180.0], [100.0, 50.0]], device=DEVICE)
+    pos = torch.rand((20_000, 2), device=DEVICE) * size + corner
     vel = torch.randn((20_000, 2), device=DEVICE) * torch.where(pos[:, :1] < 260.0, 100.0, 10.0) + 500.0
     image = to_linear(draw(MODES["spread"], particles(pos, vel)))
     hot, cold = image[:70].mean(dim=(0, 1)), image[90:].mean(dim=(0, 1))

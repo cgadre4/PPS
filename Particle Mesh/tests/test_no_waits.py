@@ -260,8 +260,8 @@ class Scene:
         self.step()
 
 
-@pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "zoom_deeper_and_draw", "fit_and_draw_the_edge", "draw_without_dots",
-                                    "change_palette_and_draw", "zoom_with_arrows", "measure_the_forces",
+@pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "zoom_deeper_and_draw", "fit_and_draw_the_edge",
+                                    "draw_without_dots", "change_palette_and_draw", "zoom_with_arrows", "measure_the_forces",
                                     "zoom_the_potential", "measure_the_potential",
                                     "measure_the_exposure", "draw_a_new_scene",
                                     "drag_the_exposure", "drag_the_exposure_zoomed_out",

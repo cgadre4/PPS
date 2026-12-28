@@ -4,12 +4,12 @@ import dataclasses
 
 import pytest
 
+from fakes import FakeImGui, FakeWindow
 from particle_mesh import app as A
 from particle_mesh.app import build_app
 from particle_mesh.geometry import ViewSpec
 from particle_mesh.physics.outcome import Outcome
 from support import GRID, TEST_SETTINGS
-from test_controls import FakeImGui, FakeWindow
 from test_presenter import PublicCanvas
 
 SETTINGS = dataclasses.replace(TEST_SETTINGS, initial_particles=5000)
