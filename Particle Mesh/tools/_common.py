@@ -22,16 +22,16 @@ import torch
 
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS
 from particle_mesh.physics import engine as E
-from particle_mesh.physics.pm_solver import Pressure
+from particle_mesh.physics.registry import GAS_MODELS, POTENTIALS
 from particle_mesh.runtime.device import get_torch_device
 
 
 def add_scene_arguments(parser):
     """The options that scene_settings and build_engine take."""
-    parser.add_argument("--potential", choices=E.POTENTIALS, default="gravity")
+    parser.add_argument("--potential", choices=POTENTIALS, default="gravity")
     parser.add_argument("--range", type=float, default=None, dest="force_range",
                         help="force range (default: the slider default, i.e. no screening)")
-    parser.add_argument("--pressure", choices=E.PRESSURE_MODELS, default="none", help="gas pressure model")
+    parser.add_argument("--pressure", choices=GAS_MODELS, default="none", help="gas pressure model")
     parser.add_argument("--physics-multiplier", type=int, choices=PHYSICS_MULTIPLIERS, help="cells of the physics mesh "
                         "this many times as large as configured (default: PHYSICS_CELL_MULTIPLIER)")
 
@@ -48,12 +48,14 @@ def particle_count(text, settings):
 
 
 def build_engine(n, args, settings):
-    """The startup scene with n particles and the options of add_scene_arguments."""
-    eng = E.SimulationEngine(dataclasses.replace(settings, initial_particles=n))
+    """The rectangle start scene with n particles and the options of add_scene_arguments."""
+    eng = E.SimulationEngine(dataclasses.replace(settings, initial_particles=n, nbody_initial_particles=n,
+                                                 start_scene="rectangle"))
     if args.force_range is not None:
         eng.gravity_range = args.force_range
     eng.set_pressure_model(args.pressure)
-    eng.set_potential(args.potential)          # also builds the kernel
+    eng.set_potential(args.potential)
+    eng.precompute_kernel()
     return eng
 
 
@@ -67,12 +69,12 @@ def field_solve(eng):
     """A function that does one PM field solve of the engine's particles and, with gas pressure on, smooths their number
     density. The particles are deposited by the first call only, except that Coulomb with pressure also needs their number
     density, which every call deposits."""
-    solver, kind, params = eng.pm_solver, eng.potential_type, eng._physics_params()
-    pressure = Pressure(eng.pressure_model, eng.pressure_strength, eng.gamma)
+    solver, potential, params = eng.pm_solver, eng.potential, eng.force_params
+    dt = 1.0 / eng.settings.fps_target
 
     def solve():
-        solver.solve_field(eng.particles, kind, params)
-        solver.update_gas(eng.particles, kind, params, pressure)
+        solver.solve_field(eng.particles, potential, params)
+        solver.update_gas(eng.particles, potential, params, eng.pressure, dt)
     return solve
 
 

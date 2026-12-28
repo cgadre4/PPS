@@ -27,7 +27,7 @@ def test_friction_never_flips_velocity(make_engine, centre, solver):
 def _pair(make_engine, potential, q_left, q_right, x_left, x_right, y, solver='pm', G=100.0):
     eng = make_engine(2, solver)
     eng.potential_type = potential
-    eng.G = G
+    eng.G = eng.coulomb = G
     eng.gravity_range = 8192.0
     eng.friction = 0.0
     eng.precompute_kernel()
@@ -57,24 +57,48 @@ def test_pair_force_signs(make_engine, centre, solver, potential, q_left, q_righ
         assert vl < 0 < vr
 
 
-def test_spawned_coulomb_charges_are_plus_minus_one(make_engine, centre):
+@pytest.mark.parametrize("charge,signs", [("+", {1}), ("-", {-1}), ("mixed", {1, -1})])
+def test_the_brush_paints_the_charge_it_is_told_to(make_engine, centre, charge, signs):
     eng = make_engine()
-    eng.potential_type = 'coulomb'
-    eng.add_galaxy(*centre, 50.0, count=2000)
-    q = eng.masses[:eng.num_active].float()
-    assert bool(((q == 1) | (q == -1)).all())
-    assert (q == 1).any() and (q == -1).any()
+    eng.set_potential("coulomb")
+    eng.add_disk(*centre, 50.0, count=2000, charge=charge)
+    assert set(eng.masses[:eng.num_active].tolist()) == signs
+    eng.set_potential("gravity")
+    eng.add_disk(*centre, 50.0, count=2000, charge=charge)
+    assert set(eng.masses[:eng.num_active].tolist()) == {1}         # elsewhere it is a mass
+    with pytest.raises(ValueError, match="positive"):
+        eng.add_disk(*centre, 50.0, charge="positive")
+
+
+def test_a_charged_disk_blows_itself_up(make_engine):
+    """One stroke of positive charges is at least 20 % wider after half a second than it would be without the force. And
+    gravity's constant has nothing to do with it."""
+    radius = []
+    for coulomb in (1e-9, 5.0):
+        eng = make_engine()
+        eng.set_potential("coulomb")
+        eng.G = 0.0
+        x, y = WORLD_W / 2, WORLD_H / 2
+        eng.coulomb = 5.0
+        eng.add_disk(x, y, 150.0, count=20000, vel_mult=1.0)      # with the same thermal speed
+        eng.coulomb = coulomb
+        for _ in range(60):
+            eng.step(1.0 / 120.0)
+        eng.settle()
+        assert eng.num_active == 20000
+        radius.append(float((eng.pos[:20000] - torch.tensor([x, y], device=eng.device)).norm(dim=1).median()))
+    assert radius[1] > 1.2 * radius[0]
 
 
 def test_nbody_particle_cap(make_engine, centre):
     """AUDIT 2.5: brush and image spawning respect NBODY_MAX_PARTICLES; PM is not capped by it."""
     eng = make_engine(100, 'nbody')
-    eng.add_galaxy(*centre, 200.0, count=10**6)
+    eng.add_disk(*centre, 200.0, count=10**6)
     assert eng.num_active == TEST_SETTINGS.nbody_max_particles
     eng.load_particles_from_array(np.full((5000, 2), centre[0], dtype=np.float32))
     assert eng.num_active == TEST_SETTINGS.nbody_max_particles
     pm = make_engine(100, 'pm')
-    pm.add_galaxy(*centre, 200.0, count=50000)
+    pm.add_disk(*centre, 200.0, count=50000)
     assert pm.num_active == 50100
 
 

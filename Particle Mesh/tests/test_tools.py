@@ -1,4 +1,5 @@
 """The benchmark and profiling tools (tools/) still run: they use solver internals and gate performance changes."""
+import json
 import math
 import os
 import re
@@ -11,22 +12,35 @@ from conftest import PM_DIR
 from particle_mesh.settings import PROFILE_ENV
 from support import DEVICE
 
+FRAMES = ("bench_frame", "2e3", "--frames", "3", "--warmup", "2")
+RUNS = {
+    "solve only": (*FRAMES, "--solve-only", "--potential", "coulomb", "--pressure", "polytropic"),
+    "frames": (*FRAMES, "--field", "--present", "--pressure", "isothermal"),
+    "nbody": (*FRAMES, "--solver", "nbody", "--upload-heap", "off"),
+    "multipliers": (*FRAMES, "--physics-multiplier", "2", "--render-multiplier", "4"),
+    "profile": ("profile_field", "2e3", "--calls", "2"),
+}
 
-def _run(script, *args):
-    r = subprocess.run([sys.executable, os.path.join("tools", script), *args], cwd=PM_DIR, capture_output=True,
-                       text=True, timeout=300, env={**os.environ, PROFILE_ENV: "base"})
-    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
-    return r.stdout
+
+@pytest.fixture(scope="session")
+def output():
+    """output(name): what that one of RUNS printed. They share one process, with the base profile; one that crashes takes
+    those after it with it."""
+    r = subprocess.run([sys.executable, os.path.join("tests", "headless_tools.py"), json.dumps(list(RUNS.values()))],
+                       cwd=PM_DIR, capture_output=True, text=True, timeout=300, env={**os.environ, PROFILE_ENV: "base"})
+    printed = re.split(r"^=== \d+\n", r.stdout, flags=re.MULTILINE)[1:]
+
+    def of(name):
+        n = list(RUNS).index(name)
+        crashed = r.returncode != 0 and n >= len(printed) - 1
+        assert not crashed, f"run {len(printed)} of {len(RUNS)} crashed\n{r.stdout[-2000:]}{r.stderr[-2000:]}"
+        return printed[n]
+    return of
 
 
-@pytest.mark.parametrize("args", [
-    ("--solve-only", "--potential", "coulomb", "--pressure", "polytropic"),
-    ("--field", "--present", "--pressure", "isothermal"),
-    ("--solver", "nbody", "--upload-heap", "off"),
-    ("--physics-multiplier", "2", "--render-multiplier", "4"),
-], ids=["solve only", "frames", "nbody", "multipliers"])
-def test_bench_frame(args):
-    out = _run("bench_frame.py", "2e3", "--frames", "3", "--warmup", "2", *args)
+@pytest.mark.parametrize("name", [name for name, (tool, *_) in RUNS.items() if tool == "bench_frame"])
+def test_bench_frame(output, name):
+    out, args = output(name), RUNS[name]
     assert "2,000  kernels=" in out
     assert ("upload heap: not held" in out) or "--upload-heap" not in args
     if "--physics-multiplier" in args:
@@ -35,8 +49,8 @@ def test_bench_frame(args):
     assert len(medians) == (1 if "--solve-only" in args else 3) and all(ms > 0 for ms in medians)
 
 
-def test_profile_field():
-    out = _run("profile_field.py", "2e3", "--calls", "2")
+def test_profile_field(output):
+    out = output("profile")
     if DEVICE.type == "cpu":
         assert "nothing to profile" in out
     else:

@@ -9,7 +9,7 @@ import torch
 from particle_mesh.physics import engine as E
 from particle_mesh.render.arrows import ForceArrows
 from particle_mesh.view_state import ViewWindow
-from support import DEVICE, GRID, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W, machine_settings
+from support import DEVICE, GRID, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W, dense_disk, machine_settings
 
 MULTIPLIERS = GRID.multipliers()
 BACKENDS = pytest.mark.parametrize("backend", ["auto", "torch"])
@@ -88,10 +88,10 @@ def test_the_particles_do_not_notice(make_engine, backend):
 @BACKENDS
 def test_a_switch_does_not_forget_the_orbit_speeds(make_engine, backend):
     eng = make_engine(0, kernel_backend=backend)
-    eng.add_galaxy(WORLD_W / 2, WORLD_H / 2, 400.0, count=20000, vel_mult=1.0)
+    eng.add_disk(WORLD_W / 2, WORLD_H / 2, 400.0, count=20000, vel_mult=1.0)
     assert not eng.vel[:20000].any()
     eng.set_physics_multiplier(2)
-    assert not eng._pending_orbits
+    assert not eng.orbits.disks
     d = eng.pos[:20000] - torch.tensor([WORLD_W / 2, WORLD_H / 2], device=DEVICE)
     r, speed = d.norm(dim=1), eng.vel[:20000].norm(dim=1)
     outer = r > 200.0
@@ -114,6 +114,7 @@ def test_the_force_of_a_pair_on_every_mesh(make_engine, backend, potential, char
         return float(eng.vel[0, 0]) / 1e-3
     pm, nbody = make_engine(2, kernel_backend=backend), make_engine(2, "nbody")
     for eng in (pm, nbody):
+        eng.G = eng.coulomb = 2.0
         eng.set_potential(potential)
     for m in (1, 2, 4, 8, 1):
         pm.set_physics_multiplier(m)
@@ -125,17 +126,15 @@ def test_the_force_of_a_pair_on_every_mesh(make_engine, backend, potential, char
 def test_the_arrows_sample_the_new_mesh(make_engine):
     eng = make_engine(20000)
     window = ViewWindow(0.0, 0.0, VIEW.width / WORLD_W, VIEW.width, VIEW.height)
-    palette = torch.rand((9, 3), device=DEVICE) * 255.0
-
-    def vertices(arrows):
-        return arrows.vertices(eng, window, palette, 0.0, 3.0)
     arrows = ForceArrows(VIEW, TEST_SETTINGS)
     eng.step(1e-3)
-    vertices(arrows)
+    arrows.vertices(eng, window)
     for m in (4, 1, 2):
         eng.set_physics_multiplier(m)
         eng.step(1e-3)
-        assert torch.equal(vertices(arrows), vertices(ForceArrows(VIEW, TEST_SETTINGS)))
+        others = ForceArrows(VIEW, TEST_SETTINGS)
+        others.range = arrows.range
+        assert torch.equal(*(some.vertices(eng, window, automatic=False) for some in (arrows, others)))
 
 
 @BACKENDS
@@ -145,12 +144,13 @@ def test_steps_go_on_whatever_is_switched_on(make_engine, backend, potential):
     eng = make_engine(20000, kernel_backend=backend, field_interval=4, sort_interval=3)
     eng.set_potential(potential)
     eng.set_pressure_model("isothermal")
-    eng.pressure_strength = 10.0
     for m in (1, 2, 8, 4, 1):
         eng.set_physics_multiplier(m)
         for _ in range(3):                                  # not a multiple of field_interval
             eng.step(1e-3)
-        assert eng.pm_solver.gas.density.shape == (eng.grid.height, eng.grid.width)
+        gas, grid = eng.pm_solver.gas, eng.grid
+        assert gas.density.shape == (grid.world_h / gas.cell_size, grid.world_w / gas.cell_size)
+        assert gas.cell_size in {m * grid.cell_size for m in (1, 2, 4)}
         eng.settle()
         assert eng.num_active == 20000 and bool(torch.isfinite(eng.vel[:20000]).all())
     vel = eng.vel[:20000].clone()
@@ -161,7 +161,7 @@ def test_steps_go_on_whatever_is_switched_on(make_engine, backend, potential):
 def test_the_crowding_is_kept(make_engine):
     eng = make_engine(0)
     eng.set_potential("lennard_jones")
-    eng.add_galaxy(WORLD_W / 2, WORLD_H / 2, 200.0, count=100000)
+    dense_disk(eng, WORLD_W / 2, WORLD_H / 2, 200.0, 100000)
     eng.step(1e-6)
     held = float(eng.crowding._held)
     eng.set_physics_multiplier(2)
@@ -179,7 +179,7 @@ def test_a_visit_to_a_coarse_mesh_does_not_weaken_lennard_jones(make_engine, bac
 
     def step():
         eng.step(1e-6)
-        return float(eng.crowding._held), torch.stack(eng._field_at(0, eng.num_active))
+        return float(eng.crowding._held), torch.stack(eng._field_at(slice(0, eng.num_active)))
     held, force = step()
     eng.set_physics_multiplier(8)
     assert step()[0] > 10.0 * held
@@ -250,8 +250,7 @@ def test_running_out_of_memory_brings_the_old_mesh_back(make_engine, monkeypatch
         hog = torch.zeros(300 * MB, dtype=torch.int8, device=device)
         raise torch.OutOfMemoryError(f"no room for {hog.shape}")
     monkeypatch.setattr(E, "make_convolution", fails_when_coarse)
-    with pytest.raises(E.MeshError, match="^no 1024 x 1024 mesh: not enough memory$"):
-        eng.set_physics_multiplier(2)
+    assert eng.set_physics_multiplier(2) == (2, 1, "No 1024 x 1024 mesh: not enough memory", None)
     assert restored[0] <= released[0] + MB < memory         # nothing half-made is left when the old mesh comes back
     assert eng.physics_multiplier == 1 and eng.grid == GRID == eng.particles.grid == eng.pm_solver.grid
     assert _same_state(eng, before)
@@ -270,8 +269,8 @@ def test_an_fft_kernel_that_cannot_run_keeps_the_mesh(make_engine, monkeypatch):
     make = E.make_convolution
     monkeypatch.setattr(E, "make_convolution",
                         lambda grid, device, choice: make(grid, device, "auto" if grid == GRID else choice))
-    with pytest.raises(E.MeshError, match="FFT_KERNEL"):
-        eng.set_physics_multiplier(2)
+    outcome = eng.set_physics_multiplier(2)
+    assert outcome.done == 1 and "FFT_KERNEL" in outcome.reason
     eng.step(1e-3)
     assert eng.grid == GRID and eng.num_active == 1000
 
@@ -284,7 +283,7 @@ def test_nbody_has_no_mesh_to_rebuild(make_engine):
     eng.set_physics_multiplier(4)
     assert eng.physics_multiplier == 4 and eng.pm_solver is None and _same_state(eng, before)
     assert (eng.universe_w, eng.universe_h) == (WORLD_W, WORLD_H)
-    eng.add_galaxy(WORLD_W / 2, WORLD_H / 2, 100.0, count=200, vel_mult=1.0)
+    eng.add_disk(WORLD_W / 2, WORLD_H / 2, 100.0, count=200, vel_mult=1.0)
     eng.step(1e-3)
     assert eng.num_active == 500
 

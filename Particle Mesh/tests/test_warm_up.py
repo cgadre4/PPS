@@ -1,0 +1,149 @@
+"""No first use of anything stalls a frame: warm_up() has compiled every kernel that the app can launch."""
+import importlib
+import itertools
+import pkgutil
+
+import pytest
+import torch
+from torch.utils._python_dispatch import TorchDispatchMode
+
+from particle_mesh import kernels as K
+from particle_mesh.kernels import taichi_launch
+from particle_mesh.kernels.interface import SUMS
+from particle_mesh.physics.registry import POTENTIALS
+from particle_mesh.render import footprint
+from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.ggui_window import join
+from particle_mesh.render.mesh_renderer import MeshRenderer
+from particle_mesh.render.palettes import Palettes
+from particle_mesh.view_state import ViewState
+from support import DEVICE
+
+pytestmark = [pytest.mark.machine,
+              pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
+                                 reason="elsewhere other kernels are used, or none")]
+
+# Every Taichi kernel of the package, with the values its template arguments can take. A new kernel needs an entry here
+# and in a warm_up().
+PM_KERNELS = {
+    "advance_local_kernel": list(itertools.product((True, False), (True, False))),
+    "deposit_kernel": [()],
+    "deposit_local_kernel": [()],
+    "mark_occupied_kernel": [()],
+    "orbit_kernel": [(True,), (False,)],
+    "park_disk_kernel": [(True,), (False,)],
+    "smooth_kernel": [(True,), (False,)],
+    "sort_keys_kernel": [()],
+    "splat_view_kernel": [()],
+    "splat_sums_kernel": [(what,) for what in range(len(SUMS))],
+    "tidy_disk_kernel": [()],
+    "column_conv": [()],                # on the 8192 mesh only
+}
+NBODY_KERNELS = {"nbody_accel_kernel": [(row.taichi_kind, row.uses_charge, screened) for row in POTENTIALS.values()
+                                        for screened in (True, False)], "mark_occupied_kernel": [()],
+                 "splat_view_kernel": [()], "splat_sums_kernel": PM_KERNELS["splat_sums_kernel"]}
+NOT_ON_CUDA = {"advance_kernel"}
+
+
+def taichi_kernels():
+    """name -> kernel, for every @ti.kernel in the kernel modules."""
+    found = {}
+    for module in pkgutil.iter_modules(K.__path__):
+        if module.name.startswith("taichi_"):
+            members = vars(importlib.import_module(f"{K.__name__}.{module.name}"))
+            found |= {name: value for name, value in members.items() if hasattr(value, "_is_wrapped_kernel")}
+    return found
+
+
+@pytest.fixture
+def compiled(monkeypatch):
+    """What taichi_launch has compiled since the start of the test: a set of (kernel, templates)."""
+    monkeypatch.setattr(taichi_launch, "_COMPILED", set())
+    return lambda: taichi_launch._COMPILED
+
+
+def test_every_kernel_is_known():
+    assert set(taichi_kernels()) == {*PM_KERNELS, *NBODY_KERNELS, *NOT_ON_CUDA}
+
+
+@pytest.mark.parametrize("solver", ["pm", "nbody"])
+def test_warm_up_compiles_every_kernel(make_machine_engine, compiled, solver):
+    eng = make_machine_engine(100, solver)
+    eng.warm_up()
+    expected = dict(PM_KERNELS if solver == "pm" else NBODY_KERNELS)
+    if solver == "pm" and eng.pm_solver.convolution.name != "taichi":
+        del expected["column_conv"]
+    kernels = taichi_kernels()
+    assert compiled() == {(kernels[name], templates) for name, all_of_them in expected.items()
+                          for templates in all_of_them}
+    eng.set_physics_multiplier(2)       # the tiles of another mesh need no other variant
+    assert len(compiled()) == sum(map(len, expected.values()))
+
+
+def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
+    eng = make_machine_engine(2000)
+    settings = eng.settings
+    camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
+    renderer = MeshRenderer(eng.kernels, settings, overlap=True)
+    colors = Palettes(eng.device).get(0)
+    eng.warm_up()
+    eng.precompute_kernel()
+    before = eng.pos[:2000].clone()
+    renderer.warm_up(eng, camera, colors, ViewState())
+    assert eng.num_active == 2000 and torch.equal(eng.pos[:2000], before) and eng.step_count == 0
+    done = set(compiled())
+    eng.sort_interval = 1
+    for potential, gas in (("gravity", "none"), ("coulomb", "isothermal"), ("lennard_jones", "polytropic")):
+        eng.set_potential(potential)
+        eng.set_pressure_model(gas)
+        for window in (renderer.window(camera), None):
+            eng.add_disk(eng.universe_w / 2, eng.universe_h / 2, 100.0, count=100, vel_mult=1.0)
+            eng.step(1e-3, window)
+            eng.remove_particles(eng.universe_w / 2, eng.universe_h / 2, 50.0)
+            eng.kernels.splat_view(eng.pos, eng.num_active, renderer.window(camera))
+            for what in SUMS:
+                eng.kernels.splat_sums(eng.particles, renderer.window(camera), what)
+    assert compiled() == done
+
+
+class Operations(TorchDispatchMode):
+    """Collects the names of the torch operations that run."""
+
+    def __init__(self):
+        super().__init__()
+        self.names = set()
+
+    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+        self.names.add(str(func))
+        return func(*args, **(kwargs or {}))
+
+
+def test_no_view_has_operations_of_its_own(make_machine_engine):
+    """torch loads the code of an operation when it is first used, so warm_up has to have used all of them, although it
+    runs before there is a field to show."""
+    eng = make_machine_engine(3000)
+    settings = eng.settings
+    camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
+    renderer = MeshRenderer(eng.kernels, settings, overlap=True, indexed=True)
+    colors = Palettes(eng.device).get(0)
+    footprint._weights.cache_clear()                    # from other tests
+    with Operations() as warmed:
+        eng.warm_up()
+        renderer.warm_up(eng, camera, colors, ViewState())
+        assert renderer._potential.scale is None and renderer._arrows.range.values is None   # nothing of it is left
+        renderer._image(eng, camera, colors, ViewState())           # what the first frame shows
+    late = {}
+    for potential, gas in (("gravity", "none"), ("coulomb", "isothermal")):
+        eng.set_potential(potential)
+        eng.set_pressure_model(gas)
+        eng.step(1e-3)
+        for view, zoom in ((ViewState(show_potential=True), 1.0), (ViewState(show_potential=True), camera.min_zoom),
+                           (ViewState(), 1.0)):
+            camera.zoom_around_mouse(settings.width / 2, settings.height / 2, zoom / camera.zoom)
+            with Operations() as used:
+                for _ in range(6):                      # in one of them the ranges are measured again
+                    join(renderer._image(eng, camera, colors, view))
+                    assert renderer._arrows.vertices(eng, renderer.window(camera)) is not None
+            assert not view.show_potential or renderer.legend.quantity == "Potential"
+            late |= {name: (potential, view.show_potential) for name in used.names - warmed.names}
+    assert not late

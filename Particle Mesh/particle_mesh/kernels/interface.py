@@ -7,6 +7,9 @@ and a compaction in every step, so a fused backend only moves it to (PARKED, PAR
 velocity. Every kernel skips parked particles, and the next sort or compaction (physics.particles.ParticleStore) drops
 them for good.
 """
+import math
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import NamedTuple, Protocol
 
 import torch
@@ -18,6 +21,20 @@ PARKED = -1.0e6         # both coordinates of a particle that left the mesh and 
 ALIVE_MIN = -5.0e5      # x >= ALIVE_MIN: a live particle (false for NaN too)
 PARKED_KEY = 32767      # sort key of parked particles: the largest int16, shared with no live particle
 
+# The hexagonal lattice that crystals are painted on (physics.spawner.Lattice): site (row, column) lies at
+# x = (column + LATTICE_MARGIN + row % 2 / 2) * spacing and y = (row + 1/2) * ROW_HEIGHT * spacing
+LATTICE_MARGIN = 0.25
+ROW_HEIGHT = 0.75 ** 0.5
+
+# What splat_sums can add up in the cells of the picture, and how many channels each takes. The last channel of all is
+# the number of particles, for the mean
+SUMS: Mapping[str, int] = MappingProxyType({
+    "speed": 2,         # |v|
+    "velocity": 3,      # x, y
+    "spread": 4,        # x, y, v^2
+    "charge": 2,        # the mass
+})
+
 LJ_CORE = 0.9           # Lennard-Jones: closer than this many sigma, the force stays what it is there
 
 
@@ -26,17 +43,23 @@ class Push(NamedTuple):
     dt: float
     damping: float = 1.0            # exp(-friction * dt), applied to the velocity after the kick
     use_charge: bool = False        # Coulomb: the field force also scales with the particle's own charge
-    strength: float = 1.0           # scales the field force only (the solver fills it in: potentials.strength)
+    strength: float = 1.0           # scales the field force only (the solver fills it in: Potential.strength)
     uniform: tuple[float, float] = (0.0, 0.0)       # uniform acceleration
 
 
 class Gas(NamedTuple):
-    """Gas pressure P = strength * rho^gamma, whose acceleration is -grad(P) / rho. It depends on neither the particles'
-    charge nor the field strength."""
-    density: torch.Tensor           # rho: contiguous (H, W) smoothed number density per unit area, >= 0
-    strength: float
+    """
+    Gas pressure P = strength * rho * min((rho / reference) ^ (gamma - 1), cap), whose acceleration is -grad(P) / rho. It
+    depends on neither the particles' charge nor the field strength. The density may lie on a coarser grid than the
+    physics mesh, which covers the same world with cells of a whole number of mesh cells.
+    """
+    density: torch.Tensor           # rho: contiguous (rows, columns), smoothed number density per unit area, >= 0
+    cell_size: float                # of the density's grid
+    strength: float                 # the square of the sound speed, for an isothermal gas and at the reference density
     gamma: float = 1.0              # 1: isothermal, which only depends on the density's profile, not on its amplitude
     floor: float = 0.0              # the rho divided by is at least this, which keeps nearly empty cells finite
+    reference: float = 1.0
+    cap: float = math.inf
 
 
 class Particles(Protocol):
@@ -55,6 +78,10 @@ class ParticleKernels(Protocol):
     name: str
     fused: bool     # advance() parks escapes, leaves the moved particles' density in `density` and draws `window`
 
+    def warm_up(self, particles: Particles) -> None:
+        """Compile whatever steps and frames with these particles (their device and tile size) can launch, so that no
+        frame has to. Costs next to nothing the second time. The particles are not touched."""
+
     def deposit(self, pos: torch.Tensor, mass: torch.Tensor, n: int, density: torch.Tensor, cell_size: float,
                 grid_w: int, tile: int | None = None) -> None:
         """Overwrite density[:, :grid_w] with the clamped CIC deposit. density is (H, W) or a wider (H, >= W) buffer
@@ -62,12 +89,31 @@ class ParticleKernels(Protocol):
         tile: the particles are more or less sorted by tiles of this many cells (ParticleStore.tile), which a backend
         may use to go faster."""
 
-    def park_disk(self, particles: Particles, x: float, y: float, radius: float) -> None:
-        """Fused backends only: park the live particles within radius of (x, y), and count them in particles.escaped."""
+    def add_deposit(self, pos: torch.Tensor, mass: torch.Tensor, density: torch.Tensor, cell_size: float, grid_w: int) -> None:
+        """Fused backends only: add the deposit of these particles to density, which is laid out as for deposit()."""
 
-    def smooth(self, density: torch.Tensor, grid_w: int, weights: torch.Tensor) -> torch.Tensor:
-        """density[:, :grid_w] smoothed along both axes with symmetric 1D weights (an odd number of them), as if zeros
-        surrounded the mesh. density is laid out as for deposit(). Returns a new contiguous (H, grid_w) grid."""
+    def park_disk(self, particles: Particles, x: float, y: float, radius: float, density: torch.Tensor | None = None,
+                  lowest: float = 0.0) -> None:
+        """Fused backends only: park the live particles within radius of (x, y), and count them in particles.escaped.
+        density: their deposit, laid out as for deposit(). They are taken out of it, and what rounding leaves of such a
+        difference as well: cells that only they were in become 0, and none on the disk's rim stays below `lowest`."""
+
+    def set_orbits(self, particles: Particles, phi_pad: torch.Tensor, strength: float, where: slice | torch.Tensor,
+                   centre: tuple[float, float] | torch.Tensor, vel_mult: float, drift: tuple[float, float] = (0.0, 0.0),
+                   kick: float = 0.0) -> None:
+        """Fused backends only: give particles the speeds of physics.spawner.orbital_velocities in the field that advance()
+        would make of phi_pad and strength, plus the velocity `drift` and minus `kick` seconds of that field. where: a slice
+        with a start and a stop, or (m,) int64 slots with (m, 2) centres; slots below 0 and parked particles are left
+        alone."""
+
+    def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
+        """Set occupied[row, column] (int32) to something above 0 for every site of the lattice (see LATTICE_MARGIN; spacing:
+        at least 1.2 times the reach) that a live particle is closer to than `reach`. Leaves the others as they are."""
+
+    def smooth(self, density: torch.Tensor, grid_w: int, weights: torch.Tensor, stride: int = 1) -> torch.Tensor:
+        """density[:, :grid_w] smoothed along both axes with symmetric 1D weights (grid_ops.gaussian_weights for the same
+        stride), as if zeros surrounded the mesh. density is laid out as for deposit(). Returns a new contiguous
+        (H // stride, grid_w // stride) grid: the values at the centres of blocks of stride x stride cells."""
 
     def advance(self, particles: Particles, phi_pad: torch.Tensor, density: torch.Tensor, cell_size: float, push: Push,
                 gas: Gas | None = None, window: ViewWindow | None = None) -> torch.Tensor | None:
@@ -85,6 +131,10 @@ class ParticleKernels(Protocol):
 
     def splat_view(self, pos: torch.Tensor, n: int, window: ViewWindow) -> torch.Tensor:
         """Integer particle counts per render cell, (window.width, window.height): x-major, GGUI's [x, y] layout."""
+
+    def splat_sums(self, particles: Particles, window: ViewWindow, what: str, stride: int = 1) -> torch.Tensor:
+        """float32 sums over the particles of each render cell, (SUMS[what], window.width, window.height). Only every
+        stride-th particle is looked at."""
 
     def sort_keys(self, pos: torch.Tensor, n: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
         """int16 sort keys, ascending with the row-major index of the particle's tile, for at most 65536 tiles of side

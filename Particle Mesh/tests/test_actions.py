@@ -22,8 +22,10 @@ def test_every_action_and_extreme(solver):
     lines = [line for line in proc.stdout.splitlines() if line.startswith("{")]
     assert lines, proc.stdout[-2000:] + proc.stderr[-4000:]
     r = json.loads(lines[-1])
+    print(r["seconds"], "s:", r["seconds_of"])
     assert r["ok"], "\n".join(r["failures"])
     assert proc.returncode == 0
+    assert r["commands_never_run"] == []
     assert set(r["buttons_never_pressed"]) <= NOT_SCRIPTABLE, r["buttons_never_pressed"]
     assert r["sliders_never_set"] == []
     assert r["min_zoom"] > 0 and r["max_zoom"] >= 1000.0

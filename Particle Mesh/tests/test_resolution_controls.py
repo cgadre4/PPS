@@ -4,12 +4,12 @@ import dataclasses
 
 import pytest
 
+from fakes import FakeImGui, FakeWindow
 from particle_mesh import app as A
 from particle_mesh.app import build_app
 from particle_mesh.geometry import ViewSpec
-from particle_mesh.physics import engine as E
+from particle_mesh.physics.outcome import Outcome
 from support import GRID, TEST_SETTINGS
-from test_controls import FakeImGui, FakeWindow
 from test_presenter import PublicCanvas
 
 SETTINGS = dataclasses.replace(TEST_SETTINGS, initial_particles=5000)
@@ -93,34 +93,35 @@ def test_it_does_not_wait_for_a_hidden_panel(start):
 def test_the_panel_says_why_a_mesh_cannot_be_had(start, monkeypatch):
     app, frame = start(physics_multiplier=2)
 
-    def refuse(multiplier):
-        raise E.MeshError("no 2048 x 2048 mesh: not enough memory")
-    monkeypatch.setattr(app.engine, "set_physics_multiplier", refuse)
+    monkeypatch.setattr(app.engine, "set_physics_multiplier",
+                        lambda multiplier: Outcome(multiplier, 2, "No 2048 x 2048 mesh: not enough memory"))
     frame("Physics x1", "Render x2")
     frame()
-    reason = "Not changed: no 2048 x 2048 mesh: not enough memory"
+    reason = "Not changed. No 2048 x 2048 mesh: not enough memory"
     assert reason in frame() and reason in frame()
     assert _sizes(app) == (2, 2)                    # the other request is granted all the same
     monkeypatch.undo()
     frame("Physics x1")
-    assert reason not in frame() and reason not in frame() and _sizes(app) == (1, 2)
+    frame()
+    texts = frame()
+    assert reason not in texts and "Physics mesh 2048 x 2048" in texts and _sizes(app) == (1, 2)
 
 
 def test_only_what_the_mesh_allows_is_offered(start):
     app, frame = start(grid_w=100, grid_h=200)
     buttons = []
-    app.window.gui.button = lambda label: buttons.append(label)
+    app.window.gui.checkbox = lambda label, value: buttons.append(label) or value
     frame()
     assert [label for label in buttons if label.startswith("Physics")] == ["Physics x1", "Physics x2", "Physics x4"]
     assert [label for label in buttons if label.startswith("Render")] == ["Render x1", "Render x2", "Render x4"]
 
 
-def test_nbody_has_no_resolution_section(start):
-    app, frame = start(solver="nbody", initial_particles=0)
+def test_nbody_has_only_render_cells(start):
+    app, frame = start(solver="nbody", nbody_initial_particles=0)
     buttons = []
-    app.window.gui.button = lambda label: buttons.append(label)
-    assert "--- RESOLUTION ---" not in frame()
-    assert "FPS cap: off" in buttons and not any(label.startswith(("Physics", "Render")) for label in buttons)
+    app.window.gui.checkbox = lambda label, value: buttons.append(label) or value
+    assert not any("mesh" in line for line in frame())
+    assert [label for label in buttons if label.startswith(("Physics", "Render"))] == ["Render x1", "Render x2", "Render x4"]
 
 
 # ---------------------------------------------------------------------- the frame rate cap
@@ -192,6 +193,13 @@ def test_the_cap_limits_the_frame_rate_but_not_the_time_step(start, monkeypatch,
     assert clock.slept == pytest.approx([] if wait is None else [wait - 1e-3] * 2)      # the first one sets the schedule
 
 
+def test_only_the_caps_on_offer_can_be_set(start):
+    app, _ = start()
+    with pytest.raises(ValueError, match="FPS cap"):
+        app.session.set_fps_cap(75.0)
+    assert app.controls.fps_cap == 120.0
+
+
 @pytest.mark.parametrize("settings,offered,active", [
     ({}, ["120", "240", "off"], 120.0), ({"fps_cap": 0.0}, ["120", "240", "off"], 0.0),
     ({"fps_cap": 90.0, "fps_target": 60.0}, ["60", "90", "240", "off"], 90.0)])
@@ -199,7 +207,7 @@ def test_the_caps_on_offer(start, settings, offered, active):
     app, frame = start(**settings)
     assert app.controls.fps_cap == active
     buttons = []
-    app.window.gui.button = lambda label: buttons.append(label)
+    app.window.gui.checkbox = lambda label, value: buttons.append(label) or value
     text = f"(at most {active:g})" if active else "(no cap)"
     assert any(line.startswith("FPS: ") and line.endswith(text) for line in frame())
     assert [label for label in buttons if label.startswith("FPS")] == [f"FPS cap: {cap}" for cap in offered]

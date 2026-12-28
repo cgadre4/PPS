@@ -11,7 +11,8 @@ from support import TEST_SETTINGS, make_engine
 from test_layering import MODULES
 
 SMALL = dataclasses.replace(TEST_SETTINGS, width=640, height=360, grid_w=512, grid_h=512, max_particles=5000,
-                            nbody_max_particles=300, initial_particles=2000, fps_target=50.0)
+                            nbody_max_particles=300, initial_particles=2000, nbody_initial_particles=2000,
+                            fps_target=50.0)
 
 
 class FakeWindow:
@@ -32,7 +33,7 @@ def test_the_app_is_as_big_as_its_settings(solver):
     app = build_app(dataclasses.replace(SMALL, solver=solver), window_factory=FakeWindow)
     engine, renderer, camera = app.engine, app.mesh_renderer, app.camera
     capacity = 5000 if solver == "pm" else 300
-    assert app.window.res == (app.width, app.height) == (camera.width, camera.height) == (640, 360)
+    assert app.window.res == (camera.width, camera.height) == (640, 360)
     assert app.frame_dt == 0.02 and app.controls.fps_cap == 50.0
     assert engine.grid == GridSpec(512, 512, 4.0)
     assert (engine.universe_w, engine.universe_h) == (2048, 2048) == engine.particles.size
@@ -43,7 +44,6 @@ def test_the_app_is_as_big_as_its_settings(solver):
         assert engine.pm_solver.phi_pad.shape == (512, 1024)
     assert renderer.picture == ViewSpec(640, 360)
     assert (renderer._presenter.view_w, renderer._presenter.view_h) == (640, 360)
-    assert app.circle_renderer.capacity == 300 and app.circle_renderer.render_pos_field.shape == (300,)
 
 
 def test_the_app_starts_with_the_configured_cell_sizes():
@@ -97,6 +97,6 @@ def test_only_the_app_loads_the_settings():
 
 
 def test_a_given_device_is_used():
-    engine = make_engine(100, device=torch.device("cpu"), grid_w=64, grid_h=64, width=100, height=100)
+    engine = make_engine(100, device=torch.device("cpu"), grid_w=64, grid_h=64, width=320, height=200)
     engine.step(0.01)
     assert engine.pos.device == engine.pm_solver.phi_pad.device == torch.device("cpu")

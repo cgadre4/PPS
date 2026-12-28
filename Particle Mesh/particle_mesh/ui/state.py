@@ -13,7 +13,6 @@ class ResolutionRequest:
     physics: int | None = None      # the wanted multiplier; None: leave it
     render: int | None = None
     announced: bool = False         # a frame with the notice is being drawn, or has been
-    problem: str = ""               # why the last one could not be granted
 
     @property
     def pending(self) -> bool:
@@ -25,14 +24,15 @@ class Controls:
     radius: float           # brush radius, screen pixels
     spawn_vel: float        # spawn velocity multiplier (x circular orbit speed for gravity)
     spawn_density: float    # spawned particles per screen pixel^2
-    log_time: float         # log10 of the time-scale multiplier
+    spawn_rate: float       # disks per second that a brush sprays
+    time_scale: float       # simulated time per frame, relative to 1 / FPS_TARGET s
     fps_cap: float          # frames per second at most; 0: as many as possible
+    brush_charge: str = "+"  # what the brush paints under a potential that uses charges: one of registry.CHARGES
     ui_open: bool = True    # panel visible
+    help_open: bool = False     # the list of keys is shown (in the panel)
     resolution: ResolutionRequest = field(default_factory=ResolutionRequest)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "Controls":
-        s = settings.slider
-        return cls(radius=s("brush_radius")[2], spawn_vel=s("spawn_velocity")[2],
-                   spawn_density=s("spawn_density")[2], log_time=s("time_scale_log")[2],
+        return cls(**{spec.attribute: spec.default for spec in settings.params.values() if spec.owner == "controls"},
                    fps_cap=settings.fps_target if settings.fps_cap is None else settings.fps_cap)

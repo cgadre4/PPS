@@ -1,5 +1,4 @@
 """The field solve's free-space convolution (kernels.convolution) against a float64 zero-padded reference."""
-import math
 
 import pytest
 import torch
@@ -8,11 +7,12 @@ from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels import taichi_launch
 from particle_mesh.kernels.convolution import TaichiConvolution, TorchConvolution, make_convolution
 from particle_mesh.kernels.grid_ops import neg_gradient
-from particle_mesh.physics.potentials import PotentialsManager, unit_params
-from support import DEVICE, machine_settings, make_engine
+from particle_mesh.physics.kernel_build import KernelBuild
+from particle_mesh.physics.potentials import PotentialsManager
+from particle_mesh.physics.registry import POTENTIALS
+from support import DEVICE, force_params, machine_settings, make_engine
 
-PARAMS = unit_params({'sigma': 5.0, 'softening_length': 1.5, 'force_range': math.inf})
-POTENTIALS = ('gravity', 'coulomb', 'harmonic', 'lennard_jones')
+PARAMS = force_params(sigma=5.0).unit()
 # rms force error allowed, relative to the rms force. This is float32 rounding in phi, whose range grows with the mesh:
 # measured 4e-6 (gravity) to 1.0e-5 (harmonic) at 64 cells and 1.9e-5 to 3.5e-5 at 256, the same on CPU and CUDA and
 # the same as rfft2 / irfft2 in float32.
@@ -23,7 +23,7 @@ DEVICES = sorted({'cpu', DEVICE.type})
 def _kernel(w, h, device, potential):
     """The potential's kernel with the inverse FFT's 1 / S^2 folded in, as the solver hands it over."""
     manager = PotentialsManager(GridSpec(w, h, 1.0), device)
-    return manager.get_fourier_kernel(potential, PARAMS).mul_(1.0 / manager.isolated_size ** 2)
+    return KernelBuild(manager, POTENTIALS[potential], PARAMS, 1.0 / manager.isolated_size ** 2).finish()
 
 
 def _density(w, h, device):

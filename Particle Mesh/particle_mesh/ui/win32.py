@@ -1,0 +1,174 @@
+"""
+Input that GGUI does not report, straight from the Windows message loop: the mouse wheel, every key press with its
+modifiers and repeats, and typed text. Taichi 1.7 GGUI (ti.ui.Window) only knows letters, arrows, Esc, Tab, Return,
+Backspace, Space and the modifiers, as keys that are down or not.
+
+The window procedure of the GGUI (GLFW) window is subclassed (comctl32 SetWindowSubclass), and every message is still
+passed on to GLFW, and so to ImGui. The hook runs on the thread that pumps the window's messages (the main thread, inside
+GGUI's event polling), so it only takes notes; ui.input reads them once per frame. Elsewhere, or if the window cannot be
+found, attach() returns None, and ui.input makes do with what GGUI reports.
+"""
+import atexit
+import ctypes
+import os
+import sys
+from typing import NamedTuple
+
+WM_KEYDOWN = 0x0100
+WM_CHAR = 0x0102
+WM_MOUSEWHEEL = 0x020A
+WM_NCDESTROY = 0x0082
+WHEEL_DELTA = 120               # one notch
+WAS_DOWN = 1 << 30              # WM_KEYDOWN's lParam: the key was down before, so this is a repeat
+VK_SHIFT, VK_CONTROL, VK_ALT = 0x10, 0x11, 0x12
+_SUBCLASS_ID = 0x5050           # any id unique to this hook on the window
+_MAX_PENDING = 256              # keys and characters kept while nobody reads them
+
+# Virtual key code -> name, for the keys whose code does not depend on the keyboard layout. Whatever is written on others
+# arrives as text
+KEY_NAMES = {
+    0x08: "backspace", 0x09: "tab", 0x0D: "enter", 0x1B: "escape", 0x20: "space", 0x23: "end", 0x24: "home",
+    0x25: "left", 0x26: "up", 0x27: "right", 0x28: "down", 0x2E: "delete",
+    **{code: chr(code).lower() for code in (*range(0x30, 0x3A), *range(0x41, 0x5B))},       # 0-9, a-z
+    **{0x70 + i: f"f{i + 1}" for i in range(24)},
+    0x6B: "plus", 0x6D: "minus",                        # on the number pad
+    0xBB: "plus", 0xBD: "minus", 0xBE: "period",        # VK_OEM_PLUS, _MINUS and _PERIOD: these three on any layout
+}
+
+
+class KeyPress(NamedTuple):
+    """One key that went down. key: "a".."z", "0".."9" or another of KEY_NAMES' values, whatever the modifiers."""
+    key: str
+    ctrl: bool = False
+    shift: bool = False
+    repeat: bool = False        # the key is being held down
+
+
+class WindowHook:
+    """Notes the wheel, the keys and the text that one window receives. Each take_*() returns what came since the last
+    one."""
+
+    def __init__(self, hwnd: int):
+        from ctypes import wintypes
+        self.hwnd = hwnd
+        self._notches = 0.0
+        self._keys = []
+        self._text = ""
+        self._attached = False
+        comctl = ctypes.WinDLL("comctl32")
+        lresult = ctypes.c_ssize_t
+        proc_type = ctypes.WINFUNCTYPE(lresult, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                                       ctypes.c_size_t, ctypes.c_size_t)
+        self._set = comctl.SetWindowSubclass
+        self._set.argtypes = [wintypes.HWND, proc_type, ctypes.c_size_t, ctypes.c_size_t]
+        self._set.restype = wintypes.BOOL
+        self._remove = comctl.RemoveWindowSubclass
+        self._remove.argtypes = [wintypes.HWND, proc_type, ctypes.c_size_t]
+        self._remove.restype = wintypes.BOOL
+        self._default = comctl.DefSubclassProc
+        self._default.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        self._default.restype = lresult
+        self._key_state = ctypes.WinDLL("user32").GetKeyState       # as of the message that is being handled
+        self._key_state.argtypes = [ctypes.c_int]
+        self._key_state.restype = ctypes.c_short
+        # Keep the ctypes callback alive as long as the window may call it
+        self._proc = proc_type(self._window_proc)
+
+    def _window_proc(self, hwnd, msg, wparam, lparam, subclass_id, ref_data):
+        if msg == WM_MOUSEWHEEL:
+            # The high word of wParam is the signed wheel delta, in multiples of WHEEL_DELTA per notch
+            self._notches += ctypes.c_short((wparam >> 16) & 0xFFFF).value / WHEEL_DELTA
+        elif msg == WM_KEYDOWN:
+            self._note_key(wparam, lparam)
+        elif msg == WM_CHAR:
+            character = chr(wparam & 0xFFFF)
+            if character.isprintable() and len(self._text) < _MAX_PENDING:
+                self._text += character
+        elif msg == WM_NCDESTROY:
+            self.detach()
+        return self._default(hwnd, msg, wparam, lparam)
+
+    def _down(self, code):
+        return self._key_state(code) < 0
+
+    def _note_key(self, code, flags):
+        name = KEY_NAMES.get(code)
+        # With Alt this is AltGr, which Windows reports as Ctrl + Alt: the user types a character, "@" for example
+        if name is not None and not self._down(VK_ALT) and len(self._keys) < _MAX_PENDING:
+            self._keys.append(KeyPress(name, self._down(VK_CONTROL), self._down(VK_SHIFT), bool(flags & WAS_DOWN)))
+
+    def ctrl_held(self) -> bool:
+        """Whether either Ctrl key is down, as of the last message. Not for AltGr."""
+        return self._down(VK_CONTROL) and not self._down(VK_ALT)
+
+    def attach(self) -> bool:
+        self._attached = bool(self._set(self.hwnd, self._proc, _SUBCLASS_ID, 0))
+        if self._attached:
+            # Remove the subclass before interpreter teardown, in case the window outlives Python's callback
+            atexit.register(self.detach)
+        return self._attached
+
+    def detach(self) -> None:
+        if self._attached:
+            self._attached = False
+            self._remove(self.hwnd, self._proc, _SUBCLASS_ID)
+
+    @property
+    def attached(self) -> bool:
+        return self._attached
+
+    def take_wheel(self) -> float:
+        """Wheel notches, positive = away from the user; fractional for high-resolution wheels and touchpads."""
+        notches, self._notches = self._notches, 0.0
+        return notches
+
+    def take_keys(self) -> list[KeyPress]:
+        """The keys that went down, in order. What is still down, and what was released, is for GGUI to say."""
+        keys, self._keys = self._keys, []
+        return keys
+
+    def take_text(self) -> str:
+        """The characters that were typed, as the keyboard layout has them."""
+        text, self._text = self._text, ""
+        return text
+
+
+def find_window(title: str) -> int | None:
+    """HWND of this process's top-level window with the given title, or None."""
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32")
+    enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [enum_proc_type, wintypes.LPARAM]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    pid = os.getpid()
+    found = []
+
+    def visit(hwnd, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid:
+            buf = ctypes.create_unicode_buffer(512)
+            user32.GetWindowTextW(hwnd, buf, 512)
+            if buf.value == title:
+                found.append(hwnd)
+                return False
+        return True
+
+    user32.EnumWindows(enum_proc_type(visit), 0)
+    return found[0] if found else None
+
+
+def attach(title: str) -> WindowHook | None:
+    """A WindowHook on this process's window with that title, or None (not Windows, no such window, or the subclass
+    failed)."""
+    if sys.platform != "win32":
+        return None
+    try:
+        hwnd = find_window(title)
+        if hwnd is None:
+            return None
+        hook = WindowHook(hwnd)
+        return hook if hook.attach() else None
+    except (OSError, AttributeError):
+        return None

@@ -1,7 +1,7 @@
 """
-What the user has chosen to look at: view toggles, colour ranges and the colour theme (ViewState), and the part of the
+What the user has chosen to look at: view toggles, colours and exposure (ViewState), and the part of the
 world on screen (ViewWindow).
-Pure Python (bottom layer), so the engine can hold one; the renderers and the panel read and write it.
+The app owns the one ViewState. Input and panel write it, the renderers read it, and the physics knows nothing of it.
 """
 from dataclasses import dataclass
 from typing import NamedTuple
@@ -23,20 +23,12 @@ class ViewWindow(NamedTuple):
 class ViewState:
     show_potential: bool = False
     show_field: bool = False
-    pot_min_log: float = 2.0
-    pot_max_log: float = 6.0
-    field_min_log: float = 0.0
-    field_max_log: float = 3.0
-    color_theme: int = 0
+    exposure: float = 0.0           # stops: +1 shows the picture as if there were twice as many particles
+    contrast: float = 1.0           # exponent of the curve from density to colour
+    auto_exposure: bool = True      # follow the picture; otherwise the exposure and the ends of the colours stay as they are
+    palette: int = 0            # index of the palette (render.palettes.Palettes)
+    color_by: str = "auto"      # what the colours of the particles stand for: a key of render.color_modes.MODES, or "auto"
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "ViewState":
-        s = settings.slider
-        return cls(
-            pot_min_log=s("potential_min_log")[2], pot_max_log=s("potential_max_log")[2],
-            field_min_log=s("field_min_log")[2], field_max_log=s("field_max_log")[2],
-        )
-
-
-# Names the engine forwards to its ViewState (engine.show_field is engine.view.show_field)
-VIEW_FIELDS = tuple(ViewState.__dataclass_fields__)
+        return cls(**{spec.attribute: spec.default for spec in settings.params.values() if spec.owner == "view"})

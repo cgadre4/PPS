@@ -1,0 +1,140 @@
+"""
+The interactions that can be selected, as a table: the force law of each and everything the rest of the program wants to
+know about it. The solvers, the engine, the renderers and the panel ask the table and test for no names. A new potential
+is a new row, plus a branch in taichi_impl.nbody_accel_kernel if none of the existing ones fits.
+"""
+import math
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import NamedTuple
+
+import torch
+
+from particle_mesh.kernels.interface import LJ_CORE
+
+
+class ForceParams(NamedTuple):
+    """Everything a force law depends on. There are no defaults, so that a forgotten value cannot go unnoticed."""
+    gravity: float
+    coulomb: float
+    spring_k: float
+    epsilon: float
+    sigma: float
+    softening_length: float
+    force_range: float              # screening range; math.inf: no screening
+
+    def unit(self) -> "ForceParams":
+        """With all strengths 1."""
+        return self._replace(gravity=1.0, coulomb=1.0, spring_k=1.0, epsilon=1.0)
+
+
+@dataclass(frozen=True)
+class Potential:
+    key: str
+    label: str
+    help: str
+    # Radial acceleration a(params, d) of a target towards a unit source at distance d (positive = pulled towards it).
+    # Both solvers use it, the PM one through its kernel, so they agree by construction
+    attraction: Callable[[ForceParams, torch.Tensor], torch.Tensor]
+    # The scalar in front of the force law for this many particles, applied to the field of the unit-strength law:
+    # changing it needs no kernel rebuild
+    strength: Callable[[ForceParams, int], float]
+    taichi_kind: int                                # the branch of taichi_impl.nbody_accel_kernel with the same law
+    params: tuple[str, ...]                         # its own params.PARAMS; softening and force range are common to all
+    thermal_speed: Callable[[ForceParams, int], float]  # rms speed of newly painted particles, at spawn velocity 1
+    speed_scale: Callable[[ForceParams, int], float]    # a typical speed of a scene of this many particles
+    uses_charge: bool = False       # the masses are charges of +1 and -1
+    signed: bool = False            # the potential of a scene lies on both sides of zero, and its sign means something
+    crowded: bool = False           # divide the force by potentials.Crowding
+    deconvolve: bool = True         # undo the smoothing of deposit and gather (PotentialsManager.deconvolve)
+    orbits: bool = False            # painted disks turn at the circular speed, times the spawn velocity
+
+    def shape(self, params: ForceParams) -> ForceParams:
+        """What the Fourier kernel is built from: params with all strengths, and sigma if the law has none, set to 1. A
+        kernel is up to date as long as this has not changed."""
+        return params.unit() if "sigma" in self.params else params.unit()._replace(sigma=1.0)
+
+
+def _softened(params, d):
+    """(Plummer-softened distance r = sqrt(d^2 + eps^2), factor exp(-r / range) of the force range)."""
+    r = torch.sqrt(d * d + params.softening_length ** 2)
+    return r, torch.exp(-r / params.force_range)
+
+
+def _inverse_distance(constant, params, d):
+    r, screen = _softened(params, d)
+    return constant * screen * d / (r * r)          # |a| = G m / r: the 2D law
+
+
+def _spring(params, d):
+    return params.spring_k * _softened(params, d)[1] * d
+
+
+def _lennard_jones(params, d):
+    """Linear in epsilon. Within LJ_CORE sigma the force stays what it is there."""
+    r, screen = _softened(params, d)
+    rf = r.clamp(min=LJ_CORE * params.sigma)
+    s6 = (params.sigma / rf) ** 6
+    return -24.0 * params.epsilon / rf * (2.0 * s6 * s6 - s6) * screen * d / r
+
+
+def _table(*rows):
+    return MappingProxyType({row.key: row for row in rows})
+
+
+# In the order in which they are shown
+POTENTIALS: Mapping[str, Potential] = _table(
+    Potential(
+        "gravity", "Gravity", "Every particle attracts every other one, as stars do",
+        attraction=lambda p, d: _inverse_distance(p.gravity, p, d),
+        strength=lambda p, n: p.gravity,
+        taichi_kind=0, params=("gravity",), orbits=True,
+        thermal_speed=lambda p, n: 0.0,
+        speed_scale=lambda p, n: math.sqrt(p.gravity * n)),
+    Potential(
+        "lennard_jones", "Lennard-Jones", "Atoms: they attract each other and repel when they touch",
+        attraction=_lennard_jones,
+        strength=lambda p, n: p.epsilon,
+        # Its sampled kernel has a huge, steep core, and the boosted high frequencies would ring that out past sigma: on
+        # a 2048^2 mesh with cells of 4 the attractive tail turned repulsive, and the force at 2 sigma was ~10x too strong
+        taichi_kind=3, params=("epsilon", "sigma"), crowded=True, signed=True, deconvolve=False,
+        thermal_speed=lambda p, n: 0.3 * math.sqrt(p.epsilon),
+        speed_scale=lambda p, n: math.sqrt(p.epsilon)),
+    Potential(
+        "harmonic", "Mutual springs", "Every pair of particles is joined by a spring",
+        attraction=_spring,
+        strength=lambda p, n: p.spring_k / max(n, 1),       # mean field: the force per unit of the total mass
+        taichi_kind=2, params=("spring_k",), orbits=True,
+        thermal_speed=lambda p, n: 0.0,
+        speed_scale=lambda p, n: math.sqrt(p.spring_k) * 1000.0),       # everything oscillates with frequency sqrt(k)
+    Potential(
+        "coulomb", "Coulomb", "Electric charges: equal ones repel, opposite ones attract each other",
+        attraction=lambda p, d: _inverse_distance(-p.coulomb, p, d),    # the solvers multiply by the target's charge
+        strength=lambda p, n: p.coulomb,
+        taichi_kind=1, params=("coulomb",), uses_charge=True, signed=True,
+        thermal_speed=lambda p, n: 0.1 * math.sqrt(p.coulomb * n),
+        speed_scale=lambda p, n: math.sqrt(p.coulomb * n)),
+)
+
+
+# What every one of them has besides its own `params`
+COMMON_PARAMS = ("gravity_range", "softening_length", "friction")
+# What the brush paints under a potential that uses charges: all positive, all negative, or each at random
+CHARGES = ("+", "-", "mixed")
+
+
+@dataclass(frozen=True)
+class GasModel:
+    key: str
+    label: str
+    help: str
+    uses_gamma: bool = False
+
+
+GAS_MODELS: Mapping[str, GasModel] = _table(
+    GasModel("none", "None", "Cold dust: particles pass through each other"),
+    GasModel("isothermal", "Isothermal", "The gas keeps its temperature: pressure grows with the density"),
+    GasModel("polytropic", "Polytropic", "The gas heats up when it is compressed: pressure grows faster than the density",
+             uses_gamma=True),
+)

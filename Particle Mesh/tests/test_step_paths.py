@@ -1,11 +1,15 @@
 """Step-path behaviour from the performance work (AUDIT §8: F02, F03, F04, F27, F32)."""
+import math
+
 import pytest
 import torch
 
 from particle_mesh import kernels as K
 from particle_mesh.kernels.grid_ops import neg_gradient
 from particle_mesh.physics import engine as E
-from support import CS, WORLD_H, WORLD_W
+from particle_mesh.physics import particles
+from particle_mesh.runtime import device
+from support import CS, DEVICE, WORLD_H, WORLD_W, SlowEvent, dense_disk
 
 
 def test_neg_gradient_matches_reference():
@@ -55,7 +59,7 @@ def test_field_interval_skips_solves(make_engine, monkeypatch):
     for _ in range(6):
         eng.step(1e-3)
     assert len(calls) == 3              # steps 0 (dirty and due), 2 and 4; steps 1, 3, 5 reuse the field
-    eng.add_galaxy(WORLD_W / 2, WORLD_H / 2, 50.0, count=1000, vel_mult=1.0)
+    eng.add_disk(WORLD_W / 2, WORLD_H / 2, 50.0, count=1000, vel_mult=1.0)
     before = len(calls)
     eng.step(1e-3)                      # step 6 is due anyway; spawn also forces a rebuild
     eng.step(1e-3)                      # step 7: skipped
@@ -67,10 +71,10 @@ def test_spawn_then_erase_flushes_orbit_speeds(make_engine):
     eng = make_engine(0)
     eng.precompute_kernel()
     cx, cy = WORLD_W / 2, WORLD_H / 2
-    eng.add_galaxy(cx, cy, 200.0, count=5000, vel_mult=1.0)
-    assert eng._pending_orbits
+    eng.add_disk(cx, cy, 200.0, count=5000, vel_mult=1.0)
+    assert eng.orbits.disks
     eng.remove_particles(10.0, 10.0, 5.0)               # erase far away (nothing there)
-    assert not eng._pending_orbits
+    assert not eng.orbits.disks
     speed = eng.vel[:eng.num_active].norm(dim=1)
     assert float(speed.median()) > 0.0
 
@@ -134,10 +138,10 @@ def _pair_velocity(eng, centre, **params):
     return eng.vel[0, 0].item()
 
 
-@pytest.mark.parametrize("potential,name", [("gravity", "G"), ("coulomb", "G"), ("harmonic", "spring_k")])
+@pytest.mark.parametrize("potential,name", [("gravity", "G"), ("coulomb", "coulomb"), ("harmonic", "spring_k")])
 @pytest.mark.parametrize("field_interval", [1, 2])
 def test_strength_acts_on_the_next_step_without_a_rebuild(make_engine, centre, potential, name, field_interval):
-    """G, the Coulomb constant and spring_k scale the gathered force: no kernel rebuild, no debounce, and they act
+    """G, the Coulomb constant and spring_k scale the gathered force: no kernel rebuild, no delay, and they act
     even on a step that reuses the field (FIELD_INTERVAL 2)."""
     eng = make_engine(2)
     eng.friction = 0.0
@@ -152,7 +156,7 @@ def test_strength_acts_on_the_next_step_without_a_rebuild(make_engine, centre, p
 
 
 def test_pressure_settings_act_on_steps_that_reuse_the_field(make_engine, centre):
-    """FIELD_INTERVAL 2: like G, the pressure's strength does not wait for the next solve, and neither does turning it
+    """FIELD_INTERVAL 2: like G, the gas's sound speed does not wait for the next solve, and neither does turning it
     off."""
     eng = make_engine(2)
     eng.friction = 0.0
@@ -168,9 +172,9 @@ def test_pressure_settings_act_on_steps_that_reuse_the_field(make_engine, centre
         eng.vel[:2] = 0.0
         eng.step(1e-6)
         return eng.vel[0, 0].item()
-    eng.pressure_strength = 10.0
+    eng.sound_speed = 2000.0
     v1 = kick()
-    eng.pressure_strength = 25.0
+    eng.sound_speed *= math.sqrt(2.5)
     assert v1 < 0.0 and kick() == pytest.approx(2.5 * v1, rel=1e-3)     # pushed away from its neighbour
     eng.set_pressure_model('none')
     assert abs(kick()) < 1e-3 * abs(v1) and eng.pm_solver.gas is None
@@ -237,9 +241,9 @@ CHANGES = {
     "write through a view": lambda e: e.pos[:e.num_active][:, 1].mul_(0.9),
     "write one row": lambda e: e.pos.__setitem__(0, torch.tensor([CX - 700.0, CY])),
     "write masses": lambda e: e.masses[:e.num_active:2].mul_(-1),
-    "spawn": lambda e: e.add_galaxy(CX, CY, 200.0, count=3000, vel_mult=0.0),
-    "spawn with orbit speeds": lambda e: e.add_galaxy(CX, CY, 200.0, count=3000, vel_mult=1.0),
-    "spawn, then erase": lambda e: (e.add_galaxy(CX, CY, 200.0, count=3000, vel_mult=1.0),
+    "spawn": lambda e: e.add_disk(CX, CY, 200.0, count=3000, vel_mult=0.0),
+    "spawn with orbit speeds": lambda e: e.add_disk(CX, CY, 200.0, count=3000, vel_mult=1.0),
+    "spawn, then erase": lambda e: (e.add_disk(CX, CY, 200.0, count=3000, vel_mult=1.0),
                                     e.remove_particles(CX, CY, 100.0)),
     "erase": lambda e: e.remove_particles(CX, CY, 300.0),
     "erase and refill to the same count": lambda e: (
@@ -297,14 +301,113 @@ def test_sort_is_due_not_scheduled(make_engine, monkeypatch):
     eng = make_engine(1000)
     eng.sort_interval = 4
     eng.precompute_kernel()
-    sorts, real = [], eng.particles.sort
-    monkeypatch.setattr(eng.particles, "sort", lambda: (sorts.append(eng.step_count), real())[1])
+    sorts, real = [], eng.particles.begin_sort
+    monkeypatch.setattr(eng.particles, "begin_sort", lambda: (sorts.append(eng.step_count), real())[1])
     for i in range(12):
         if i >= 3:
-            eng.add_galaxy(CX, CY, 50.0, count=100, vel_mult=1.0)
+            eng.add_disk(CX, CY, 50.0, count=100, vel_mult=1.0)
         eng.step(1e-3)
         assert eng.pm_solver.density_is_current(eng.particles) == eng.kernels.fused
-    assert sorts == [0, 4, 8]
+    assert sorts == [4, 8]                  # the start scene is in order
+
+
+@pytest.mark.parametrize("potential", ["gravity", "coulomb"])
+def test_added_particles_are_added_to_the_density(make_engine, monkeypatch, potential):
+    """Fused: the deposit of all the others does not have to be repeated for a few new ones, some of them off the mesh."""
+    eng = make_engine(5000)
+    if not eng.kernels.fused:
+        pytest.skip("needs the fused kernels")
+    eng.set_potential(potential)
+    eng.step(1e-3)
+    deposits, real = [], eng.kernels.deposit
+    monkeypatch.setattr(eng.kernels, "deposit", lambda *a: deposits.append(1) or real(*a))
+    for x in (CX, 10.0):
+        eng.add_disk(x, CY, 100.0, count=1000, charge="-")
+        assert eng.pm_solver.density_is_current(eng.particles)
+        assert (eng.pm_solver.density_grid - _fresh_density(eng)).abs().max() < 1e-3
+    del deposits[:]
+    eng.step(1e-3)
+    assert not deposits
+    eng.masses[:10] = 1                 # anything else that writes to them still counts
+    eng.step(1e-3)
+    assert deposits
+
+
+@pytest.mark.parametrize("potential", ["gravity", "coulomb"])
+@pytest.mark.parametrize("x,radius", [(CX, 300.0), (CX + 1.3, 3.0), (60.0, 200.0), (WORLD_W - 5.0, 40.0)])
+def test_erased_particles_are_taken_out_of_the_density(make_engine, monkeypatch, potential, x, radius):
+    """Fused: the deposit of all the others does not have to be repeated, also in the middle of a dense scene and at the edge
+    of the mesh. Where only erased particles were there is nothing left, and nowhere less than nothing: the gas takes a
+    power of the density, and Lennard-Jones takes what is left over for particles."""
+    eng = make_engine(5000)
+    if not eng.kernels.fused:
+        pytest.skip("needs the fused kernels")
+    eng.set_potential(potential)
+    for _ in range(3):
+        dense_disk(eng, x, CY, 1.3 * radius, 30000)
+    eng.masses[:eng.num_active:3] = 1
+    eng.step(1e-5)
+    deposits, real = [], eng.kernels.deposit
+    monkeypatch.setattr(eng.kernels, "deposit", lambda *a: deposits.append(1) or real(*a))
+    before, peak = eng.pm_solver.density_grid.abs().sum(), float(eng.pm_solver.density_grid.abs().max())
+    eng.remove_particles(x, CY, radius)
+    density, expected = eng.pm_solver.density_grid.clone(), _fresh_density(eng)
+    assert eng.pm_solver.density_is_current(eng.particles) and float(density.abs().sum()) < float(before) - 1000
+    assert float((density - expected).abs().max()) < 2e-5 * peak            # either is a sum of up to 28,000 floats
+    dx, dy = ((torch.arange(n, device=DEVICE) + 0.5) * eng.grid.cell_size - at
+              for n, at in ((eng.grid.width, x), (eng.grid.height, CY)))
+    inside = torch.hypot(dx, dy[:, None]) <= radius - 1.5 * eng.grid.cell_size
+    assert not density[inside].any()
+    if potential == "gravity":
+        assert float(density.min()) == 0.0
+    eng.step(1e-5)
+    assert not deposits
+
+
+@pytest.mark.skipif(DEVICE.type != "cuda", reason="only here a sort has an event to poll")
+def test_a_sort_is_spread_over_steps(make_engine, monkeypatch):
+    """It begins when it is due and ends in the first step that finds the GPU done, here the third one after that."""
+    eng = make_engine(5000)
+    if not eng.kernels.fused:
+        pytest.skip("needs the fused kernels")
+    monkeypatch.setattr(particles, "record_event", lambda device: (torch.cuda.synchronize(), SlowEvent(2))[1])
+    eng.sort_interval = 6
+    eng.precompute_kernel()
+    eng.pos[:9, 0], eng.vel[:9, 0] = 0.5, torch.arange(9, device=DEVICE) * -60.0        # they leave one after the other
+    sorting = []
+    for i in range(16):
+        if i in (7, 14):            # held up by orbit speeds, a step looks at the sort at its end
+            eng.add_disk(CX, CY, 50.0, count=100, vel_mult=1.0)
+        eng.step(1e-3)
+        sorting.append(eng.particles.sorting)
+        assert eng.pm_solver.density_is_current(eng.particles)
+        assert (eng.pm_solver.density_grid - _fresh_density(eng)).abs().max() < 1e-3
+        alive = int((eng.pos[:eng.num_active, 0] > 0).sum())
+        assert alive == eng.num_active - int(eng.particles.escaped)
+    assert [i for i, under_way in enumerate(sorting) if under_way] == [6, 7, 8, 12, 13, 14]
+    eng.settle()
+    assert eng.live_count == eng.num_active == alive == 5200 - 8
+
+
+@pytest.mark.skipif(DEVICE.type != "cuda", reason="only here a sort has an event to poll")
+def test_the_first_sort_on_a_mesh_is_waited_for(make_engine, monkeypatch):
+    """No more than one step goes over particles in no order. A start scene is made in order, so it needs no sort at all."""
+    eng = make_engine(5000)
+    if not eng.kernels.fused:
+        pytest.skip("needs the fused kernels")
+    monkeypatch.setattr(particles, "record_event", lambda device: (torch.cuda.synchronize(), SlowEvent(2))[1])
+    eng.sort_interval = 50
+    eng.precompute_kernel()
+    sorts, take = [], eng.particles._take
+    monkeypatch.setattr(eng.particles, "_take", lambda order: sorts.append(1) or take(order))
+    for begin, expected in ((lambda: None, 0), (lambda: eng.set_physics_multiplier(2), 1), (eng.restart, 0)):
+        begin()
+        del sorts[:]
+        eng.step(1e-4)
+        assert len(sorts) == expected and not eng.particles.sorting
+        for _ in range(5):
+            eng.step(1e-4)
+        assert len(sorts) == expected
 
 
 def test_step_returns_the_splat_of_the_moved_particles(make_engine):
@@ -345,7 +448,7 @@ def test_a_nearly_full_engine_reuses_the_slots_of_particles_that_left(make_engin
     eng.load_particles_from_array((torch.rand(300, 2) * 100 + 900).numpy())
     eng.settle()
     assert eng.num_active == 900
-    eng.add_galaxy(CX, CY, 100.0, count=300, vel_mult=1.0)
+    eng.add_disk(CX, CY, 100.0, count=300, vel_mult=1.0)
     assert eng.num_active == 1010
 
 
@@ -365,10 +468,22 @@ def test_erased_particles_are_gone_at_once(make_engine):
     assert eng.num_active == eng.live_count == 20000 - inside
 
 
+def test_a_field_that_is_dragged_leaves_nothing_behind(make_engine):
+    """device.const_tensor keeps whatever it is asked for, so it is not for what a slider can change."""
+    eng = make_engine(100, kernel_backend="torch")
+    eng.precompute_kernel()
+    eng.uniform_gravity_mag = 1.0
+    eng.step(1e-3)
+    kept = len(device._CONSTS)
+    for angle in range(20):
+        eng.uniform_gravity_angle = 10.0 * angle
+        eng.step(1e-3)
+    assert len(device._CONSTS) == kept
+
+
 def test_live_count_and_settle(make_engine):
     """Particles that leave are gone from the physics at once, from live_count within a few steps, and from the arrays at
     the next sort, clean-up or settle()."""
-    import time
     eng = make_engine(100)
     eng.G = 1e-6
     eng.precompute_kernel()
@@ -378,7 +493,7 @@ def test_live_count_and_settle(make_engine):
     assert float(_fresh_density(eng).sum()) == pytest.approx(90, abs=1e-3)
     for _ in range(E.PARKED_CLEANUP_INTERVAL - 1):              # up to just before the clean-up
         eng.step(1e-4)
-        time.sleep(1e-3)
+        torch.zeros(1, device=eng.device).item()                # waits for the GPU, so the count can arrive
     assert eng.live_count == 90
     assert eng.num_active == (100 if eng.kernels.fused else 90)
     eng.settle()

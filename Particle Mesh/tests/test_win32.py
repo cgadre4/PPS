@@ -1,0 +1,177 @@
+"""The window hook (ui/win32.py): Win32 window subclassing, exercised on a plain STATIC window made with ctypes. Also
+what stands in for its keys where there is no hook."""
+import ctypes
+import sys
+
+import pytest
+import taichi as ti
+
+from particle_mesh.ui import win32 as WH
+from particle_mesh.ui.input import GGUI_KEYS, KeyEdges
+from particle_mesh.ui.win32 import KeyPress
+
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="the hook is Windows-only")
+
+TITLE = "pps window hook test"
+
+
+@pytest.fixture
+def hwnd():
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32")
+    user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                       ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND,
+                                       wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID]
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.DestroyWindow.argtypes = [wintypes.HWND]
+    h = user32.CreateWindowExW(0, "STATIC", TITLE, 0, 0, 0, 64, 64, None, None, None, None)
+    assert h
+    yield h
+    user32.DestroyWindow(h)
+
+
+def _send(hwnd, msg, wparam=0, lparam=0):
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32")
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.SendMessageW.restype = ctypes.c_ssize_t
+    return user32.SendMessageW(hwnd, msg, wparam, lparam)
+
+
+def _wheel(hwnd, delta):
+    _send(hwnd, WH.WM_MOUSEWHEEL, (delta & 0xFFFF) << 16)
+
+
+@windows_only
+def test_find_window_by_title_in_this_process(hwnd):
+    assert WH.find_window(TITLE) == hwnd
+    assert WH.find_window(TITLE + " (missing)") is None
+    assert WH.attach(TITLE + " (missing)") is None
+
+
+@windows_only
+def test_hook_counts_notches_both_ways(hwnd):
+    hook = WH.attach(TITLE)
+    assert hook is not None and hook.attached
+    _wheel(hwnd, 120)
+    _wheel(hwnd, 240)
+    assert hook.take_wheel() == 3.0
+    assert hook.take_wheel() == 0.0                       # take_wheel() clears
+    _wheel(hwnd, -120)
+    _wheel(hwnd, 60)                                # high-resolution wheels send fractions of a notch
+    assert hook.take_wheel() == -0.5
+    hook.detach()
+    _wheel(hwnd, 120)
+    assert hook.take_wheel() == 0.0 and not hook.attached
+
+
+@windows_only
+def test_hook_passes_every_message_on(hwnd):
+    """The subclass must chain to the original window procedure (GLFW, and through it ImGui, in the app)."""
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32")
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    hook = WH.attach(TITLE)
+    text = ctypes.create_unicode_buffer("renamed through the hook")
+    WM_SETTEXT = 0x000C
+    _send(hwnd, WM_SETTEXT, 0, ctypes.addressof(text))
+    buf = ctypes.create_unicode_buffer(64)
+    user32.GetWindowTextW(hwnd, buf, 64)
+    assert buf.value == "renamed through the hook"
+    hook.detach()
+
+
+@windows_only
+def test_hook_detaches_when_the_window_is_destroyed():
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32")
+    user32.CreateWindowExW.restype = wintypes.HWND
+    h = user32.CreateWindowExW(0, "STATIC", TITLE + " 2", 0, 0, 0, 8, 8, None, None, None, None)
+    hook = WH.attach(TITLE + " 2")
+    assert hook.attached
+    user32.DestroyWindow(wintypes.HWND(h))
+    assert not hook.attached                        # WM_NCDESTROY removed the subclass
+
+
+def _press(hwnd, code, repeat=False):
+    _send(hwnd, WH.WM_KEYDOWN, code, 1 | (WH.WAS_DOWN if repeat else 0))
+
+
+@pytest.fixture
+def modifiers():
+    """modifiers(*codes): this thread's keyboard has these keys down, and no others."""
+    user32 = ctypes.WinDLL("user32")
+    before = (ctypes.c_ubyte * 256)()
+    user32.GetKeyboardState(before)
+
+    def hold(*codes):
+        state = (ctypes.c_ubyte * 256)()
+        for code in codes:
+            state[code] = 0x80
+        user32.SetKeyboardState(state)
+    hold()
+    yield hold
+    user32.SetKeyboardState(before)
+
+
+@windows_only
+def test_hook_reports_keys_by_name(hwnd, modifiers):
+    """Letters, digits, F-keys and signs, in order, each time the message says so."""
+    hook = WH.attach(TITLE)
+    for code in (0x41, 0x31, 0x70, 0xBE, 0x6B, 0x2E, 0xBA):         # A, 1, F1, '.', numpad +, Delete, one that varies
+        _press(hwnd, code)
+    _press(hwnd, 0x4E)
+    _press(hwnd, 0x4E, repeat=True)
+    assert hook.take_keys() == [*map(KeyPress, ("a", "1", "f1", "period", "plus", "delete", "n")),
+                                KeyPress("n", repeat=True)]
+    assert hook.take_keys() == []
+    hook.detach()
+
+
+@windows_only
+def test_hook_reports_modifiers(hwnd, modifiers):
+    hook = WH.attach(TITLE)
+    modifiers(WH.VK_CONTROL)
+    _press(hwnd, 0x5A)
+    modifiers(WH.VK_CONTROL, WH.VK_SHIFT)
+    _press(hwnd, 0x5A)
+    modifiers(WH.VK_CONTROL, WH.VK_ALT)             # AltGr + Q, which types "@" in Germany
+    _press(hwnd, 0x51)
+    assert hook.take_keys() == [KeyPress("z", ctrl=True), KeyPress("z", ctrl=True, shift=True)]
+    assert not hook.ctrl_held()
+    modifiers(WH.VK_CONTROL)                        # Windows sets it for either of the two keys
+    assert hook.ctrl_held()
+    modifiers()
+    assert not hook.ctrl_held()
+    hook.detach()
+
+
+@windows_only
+def test_hook_collects_text(hwnd):
+    hook = WH.attach(TITLE)
+    for character in "1.5?\r\x1b\u00e9":             # Enter and Esc are keys, not text
+        _send(hwnd, WH.WM_CHAR, ord(character))
+    assert hook.take_text() == "1.5?\u00e9" and hook.take_text() == ""
+    for _ in range(300):                            # nobody may read it for a long time
+        _send(hwnd, WH.WM_CHAR, ord("x"))
+        _press(hwnd, 0x41, repeat=True)
+    assert len(hook.take_text()) == len(hook.take_keys()) == WH._MAX_PENDING
+    hook.detach()
+
+
+def test_without_a_hook_the_edges_of_the_keys_do():
+    """The same names and modifiers, for everything that GGUI can report."""
+    held = set()
+    window = type("Window", (), {"is_pressed": staticmethod(held.__contains__)})
+    keys = KeyEdges(window, (*GGUI_KEYS, ti.ui.CTRL, ti.ui.SHIFT, ti.ui.LMB))
+
+    def presses(*down):
+        held.clear()
+        held.update(down)
+        keys.update()
+        return keys.presses()
+    assert presses(ti.ui.LMB, ti.ui.CTRL) == []
+    assert presses(ti.ui.CTRL, "z") == [KeyPress("z", ctrl=True)]
+    assert presses(ti.ui.CTRL, ti.ui.SHIFT, "z", "y") == [KeyPress("y", ctrl=True, shift=True)]
+    assert presses() == []
+    assert {press.key for press in presses(*GGUI_KEYS)} == set(GGUI_KEYS.values()) <= set(WH.KEY_NAMES.values())

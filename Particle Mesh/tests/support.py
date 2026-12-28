@@ -7,12 +7,17 @@ the machine's own profile are marked `machine` and use machine_settings().
 """
 import dataclasses
 import functools
+import math
+from types import SimpleNamespace
 
 import torch
 
+from particle_mesh.physics import spawner
 from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.physics.registry import POTENTIALS, ForceParams
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.settings import PROFILE_ENV, load_settings
+from particle_mesh.view_state import ViewState
 
 TEST_SETTINGS = dataclasses.replace(load_settings(environ={PROFILE_ENV: "base"}), hold_upload_heap=False)
 DEVICE = get_torch_device()
@@ -29,15 +34,69 @@ def machine_settings():
 
 
 def make_engine(n=0, solver='pm', settings=TEST_SETTINGS, device=None, **overrides):
-    """A deterministic engine with n particles: no uniform gravity, no sorting unless a test turns it on. overrides:
-    fields of the settings to replace."""
+    """A deterministic engine with n particles, evenly over a rectangle: no uniform gravity, no sorting unless a test turns
+    it on. overrides: fields of the settings to replace."""
     torch.manual_seed(0)
-    eng = SimulationEngine(dataclasses.replace(settings, initial_particles=n, solver=solver, **overrides), device)
+    values = {"initial_particles": n, "nbody_initial_particles": n, "start_scene": "rectangle", "solver": solver, **overrides}
+    eng = SimulationEngine(dataclasses.replace(settings, **values), device)
     eng.uniform_gravity_mag = 0.0
     eng.sort_interval = 0
     return eng
 
 
+def make_session(engine, settings=TEST_SETTINGS, camera=None, renderer=None, palettes=None, **options):
+    """A ui.session.Session around an engine (or something like one), without a window. renderer: default, one that has a
+    picture and nothing else. options: of the Session; without images, its folder is empty and the file dialog a stand-in."""
+    from particle_mesh.render.camera import SimulationCamera
+    from particle_mesh.ui.image_loader import Images
+    from particle_mesh.ui.session import Session
+    from particle_mesh.ui.state import Controls
+    camera = camera or SimulationCamera(settings.width, settings.height, settings.grid.world_w, settings.grid.world_h)
+    renderer = renderer or SimpleNamespace(picture=settings.view, render_multiplier=settings.render_multiplier,
+                                           legend=None)
+    palettes = palettes or SimpleNamespace(names=["one", "two", "three"], cycle=lambda index, step=1: (index + step) % 3)
+    return Session(engine, camera, Controls.from_settings(settings), ViewState.from_settings(settings), palettes, renderer,
+                   settings, **{"images": Images(browse=lambda: ("C:/x/picked.png", "picked.png"), scan=lambda: []), **options})
+
+
+def dense_disk(eng, x, y, radius, count):
+    """Add count particles at rest in a disk, whatever the potential: the brush paints crystals for Lennard-Jones."""
+    eng.load_particles_from_array(spawner.disk(count, x, y, radius, False, eng.device).cpu().numpy())
+
+
+def force_params(**values):
+    """ForceParams with round numbers, all but `values`."""
+    return ForceParams(**{"gravity": 1.0, "coulomb": 1.0, "spring_k": 0.1, "epsilon": 1000.0, "sigma": 40.0,
+                          "softening_length": 1.5, "force_range": math.inf, **values})
+
+
+def force_law(potential, distance, params):
+    """The acceleration towards a unit source, as an exact number."""
+    return float(POTENTIALS[potential].attraction(params, torch.tensor(float(distance), dtype=torch.float64)))
+
+
+def without_legend(frame):
+    """A frame as a NumPy array, [x, y, colour], black where the legend is."""
+    frame = frame.copy()
+    width, height = frame.shape[:2]
+    frame[width - int(0.3 * height):, :int(0.045 * height)] = 0
+    return frame
+
+
 def lit_fraction(image):
     """Share of the pixels of a frame ([x, y, rgba] in 0..1) that are not black."""
-    return float((image[..., :3].max(axis=-1) > 0.05).mean())
+    return float((image[::3, ::3, :3].max(axis=-1) > 0.05).mean())       # a ninth of them: 4K images take 0.1 s
+
+
+class SlowEvent:
+    """Stands in for the event of a sort: done after `queries` questions."""
+
+    def __init__(self, queries):
+        self.queries, self.waited = queries, False
+
+    def query(self):
+        self.queries -= 1
+        return self.queries < 0
+
+    def synchronize(self):
+        self.waited = True

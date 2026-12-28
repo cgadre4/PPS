@@ -4,12 +4,12 @@
     "HEIGHT": 1800,
     "FPS_TARGET": 120.0,
     "FPS_CAP": null,
+    "POINT_SIZE": "auto",
     "OVERLAP_FRAMES": "auto",
+    "INDEXED_IMAGE": "auto",
     "HOLD_UPLOAD_HEAP": "auto",
-    "pixels_per_arrow": 32,
-    "arrow_width": 0.0002,
     "arrow_length_scale": 1,
-    "arrow_head_size": 0.25,
+    "arrow_head_size": 0.35,
     "arrow_head_angle": 0.5,
     "ui_width": 0.15
   },
@@ -21,17 +21,21 @@
     "SORT_INTERVAL": 50,
     "FIELD_INTERVAL": 1,
     "CIC_DECONVOLVE": true,
+    "UNDO_MEMORY_MB": 4096,
     "FFT_KERNEL": "auto",
     "PHYSICS_GRID_W": 2048,
     "PHYSICS_GRID_H": 2048,
     "PHYSICS_CELL_SIZE": 4.0,
     "PHYSICS_CELL_MULTIPLIER": 1,
     "RENDER_CELL_MULTIPLIER": 1,
-    "ZOOM_INTENSITY_SCALE": 0.01,
-    "MIN_LOG_DENSITY": 0.0,
-    "MAX_LOG_DENSITY": 3.0,
     "SOLVER": "pm",
-    "initial_particles": 1000000
+    "initial_particles": 1000000,
+    "NBODY_INITIAL_PARTICLES": 8000,
+    "START_SCENE": "two_disks"
+  },
+  "nbody_sliders": {
+    "gravity": 64.0,
+    "coulomb": 50.0
   },
   "sliders": {
     "gravity": [
@@ -47,27 +51,27 @@
     "friction": [
       0.0,
       5.0,
-      0.1
+      0.0
     ],
-    "pressure": [
-      0.01,
-      10000.0,
-      1.0
+    "sound_speed": [
+      0.05,
+      2.0,
+      0.5
     ],
     "softening_length": [
       0.1,
       10.0,
       1.5
     ],
-    "time_scale_log": [
-      -2.0,
-      2.0,
-      0.0
+    "time_scale": [
+      0.01,
+      10.0,
+      1.0
     ],
     "brush_radius": [
       20.0,
       1000.0,
-      500.0
+      150.0
     ],
     "spawn_velocity": [
       -2.0,
@@ -79,25 +83,20 @@
       2.0,
       1.0
     ],
-    "potential_min_log": [
-      -2.0,
-      10.0,
+    "spawn_rate": [
+      0.5,
+      20.0,
       2.0
     ],
-    "potential_max_log": [
-      -2.0,
-      15.0,
-      6.0
-    ],
-    "field_min_log": [
-      -2.0,
-      10.0,
+    "exposure": [
+      -4.0,
+      4.0,
       0.0
     ],
-    "field_max_log": [
-      -2.0,
-      10.0,
-      3.0
+    "contrast": [
+      0.4,
+      2.5,
+      1.0
     ],
     "spring_k": [
       0.001,
@@ -110,14 +109,19 @@
       1000.0
     ],
     "sigma": [
-      1.0,
+      5.0,
       200.0,
       40.0
     ],
+    "coulomb": [
+      0.01,
+      1000.0,
+      0.5
+    ],
     "polytropic_gamma": [
-      0.0,
+      1.0,
       3.0,
-      1.0
+      1.6666666666666667
     ],
     "uniform_gravity_mag": [
       0.0,
@@ -138,11 +142,16 @@
       },
       "simulation": {
         "MAX_PARTICLES": 100000000,
+        "SORT_INTERVAL": 12,
         "PHYSICS_GRID_W": 8192,
         "PHYSICS_GRID_H": 8192,
         "PHYSICS_CELL_SIZE": 1.0
       }
     },
-    "xpu": {}
+    "xpu": {
+      "simulation": {
+        "UNDO_MEMORY_MB": 1024
+      }
+    }
   }
 }

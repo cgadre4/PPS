@@ -1,5 +1,6 @@
 """Every potential keeps its particles, and what makes that true for Lennard-Jones: the force held constant inside the
 core (kernels.interface.LJ_CORE) and the crowding that dense scenes divide it by (physics.potentials.Crowding)."""
+import itertools
 import math
 
 import pytest
@@ -7,16 +8,16 @@ import torch
 
 from particle_mesh.kernels.grid_ops import block_sums
 from particle_mesh.kernels.interface import LJ_CORE
-from particle_mesh.physics import engine as E
 from particle_mesh.physics.nbody_solver import own_tile_count
-from particle_mesh.physics.potentials import Crowding, attraction
-from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W
+from particle_mesh.physics.potentials import Crowding
+from particle_mesh.physics.registry import POTENTIALS
+from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, dense_disk, force_params
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2
 # One frame of the default brush at zoom 1
-BRUSH_RADIUS = TEST_SETTINGS.slider("brush_radius")[2]
-BRUSH_COUNT = int(math.pi * BRUSH_RADIUS ** 2 * TEST_SETTINGS.slider("spawn_density")[2])
+BRUSH_RADIUS = TEST_SETTINGS.param("brush_radius").default
+BRUSH_COUNT = int(math.pi * BRUSH_RADIUS ** 2 * TEST_SETTINGS.param("spawn_density").default)
 
 
 def _scene(make_engine, name, potential):
@@ -27,7 +28,9 @@ def _scene(make_engine, name, potential):
     eng.sort_interval = TEST_SETTINGS.sort_interval
     eng.set_potential(potential)
     if name == "brush":
-        eng.add_galaxy(CX, CY, BRUSH_RADIUS, count=BRUSH_COUNT, vel_mult=1.0)
+        eng.add_disk(CX, CY, BRUSH_RADIUS, count=BRUSH_COUNT, vel_mult=1.0)
+    elif name == "disk":
+        dense_disk(eng, CX, CY, BRUSH_RADIUS, BRUSH_COUNT)
     return eng
 
 
@@ -36,8 +39,8 @@ def _finite(eng):
     return bool(torch.isfinite(eng.pos[:n]).all() and torch.isfinite(eng.vel[:n]).all())
 
 
-@pytest.mark.parametrize("potential", E.POTENTIALS)
-@pytest.mark.parametrize("scene", ["start", "brush", "nbody"])
+@pytest.mark.parametrize("scene,potential", [*itertools.product(["start", "brush", "nbody"], POTENTIALS),
+                                             ("disk", "lennard_jones")])
 def test_a_second_of_every_potential_keeps_the_particles(make_engine, scene, potential):
     eng = _scene(make_engine, scene, potential)
     before = eng.num_active
@@ -52,13 +55,13 @@ def test_a_second_of_every_potential_keeps_the_particles(make_engine, scene, pot
 # ---- the force law
 
 def test_the_force_is_constant_inside_the_core_and_continuous():
-    p = {"epsilon": 1000.0, "sigma": 40.0, "softening_length": 0.0, "force_range": math.inf}
-    edge = LJ_CORE * p["sigma"]
-    a = attraction("lennard_jones", p, torch.tensor([1e-3, 1.0, 0.5 * edge, edge, edge * (1 + 1e-9)],
-                                                    dtype=torch.float64))
+    p = force_params(softening_length=0.0)
+    edge = LJ_CORE * p.sigma
+    a = POTENTIALS["lennard_jones"].attraction(p, torch.tensor([1e-3, 1.0, 0.5 * edge, edge, edge * (1 + 1e-9)],
+                                                               dtype=torch.float64))
     assert torch.allclose(a, a[3].expand(5), rtol=1e-6)
     s6 = LJ_CORE ** -6
-    assert float(a[3]) == pytest.approx(-24.0 * p["epsilon"] / edge * (2.0 * s6 * s6 - s6), rel=1e-12)
+    assert float(a[3]) == pytest.approx(-24.0 * p.epsilon / edge * (2.0 * s6 * s6 - s6), rel=1e-12)
 
 
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
@@ -122,7 +125,7 @@ def _sync():
 def test_what_resets_the_crowding(make_engine, solver, count):
     eng = make_engine(0, solver)
     eng.set_potential("lennard_jones")
-    eng.add_galaxy(CX, CY, 200.0, count=count, vel_mult=0.0)
+    dense_disk(eng, CX, CY, 200.0, count)
     eng.step(1e-6)
     dense = _held(eng)
     assert dense > 10.0
@@ -132,7 +135,10 @@ def test_what_resets_the_crowding(make_engine, solver, count):
     eng.softening_length = 3.0
     eng.precompute_kernel()
     eng.step(1e-6)
+    eng.set_potential("lennard_jones")              # the active one: nothing happens
+    eng.step(1e-6)
     assert _held(eng) == dense
+    eng.set_potential("gravity")
     eng.set_potential("lennard_jones")
     eng.step(1e-6)
     assert _held(eng) < 0.5 * dense
@@ -145,7 +151,7 @@ def test_painting_after_erasing_everything(make_engine, solver, start, count, so
     step after the erase is one that sorts, so it drops them all and solves for no field."""
     def paint(eng):
         torch.manual_seed(5)
-        eng.add_galaxy(CX, CY, BRUSH_RADIUS, count=count, vel_mult=1.0)
+        dense_disk(eng, CX, CY, BRUSH_RADIUS, count)
         for _ in range(3):
             eng.step(DT)
         eng.settle()
@@ -173,12 +179,14 @@ def test_a_sigma_drag_measures_the_scene_again(make_engine):
 
     def step():
         eng.step(1e-6)
-        return _held(eng), torch.stack(eng._field_at(0, eng.num_active))
+        return _held(eng), torch.stack(eng._field_at(slice(0, eng.num_active)))
     held, force = step()
     for sigma in (200.0, 40.0):
         eng.sigma = sigma
         before = _held(eng)
-        assert step()[0] == before                  # the field still comes from the old kernel, so its tiles count
+        # The field still comes from the old kernel, so its tiles count. Not exactly equal: the GPU adds up the density in
+        # another order every time
+        assert step()[0] == pytest.approx(before, rel=1e-6)
         eng.precompute_kernel()
         there = step()
     assert before > 10.0 * held

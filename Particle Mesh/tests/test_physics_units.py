@@ -11,7 +11,7 @@ def _pair_accel(make_engine, solver, potential, sep, q=(1, 1), G=1.0, spring_k=0
     """Acceleration of the left particle of a pair after one tiny step from rest."""
     eng = make_engine(2, solver)
     eng.potential_type = potential
-    eng.G = G
+    eng.G = eng.coulomb = G
     eng.spring_k = spring_k
     eng.gravity_range = 8192.0
     eng.friction = 0.0
@@ -49,10 +49,10 @@ def test_pm_matches_nbody_harmonic(make_engine):
 def _clump(make_engine, n, radius, potential='gravity', mixed_charge=False):
     eng = make_engine(0)
     eng.potential_type = potential
-    eng.G = 1e-6
+    eng.G = eng.coulomb = 1e-6
     eng.friction = 0.0
     eng.pressure_model = 'isothermal'
-    eng.pressure_strength = 100.0
+    eng.sound_speed = 10.0 / math.sqrt(eng.G * n)         # 10 units/s, whatever n is
     eng.precompute_kernel()
     cx, cy = WORLD_W / 2.0, WORLD_H / 2.0
     g = torch.Generator(device=eng.device).manual_seed(3)
@@ -95,7 +95,7 @@ def test_spawned_galaxy_equilibrium(make_engine, vel_mult, expect_stable, unifor
     eng.uniform_spawn = uniform_spawn
     eng.precompute_kernel()
     cx, cy = WORLD_W / 2.0, WORLD_H / 2.0
-    eng.add_galaxy(cx, cy, 300.0, count=200000, vel_mult=vel_mult)
+    eng.add_disk(cx, cy, 300.0, count=200000, vel_mult=vel_mult)
     centre = torch.tensor([cx, cy], device=eng.device)
     r0 = (eng.pos[:eng.num_active] - centre).norm(dim=1).median().item()
     ratios = []
@@ -114,7 +114,7 @@ def test_nbody_galaxy_equilibrium(make_engine):
     eng = make_engine(0, 'nbody')
     eng.friction = 0.0
     cx, cy = WORLD_W / 2.0, WORLD_H / 2.0
-    eng.add_galaxy(cx, cy, 300.0, count=5000, vel_mult=1.0)
+    eng.add_disk(cx, cy, 300.0, count=5000, vel_mult=1.0)
     centre = torch.tensor([cx, cy], device=eng.device)
     r0 = (eng.pos[:eng.num_active] - centre).norm(dim=1).median().item()
     for _ in range(60):

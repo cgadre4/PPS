@@ -1,20 +1,26 @@
 """Nothing a frame does may wait for the GPU: with overlapped presentation (render.frame_presenter) a single wait costs
 the whole overlap. Work is queued on the GPU, then the call has to return while that work still runs."""
+import dataclasses
+
 import pytest
 import torch
 
 from particle_mesh import kernels as K
+from particle_mesh.physics.history import History
+from particle_mesh.physics.strokes import Stroke
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.colormap import Palettes
-from particle_mesh.render.themes import THEMES
+from particle_mesh.render.color_modes import MODES
+from particle_mesh.render.follow import EVERY
+from particle_mesh.render.palettes import Palettes
+from particle_mesh.view_state import ViewState
 from support import DEVICE
 
 # With the machine's settings: the field solve of the 8192 mesh is not the one of the smaller meshes
 pytestmark = [pytest.mark.machine,
               pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
                                  reason="frames overlap on CUDA with the fused kernels only")]
-LOAD_MS = 150.0
+LOAD_MS = 80.0
 
 
 @pytest.fixture(scope="module")
@@ -60,9 +66,10 @@ class Scene:
         self.eng = eng
         eng.precompute_kernel()
         self.camera = SimulationCamera(eng.settings.width, eng.settings.height, eng.universe_w, eng.universe_h)
-        self.renderer = MR.MeshRenderer(eng.kernels, eng.settings, overlap=True)
-        self.palettes = Palettes(THEMES, eng.device)
-        self.theme = 0
+        self.renderer = MR.MeshRenderer(eng.kernels, eng.settings, overlap=True, indexed=True)
+        self.palettes = Palettes(eng.device)
+        self.palette = 0
+        self.view = ViewState.from_settings(eng.settings)
         self.centre = eng.universe_w / 2, eng.universe_h / 2
         self.zoom_in = False
 
@@ -71,8 +78,8 @@ class Scene:
 
     def draw(self):
         """Everything of a density frame up to GGUI's hand-off, which has to wait for the frame before."""
-        colors = self.palettes.get(self.theme)
-        image = self.renderer._density_image(self.step(), self.camera, colors)
+        colors = self.palettes.get(self.palette)
+        image = self.renderer._image(self.eng, self.camera, colors, self.view, self.step())
         self.renderer._presenter.submit(image)
 
     def zoom(self):
@@ -83,28 +90,148 @@ class Scene:
         self.zoom()
         self.draw()
 
-    def change_theme_and_draw(self):
-        self.theme = self.palettes.cycle(self.theme)
+    def zoom_deeper_and_draw(self):
+        """Dots of another size in every frame."""
+        self.camera.zoom_around_mouse(self.camera.width / 3, self.camera.height / 3, 1.3 if self.camera.zoom > 7.0 else 8.0)
+        self.draw()
+
+    def draw_without_dots(self):
+        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0)
+        self.draw()
+
+    def change_palette_and_draw(self):
+        self.palette = self.palettes.cycle(self.palette)
+        self.draw()
+
+    def measure_the_exposure(self):
+        """In one of these frames a measurement begins, in another it is collected."""
+        for _ in range(EVERY + 1):
+            self.renderer._density_image(self.step(), self.eng, self.camera, self.palettes.get(0), self.view)
+
+    def draw_a_new_scene(self):
+        """The exposure jumps to the next measurement."""
+        self.eng.clear()
+        self.eng.add_disk(*self.centre, 200.0, count=2000)
+        self.draw()
+
+    def drag_the_exposure(self):
+        """Another colour table in every frame."""
+        self.view.exposure = (self.view.exposure + 0.1) % 2.0
+        self.view.contrast = 1.0 + self.view.exposure / 10.0
+        self.draw()
+
+    def drag_the_exposure_zoomed_out(self):
+        """And one that averages. Without dots, as in a scene of many particles."""
+        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0)
+        if self.camera.zoom == 1.0:
+            self.camera.zoom_around_mouse(100.0, 100.0, 0.7)
+        self.drag_the_exposure()
+
+    def measure_every_color_mode(self):
+        """In dots and without: each mode begins a scale of its own, follows it and keeps it."""
+        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0 if self.zoom_in else 2)
+        self.zoom_in = not self.zoom_in
+        for mode in MODES.values():
+            if mode.uses_charge:
+                continue
+            self.view.color_by = mode.key
+            for _ in range(EVERY + 1):
+                self.renderer._density_image(self.step(), self.eng, self.camera, self.palettes.get(0), self.view)
+
+    def draw_charges(self):
+        if self.eng.potential_type != "coulomb":
+            self.eng.set_potential("coulomb")
+        self.draw()
+
+    def fit_and_draw_the_edge(self):
+        self.eng.particles.extent()
+        self.camera.zoom_around_mouse(0.0, 0.0, 1e-9)
         self.draw()
 
     def zoom_with_arrows(self):
         self.zoom()
-        view = self.eng.view
-        self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera), self.palettes.get(0),
-                                       view.field_min_log, view.field_max_log)
+        self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera))
+
+    def measure_the_forces(self):
+        """In the frames of a measurement of what the arrows show, with a uniform field."""
+        self.eng.uniform_gravity_mag = 50.0
+        for _ in range(EVERY + 1):
+            self.step()
+            self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera))
 
     def zoom_the_potential(self):
         self.zoom()
-        self.renderer._potential_image(self.eng, self.camera, self.palettes.get(0), self.eng.view)
+        self.renderer._potential_image(self.eng, self.camera, self.palettes.get(0), self.view)
+
+    def measure_the_potential(self):
+        """In dots of a frame: its range is measured, collected and followed."""
+        for _ in range(EVERY + 1):
+            self.eng.step(1e-3)
+            self.renderer._potential_image(self.eng, self.camera, self.palettes.get(0), self.view)
 
     def paint(self):
-        self.eng.add_galaxy(*self.centre, 200.0, count=2000, vel_mult=1.0)
+        self.eng.add_disk(*self.centre, 200.0, count=2000, vel_mult=1.0)
+        self.step()
+
+    def refresh(self):
+        """A frame while paused: a painted disk gets its speeds, and the arrows follow a slider of the forces."""
+        self.eng.add_disk(*self.centre, 200.0, count=2000, vel_mult=1.0)
+        self.eng.softening_length += 0.01
+        self.eng.refresh(1e-3, need_field=True)
+        window = self.renderer.window(self.camera)
+        counts = self.eng.kernels.splat_view(self.eng.pos, self.eng.num_active, window)
+        self.renderer._density_image(counts, self.eng, self.camera, self.palettes.get(0), self.view)
+        self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera))
+
+    def refresh_with_pressure(self):
+        self.eng.set_pressure_model("isothermal")
+        self.eng.sound_speed *= 0.98
+        self.eng.refresh(1e-3, need_field=True)
+
+    def edit_and_undo(self):
+        """The first frame of a click, and undoing it. Restoring asks for a sort, which must not wait either."""
+        self.history = getattr(self, "history", None) or History(self.eng, 2 ** 30)
+        self.eng.sort_interval = 50
+        self.history.record("paint")
+        self.paint()
+        self.history.undo()
         self.step()
 
     def paint_charges(self):
         if self.eng.potential_type != "coulomb":
             self.eng.set_potential("coulomb")
-        self.paint()
+        self.eng.add_disk(*self.centre, 200.0, count=2000, vel_mult=1.0, charge="mixed")
+        self.step()
+
+    def sort_while_the_gpu_is_behind(self):
+        """Three steps, a sort due in every one. Whatever was under way, one of them finishes or begins a sort and the last
+        one finds a sort that the GPU has not even started."""
+        self.eng.sort_interval = 1
+        for _ in range(3):
+            self.step()
+
+    def draw_while_sorting(self):
+        self.eng.sort_interval = 1
+        self.draw()
+
+    def spray(self, radius=200.0, seconds=0.1):
+        """A frame of a drag."""
+        if not hasattr(self, "stroke"):
+            self.stroke, self.dragged = Stroke(self.eng, radius, 20000, vel_mult=1.0), 0.0
+            self.stroke.begin(self.centre[0] - 500.0, self.centre[1])
+        self.dragged += 50.0
+        self.stroke.spray(self.centre[0] - 500.0 + self.dragged, self.centre[1], seconds)
+        self.step()
+
+    def spray_while_sorting(self):
+        """The slots of the stroke are corrected by every sort."""
+        self.eng.sort_interval = 1
+        for _ in range(3):
+            self.spray()
+
+    def spray_over_the_edge(self):
+        self.centre = 500.0, self.centre[1]
+        self.spray()
 
     def erase(self):
         self.eng.remove_particles(*self.centre, 100.0)
@@ -115,28 +242,60 @@ class Scene:
             self.eng.set_potential("lennard_jones")
         self.step()
 
+    def paint_over_the_edge(self):
+        self.eng.add_disk(10.0, self.centre[1], 200.0, count=2000, vel_mult=1.0)
+        self.step()
+
+    def lennard_jones_stroke(self):
+        """A drag: every frame offers places that are new, some of them taken by the particles of the scene."""
+        self.lennard_jones()
+        self.spray(150.0, 1.0)
+        self.eng.end_erasing()
+        self.step()
+
     def drag_softening_with_pressure(self):
         self.eng.set_pressure_model("isothermal")
         self.eng.softening_length += 0.01
+        self.eng.pm_solver._smooth_key = None       # as if that were a new smoothing length every time
         self.step()
 
 
-@pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "change_theme_and_draw", "zoom_with_arrows",
-                                    "zoom_the_potential", "paint", "paint_charges", "erase",
-                                    "lennard_jones", "drag_softening_with_pressure"])
+@pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "zoom_deeper_and_draw", "fit_and_draw_the_edge",
+                                    "draw_without_dots", "change_palette_and_draw", "zoom_with_arrows", "measure_the_forces",
+                                    "zoom_the_potential", "measure_the_potential",
+                                    "measure_the_exposure", "draw_a_new_scene",
+                                    "drag_the_exposure", "drag_the_exposure_zoomed_out",
+                                    "measure_every_color_mode", "draw_charges", "paint", "paint_charges", "erase",
+                                    "sort_while_the_gpu_is_behind", "draw_while_sorting",
+                                    "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
+                                    "drag_softening_with_pressure", "refresh", "refresh_with_pressure",
+                                    "edit_and_undo", "spray", "spray_while_sorting", "spray_over_the_edge"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 
 
-def test_nbody_lennard_jones_solve_does_not_wait(make_machine_engine, queue_work):
-    """The solve with its crowding, and the poll. Not the whole step: in N-body that counts the escapes, one sync."""
-    eng = make_machine_engine(5000, "nbody")
-    eng.set_potential("lennard_jones")
+def test_no_stage_of_a_kernel_build_waits(make_machine_engine, queue_work):
+    """Every fourth step of a drag does the same stage (physics.kernel_build)."""
+    scene = Scene(make_machine_engine(20000))
+    for _ in range(4):
+        scene.drag_softening_with_pressure()
+    version, waited = scene.eng.pm_solver.kernel_version, []
+    for _ in range(8):
+        torch.cuda.synchronize()
+        event = queue_work()
+        scene.drag_softening_with_pressure()
+        waited.append(event.query())
+    assert scene.eng.pm_solver.kernel_version == version + 2
+    assert not any(all(waited[stage::4]) for stage in range(4)), waited
 
-    def solve():
-        eng.nbody_solver.solve(eng.pos[:5000], eng.masses[:5000], "lennard_jones", eng._physics_params())
-        eng.crowding.poll()
-    assert not waits(solve, queue_work)
+
+@pytest.mark.parametrize("potential", ["gravity", "lennard_jones"])
+def test_an_nbody_step_does_not_wait(make_machine_engine, queue_work, potential):
+    """As long as no particle leaves the mesh. That is counted, too."""
+    eng = make_machine_engine(5000, "nbody")
+    eng.set_potential(potential)
+    assert not waits(lambda: eng.step(1e-4), queue_work)
+    assert eng.num_active == 5000
 
 
 def test_the_check_notices_a_wait(queue_work):

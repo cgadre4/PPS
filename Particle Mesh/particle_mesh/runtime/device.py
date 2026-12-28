@@ -51,12 +51,6 @@ def taichi_shares_memory(device: torch.device) -> bool:
     return False
 
 
-def to_taichi(tensor: torch.Tensor) -> torch.Tensor:
-    """Tensor to hand to field.from_torch(): as-is when Taichi shares its memory, else one explicit host copy
-    (passing a device tensor would make Taichi copy it to the host AND back again after the kernel)."""
-    return tensor if taichi_shares_memory(tensor.device) else tensor.cpu()
-
-
 def record_event(device: torch.device) -> torch.Event | None:
     """An event on the device's current stream that completes when all work queued so far has (None on the CPU, where
     everything has already happened)."""
@@ -67,10 +61,22 @@ def record_event(device: torch.device) -> torch.Event | None:
     return event
 
 
+@functools.cache
+def copy_stream(device: torch.device) -> torch.Stream | None:
+    """The stream for copies that may run beside the kernels of the current stream: one per device, on CUDA. None
+    elsewhere: on Intel XPU it has not been tried."""
+    return torch.cuda.Stream(device) if device.type == 'cuda' else None
+
+
 def empty_cache(device: torch.device) -> None:
     """Give the device memory that torch keeps for reuse back to the driver, so that it can be cut up differently."""
     if device.type != 'cpu':
         getattr(torch, device.type).empty_cache()
+
+
+def random_state(device: torch.device) -> torch.Tensor:
+    """The state of torch's generator for a device, to make the same random numbers again (torch.Generator.set_state)."""
+    return torch.get_rng_state() if device.type == 'cpu' else getattr(torch, device.type).get_rng_state(device)
 
 
 def host_buffer(shape: int | Sequence[int], dtype: torch.dtype) -> torch.Tensor:
@@ -113,15 +119,37 @@ class AsyncCounter:
             self._event = record_event(self._source.device)
         return self.value
 
-    def reset(self) -> None:
-        """The source was reset on the device: forget the readback in flight."""
-        self.value = 0
+    def reset(self, value: int = 0) -> None:
+        """The source was set to something else on the device, to `value` as far as the host knows: forget the readback in
+        flight."""
+        self.value = value
         self._event = None
+
+
+class Readback:
+    """One or a few values on the device, for whoever can wait a few frames for them instead of for the GPU."""
+
+    def __init__(self, source: torch.Tensor):
+        """source: a small tensor. It is copied now, so it may be overwritten."""
+        self._host = host_buffer(source.shape, source.dtype)
+        self._host.copy_(source, non_blocking=self._host.is_pinned())
+        self._event = record_event(source.device)
+
+    def poll(self) -> int | float | list | None:
+        """The value (a list of them, unless the source was 0-dim), or None as long as it has not arrived."""
+        return self._host.tolist() if self._event is None or self._event.query() else None
+
+    def wait(self) -> int | float | list:
+        """The value. Waits for the GPU."""
+        if self._event is not None:
+            self._event.synchronize()
+        return self._host.tolist()
 
 
 def const_tensor(values: tuple, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
     """Small constant tensor, created once per (values, device, dtype). Creating it per call costs a host->device
-    copy and an implicit queue sync on every step (AUDIT §8 F07)."""
+    copy and an implicit queue sync on every step (AUDIT §8 F07). Only for true constants: it keeps all of them, so what a
+    slider can change would pile up."""
     key = (values, str(device), dtype)
     t = _CONSTS.get(key)
     if t is None:

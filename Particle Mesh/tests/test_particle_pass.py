@@ -53,12 +53,17 @@ def _state(edges=True):
     return pos, vel, mass, phi, rho
 
 
-# Accelerations of the order of the field's
-GASES = {"no gas": None, "isothermal": (4.0, 1.0, 0.3), "polytropic": (3.0, 1.4, 0.3)}
+# (cells of the mesh per cell of the density, sound speed^2, gamma, floor, reference, cap). Accelerations of the order of the
+# field's; the cap acts in about half the cells
+GASES = {"no gas": None, "isothermal": (1, 4.0, 1.0, 0.3), "polytropic": (1, 3.0, 1.4, 0.3, 0.5, 1.1),
+         "coarse isothermal": (2, 4.0, 1.0, 0.3), "coarse polytropic": (4, 3.0, 1.4, 0.3, 0.5, 1.1)}
 
 
 def _gas(rho, model, device=CPU):
-    return Gas(rho.to(device), *GASES[model]) if GASES[model] else None
+    if GASES[model] is None:
+        return None
+    stride, *scalars = GASES[model]
+    return Gas(rho[::stride, ::stride].contiguous().to(device), stride * CS, *scalars)
 
 
 def _store(backend, device, pos, vel, mass, tile=8, sort=True):
@@ -150,17 +155,17 @@ def test_force_is_not_halved_at_any_edge(block_local, device):
 
 
 @pytest.mark.parametrize("device", {CPU, DEVICE if ON_CUDA else CPU}, ids=str)
-@pytest.mark.parametrize("sigma", [1.0, 10.0])
-def test_smoothing_matches_the_torch_backend(device, sigma):
+@pytest.mark.parametrize("sigma,stride", [(1.0, 1), (10.0, 1), (5.0, 2), (10.0, 4)])
+def test_smoothing_matches_the_torch_backend(device, sigma, stride):
     """On a row-padded buffer whose other columns are garbage, with a kernel wider than the distance to the edges."""
     rho = _state()[4]
     padded = torch.full((H, 2 * W), float('nan'))
     padded[:, :W] = rho
-    weights = gaussian_weights(sigma, device)
-    out = K.TaichiBackend().smooth(padded.to(device), W, weights)
-    assert out.shape == (H, W) and out.is_contiguous()
-    reference = K.TorchBackend().smooth(padded, W, weights.cpu())
-    assert torch.equal(reference, gaussian_smooth(rho, weights.cpu()))
+    weights = gaussian_weights(sigma, device, stride)
+    out = K.TaichiBackend().smooth(padded.to(device), W, weights, stride)
+    assert out.shape == (H // stride, W // stride) and out.is_contiguous()
+    reference = K.TorchBackend().smooth(padded, W, weights.cpu(), stride)
+    assert torch.equal(reference, gaussian_smooth(rho, weights.cpu(), stride))
     assert (out.cpu() - reference).abs().max() <= 2e-6 * reference.max()
 
 

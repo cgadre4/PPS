@@ -18,7 +18,11 @@ Grid layout: physics grids are (H, W) row-major, indexed [j, i]; flat index = j 
 """
 import torch
 
+from particle_mesh.kernels.interface import LATTICE_MARGIN, ROW_HEIGHT
 from particle_mesh.runtime.device import const_tensor as _const
+
+# Particles per chunk of mark_occupied (bounds the temporaries, int64 indices among them)
+_MARK_CHUNK = 1 << 22
 
 
 class Buffers:
@@ -113,21 +117,25 @@ def _gather(buf, stencil):
 
 def gather_integrate(buffers: Buffers, stencil: CICStencil, pos: torch.Tensor, vel: torch.Tensor, mass: torch.Tensor,
                      num_active: int, force_x: torch.Tensor, force_y: torch.Tensor, dt: float, damping: float,
-                     use_charge: bool, strength: float, accel_x: torch.Tensor | None = None,
-                     accel_y: torch.Tensor | None = None, uniform_accel: tuple[float, float] = (0.0, 0.0)) -> None:
+                     use_charge: bool, strength: float,
+                     pressure: tuple[torch.Tensor, torch.Tensor, CICStencil] | None = None,
+                     uniform_accel: tuple[float, float] = (0.0, 0.0)) -> None:
     """Interpolate forces at the particles, kick and drift (semi-implicit Euler), in place.
-    force_x/force_y are scaled by `strength` and, with use_charge, by each particle's +/-1 charge; accel_x/accel_y
-    (optional grids: gas pressure) and uniform_accel (uniform gravity) are added without those factors."""
+    force_x/force_y are scaled by `strength` and, with use_charge, by each particle's +/-1 charge. pressure (the x and y
+    accelerations of the gas on a grid of its own, and the particles' stencil there) and uniform_accel (uniform gravity)
+    are added without those factors."""
     p = pos[:num_active]
     v = vel[:num_active]
     acc = _gather(buffers.padded_pair("forces", force_x, force_y), stencil)
     if use_charge:
         acc = acc * mass[:num_active].to(acc.dtype)
     v.add_(acc.t(), alpha=dt * strength)
-    if accel_x is not None:
-        v.add_(_gather(buffers.padded_pair("accel", accel_x, accel_y), stencil).t(), alpha=dt)
+    if pressure is not None:
+        accel_x, accel_y, gas_stencil = pressure
+        v.add_(_gather(buffers.padded_pair("accel", accel_x, accel_y), gas_stencil).t(), alpha=dt)
     if uniform_accel[0] != 0.0 or uniform_accel[1] != 0.0:
-        v.add_(_const((uniform_accel[0] * dt, uniform_accel[1] * dt), v.device, v.dtype))
+        for axis, accel in enumerate(uniform_accel):        # as numbers: a small tensor would have to be uploaded
+            v[:, axis].add_(accel * dt)
     v.mul_(damping)
     p.add_(v, alpha=dt)
 
@@ -142,12 +150,47 @@ def splat_view(pos: torch.Tensor, num_active: int, cam_x: float, cam_y: float, s
     land on the ring, which is dropped. That needs no bool masks or torch.where, and spreads off-screen hits over
     the ring's ~2*(W+H) cells instead of one hot bin.
     """
-    p = pos[:num_active]
+    counts = torch.bincount(_ringed_cells(pos[:num_active], cam_x, cam_y, scale, view_w, view_h),
+                            minlength=(view_w + 2) * (view_h + 2))
+    return counts.view(view_w + 2, view_h + 2)[1:-1, 1:-1]
+
+
+def _ringed_cells(p, cam_x, cam_y, scale, view_w, view_h):
+    """The flat index of each particle's cell in a view with a ring of one cell around it."""
     gx = (p[:, 0] - cam_x).mul_(scale).floor_().add_(1.0).clamp_(0.0, view_w + 1.0)
     gy = (p[:, 1] - cam_y).mul_(scale).floor_().add_(1.0).clamp_(0.0, view_h + 1.0)
-    flat = gx.mul_(view_h + 2).add_(gy).to(torch.int64)        # exact in float32 below 2^24 cells
-    counts = torch.bincount(flat, minlength=(view_w + 2) * (view_h + 2))
-    return counts.view(view_w + 2, view_h + 2)[1:-1, 1:-1]
+    return gx.mul_(view_h + 2).add_(gy).to(torch.int64)        # exact in float32 below 2^24 cells
+
+
+def splat_sums(pos: torch.Tensor, vel: torch.Tensor, mass: torch.Tensor, num_active: int, cam_x: float, cam_y: float,
+               scale: float, view_w: int, view_h: int, what: str, stride: int = 1) -> torch.Tensor:
+    """interface.ParticleKernels.splat_sums, in the layout of splat_view."""
+    some = slice(0, num_active, stride)
+    v = vel[some]
+    cells = _ringed_cells(pos[some], cam_x, cam_y, scale, view_w, view_h)
+    terms = {"speed": lambda: [v.norm(dim=1)], "velocity": lambda: [v[:, 0], v[:, 1]],
+             "spread": lambda: [v[:, 0], v[:, 1], (v * v).sum(dim=1)], "charge": lambda: [mass[some].float()]}[what]()
+    sums = torch.zeros((len(terms) + 1, (view_w + 2) * (view_h + 2)), device=pos.device)
+    for channel, term in zip(sums, [*terms, torch.ones_like(cells, dtype=torch.float32)], strict=True):
+        channel.scatter_add_(0, cells, term)
+    return sums.view(-1, view_w + 2, view_h + 2)[:, 1:-1, 1:-1]
+
+
+def mark_occupied(pos: torch.Tensor, num_active: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
+    """interface.ParticleKernels.mark_occupied: counts the particles that are that close to each site."""
+    rows, cols = occupied.shape
+    height = spacing * ROW_HEIGHT
+    for p in pos[:num_active].split(_MARK_CHUNK):
+        v = p[:, 1] / height - 0.5
+        for row in (0, 1):
+            j = v.floor() + row
+            u = p[:, 0] / spacing - LATTICE_MARGIN - 0.5 * j.remainder(2.0)
+            for column in (0, 1):
+                i = u.floor() + column
+                near = ((u - i) * spacing) ** 2 + ((v - j) * height) ** 2 < reach * reach
+                near &= (i >= 0) & (i < cols) & (j >= 0) & (j < rows)
+                site = j.clamp(0, rows - 1).long() * cols + i.clamp(0, cols - 1).long()
+                occupied.view(-1).index_add_(0, site, near.to(occupied.dtype))
 
 
 def sort_keys(pos: torch.Tensor, num_active: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:

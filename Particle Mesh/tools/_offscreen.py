@@ -2,9 +2,21 @@
 A window that never opens, for benchmarks and end-to-end tests: GGUI renders into it as usual, and a script plays the
 user. Starting Taichi is up to the caller.
 """
-from taichi.ui import Window
+from collections.abc import Callable
+
+from taichi.ui import Window as GguiWindow
+from taichi.ui.staging_buffer import get_depth_ndarray
+
+from particle_mesh.render.ggui_window import Window
 
 SCENE = (0.6, 0.5)      # a cursor position over the scene, right of the panel
+
+
+def drawing(window: GguiWindow) -> Callable[[], None]:
+    """A function that makes GGUI draw the frame it has been given, as show() would: it reads the depth buffer (33 MB at 4K).
+    Much faster than get_image_buffer_as_numpy (0.16 s at 4K), for frames that nobody looks at."""
+    depth = get_depth_ndarray(window.window)
+    return lambda: window.window.copy_depth_buffer_to_ndarray(depth.arr)
 
 
 class OffscreenWindow:
@@ -14,12 +26,14 @@ class OffscreenWindow:
     the frames of App.run, override shown().
     """
 
-    def __init__(self, name, res, vsync=False, pos=(0, 0), visible=False, read_back=True):
-        """visible: open a real window and present the frames after all. read_back: draw every frame into last_image.
-        Without it the frames are built and uploaded, but never drawn, so GGUI's work piles up: only for short runs."""
+    def __init__(self, name, res, vsync=False, pos=(0, 0), visible=False, read_back=True, drawn=True):
+        """visible: open a real window and present the frames after all. read_back: put every frame into last_image,
+        which is slow; a script may change it between frames. drawn: False leaves out the drawing of the other frames as
+        well. They are built and uploaded all the same, so GGUI's work piles up: only for short runs."""
         self._window = Window(name, res, vsync=vsync, show_window=visible, pos=pos)
         self._visible = visible
-        self._read_back = read_back
+        self.read_back = read_back
+        self._draw = drawing(self._window) if drawn and not visible else None
         self.running = True
         self.held = set()
         self.cursor = SCENE
@@ -44,8 +58,10 @@ class OffscreenWindow:
         """The real show() crashes without a visible window, so draw the frame into the image buffer instead."""
         if self._visible:
             self._window.show()
-        elif self._read_back:
+        elif self.read_back:
             self.last_image = self._window.get_image_buffer_as_numpy()
+        elif self._draw is not None:
+            self._draw()
         self.frames += 1
         self.shown()
 

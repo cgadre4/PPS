@@ -7,9 +7,10 @@ import torch
 from particle_mesh import kernels as K
 from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.interface import ALIVE_MIN, PARKED
-from particle_mesh.physics import spawner
-from particle_mesh.physics.particles import ParticleStore
-from support import DEVICE
+from particle_mesh.physics import scenes
+from particle_mesh.physics.particles import SORT_PATIENCE, ParticleStore
+from particle_mesh.runtime import device
+from support import DEVICE, WORLD_H, WORLD_W, SlowEvent
 
 FUSED = K.make_backend(DEVICE).fused
 needs_parking = pytest.mark.skipif(not FUSED, reason="this machine's backend never parks particles")
@@ -33,16 +34,19 @@ def _park(store, rows):
 
 
 @pytest.mark.skipif(DEVICE.type == "cpu", reason="counts GPU memory")
-def test_the_start_scene_needs_no_second_copy():
+@pytest.mark.parametrize("scene,limit", [("rectangle", 1e5), ("two_disks", 1.5e6)])
+def test_the_start_scene_needs_no_second_copy(monkeypatch, scene, limit):
     """At 100M particles a copy to append would take 1.6 GB, which torch then keeps."""
     accelerator = getattr(torch, DEVICE.type)
     store = _store(capacity=1000000)
     accelerator.reset_peak_memory_stats()
     before = accelerator.memory_allocated()
-    spawner.start_rectangle(store.pos, store.vel, 500.0, 300.0, 100.0, 40.0)
-    assert accelerator.max_memory_allocated() - before < 1e5
-    low, high = store.pos.min(dim=0).values.tolist(), store.pos.max(dim=0).values.tolist()
-    assert low == pytest.approx([450.0, 280.0], abs=0.1) and high == pytest.approx([550.0, 320.0], abs=0.1)
+    monkeypatch.setattr(scenes, "CHUNK", 50000)
+    scenes.START_SCENES[scene](store.pos, store.vel, scenes.StartArea(500.0, 300.0, 100.0, 40.0, None))
+    assert accelerator.max_memory_allocated() - before < limit
+    if scene == "rectangle":
+        low, high = store.pos.min(dim=0).values.tolist(), store.pos.max(dim=0).values.tolist()
+        assert low == pytest.approx([450.0, 280.0], abs=0.1) and high == pytest.approx([550.0, 320.0], abs=0.1)
     assert store.pos.mean(dim=0).tolist() == pytest.approx([500.0, 300.0], abs=0.2)
     assert 4.9 < float(store.vel.abs().max()) <= 5.0
 
@@ -122,6 +126,98 @@ def test_keep_drops_the_parked_too():
     assert bool((store.pos[:97, 0] >= ALIVE_MIN).all()) and int(store.escaped) == 0
 
 
+def _begin_slowly(store, queries):
+    """begin_sort(), but the GPU does not seem to be done before finish_sort() has asked `queries` times."""
+    store.begin_sort()
+    torch.cuda.synchronize()
+    event = SlowEvent(queries)
+    store._sort = store._sort._replace(event=event)
+    return event
+
+
+needs_events = pytest.mark.skipif(not FUSED or DEVICE.type != "cuda", reason="sorts are not split here")
+
+
+@needs_events
+def test_a_split_sort_equals_a_whole_one():
+    whole, split = _store(3000), _store(3000)
+    for store in (whole, split):
+        _park(store, torch.arange(0, 3000, 7, device=DEVICE))
+    whole.sort()
+    event, before = _begin_slowly(split, 2), split.pos
+    assert not split.finish_sort() and not split.finish_sort()
+    assert split.sorting and split.pos is before and split.num_active == 3000       # the old order stays in use
+    assert split.finish_sort() and not split.sorting and not event.waited
+    assert not split.finish_sort()                              # nothing left to do
+    n = whole.num_active
+    assert split.num_active == n and int(split.escaped) == split._escaped_seen.value == 0
+    assert all(torch.equal(getattr(whole, name)[:n], getattr(split, name)[:n]) for name in ("pos", "vel", "masses"))
+
+
+@needs_events
+@pytest.mark.parametrize("parks", [False, True])
+@pytest.mark.parametrize("appends", [False, True])
+def test_what_happens_during_a_split_sort_is_kept(appends, parks):
+    store = _store(3000)
+    early, late = torch.arange(0, 3000, 7, device=DEVICE), torch.arange(1, 3000, 11, device=DEVICE)
+    late = late[late % 7 != 0]
+    _park(store, early)
+    store.tick()
+    torch.cuda.synchronize()
+    store.tick()
+    assert store.live_count == 3000 - len(early)
+    _begin_slowly(store, 0)
+    if appends:
+        extra = torch.rand(50, 2, device=DEVICE) * SIZE
+        store.append(extra, extra * 2.0, torch.full((50,), 7, dtype=torch.int8, device=DEVICE))
+    if parks:
+        _park(store, late)
+        if appends:
+            _park(store, torch.tensor([3001, 3049], device=DEVICE))
+    store.vel[:store.num_active] += 1.0                         # and they all move on
+    live = store.pos[:store.num_active, 0] >= ALIVE_MIN
+    expected, still_parked = _rows(store, live), int(store.escaped) - len(early)
+    assert store.finish_sort()
+    assert store.num_active == int(live.sum()) + still_parked and int(store.escaped) == still_parked
+    live = store.pos[:store.num_active, 0] >= ALIVE_MIN
+    assert torch.equal(_rows(store, live), expected)
+    keys = store.kernels.sort_keys(store.pos, store.num_active, 32.0, 256, 256).int()
+    keys = keys[:3000 - len(early)][live[:3000 - len(early)]]
+    assert bool((keys[1:] >= keys[:-1]).all())
+    store.tick()
+    torch.cuda.synchronize()
+    store.tick()
+    assert store.live_count == len(expected)
+    store.drop_parked()
+    assert store.num_active == store.live_count == len(expected)
+
+
+@needs_events
+def test_reordering_cancels_a_split_sort():
+    def keep(store):
+        store.keep(torch.arange(store.num_active, device=DEVICE) != 4)
+
+    changes = {"keep": keep, "drop_parked": lambda store: store.drop_parked(),
+               "regrid": lambda store: store.regrid(GridSpec(4096, 4096, 2.0)), "another sort": lambda store: store.sort()}
+    for name, change in changes.items():
+        store = _store(500)
+        _park(store, torch.arange(10, 20, device=DEVICE))
+        _begin_slowly(store, 0)
+        change(store)
+        expected = _rows(store)
+        assert not store.sorting and not store.finish_sort() and torch.equal(_rows(store), expected), name
+
+
+@needs_events
+def test_a_split_sort_waits_in_the_end():
+    store = _store(500)
+    event = _begin_slowly(store, 1000)
+    tries = 1
+    while not store.finish_sort():
+        tries += 1
+    assert event.waited and tries == SORT_PATIENCE + 1
+
+
 def test_drop_outside():
     store = _store(100)
     assert not store.drop_outside()
@@ -131,6 +227,29 @@ def test_drop_outside():
     expected = _rows(store, torch.tensor([i not in (7, 8, 9) for i in range(100)], device=DEVICE))
     assert store.drop_outside() and store.num_active == 97
     assert torch.equal(_rows(store), expected)
+
+
+@pytest.mark.parametrize("queries", [0, 2])
+def test_drop_outside_soon(monkeypatch, queries):
+    """One call counts, a later one deletes, as soon as the count has arrived."""
+    events = []
+    monkeypatch.setattr(device, "record_event", lambda _: (_wait(), events.append(SlowEvent(queries)), events[-1])[2])
+    store = _store(1000)
+    for _ in range(4):
+        assert not store.drop_outside_soon()
+    store.pos[[3, 4]] = torch.tensor([[-1.0, 5.0], [5.0, SIZE]], device=DEVICE)
+    calls = 0
+    while not store.drop_outside_soon():
+        calls += 1
+        assert store.num_active == 1000
+    assert store.num_active == 998 and calls <= 2 * (queries + 1)
+    assert not any(event.waited for event in events)
+    assert not store.drop_outside_soon() and bool(store.inside(store.pos[:998]).all())
+
+
+def _wait():
+    if DEVICE.type != "cpu":
+        getattr(torch, DEVICE.type).synchronize()
 
 
 def test_append_and_free_slots():
@@ -231,3 +350,23 @@ def test_contains_disk():
                  (-500.0, SIZE / 2), (float('nan'), SIZE / 2)):
         assert not store.contains_disk(x, y, 200.0), (x, y)
     assert not store.contains_disk(SIZE / 2, SIZE / 2, SIZE)
+
+
+def test_remove_particles_keeps_survivors_in_order(make_engine):
+    eng = make_engine(0)
+    cx, cy = WORLD_W / 2, WORLD_H / 2
+    clumps = [(cx - 300, cy), (cx, cy), (cx + 300, cy)]
+    per = 100
+    for k, (x, y) in enumerate(clumps):
+        sl = slice(k * per, (k + 1) * per)
+        eng.pos[sl] = torch.tensor([x, y]) + torch.randn(per, 2) * 5
+        eng.vel[sl] = torch.tensor([float(k), -float(k)])
+        eng.masses[sl] = 1
+    eng.num_active = 3 * per
+    expected_pos = torch.cat((eng.pos[:per], eng.pos[2 * per:3 * per])).clone()
+    expected_vel = torch.cat((eng.vel[:per], eng.vel[2 * per:3 * per])).clone()
+    eng.remove_particles(cx, cy, 60.0)
+    eng.settle()                                    # fused kernels park the erased ones first
+    assert eng.num_active == 2 * per
+    assert torch.equal(eng.pos[:2 * per], expected_pos)
+    assert torch.equal(eng.vel[:2 * per], expected_vel)
