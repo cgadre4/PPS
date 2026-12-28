@@ -1,6 +1,6 @@
 """
 What the widgets show and change. The simulator adapts its own tables to these two protocols, Value for a number and
-Action for a command; the kit never imports them. SimpleValue and SimpleAction are for the gallery and the tests.
+Action for a command; the kit never imports them. SimpleValue and SimpleAction are for the tests.
 """
 import math
 from collections.abc import Callable

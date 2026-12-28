@@ -1,8 +1,9 @@
 """
 What floats above the cards: menu, tooltip, toasts and the shortcut overlay. Each is a layer with an image of its own
-that fades in and out. The functions here say what is on them and where they go; ui.py decides when.
+that fades in and out. The functions here say what is on them and where they go; floating.py decides when.
 """
-from collections.abc import Callable, Sequence
+import math
+from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple
 
 import numpy as np
@@ -12,6 +13,7 @@ from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import Dirty, Tip, Touch
 from particle_mesh.ui.kit.layout import Column, Rect, Row
 from particle_mesh.ui.kit.model import DIVIDER, Action
+from particle_mesh.ui.kit.painter import intersect
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.surface import Surface
 from particle_mesh.ui.kit.widgets.base import Ctx, Widget
@@ -25,16 +27,18 @@ TOASTS, TOAST_WIDTH = 3, 420
 
 
 class Layer:
-    """One floating image. It fades in when something is shown on it and out when that is hidden."""
+    """One floating image. Once it is painted it fades in, and out when it is hidden. A fade only changes `opacity`."""
 
-    def __init__(self, name: str, width: int, height: int, fades: bool = True):
-        """width, height: of the screen in pixels. Nothing is reported outside of it."""
-        self.name, self.width, self.height, self.fades = name, width, height, fades
+    def __init__(self, name: str, width: int, height: int, kept: bool = False):
+        """width, height: of the screen in pixels. Nothing is reported outside of it. kept: what is on it stays while it
+        is hidden, so that it opens at once."""
+        self.name, self.width, self.height, self.kept = name, width, height, kept
         self.open = False
+        self.opacity = 0.0
         self.panels: list[Panel] = []
         self._surface: Surface | None = None
-        self._level = 0.0                       # opacity
-        self._sent = 0.0                        # that of the last Dirty; 0: there is none on the screen
+        self._painted = self._told = False      # all of the image is there; and somebody has it
+        self._there = False                     # there is something of this layer on the screen, perhaps an older image
         self._time: float | None = None
 
     @property
@@ -42,9 +46,10 @@ class Layer:
         """The only card of a layer that has one."""
         return self.panels[0] if self.open else None
 
-    def show(self, panels: Sequence[Panel], scale: float) -> None:
-        """Replaces what is on it. All of it is laid out at once, so widgets can be found right away."""
-        self.panels, self.open = list(panels), True
+    def load(self, panels: Sequence[Panel], scale: float) -> None:
+        """Replaces what is on it. All of it is laid out at once, so widgets can be found right away. Until it is
+        painted the screen shows what was there before."""
+        self.panels = list(panels)
         x0 = min(round(p.rect.x * scale) for p in panels)
         y0 = min(round(p.rect.y * scale) for p in panels)
         x1 = max(round(p.rect.right * scale) for p in panels)
@@ -52,41 +57,54 @@ class Layer:
         m = round(T.SHADOW * scale)
         self._surface = Surface(self.name, x1 - x0 + 2 * m, y1 - y0 + 2 * m, scale, x0 - m, y0 - m)
         self._surface.panels = self.panels
-        self._surface.settle()
+        self._painted = self._told = False
+        for panel in self.panels:
+            panel.stale = True                  # the image is another one
+        self._surface.lay_out()
+
+    def show(self, panels: Sequence[Panel], scale: float) -> None:
+        self.load(panels, scale)
+        self.open = True
 
     def hide(self) -> None:
         self.open = False
 
     def replaces(self, old: "Layer") -> None:
         """Takes the place of a layer made for another window size: what that one has on the screen has to go."""
-        self._sent = old._sent
+        self._there = old._there
 
-    def refresh(self, time: float) -> None:
-        """Repaints widgets that changed and moves the fade on."""
+    def refresh(self, time: float, budget: float = math.inf) -> bool:
+        """Paints for so many seconds at most and moves the fade on. False: there is more to paint."""
         passed = max(0.0, time - self._time) if self._time is not None else 0.0
         self._time = time
-        step = passed / T.Motion.FADE if self.fades else 1.0
-        self._level = min(1.0, self._level + step) if self.open else max(0.0, self._level - step)
-        if self.open:
-            for panel in self.panels:
-                panel.refresh()
+        if self.open and self._told:
+            self.opacity = min(1.0, self.opacity + passed / T.Motion.FADE)
+        elif not self.open:
+            self.opacity = max(0.0, self.opacity - passed / T.Motion.FADE)
+        if self._surface is None or not (self.open or self.kept):
+            return True
+        for panel in self.panels:
+            panel.refresh()
+        self._painted = self._surface.settle(budget)
+        return self._painted
 
-    def take(self) -> list[Dirty]:
-        """All of the image if anything on it changed, an empty one when it is gone."""
-        if self._level == 0:
-            sent, self._sent = self._sent, 0.0
-            if not self.open:
-                self._surface, self.panels = None, []
-            return [Dirty(self.name, 0, 0, np.zeros((0, 0, 4), np.uint8))] if sent else []
-        if not self._surface.take() and self._level == self._sent:
+    def take(self, room: float = math.inf) -> list[Dirty]:
+        """What changed: all of the image if it is a new one, and an empty one when it is gone. room: as in
+        Surface.take, for a layer that is still hidden."""
+        if not (self.open or self.opacity or self.kept and self._surface):
+            self._surface, self.panels, there, self._there = None, [], self._there, False
+            return [Dirty(self.name, 0, 0, np.zeros((0, 0, 4), np.uint8), (0, 0, 0, 0))] if there else []
+        if not self._painted:
             return []
-        self._sent = self._level
-        pixels = self._surface.pixels
-        if self._level < 1:
-            pixels = (np.arange(256) * self._level + .5).astype(np.uint8)[pixels]
-        x, y = self._surface.x, self._surface.y
-        seen = pixels[max(0, -y):self.height - y, max(0, -x):self.width - x]
-        return [Dirty(self.name, max(0, x), max(0, y), seen.copy())]
+        out, screen = [], (0, 0, self.width, self.height)
+        for _, x, y, pixels, of in self._surface.take(room if self.kept else math.inf):
+            seen = intersect(of, screen)
+            if part := seen and intersect((x, y, x + pixels.shape[1], y + pixels.shape[0]), seen):
+                cut = pixels[part[1] - y:part[3] - y, part[0] - x:part[2] - x]
+                out.append(Dirty(self.name, *part[:2], np.ascontiguousarray(cut), seen))
+        self._told = self._surface.told
+        self._there = self._there or bool(out)
+        return out
 
 
 # ---- menu
@@ -199,10 +217,21 @@ class Toast(NamedTuple):
     until: float
 
 
-def toast_panels(toasts: Sequence[Toast], centre: float, bottom: float, scale: float) -> list[Panel]:
-    """The messages one above the other, the newest at the bottom."""
+def toast_panels(toasts: Sequence[Toast], centre: float, bottom: float, scale: float,
+                 have: Mapping[str, Panel]) -> list[Panel]:
+    """The messages one above the other, the newest at the bottom. have: panels by name; those that are still right are
+    only moved, which paints nothing."""
     panels = []
     for toast in reversed(toasts):
+        name = f"{toast.level}: {toast.text}"
+        if panel := have.get(name):
+            _, _, w, h = panel.rect
+            place = Rect(centre - w / 2, bottom - h, w, h)
+            if place != panel.rect:
+                panel.place(place)
+            panels.append(panel)
+            bottom -= h + T.SM
+            continue
         lines = fonts.wrap(toast.text, "body", TOAST_WIDTH - 58, scale)
         if len(lines) > 3:
             lines = [*lines[:2], " ".join(lines[2:])]
@@ -212,7 +241,7 @@ def toast_panels(toasts: Sequence[Toast], centre: float, bottom: float, scale: f
         column = Column(Rect(42, 10, w - 58, 0))
         widgets = [Glyph("icon", Rect(14, 10, 20, 20), icon, color),
                    *(Text(f"line{i}", column.take(20), line) for i, line in enumerate(lines))]
-        panels.append(Panel(f"toast {toast.text}", Rect(centre - w / 2, bottom - h, w, h), widgets, radius=T.R_TIP,
+        panels.append(Panel(name, Rect(centre - w / 2, bottom - h, w, h), widgets, radius=T.R_TIP,
                             color=T.POPOVER))
         bottom -= h + T.SM
     return panels
@@ -240,7 +269,7 @@ def overlay_panel(groups: Sequence[tuple[str, Sequence[Action]]], window: Rect) 
     total = len(columns) * (width + gap) - gap + 2 * T.XL
     header = Row(Rect(T.XL, 18, total - 2 * T.XL, 28))
     widgets: list[Widget] = [Text("title", header.take(300), "Keyboard shortcuts", "heading"),
-                             Text("hint", header.rest(), "Any key closes this", "label", T.TEXT_3, "r")]
+                             Text("hint", header.rest(), "Esc closes this", "label", T.TEXT_3, "r")]
     for i, column in enumerate(columns):
         places = Column(Rect(T.XL + i * (width + gap), 62, width, 0))
         for title, actions in column:

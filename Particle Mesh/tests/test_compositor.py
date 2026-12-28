@@ -49,7 +49,8 @@ def drawing(x, y, w, h, seed):
     alpha = np.kron(rng.choice([0, 60, 128, 200, 214, 255], (h // 12 + 1, w // 12 + 1)), np.ones((12, 12), int))[:h, :w]
     pixels = np.dstack((rng.integers(0, 256, (h, w, 3)), np.full((h, w), 255))) * alpha[..., None] // 255
     pixels[h // 2:, :, :3] = 0
-    return SimpleNamespace(x=x, y=y, pixels=np.ascontiguousarray(pixels, np.uint8))
+    return SimpleNamespace(x=x, y=y, pixels=np.ascontiguousarray(pixels, np.uint8),
+                           of=(x, y, x + pixels.shape[1], y + pixels.shape[0]))
 
 
 class Screen:

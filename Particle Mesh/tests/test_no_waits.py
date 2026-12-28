@@ -17,7 +17,7 @@ from particle_mesh.render.compose import UiPlane
 from particle_mesh.render.follow import EVERY
 from particle_mesh.render.legend import LegendRamp
 from particle_mesh.render.palettes import Palettes
-from particle_mesh.render.ui_tiles import Ring
+from particle_mesh.render.ui_tiles import Ring, UiTiles
 from particle_mesh.view_state import ViewState
 from support import DEVICE
 
@@ -94,7 +94,19 @@ class Scene:
         if self.renderer.shader:
             self.renderer = MR.MeshRenderer(self.eng.kernels, self.eng.settings, overlap=True)
             self.interface = UiPlane(self.camera.width, self.camera.height, self.eng.device)
-        part = SimpleNamespace(x=100, y=100, pixels=np.full((300, 200, 4), 128, np.uint8))
+        self.draw_with_an_interface()
+
+    def draw_with_tiles(self):
+        """The same with the interface in the shader of the window."""
+        if self.interface is None:
+            self.interface = UiTiles(self.camera.width, self.camera.height, 1.0)
+            screen = np.zeros((self.camera.height, self.camera.width, 4), np.uint8)
+            self.interface.put(SimpleNamespace(x=0, y=0, pixels=screen))
+        self.draw_with_an_interface()
+
+    def draw_with_an_interface(self):
+        self.shade = 255 - getattr(self, "shade", 128)
+        part = SimpleNamespace(x=100, y=100, pixels=np.full((300, 200, 4), self.shade, np.uint8), of=(100, 100, 300, 400))
         self.interface.put(part)
         self.interface.show("menu", part)
         self.interface.dim(0.5)
@@ -298,7 +310,7 @@ class Scene:
         self.step()
 
 
-@pytest.mark.parametrize("action", ["step", "draw", "draw_with_torch", "zoom_and_draw", "zoom_deeper_and_draw",
+@pytest.mark.parametrize("action", ["step", "draw", "draw_with_tiles", "draw_with_torch", "zoom_and_draw", "zoom_deeper_and_draw",
                                     "fit_and_draw_the_edge", "draw_without_dots", "change_palette_and_draw",
                                     "zoom_with_arrows", "cover_the_arrows", "measure_the_forces",
                                     "zoom_the_potential", "measure_the_potential",

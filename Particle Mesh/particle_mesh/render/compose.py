@@ -18,6 +18,7 @@ class _Layer(NamedTuple):
     image: torch.Tensor         # (w, h, 4) as in UiPlane.cards
     x: int                      # its lower left corner in the picture
     y: int
+    box: tuple[int, int, int, int]              # on the screen, y down
 
 
 class UiPlane:
@@ -38,13 +39,19 @@ class UiPlane:
             self.cards[x:x + image.shape[0], y:y + image.shape[1]] = image
 
     def show(self, layer: str, dirty: Dirty) -> None:
-        """One of window_shader.LAYERS, all of it. An empty array: it is gone."""
-        if dirty.pixels.size:
-            self._layers[layer] = _Layer(*self._uploaded(dirty))
-            self._opacity.setdefault(layer, 1.0)
-        else:
+        """A part of one of window_shader.LAYERS, as in UiTiles.show()."""
+        if not dirty.pixels.size:
             self._layers.pop(layer, None)
             self._opacity.pop(layer, None)
+            return
+        shown = self._layers.get(layer)
+        if shown is None or shown.box != dirty.of:
+            x0, y0, x1, y1 = dirty.of
+            image = torch.zeros((x1 - x0, y1 - y0, 4), dtype=torch.uint8, device=self.device)
+            shown = self._layers[layer] = _Layer(image, x0, self.height - y1, dirty.of)
+            self._opacity.setdefault(layer, 1.0)
+        image, x, y = self._uploaded(dirty)
+        shown.image[x - shown.x:, y - shown.y:][:image.shape[0], :image.shape[1]] = image
 
     def place(self, layer: str, opacity: float) -> None:
         if layer in self._layers:

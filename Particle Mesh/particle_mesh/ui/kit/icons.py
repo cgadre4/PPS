@@ -39,6 +39,11 @@ def _ellipse(a: float, b: float, tilt: float, start: float = 0, end: float = 365
     return "line", points
 
 
+def _small_disk(cx: float, cy: float, tilt: float) -> Shape:
+    """A disk seen from the side, for pictures with more than one."""
+    return "line", [(cx + .55 * (x - 12), cy + .55 * (y - 12)) for x, y in _ellipse(10.4, 4.2, tilt)[1]]
+
+
 def _box(x0: float, y0: float, x1: float, y1: float, r: float) -> Shape:
     """The outline of a rectangle with round corners."""
     corners = ((x1 - r, y0 + r, -90), (x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180))
@@ -85,6 +90,8 @@ ICONS: dict[str, list[Shape]] = {
     "trash": [("line", [(4.5, 7), (19.5, 7)]), ("line", [(9, 7), (9.6, 4), (14.4, 4), (15, 7)]),
               ("line", [(6.5, 7), (7.4, 20), (16.6, 20), (17.5, 7)])],
     # window, files and general signs
+    "more": [("dot", 5.6, 12, 1.7), ("dot", 12, 12, 1.7), ("dot", 18.4, 12, 1.7)],
+    "gauge": [("line", _arc(12, 14, 8.6, 160, 380)), ("line", [(12, 14), (16.4, 8.6)]), ("dot", 12, 14, 1.7)],
     "chevron": [("line", [(7, 10), (12, 15), (17, 10)])],
     "chevron-right": [("line", [(10, 7), (15, 12), (10, 17)])],
     "plus": [("line", [(12, 5.5), (12, 18.5)]), ("line", [(5.5, 12), (18.5, 12)])],
@@ -131,11 +138,12 @@ ICONS: dict[str, list[Shape]] = {
                        (9.6, 19.2), (4.5, 14.9), (4.2, 13.4), (5.3, 12.3), (6.7, 12.6), (8.6, 14.3)])],
     "attract": _radial_arrows(True),
     "repel": _radial_arrows(False),
-    "swirl": [("line", _arc(12, 12, 8.6, -160, -18)), ("line", [(21.2, 4.8), (20.2, 9.4), (15.6, 8.4)]),
-              ("line", _arc(12, 12, 8.6, 20, 162)), ("line", [(2.8, 19.2), (3.8, 14.6), (8.4, 15.6)]),
-              ("dot", 12, 12, 2.1)],
+    "swirl": [_spiral(9.4, .8, a, .75) for a in (0, 120, 240)],
     "throw": [("dot", 6.4, 17.6, 3.1), ("line", [(10.4, 13.6), (19.2, 4.8)]),
               ("line", [(12.4, 4.8), (19.2, 4.8), (19.2, 11.6)])],
+    # scenes
+    "galaxies": [_small_disk(7.4, 15.6, -28), ("dot", 7.4, 15.6, 1.8), _small_disk(16.8, 8, 38), ("dot", 16.8, 8, 1.8)],
+    "sheet": [("dot", 5 + 4.7 * i, 6 + 4 * j, 1.15) for j in range(4) for i in range(4)],
     # forces and views
     "gravity": [("dot", 12, 12, 2.6), _ellipse(10.6, 4.9, -32)],
     "coulomb": [_circle(6.9, 12, 4.6), _circle(17.3, 12, 4.6), ("line", [(5, 12), (8.8, 12)]),

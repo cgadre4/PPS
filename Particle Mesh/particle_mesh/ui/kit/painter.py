@@ -164,6 +164,17 @@ class Painter:
         if w > 0 and h > 0 and self._visible(x, y, w, h):
             self.mask(x, y, round_rect_mask(w, h, r), color)
 
+    def card(self, x: int, y: int, w: int, h: int, color: Color, r: float) -> None:
+        """fill() for a large one. Only its upper and lower ends are blended, the rest replaces what was there."""
+        rows = math.ceil(r) + 1
+        if h <= 2 * rows:
+            return self.fill(x, y, w, h, color, r)
+        coverage = round_rect_mask(w, h, r)
+        self.mask(x, y, coverage[:rows], color)
+        self.mask(x, y + h - rows, coverage[-rows:], color)
+        if box := self._visible(x, y + rows, w, h - 2 * rows):
+            self._packed[box[1]:box[3], box[0]:box[2]] = color_table(color)[0][255]
+
     def stroke(self, x: int, y: int, w: int, h: int, color: Color, r: float = 0, width: float = 1.0) -> None:
         """An outline along the inside of the edge. Only the pixels near the edge are touched."""
         if w <= 0 or h <= 0:

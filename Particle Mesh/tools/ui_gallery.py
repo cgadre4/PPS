@@ -1,23 +1,26 @@
 """
-Pictures of the kit, without a window or a GPU:
+Pictures of the UI kit, without a window or a GPU:
 
-    python -m particle_mesh.ui.kit.gallery out.png [--size 3840x2160] [--fallback-font]
+    python tools/ui_gallery.py out.png [--size 3840x2160] [--fallback-font]
 
-writes out.png (the mock-up of the main screen with a tooltip and a message), out_menu.png (menu and number entry),
+writes out.png (the sample screen of the tests with a tooltip and a message), out_menu.png (menu and number entry),
 out_shortcuts.png (the overlay) and out_widgets.png (every widget in every state).
 """
 import argparse
+import math
 import os
+import sys
 from collections.abc import Callable, Sequence
 
 import numpy as np
 from PIL import Image
 
+PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [PM_DIR, os.path.join(PM_DIR, "tests")]
+
 from particle_mesh.ui.kit import fonts, icons
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import KeyPress, PointerState, Touch
-from particle_mesh.ui.kit.gallery_art import canvas, encounter, lay_over, ramps
-from particle_mesh.ui.kit.gallery_screen import Sample, main_screen, shortcut_groups
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.model import SimpleAction, SimpleValue
 from particle_mesh.ui.kit.panel import Panel
@@ -28,9 +31,11 @@ from particle_mesh.ui.kit.widgets.choices import IconTiles, Segmented, Swatches
 from particle_mesh.ui.kit.widgets.readouts import ColorBar, Glyph, Keycaps, Meter, Sparkline
 from particle_mesh.ui.kit.widgets.sliders import Dial, InlineSlider, Slider
 from particle_mesh.ui.kit.widgets.text import NumberField, Text
+from ui_sample import Sample, lay_over, main_screen, ramps, shortcut_groups
 
 STATES = ("Normal", "Hover", "Pressed", "Active", "Focus", "Off")
 GAP, NAMES = 32, 116                        # space between the columns, width of the row names
+BACKGROUND = (6, 7, 11)
 # Widgets that can be switched on; a slider with the state Active would look like the normal one
 HAVE_ACTIVE = (Toggle, IconButton)
 
@@ -122,7 +127,7 @@ def pages(width: int, height: int) -> dict[str, Ui]:
         return ui
 
     def settle(ui: Ui) -> Ui:
-        for time in (0.0, 1.0, 2.0):
+        for time in (0.0, 1.0):
             ui.refresh(time)
         return ui
 
@@ -136,15 +141,72 @@ def pages(width: int, height: int) -> dict[str, Ui]:
     menu.toast("No room for more particles. Erase or clear some first", "warning", 60)
     menu.toast("Could not read galaxy.png", "error", 60)
     shortcuts = screen(("gas.kind", 0))
-    shortcuts.open_overlay(shortcut_groups())
+    shortcuts.load_overlay(shortcut_groups())
+    shortcuts.open_overlay()
     sheet = Ui(width, height)
     sheet.panels += widget_sheet(sheet)
     return {"": settle(main), "_menu": settle(menu), "_shortcuts": settle(shortcuts), "_widgets": settle(sheet)}
 
 
+def _disk(rng: np.random.Generator, n: int, centre: np.ndarray, drift: np.ndarray, spin: int,
+          size: float) -> tuple[np.ndarray, np.ndarray]:
+    """Positions and velocities of n particles on circular orbits round one of the two centres."""
+    r = size * np.sqrt(rng.uniform(.004, 1, n)) ** 1.35
+    a = rng.uniform(0, 2 * math.pi, n)
+    around = np.stack((np.cos(a), np.sin(a)), 1)
+    speed = np.sqrt(r * r / (r * r + .0025) ** 1.5)
+    across = np.stack((-around[:, 1], around[:, 0]), 1) * spin
+    wobble = rng.normal(0, .035, (n, 2))
+    return (centre + around * r[:, None]).astype(np.float32), \
+        (drift + across * speed[:, None] + wobble).astype(np.float32)
+
+
+def encounter(particles: int = 900_000, steps: int = 137) -> np.ndarray:
+    """Positions after two disks have passed each other. Only their centres attract (Toomre and Toomre, 1972)."""
+    rng = np.random.default_rng(7)
+    centres = np.array([[-.72, -.30], [.72, .30]], np.float32)
+    drifts = np.array([[.60, -.13], [-.60, .13]], np.float32)
+    halves = [_disk(rng, particles // 2, centres[i], drifts[i], 1, .50) for i in range(2)]
+    pos, vel = (np.concatenate(parts) for parts in zip(*halves, strict=True))
+    dt = .0105
+    for _ in range(steps):
+        pull = np.zeros_like(pos)
+        for i in range(2):
+            d = centres[i] - pos
+            pull += d * ((d * d).sum(1) + .0025)[:, None] ** -1.5
+        d = centres[1] - centres[0]
+        push = d * (float(d @ d) + .02) ** -1.5
+        drifts = drifts + dt * np.stack((push, -push))
+        vel += dt * pull
+        pos += dt * vel
+        centres = centres + dt * drifts
+    return np.stack((pos @ np.float32([.8, -.6]), pos @ np.float32([.6, .8])), 1)     # turned to fill a wide window
+
+
+def canvas(width: int, height: int, positions: np.ndarray, ramp: np.ndarray, zoom: float = .40) -> np.ndarray:
+    """(height, width, 3) uint8: how many particles are in each pixel, on a logarithmic scale."""
+    w, h = width // 2, height // 2
+    x, y = positions[:, 0] * zoom * h + w * .45, positions[:, 1] * zoom * h + h * .5
+    counts = np.histogram2d(y, x, (h, w), ((0, h), (0, w)))[0].astype(np.float32)
+    soft = np.asarray(Image.fromarray(counts).resize((w // 3, h // 3), Image.Resampling.BOX)
+                      .resize((w, h), Image.Resampling.BICUBIC)).clip(0)
+    level = np.log1p(3 * (.35 * counts + .65 * soft)) / math.log1p(3 * float(np.quantile(soft[soft > .05], .995)))
+    index = (level.clip(0, 1) * (len(ramp) - 1)).astype(np.uint8)
+    picture = ramp[index] * np.minimum(level * 6, 1)[..., None] + np.array(BACKGROUND) * (1 - np.minimum(level * 6, 1))[
+        ..., None]
+    image = Image.fromarray(picture.astype(np.uint8))
+    return np.asarray(image.resize((width, height), Image.Resampling.BICUBIC)).copy()
+
+
+def picture_of(ui: Ui, behind: np.ndarray) -> np.ndarray:
+    """All of the UI over a picture."""
+    dirty = ui.take_dirty()
+    ui.refresh(2.0)                             # a layer fades in once somebody has its image
+    return lay_over(behind, ui, dirty)
+
+
 def main(arguments: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="python -m particle_mesh.ui.kit.gallery",
-                                     description="Pictures of the UI kit.")
+    parser = argparse.ArgumentParser(description="Pictures of the UI kit.")
     parser.add_argument("out", help="name of the picture of the main screen; the others are put next to it")
     parser.add_argument("--size", default="3840x2160", help="pixels, default 3840x2160")
     parser.add_argument("--fallback-font", action="store_true", help="as on a machine without Segoe UI")
@@ -154,7 +216,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     picture = canvas(width, height, encounter(), ramps()["Ember"])
     stem, extension = os.path.splitext(options.out)
     for name, ui in pages(width, height).items():
-        Image.fromarray(lay_over(picture, ui, ui.take_dirty())).save(f"{stem}{name}{extension or '.png'}")
+        Image.fromarray(picture_of(ui, picture)).save(f"{stem}{name}{extension or '.png'}")
 
 
 if __name__ == "__main__":

@@ -55,7 +55,7 @@ TYPE: dict[str, tuple[float, str]] = {
     "body": (13, "regular"),
     "strong": (13, "semibold"),
     "label": (12.5, "regular"),
-    "caption": (11, "regular"),
+    "caption": (12, "regular"),
 }
 
 # 4 px grid

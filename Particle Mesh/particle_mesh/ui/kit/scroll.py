@@ -1,6 +1,6 @@
 """
-Scrolling for a panel that is higher than its card. The widgets are painted once into an image of the full height, on
-the flat colour of the card. The card then gets a copy of the visible part, so a scroll step paints no widget.
+The image that the widgets of a panel are painted into, as high as everything there is, on the flat colour of the card.
+The card gets a copy of the visible part. So a scroll step paints no widget, and neither does showing a card again.
 """
 from __future__ import annotations
 
@@ -25,8 +25,9 @@ class Viewport:
         """size: of the card in device pixels. height: of everything there is to see."""
         self.w, self.h = size
         self.flat = premultiplied(color).astype(np.uint8)
+        self.scale = scale
         self.content = np.empty((height, self.w, 4), np.uint8)
-        self.content[...] = self.flat
+        self.content.view(np.uint32)[...] = self.flat.view(np.uint32)
         self.offset = 0                         # device pixels hidden above the card
         self.limit = height - self.h
         self._fade = round(T.SCROLL_FADE * scale)
@@ -35,12 +36,16 @@ class Viewport:
         inner = round_rect_mask(self.w - 2 * self._edge, self.h - 2 * self._edge, radius - self._edge)
         self._inside = np.pad(inner, self._edge)
 
-    def _weight(self, rows: slice, hidden: int, from_edge: np.ndarray) -> np.ndarray:
-        """How much of the content shows in some rows near an edge, 0-255. hidden: pixels scrolled away behind it;
-        from_edge: distance of each row to it."""
+    def fits(self, size: tuple[int, int], height: int, scale: float) -> bool:
+        """Whether it is still right for a card of this size."""
+        return (self.w, self.h) == size and len(self.content) == height and self.scale == scale
+
+    def _weight(self, inside: np.ndarray, hidden: int, from_edge: np.ndarray) -> np.ndarray:
+        """How much of the content shows in some rows near an edge, 0-255. inside: how much of that is on the card;
+        hidden: pixels scrolled away behind the edge; from_edge: distance of each row to it."""
         strength = min(1.0, hidden / self._fade)
         fade = 1 - strength * (1 - np.clip((from_edge + .5) / self._fade, 0, 1))
-        return (self._inside[rows] * fade[:, None] + .5).astype(np.uint16)[..., None]
+        return (inside * fade[:, None] + .5).astype(np.uint16)[..., None]
 
     def show(self, image: np.ndarray, card: Box, clean: np.ndarray, part: Box) -> None:
         """Copies the visible content to the card. card: its place in `image`; clean: the empty card; part: the piece to
@@ -58,7 +63,7 @@ class Viewport:
             low, high = max(a, y0), min(b, y1)
             if low < high:
                 rows = np.arange(low, high)
-                weight = self._weight(slice(low, high), hidden, rows if a == 0 else self.h - 1 - rows)[:, x0:x1]
+                weight = self._weight(self._inside[low:high, x0:x1], hidden, rows if a == 0 else self.h - 1 - rows)
                 seen, empty = content[low - y0:high - y0], clean[low:high, x0:x1]
                 out[low - y0:high - y0] = (seen * weight + empty * (255 - weight) + 127) // 255
 

@@ -1,6 +1,6 @@
 """
 The UI kit (particle_mesh/ui/kit) without a window or a GPU: what it may import, its drawing, its widgets and the layout
-of the gallery's main screen. Pointer and keyboard are in test_ui_kit_input.py.
+of the sample screen (ui_sample.py). Pointer and keyboard are in test_ui_kit_input.py.
 
 Runs without the shared set-up as well:  python -m pytest tests/test_ui_kit.py --noconftest -p no:cacheprovider
 """
@@ -479,15 +479,15 @@ def crossing_cards():
 
 
 def test_cards_may_lie_over_one_another():
-    """Colours are blended, not added, and what is repainted below stays below."""
+    """The upper one hides the lower one, and what is repainted below stays below."""
     surface = crossing_cards()
     assert (surface.pixels[..., :3].max(-1).astype(int) <= surface.pixels[..., 3].astype(int) + 1).all()
-    assert surface.pixels[90, 190, 3] > surface.pixels[30, 100, 3]
+    assert np.array_equal(surface.pixels[90, 190], surface.pixels[130, 220])        # as beside the lower card
     plane, slider = surface.pixels.copy(), surface.panels[0].get("s")
     slider.hover = True
     slider.value.set(8)
     surface.panels[0].refresh()
-    for _, x, y, pixels in surface.take():
+    for _, x, y, pixels, _ in surface.take():
         plane[y:y + pixels.shape[0], x:x + pixels.shape[1]] = pixels
     assert np.array_equal(plane, surface.pixels) and np.array_equal(plane, painted_whole(surface))
 
@@ -496,6 +496,7 @@ def test_another_order_of_the_cards_shows():
     surface = crossing_cards()
     before = surface.pixels.copy()
     surface.panels.reverse()
+    surface.settle()
     assert surface.take() and not np.array_equal(surface.pixels, before)
     assert np.array_equal(surface.pixels, painted_whole(surface))
 

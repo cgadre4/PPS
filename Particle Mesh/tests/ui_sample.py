@@ -1,15 +1,16 @@
 """
-A mock-up of the simulator's main screen, to judge the kit at its real job. Everything on it works, but on sample
-values: nothing here knows the simulator. The real screens will be `ui/screens/`.
+A screen made of every widget of the kit, on sample values: for the tests of the kit and of what draws it, and for the
+pictures of tools/ui_gallery.py. It is the mock-up from which the screens of the application (ui/screens/) were made.
 """
 import numpy as np
+from PIL import Image
 
 from particle_mesh.ui.kit import fonts
 from particle_mesh.ui.kit import tokens as T
-from particle_mesh.ui.kit.events import Tip
-from particle_mesh.ui.kit.gallery_art import ramps
+from particle_mesh.ui.kit.events import Dirty, Tip
 from particle_mesh.ui.kit.layout import Column, Rect, Row
 from particle_mesh.ui.kit.model import DIVIDER, SimpleAction, SimpleValue
+from particle_mesh.ui.kit.painter import intersect, round_rect_mask
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.ui import Ui
 from particle_mesh.ui.kit.widgets.base import Widget
@@ -21,6 +22,14 @@ from particle_mesh.ui.kit.widgets.text import Text
 
 BAR, DOCK, INSPECTOR = 48, 60, 352          # heights of the top and bottom cards, width of the inspector
 WIDE = 1700                                 # logical pixels from which the colour legend has room
+_KNOTS = {
+    "Ember": ("0b0415", "4a0c4b", "a11a3c", "e2622a", "f9b244", "fff6d9"),
+    "Nebula": ("0a0620", "33197a", "8a2ba8", "e2558f", "f9a486", "fff1e6"),
+    "Dusk": ("070b22", "1d3b7c", "6a4fa8", "d8688f", "f6b36c", "fff3d6"),
+    "Ice": ("060a1c", "123a78", "1b77b8", "4fb8dc", "aee6ee", "f8feff"),
+    "Aurora": ("05101a", "0a3f4c", "0f7a5c", "4fb84c", "c9dc5c", "fdf8d2"),
+    "Silver": ("0a0b0f", "33363e", "666a74", "9b9fa9", "cfd2d8", "fcfcfd"),
+}
 
 FORCES = {"gravity": ("Gravity", "gravity", "Everything pulls on everything, like stars."),
           "coulomb": ("Coulomb", "coulomb", "Equal charges push apart, opposite ones attract."),
@@ -30,6 +39,17 @@ TOOLS = {"disk": "Galaxy", "spray": "Spray", "erase": "Erase", "attract": "Attra
          "throw": "Throw"}
 SCENES = {"Spiral disk": "disk", "Galaxy collision": "swirl", "Cold collapse": "attract", "Ring": "gravity",
           "Gas cloud": "spray", "Crystal and droplet": "lj"}
+
+
+def ramps(n: int = 256) -> dict[str, np.ndarray]:
+    """Six sample colour maps, dark to bright, (n, 3) uint8 each."""
+    out = {}
+    for name, knots in _KNOTS.items():
+        colors = np.array([[int(k[i:i + 2], 16) for i in (0, 2, 4)] for k in knots], float)
+        at = np.linspace(0, len(knots) - 1, n)
+        channels = [np.interp(at, np.arange(len(knots)), channel) for channel in colors.T]
+        out[name] = (np.stack(channels, 1) + .5).astype(np.uint8)
+    return out
 
 
 class Reach(SimpleValue):
@@ -259,3 +279,27 @@ def shortcut_groups() -> list[tuple[str, list[SimpleAction]]]:
     }
     return [(title, [SimpleAction(f"{title}.{label}", label, shortcut=keys) for label, keys in rows.items()])
             for title, rows in groups.items()]
+
+
+def lay_over(picture: np.ndarray, ui: Ui, dirty: list[Dirty], glass: bool = True) -> np.ndarray:
+    """The picture with the UI on it. dirty: the first list of a Ui, which holds all of every layer."""
+    out = picture.astype(np.float32)
+    height, width = out.shape[:2]
+    if glass:
+        small = Image.fromarray(picture).resize((width // 16, height // 16), Image.Resampling.BOX)
+        blurred = np.asarray(small.resize((width // 48, height // 48), Image.Resampling.BICUBIC)
+                             .resize((width, height), Image.Resampling.BICUBIC), np.float32)
+        for panel in ui.panels:
+            if panel.visible and (part := intersect(panel.box, (0, 0, width, height))):
+                x0, y0, x1, y1 = part
+                mask = round_rect_mask(*panel.size, panel.radius * ui.scale)[:y1 - y0, :x1 - x0, None] / 255
+                out[y0:y1, x0:x1] += (blurred[y0:y1, x0:x1] - out[y0:y1, x0:x1]) * mask
+    dimmed = False
+    for layer, x, y, pixels, _ in dirty:
+        if layer != "cards" and not dimmed:
+            out *= 1 - ui.dim
+            dimmed = True
+        h, w = pixels.shape[:2]
+        below = out[y:y + h, x:x + w]
+        below[...] = pixels[..., :3] + below * (1 - pixels[..., 3:] / 255)
+    return (out + .5).clip(0, 255).astype(np.uint8)

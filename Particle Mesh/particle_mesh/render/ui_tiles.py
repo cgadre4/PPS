@@ -32,10 +32,11 @@ _MIX = np.random.default_rng(5).integers(1, 1 << 63, TILE * TILE, dtype=np.uint6
 
 
 class Dirty(Protocol):
-    """ui.kit.events.Dirty: a rectangle of the interface that has changed, or all of a layer."""
+    """ui.kit.events.Dirty: a rectangle of the interface that has changed."""
     x: int                      # screen pixels, y down
     y: int
     pixels: np.ndarray          # (h, w, 4) premultiplied RGBA8, contiguous
+    of: tuple[int, int, int, int] | None        # x0, y0, x1, y1 of all of the layer it belongs to
 
 
 class Ring(NamedTuple):
@@ -52,12 +53,13 @@ class Change(NamedTuple):
 
 
 class _Layer(NamedTuple):
-    """A layer that is shown: where its map is, and where it is on the screen, in tiles."""
+    """A layer that is shown: where its map is, where it is on the screen, in tiles, and the same in pixels."""
     at: int
     x: int
     y: int
     across: int
     down: int
+    box: tuple[int, int, int, int]
 
     @property
     def end(self):
@@ -92,47 +94,30 @@ class UiTiles:
 
     def put(self, dirty: Dirty) -> None:
         """A part of the cards. The first one has to be all of them: it says how many tiles there will be."""
-        pixels = _packed(dirty)
-        h, w = pixels.shape
-        if not h or not w:
-            return
-        x0, y0, x1, y1 = dirty.x, dirty.y, dirty.x + w, dirty.y + h
-        left, top, right, bottom = x0 // TILE, y0 // TILE, -(-x1 // TILE), -(-y1 // TILE)
-        rect = slice(top, bottom), slice(left, right)
-        entries = self._map[rect]
-        whole = _room_for(pixels, right - left, bottom - top)
-        if whole is not pixels:                 # tiles at its edges that are only partly new
-            cut = {(0, None): y0 % TILE, (-1, None): y1 % TILE, (None, 0): x0 % TILE, (None, -1): x1 % TILE}
-            for (row, column), is_cut in cut.items():
-                if is_cut:
-                    self._decode_line(entries, row, column, whole)
-            whole[y0 % TILE:, x0 % TILE:][:h, :w] = pixels
-        new = self._exchange(_tiles(whole), entries.ravel())
-        self._map[rect] = new.reshape(entries.shape)            # perhaps a larger array by now
-        self._note([(top * self.across + left, (bottom - 1) * self.across + right)])
+        if dirty.pixels.size:
+            self._write(0, self.across, dirty, dirty.x, dirty.y)
 
     def show(self, layer: str, dirty: Dirty) -> None:
-        """One of window_shader.LAYERS, all of it, in the place of what it was. An empty array: it is gone."""
-        before = self._layers.pop(layer, None)
-        old = self.texels[before.at:before.end].copy() if before else np.zeros(0, np.uint32)
-        pixels = _packed(dirty)
-        if not pixels.size:
-            self._exchange(np.zeros((0, TILE * TILE), np.uint32), old)
+        """A part of one of window_shader.LAYERS. With another box than before (dirty.of) it takes the place of what the
+        layer was, and the rest of the box is empty until its parts come. An empty array: the layer is gone."""
+        before = self._layers.get(layer)
+        if before and (not dirty.pixels.size or before.box != dirty.of):
+            self._give_up(self.texels[before.at:before.end])
+            del self._layers[layer]
+        if not dirty.pixels.size:
             self._opacity.pop(layer, None)
             return
-        h, w = pixels.shape
-        left, top = dirty.x // TILE, dirty.y // TILE
-        across, down = -(-(dirty.x + w) // TILE) - left, -(-(dirty.y + h) // TILE) - top
-        whole = _room_for(pixels, across, down)
-        if whole is not pixels:
-            whole[dirty.y % TILE:, dirty.x % TILE:][:h, :w] = pixels
-        new = self._exchange(_tiles(whole), old)
-        same = before and before.across * before.down == across * down
-        at = before.at if same else self._find_room(across * down)
-        self.texels[at:at + len(new)] = new
-        self._layers[layer] = _Layer(at, left, top, across, down)
-        self._opacity.setdefault(layer, 1.0)
-        self._note([(at, at + len(new))])
+        if layer not in self._layers:
+            x0, y0, x1, y1 = dirty.of
+            left, top = x0 // TILE, y0 // TILE
+            across, down = -(-x1 // TILE) - left, -(-y1 // TILE) - top
+            at = self._find_room(across * down)
+            self.texels[at:at + across * down] = 0
+            self._layers[layer] = _Layer(at, left, top, across, down, dirty.of)
+            self._opacity.setdefault(layer, 1.0)
+            self._note([(at, at + across * down)])
+        at, left, top, across, *_ = self._layers[layer]
+        self._write(at, across, dirty, dirty.x - left * TILE, dirty.y - top * TILE)
 
     def place(self, layer: str, opacity: float) -> None:
         """How visible a layer that is shown is, 0 to 1. At first it is 1."""
@@ -184,20 +169,20 @@ class UiTiles:
             layer, opacity = self._layers.get(name), round(255 * self._opacity.get(name, 0.0))
             fields[W.LAYER_MAP] = first + layer.at if layer and opacity else 0
             if layer:
-                fields[W.LAYER_X:] = *layer[1:], opacity
+                fields[W.LAYER_X:] = *layer[1:5], opacity
 
     def image(self, layer: str = "cards") -> np.ndarray:
         """The picture that the tiles make, packed, (tiles down * 8, tiles across * 8): of all cards, or of a layer."""
         if layer == "cards":
-            return self._decoded(self._map)
+            return self._decoded(self._map(0, self.across, self.down))
         shown = self._layers[layer]
-        return self._decoded(self.texels[shown.at:shown.end].reshape(shown.down, shown.across))
+        return self._decoded(self._map(shown.at, shown.across, shown.down))
 
     # ---- tiles and slots
 
-    @property
-    def _map(self):
-        return self.texels[:self._cards].reshape(self.down, self.across)
+    def _map(self, at, across, down):
+        """The first rows of a map as a rectangle, to read and to write."""
+        return self.texels[at:at + across * down].reshape(down, across)
 
     @property
     def _atlas(self):
@@ -218,6 +203,25 @@ class UiTiles:
         place = tuple(slice(None) if i is None else slice(i * TILE, (i + 1) * TILE or None) for i in (row, column))
         pixels[place] = self._decoded(entries[part])
 
+    def _write(self, at, across, dirty, x0, y0):
+        """Puts pixels into a map that begins at the texel `at`, their corner at (x0, y0) of it."""
+        pixels = _packed(dirty)
+        h, w = pixels.shape
+        x1, y1 = x0 + w, y0 + h
+        left, top, right, bottom = x0 // TILE, y0 // TILE, -(-x1 // TILE), -(-y1 // TILE)
+        rect = slice(top, bottom), slice(left, right)
+        entries = self._map(at, across, bottom)[rect]
+        whole = _room_for(pixels, right - left, bottom - top)
+        if whole is not pixels:                 # tiles at its edges that are only partly new
+            cut = {(0, None): y0 % TILE, (-1, None): y1 % TILE, (None, 0): x0 % TILE, (None, -1): x1 % TILE}
+            for (row, column), is_cut in cut.items():
+                if is_cut:
+                    self._decode_line(entries, row, column, whole)
+            whole[y0 % TILE:, x0 % TILE:][:h, :w] = pixels
+        new = self._exchange(_tiles(whole), entries.ravel())
+        self._map(at, across, bottom)[rect] = new.reshape(entries.shape)        # perhaps a larger array by now
+        self._note([(at + top * across + left, at + (bottom - 1) * across + right)])
+
     def _exchange(self, tiles, old):
         """The entries for these tiles, (n, 64), which take the place of the entries `old`. First come those that the atlas
         has already, then the old ones are given up, and only then new ones are stored: or a card that is painted anew
@@ -228,7 +232,7 @@ class UiTiles:
         tiles = tiles[detail]
         keys, slots, first, which, count = self._told_apart(tiles)
         self._users[slots] += np.where(slots > 0, count, 0)
-        self._give_up(old[(old > 0) & (old < COLOR)])
+        self._give_up(old)
         fresh = np.flatnonzero(slots == 0)
         if len(fresh):
             slots[fresh] = free = self._free(len(fresh))
@@ -257,8 +261,9 @@ class UiTiles:
                 return unique, slots, first, which, count
             keys[different] += np.uint64(1)
 
-    def _give_up(self, slots):
-        """slots: one for each use that ends."""
+    def _give_up(self, entries):
+        """Entries of a map that nobody uses there any more."""
+        slots = entries[(entries > 0) & (entries < COLOR)]
         if len(slots):
             self._users -= np.bincount(slots, minlength=len(self._users))
             for slot in np.unique(slots[self._users[slots] == 0]).tolist():

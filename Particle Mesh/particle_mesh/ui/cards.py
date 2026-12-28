@@ -80,6 +80,8 @@ class CardsLayer:
                 interface.put(dirty)
             else:
                 interface.show(dirty.layer, dirty)
+        for layer, opacity in self.ui.opacity.items():
+            interface.place(layer, opacity)
 
 
 def legend_ticks(legend: Legend) -> list[tuple[float, str]]:

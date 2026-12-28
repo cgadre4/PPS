@@ -25,7 +25,7 @@ _fallback_only = False
 
 
 def use_fallback(on: bool) -> None:
-    """Draw with the built-in font even where a better one is installed (tests, gallery)."""
+    """Draw with the built-in font even where a better one is installed (tests, tools/ui_gallery.py)."""
     global _fallback_only
     if on != _fallback_only:
         _fallback_only = on

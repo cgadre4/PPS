@@ -5,6 +5,7 @@ The press decides. A press on a card belongs to the UI until the buttons are up 
 press on the canvas never becomes a UI gesture. The caller only learns "mine" or "not mine"; tools, pan and zoom are its
 own business.
 """
+import math
 from collections.abc import Sequence
 
 from particle_mesh.ui.kit import tokens as T
@@ -46,6 +47,7 @@ class Ui:
         self._clicked: tuple[Widget | None, PointerState] = (None, self._pointer)       # the last press and its widget
         self._focused: Widget | None = None
         self._recent: Panel | None = None       # the panel used last: Tab starts there
+        self._started = self._handed_out = False
 
     def resize(self, width: int, height: int, scale: float | None = None) -> None:
         """Another window size: popovers close, panels are painted again where they are. Give them new places
@@ -71,7 +73,7 @@ class Ui:
 
     def find(self, key: str) -> Widget:
         """The widget with this key: in an open popover, else in the topmost panel that has one. KeyError if none."""
-        self._cards.settle()
+        self._cards.lay_out()
         modal = self.floating.modal
         for panel in (*(modal.panels if modal else ()), *reversed(self.panels)):
             if panel.visible and (widget := panel.get(key)):
@@ -96,9 +98,14 @@ class Ui:
         draws a line."""
         self.floating.open_menu(anchor, actions)
 
-    def open_overlay(self, groups: Sequence[tuple[str, Sequence[Action]]]) -> None:
-        """The keyboard shortcuts, in titled groups. Any key or click closes it."""
-        self.floating.open_overlay(groups)
+    def load_overlay(self, groups: Sequence[tuple[str, Sequence[Action]]]) -> None:
+        """What the overlay will show: shortcuts, in titled groups. It is painted a little in every frame that has
+        nothing else to paint, so that it opens at once."""
+        self.floating.load_overlay(groups)
+
+    def open_overlay(self) -> None:
+        """Escape or a press beside it closes it."""
+        self.floating.open_overlay()
 
     def covers(self, x: float, y: float) -> bool:
         """Whether something of the UI is at this place, in screen pixels, or has the mouse for itself."""
@@ -107,27 +114,43 @@ class Ui:
                 or self._panel_at(x, y) is not None)
 
     def covered(self) -> list[Rect]:
-        """Where the cards are, in screen pixels."""
-        return [Rect(*(v * self.scale for v in panel.rect)) for panel in self.panels if panel.visible]
+        """Where the cards are in the picture that take_dirty() describes, in screen pixels."""
+        return [Rect(x0, y0, x1 - x0, y1 - y0) for x0, y0, x1, y1 in self._cards.covered()]
 
-    def refresh(self, time: float) -> None:
-        """Once per frame: changes from outside, tooltips, toasts, fades."""
-        self._cards.settle()
+    def refresh(self, time: float, budget: float = math.inf) -> None:
+        """Once per frame: changes from outside, tooltips, toasts, fades. budget: seconds for painting what is new. A
+        card that needs more shows what it did until all of it is painted. The first call takes as long as it needs."""
+        budget = budget if self._started else math.inf
+        self._started = True
         for panel in self.panels:
             if panel.visible:
                 panel.refresh()
-        self.floating.refresh(time, busy=self._owner is not None)
+        settled = self._cards.settle(budget)
+        self.floating.refresh(time, self._owner is not None, budget if settled else 0.0)
 
-    def take_dirty(self) -> list[Dirty]:
+    def take_dirty(self, room: float = math.inf) -> list[Dirty]:
         """The rectangles that changed since the last call, from the lowest layer to the topmost. The first one after
-        the start or a resize is all of "cards"."""
-        return self._cards.take() + self.floating.take()
+        the start or a resize is all of "cards". After that `room` is about how many pixels of them it is at most: the
+        rest follows, from the top down."""
+        room = room if self._handed_out else math.inf
+        self._handed_out = True
+        return self._cards.take(room) + self.floating.take()
+
+    @property
+    def opacity(self) -> dict[str, float]:
+        """How visible each layer is, 0 to 1."""
+        return {layer.name: layer.opacity for layer in self.floating.layers}
+
+    @property
+    def dim(self) -> float:
+        """How much darker the cards and what is under them are, 0 to 1."""
+        return self.floating.dim
 
     # ---- mouse
 
     def pointer(self, state: PointerState) -> bool:
         """One frame of the mouse. True: the UI has it in this frame."""
-        self._cards.settle()
+        self._cards.lay_out()
         before, self._pointer = self._pointer, state
         buttons, were, scrolled = state[2:5], before[2:5], False
         x, y = state.x / self.scale, state.y / self.scale
@@ -162,7 +185,7 @@ class Ui:
         floating.close_tooltip(until_moved=True)
         self._set_focus(None)
         panel = self._panel_at(x, y)
-        if floating.modal and (floating.overlay.open or not panel):
+        if floating.modal and not panel:
             floating.modal.hide()
             return True
         widget = panel.widget_at(x, y) if panel else None
@@ -187,6 +210,8 @@ class Ui:
         self._clicked = widget, state._replace(time=float("-inf")) if double else state
         self._grabbed, widget.pressed = widget, True
         widget.press(Touch(*widget.panel.to_content(x, y), state.shift, double))
+        if widget.wants_keys:
+            self._set_focus(widget)
         self._update(widget)
 
     def _move_grabbed(self, x: float, y: float, state: PointerState) -> None:
@@ -227,7 +252,7 @@ class Ui:
         if self._owner is not None:
             self._heat(self._grabbed)
             return
-        self._cards.settle()                    # a click may have folded a section
+        self._cards.lay_out()                   # a click may have folded a section
         panel, floating = self._panel_at(x, y), self.floating
         widget = panel.widget_at(x, y) if panel else None
         self._over = panel is not None or floating.overlay.open or floating.toast_at(x, y) is not None
@@ -256,9 +281,9 @@ class Ui:
         """The keys that went down in this frame and what they typed. Returns the ones the UI has no use for."""
         if not presses and not text:
             return []
-        self._cards.settle()
+        self._cards.lay_out()
         if self.floating.overlay.open:
-            if not all(press.repeat for press in presses):      # the key that opened it may still be down
+            if any(press.key == "escape" and not press.repeat for press in presses):
                 self.floating.overlay.hide()
             return []
         typing = next((p for p in self.panels if p.editor), None)

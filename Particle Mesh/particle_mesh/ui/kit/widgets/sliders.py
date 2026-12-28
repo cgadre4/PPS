@@ -10,13 +10,17 @@ from particle_mesh.ui.kit.model import Value
 from particle_mesh.ui.kit.widgets.base import Ctx, Widget
 
 KNOB, HALO = 7, 11.5            # radius of the knob, and of the glow round it under the cursor
+REACH = 11                      # how far from the middle of the track a press jumps to where it is
+SCRUB = 3                       # a press on the number that moves further than this is a drag, not a click
 FINE = 0.1                      # speed of a drag with Shift
 KEY_STEP, KEY_STEP_FINE = 0.01, 0.001
 
 
 class Slider(Widget):
-    """The whole row is the target. A press jumps there, except on the knob, which keeps its place under the cursor, and
-    on the number, which opens for typing. Shift makes the drag ten times finer; a double click sets the default."""
+    """The whole row is the target, but only a press on the track or close to it jumps there. On the knob, the label and
+    the number the value stays, and a drag moves it from where it is. A click on the label gives the slider the arrow
+    keys, one on the number opens it for typing. Shift makes the drag ten times finer; a double click sets the default.
+    """
     interactive = holds = True
 
     def __init__(self, key: str, rect: Rect, value: Value, *, enabled: Callable[[], bool] | None = None):
@@ -24,7 +28,7 @@ class Slider(Widget):
         self.value = value
         self._grip: tuple[float, float, bool] | None = None     # where the drag counts from: x, track position, Shift
         self._unit = 0.0                                        # track position of the running drag
-        self._typing = False                                    # the press was on the number
+        self._typing = False                                    # a click on the number, so far
 
     def state(self) -> Hashable:
         return self.value.get()
@@ -39,6 +43,11 @@ class Slider(Widget):
         x, y, w, _ = self.rect
         room = min(w / 2, max(40.0, fonts.text_width(self.value.text(self.value.get()), "strong") + 8))
         return Rect(x + w - room, y, room, 21)
+
+    def on_track(self, x: float, y: float) -> bool:
+        """Whether a press at this place sets the value."""
+        left, w, middle = self.track()
+        return left - 4 <= x < left + w + 4 and abs(y - middle) <= REACH
 
     def field_box(self) -> Rect:
         """Where the number field opens."""
@@ -89,23 +98,27 @@ class Slider(Widget):
     # ---- mouse and keys
 
     def press(self, touch: Touch) -> None:
-        self._grip, self._typing = None, False
+        self._grip, self._typing, self.wants_keys = None, False, False
         if touch.double:
             self.value.set(self.value.default)
             return
-        if self.number_box().contains(touch.x, touch.y):
-            self._typing = True
-            return
         x, w, _ = self.track()
         self._unit = self.value.to_unit(self.value.get())
-        if abs(touch.x - self._at(self._unit)) > KNOB + 2:
-            self._move((touch.x - x - KNOB) / (w - 2 * KNOB))
+        if self.on_track(touch.x, touch.y):
+            if abs(touch.x - self._at(self._unit)) > KNOB + 2:
+                self._move((touch.x - x - KNOB) / (w - 2 * KNOB))
+        else:
+            self._typing = self.number_box().contains(touch.x, touch.y)
+            self.wants_keys = not self._typing
         self._grip = (touch.x, self._unit, touch.shift)
 
     def drag(self, touch: Touch) -> None:
         if self._grip is None:
             return
         start, unit, fine = self._grip
+        if self._typing and abs(touch.x - start) <= SCRUB:
+            return
+        self._typing = False
         _, w, _ = self.track()
         self._move(unit + (touch.x - start) / (w - 2 * KNOB) * (FINE if fine else 1))
         if touch.shift != fine:

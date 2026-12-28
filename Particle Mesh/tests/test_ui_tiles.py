@@ -7,13 +7,14 @@ import pytest
 from particle_mesh.render import ui_tiles
 from particle_mesh.render import window_shader as W
 from particle_mesh.render.ui_tiles import Ring, UiTiles
-from particle_mesh.ui.kit.gallery_screen import Sample, main_screen, shortcut_groups
 from particle_mesh.ui.kit.ui import Ui
+from ui_sample import Sample, main_screen, shortcut_groups
 
 
-def dirty(pixels, x=0, y=0):
-    """pixels: (h, w) packed."""
-    return SimpleNamespace(x=x, y=y, pixels=np.ascontiguousarray(pixels, np.uint32).view(np.uint8).reshape(*pixels.shape, 4))
+def dirty(pixels, x=0, y=0, of=None):
+    """pixels: (h, w) packed. of: the box of the layer they are a part of, all of it if None."""
+    return SimpleNamespace(x=x, y=y, pixels=np.ascontiguousarray(pixels, np.uint32).view(np.uint8).reshape(*pixels.shape, 4),
+                           of=of or (x, y, x + pixels.shape[1], y + pixels.shape[0]))
 
 
 GONE = dirty(np.zeros((0, 0)))
@@ -155,6 +156,24 @@ def test_a_layer_between_the_tiles():
     assert not shown.any()
 
 
+def test_a_layer_comes_in_parts_and_changes_in_place():
+    tiles = UiTiles(400, 400, 1.0)
+    tiles.put(dirty(np.zeros((400, 400))))
+    copy, picture, of = Copy(tiles), noise(1, 60, 10)[:45, :77], (13, 21, 90, 66)
+    for top, bottom in ((0, 11), (11, 30), (30, 45)):
+        tiles.show("overlay", dirty(picture[top:bottom], 13, 21 + top, of))
+        copy.follow()
+    left, top = 13 % 8, 21 % 8
+    assert np.array_equal(tiles.image("overlay")[top:top + 45, left:left + 77], picture)
+    picture[20:29, 30:50] = 0xFF123456
+    tiles.show("overlay", dirty(picture[20:29, 30:50], 43, 41, of))
+    assert copy.follow() < 1000 and np.array_equal(tiles.image("overlay")[top:top + 45, left:left + 77], picture)
+    tiles.show("overlay", dirty(noise(2, 6, 3), 13, 21))        # another box: another layer
+    assert tiles.image("overlay").shape == (24, 32) and tiles.used == 12
+    tiles.show("overlay", GONE)
+    assert tiles.used == 0
+
+
 def test_the_header():
     tiles = UiTiles(400, 301, 1.0)
     tiles.put(dirty(np.zeros((301, 400))))
@@ -205,7 +224,8 @@ def test_a_real_screen_with_everything_over_it_does_not_grow(size):
     state.picked["force"] = "molecular"
     refresh(2.0)
     assert np.array_equal(tiles.image()[:size[1], :size[0]], ui._cards._packed)
-    ui.open_overlay(shortcut_groups())
+    ui.load_overlay(shortcut_groups())
+    ui.open_overlay()
     refresh(8.0)
     refresh(8.5)
     assert set(tiles._layers) == {"overlay"} and tiles.used > cards + 700

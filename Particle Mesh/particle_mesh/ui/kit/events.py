@@ -28,12 +28,14 @@ class KeyPress(NamedTuple):
 
 
 class Dirty(NamedTuple):
-    """A rectangle that changed. `layer` "cards" is one image of the size of the screen, and this is a part of it. Every
-    other layer is a popover: `pixels` is all of it, wherever it was before, and an empty array means it is gone."""
+    """A rectangle that changed. `layer` "cards" is one image of the size of the screen. Every other layer is a popover,
+    whose image lies in the box `of`. A part with another box than before takes the place of what the layer showed, and
+    an empty array means that it is gone."""
     layer: str
     x: int                      # screen pixels
     y: int
     pixels: np.ndarray          # (h, w, 4) premultiplied RGBA8, contiguous
+    of: tuple[int, int, int, int]           # x0, y0, x1, y1 of the whole layer
 
 
 class Touch(NamedTuple):

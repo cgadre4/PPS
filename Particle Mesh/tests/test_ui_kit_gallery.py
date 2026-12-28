@@ -10,17 +10,16 @@ import numpy as np
 import pytest
 
 PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, PM_DIR)
+sys.path[:0] = [PM_DIR, os.path.join(PM_DIR, "tools")]
 
 from particle_mesh.ui.kit import fonts
 from particle_mesh.ui.kit.events import KeyPress, PointerState
-from particle_mesh.ui.kit.gallery import pages
-from particle_mesh.ui.kit.gallery_art import lay_over
-from particle_mesh.ui.kit.gallery_screen import WIDE, Sample, main_screen
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.ui import Ui
 from particle_mesh.ui.kit.widgets.readouts import Divider
 from particle_mesh.ui.kit.widgets.sliders import Slider
+from ui_gallery import pages
+from ui_sample import WIDE, Sample, lay_over, main_screen
 
 SIZES = ((1600, 900), (1920, 1080), (2560, 1440), (2880, 1800), (3840, 2160))
 

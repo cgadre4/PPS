@@ -13,6 +13,8 @@ import pytest
 PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PM_DIR)
 
+from particle_mesh.ui.kit import panel as panel_module
+from particle_mesh.ui.kit import surface as surface_module
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.model import DIVIDER, SimpleAction, SimpleValue
@@ -247,6 +249,40 @@ def test_a_press_on_the_knob_does_not_move_it():
     assert d.softening.get() == pytest.approx(1.5 + 9.9 / 2)
 
 
+def test_a_click_beside_the_track_changes_nothing():
+    """On the label it gives the slider the arrow keys. A drag from there moves the value from where it is."""
+    d = Desk()
+    for key, (dx, dy) in {"strength": (20, 11), "softening": (90, 8), "size": (14, 16)}.items():
+        slider = d.ui.find(key)
+        before = slider.value.get()
+        d.frame(dt=1)
+        x, y = slider.panel.to_screen(slider.rect.x + dx, slider.rect.y + dy)
+        d.hold(at=(x, y))
+        assert slider.value.get() == before and slider.focused
+        d.let_go()
+        assert slider.value.get() == before
+        d.frame(dt=1)
+        d.hold()
+        d.move(x + 10, y)
+        assert before < slider.value.get() < before * 3
+        d.let_go()
+    d.press("right")
+    assert d.size.get() > before
+
+
+def test_a_drag_on_the_number_moves_the_value_and_opens_no_field():
+    d = Desk()
+    slider = d.ui.find("softening")
+    x, y = slider.panel.to_screen(slider.rect.right - 8, slider.rect.y + 10)
+    d.hold(at=(x, y))
+    d.move(x - 2, y)
+    assert d.softening.get() == 1.5
+    d.move(x - 20, y)
+    assert d.softening.get() == pytest.approx(1.5 - 9.9 * 20 / 222)
+    d.let_go()
+    assert d.inspector.editor is None
+
+
 def test_shift_is_ten_times_finer_from_where_it_went_down():
     d = Desk()
     x, y = d.on_track("softening", .5)
@@ -385,11 +421,9 @@ def test_keys_that_are_held_down_do_not_flicker():
     for i in range(4):
         assert d.press("enter", repeat=i > 0) == [] and d.inspector.editor
     d.press("escape")
-    d.ui.open_overlay([("Help", [SimpleAction("help", "Shortcuts", shortcut="F1")])])
-    assert d.press("f1", repeat=True) == [] and d.ui.floating.overlay.open
-    assert d.ui.keys([], "h") == [] and d.ui.floating.overlay.open      # the character of the key that opened it
-    d.press("f1")
-    assert not d.ui.floating.overlay.open
+    d.ui.load_overlay([("Help", [SimpleAction("help", "Shortcuts", shortcut="F1")])])
+    d.ui.open_overlay()
+    assert d.press("escape", repeat=True) == [] and d.ui.floating.overlay.open
 
 
 def test_moving_the_caret():
@@ -588,14 +622,12 @@ def test_folding_makes_the_card_smaller():
 
 
 def paste(planes, dirty):
-    for layer, x, y, pixels in dirty:
+    for layer, x, y, pixels, _ in dirty:
         h, w = pixels.shape[:2]
         assert pixels.flags.c_contiguous
         if layer == "cards":
             assert 0 <= x and 0 <= y and h and w
             planes["cards"][y:y + h, x:x + w] = pixels
-        else:
-            planes[layer] = pixels
 
 
 def test_the_changes_rebuild_the_picture_on_a_random_walk():
@@ -733,7 +765,7 @@ def test_menu_and_tooltip_stay_inside_the_window(corner, size):
     ui.refresh(3.0)
     menu = ui.floating.menu.panel
     assert menu.rect.fitted(window.inset(8)) == menu.rect and not menu.rect.overlaps(ui.rect_of("b"))
-    for _, x, y, pixels in ui.take_dirty():
+    for _, x, y, pixels, _ in ui.take_dirty():
         assert x >= 0 and y >= 0 and x + pixels.shape[1] <= 640 and y + pixels.shape[0] <= 480
 
 
@@ -782,16 +814,20 @@ def test_toasts_stack_expire_and_can_be_clicked_away():
 
 
 def test_a_layer_fades_in_and_ends_with_an_empty_image():
+    """A fade hands out no pixels."""
     d = Desk()
     d.ui.toast("Saved")
-    seen = []
+    seen, images = [], []
     for _ in range(12):
         d.frame(dt=.02)
-        seen += [p.pixels.max() for p in d.ui.take_dirty() if p.layer == "toasts"]
-    assert len(seen) in (6, 7) and seen == sorted(seen) and seen[0] < 60 and seen[-1] == 255
+        images += [p for p in d.ui.take_dirty() if p.layer == "toasts"]
+        seen.append(d.ui.opacity["toasts"])
+    assert seen[0] == 0 and seen == sorted(seen) and len({*seen}) in (6, 7, 8) and seen[-1] == 1
+    assert len(images) == 1 and images[0].pixels.max() == 255
     d.frame(dt=5)
+    assert 0 <= d.ui.opacity["toasts"] < 1
     d.frame(dt=.2)
-    gone = [p for p in d.ui.take_dirty() if p.layer == "toasts"][-1]
+    gone, = [p for p in d.ui.take_dirty() if p.layer == "toasts"]
     assert gone.pixels.size == 0
     d.frame()
     assert d.ui.take_dirty() == []
@@ -814,7 +850,7 @@ def test_empty_menus_and_overlays_do_not_open():
     d = Desk()
     d.ui.open_menu(Rect(300, 300, 40, 20), [])
     d.ui.open_menu(Rect(300, 300, 40, 20), [DIVIDER])
-    d.ui.open_overlay([])
+    d.ui.open_overlay()
     assert d.ui.floating.modal is None
 
 
@@ -832,20 +868,153 @@ def test_a_long_path_is_shown_in_full():
         assert not any(w.cut for w in lines)
 
 
-def test_the_shortcut_overlay_closes_with_any_key_or_click():
+def shortcuts():
+    return [(f"Group {g}", [SimpleAction(f"a{g}{i}", f"Command {i}", shortcut="Ctrl+Shift+Z") for i in range(6)])
+            for g in range(5)]
+
+
+def test_the_shortcut_overlay_closes_with_escape_or_a_press_beside_it():
     d = Desk(1280, 900)
-    groups = [(f"Group {g}", [SimpleAction(f"a{g}{i}", f"Command {i}", shortcut="Ctrl+Shift+Z") for i in range(6)])
-              for g in range(5)]
-    for close in (lambda: d.press("x"), lambda: d.hold(at=CANVAS)):
-        d.ui.open_overlay(groups)
+    d.ui.load_overlay(shortcuts())
+    for close in (lambda: d.press("escape"), lambda: d.hold(at=CANVAS)):
+        d.ui.open_overlay()
         card = d.ui.floating.overlay.panel
         assert card.rect.fitted(d.ui.window) == card.rect
         for a, b in itertools.combinations([w for w in card.widgets if isinstance(w, Text)], 2):
             assert not a.rect.overlaps(b.rect)
         assert d.move(*CANVAS)                                  # it has the mouse, wherever that is
+        assert d.hold(at=card.rect.centre) and d.press("x") == [] and d.ui.floating.overlay.open
+        d.let_go()
         close()
         assert not d.ui.floating.overlay.open
         d.let_go()
+
+
+# ---- painting in stages
+
+
+class Clock:
+    """Stands for the module time in the kit: every look at it takes a tenth of a second."""
+
+    def __init__(self, monkeypatch):
+        self.now = 0.0
+        for module in (panel_module, surface_module):
+            monkeypatch.setattr(module, "time", self)
+
+    def perf_counter(self):
+        self.now += .1
+        return self.now
+
+
+def test_a_new_layout_is_painted_in_stages_behind_the_old_one(monkeypatch):
+    """The pressed tile shows at once that it is the active one. All the rest comes together."""
+    d = Desk()
+    d.bar.add(Text("later", Rect(182, 8, 16, 32), lambda: "y" if d.force else "n"))
+    slow = Clock(monkeypatch)
+    kind, plane = d.ui.find("kind"), d.ui._cards.pixels
+    d.inspector._structure = lambda: d.force
+    d.inspector._built_for = 0
+    d.ui.refresh(d.time)
+    d.ui.take_dirty()
+    old = plane.copy()
+    d.move(*kind.option_centre(1))
+    d.hold()
+    d.held = ()
+    d.ui.pointer(PointerState(*d.at, time=d.time))
+    assert d.force == 1 and not np.array_equal(plane, old)
+    old, frames = plane.copy(), 0
+    d.ui.refresh(d.time, budget=.25)
+    while not d.inspector.attached:
+        assert np.array_equal(plane[:310, :290], old[:310, :290])
+        d.ui.take_dirty()
+        d.ui.refresh(d.time, budget=.25)
+        frames += 1
+    assert 1 < frames < 12 and slow.now > 1
+    d.ui.refresh(d.time)
+    before = plane.copy()
+    d.inspector.stale = True
+    d.ui.refresh(d.time)
+    assert np.array_equal(plane, before)
+
+
+def test_a_large_change_is_handed_out_from_the_top_down():
+    d = Desk()
+    plane = d.ui._cards.pixels.copy()
+    d.click("look")
+    d.click("look")
+    d.click("force")
+    d.strength.set(5)
+    d.ui.find("size").value.set(300)
+    d.frame()
+    planes, handed = {"cards": plane}, []
+    while dirty := d.ui.take_dirty(room=20_000):
+        paste(planes, dirty)
+        handed.append(sum(p.pixels.shape[0] * p.pixels.shape[1] for p in dirty))
+    assert len(handed) > 3 and max(handed) <= 20_000 and np.array_equal(plane, d.ui._cards.pixels)
+
+
+def test_a_card_that_is_shown_again_is_not_painted_again(monkeypatch):
+    """Only what has changed meanwhile."""
+    d = Desk()
+    before, drawn, draw = d.ui._cards.pixels.copy(), [], Panel._draw
+    monkeypatch.setattr(Panel, "_draw", lambda self, w, part=None: (drawn.append(w.key), draw(self, w, part)))
+    d.inspector.visible = False
+    d.frame()
+    d.inspector.visible = True
+    d.frame()
+    assert not drawn and np.array_equal(d.ui._cards.pixels, before)
+    d.inspector.visible = False
+    d.frame()
+    d.exposure.set(3)
+    d.inspector.visible = True
+    d.frame()
+    assert "exposure" in drawn and "strength" not in drawn
+
+
+def test_messages_are_painted_once():
+    d = Desk()
+    d.ui.toast("One")
+    d.frame()
+    first = d.ui.floating.toasts.panels[0]
+    view = first._view
+    d.ui.toast("Two", "warning")
+    d.frame()
+    assert d.ui.floating.toasts.panels[1] is first and first._view is view and first.attached
+    image, = [p for p in d.ui.take_dirty() if p.layer == "toasts"]
+    assert image.pixels.shape[0] > 2 * first.size[1]
+
+
+def test_messages_wait_for_the_overlay_and_last_as_long():
+    d = Desk(1280, 900)
+    d.ui.load_overlay(shortcuts())
+    d.ui.open_overlay()
+    d.ui.toast("Saved", seconds=1)
+    d.frame(dt=5)
+    assert not d.ui.floating.toasts.open
+    d.press("escape")
+    d.frame()
+    assert d.ui.floating.toasts.open
+    d.frame(dt=.9)
+    assert d.ui.floating.toasts.open
+    d.frame(dt=.2)
+    assert not d.ui.floating.toasts.open
+
+
+def test_the_overlay_is_painted_before_it_is_wanted():
+    d = Desk(1280, 900)
+    d.ui.load_overlay(shortcuts())
+    parts = []
+    for _ in range(200):
+        d.ui.refresh(d.time, budget=.0025)
+        new = [p for p in d.ui.take_dirty(room=1e9) if p.layer == "overlay"]
+        assert sum(p.pixels.shape[0] * p.pixels.shape[1] for p in new) <= 1e5
+        parts += new
+    assert len(parts) > 3 and d.ui.opacity["overlay"] == 0 == d.ui.dim and {p.of for p in parts} == {parts[0].of}
+    d.ui.open_overlay()
+    d.frame()
+    d.frame(dt=1)
+    assert d.ui.opacity["overlay"] == 1 and d.ui.dim == .5
+    assert not [p for p in d.ui.take_dirty() if p.layer == "overlay"]
 
 
 # ---- the window

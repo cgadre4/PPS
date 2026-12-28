@@ -110,6 +110,7 @@ def shortcut_keys(shortcut: str) -> list[str]:
 class Widget:
     interactive = False         # reacts to the mouse and the keyboard
     holds = False               # looks pressed until the button is up, wherever the cursor goes
+    wants_keys = False          # after press(): the keyboard is for this widget now
 
     def __init__(self, key: str, rect: Rect, tip: Tip | None = None, enabled: Callable[[], bool] | None = None):
         """key: unique in its panel, such as "force.gravity". rect: its place in the panel."""
