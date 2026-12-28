@@ -1,10 +1,12 @@
 """
 Composition root: builds the window, engine, renderer and UI, and runs the frame loop.
 
-Frame: another resolution, if asked for -> input, which runs the commands of keys -> brush spawn/erase -> engine.step(dt),
-or engine.refresh(dt) while paused -> render -> ImGui panel -> overlays -> window.show() -> FPS throttle (run() only).
+Frame: another resolution, if asked for -> input, which runs the commands of keys -> camera -> brush spawn/erase ->
+engine.step(dt), or engine.refresh(dt) while paused -> render -> ImGui panel -> overlays -> window.show() -> FPS throttle
+(run() only).
 dt = (1 / FPS_TARGET) * controls.time_scale, however many frames per second there are.
 """
+import functools
 import time
 from collections.abc import Callable
 
@@ -20,10 +22,13 @@ from particle_mesh.runtime import bootstrap
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.runtime.upload_heap import hold_upload_heap
 from particle_mesh.settings import Settings, load_settings
-from particle_mesh.ui import win32
-from particle_mesh.ui.input import InputController
+from particle_mesh.ui import keymap, win32
+from particle_mesh.ui.canvas_layer import CanvasLayer
+from particle_mesh.ui.imgui_layer import ImGuiLayer
+from particle_mesh.ui.input import InputReader
 from particle_mesh.ui.painter import Painter
 from particle_mesh.ui.panel import Panel, forget_windows
+from particle_mesh.ui.router import Router
 from particle_mesh.ui.session import Session
 from particle_mesh.ui.state import Controls, ResolutionRequest
 from particle_mesh.view_state import ViewState
@@ -57,8 +62,7 @@ class FrameLimiter:
 
 
 class App:
-    def __init__(self, window: ti.ui.Window, session: Session, controller: InputController, panel: Panel,
-                 brush: BrushOverlay):
+    def __init__(self, window: ti.ui.Window, session: Session, reader: InputReader, panel: Panel, brush: BrushOverlay):
         self.window = window
         self.canvas = window.get_canvas()
         self.imgui = window.get_gui()
@@ -70,7 +74,10 @@ class App:
         self.controls = session.controls
         self.view = session.view                # what is shown, and how
         self.mesh_renderer = session.renderer
-        self.controller = controller
+        self.reader = reader
+        self.canvas_layer, self.panel_layer = CanvasLayer(session), ImGuiLayer(session)
+        self.router = Router((self.panel_layer, self.canvas_layer), functools.partial(keymap.run, session))
+        self.panel_layer.router = self.router
         self.painter = Painter(session)
         self.panel = panel
         self.brush = brush
@@ -114,7 +121,9 @@ class App:
             self._fps_since = now
 
         # Keys, camera and this frame's brush action
-        intent = self.controller.process(self.session)
+        frame = self.reader.read()
+        self.router.process(frame)
+        intent, panel_number = self.canvas_layer.frame(frame, self.router), self.panel_layer.number()
         self.painter.frame(intent)
 
         dt = self.frame_dt * controls.time_scale
@@ -142,7 +151,7 @@ class App:
         # for the GPU to finish the last picture. While the panel is hidden there is an arrow that brings it back
         panel_open = controls.ui_open
         if panel_open:
-            self.panel.render(self.imgui, self.session, intent.panel_number)
+            self.panel.render(self.imgui, self.session, panel_number)
         if not painted:
             self.brush.draw_ring(canvas, *ring[:2], self.camera.width, self.camera.height, erasing=ring.erasing)
         if not panel_open:
@@ -219,7 +228,8 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
         mesh_renderer.warm_up(engine, camera, palettes.get(view.palette), view)
     session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, settings)
     session.reset_view(seconds=0.0)
-    app = App(window, session, InputController(window, hook), Panel(), brush)
+    reader = InputReader(window, settings.width, settings.height, hook)
+    app = App(window, session, reader, Panel(), brush)
     app.hook = hook
     app.upload_heap = upload_heap
     return app

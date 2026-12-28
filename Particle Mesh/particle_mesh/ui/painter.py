@@ -3,8 +3,8 @@ What a brush drag does to the simulation, and that all of one drag is undone at 
 """
 from particle_mesh.physics.outcome import NO_FREE_PLACE, Outcome
 from particle_mesh.physics.strokes import Stroke
+from particle_mesh.ui.canvas_layer import FrameIntent
 from particle_mesh.ui.gestures import Gesture
-from particle_mesh.ui.input import FrameIntent
 from particle_mesh.ui.session import Session
 
 

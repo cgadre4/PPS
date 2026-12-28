@@ -16,7 +16,8 @@ from particle_mesh.ui import commands, keymap, panel
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.input import GGUI_KEYS
 from particle_mesh.ui.keymap import GESTURES, KEYMAP, Chord
-from particle_mesh.ui.win32 import KEY_NAMES, KeyPress
+from particle_mesh.ui.kit.events import KeyPress
+from particle_mesh.ui.win32 import KEY_NAMES
 from support import TEST_SETTINGS, make_session
 
 

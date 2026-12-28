@@ -16,6 +16,8 @@ from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.frame_presenter import FramePresenter, Stroke
 from particle_mesh.render.palettes import Palettes, luminance
 from particle_mesh.runtime.device import copy_stream
+from particle_mesh.ui.kit.events import PointerState
+from particle_mesh.ui.router import Input
 from particle_mesh.view_state import ViewState, ViewWindow
 from support import DEVICE, TEST_SETTINGS, make_session, without_legend
 
@@ -294,9 +296,8 @@ class StubWindow:
 
 def make_app(eng, canvas, overlap):
     """The real App, engine and renderer with stubbed input, panel and overlays."""
-    intent = SimpleNamespace(spawn=False, erase=False, held=True, seconds=0.01, ring_norm=(0.5, 0.5),
-                             panel_number=0)
-    stub = SimpleNamespace(process=lambda session: intent, draw_ring=lambda *a, **k: None, render=lambda *a: None)
+    frame = Input(PointerState(eng.settings.width / 2, eng.settings.height / 2), seconds=0.01)
+    stub = SimpleNamespace(read=lambda: frame, draw_ring=lambda *a, **k: None, render=lambda *a: None)
     session = make_session(eng, eng.settings, palettes=Palettes(eng.device),
                            renderer=MR.MeshRenderer(eng.kernels, eng.settings, overlap=overlap))
     return A.App(StubWindow(canvas), session, stub, stub, stub)

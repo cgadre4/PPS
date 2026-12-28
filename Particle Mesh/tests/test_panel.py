@@ -218,11 +218,12 @@ def test_showing_the_panel_repairs_it():
     assert numbers == sorted(numbers) and numbers[-1] == 4
 
 
-def test_the_controller_knows_where_the_title_is(rig):
-    """The cursor counts from below, the panel from above."""
+def test_the_layer_knows_where_the_title_is(rig):
+    """GGUI counts the cursor from below, the panel from above."""
     for cursor, number in (((0.1, 0.999), 1), ((0.1, 0.001), 1), ((0.1, 0.5), 1), ((0.5, 0.999), 1)):
         rig.frame(held={LMB}, cursor=cursor)
-        assert rig.frame(cursor=cursor).panel_number == number
+        rig.frame(cursor=cursor)
+        assert rig.hands.panel_number == number
 
 
 def test_the_panel_uses_the_name_it_is_given(make_engine):

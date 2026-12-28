@@ -1,7 +1,7 @@
 """
 Input that GGUI does not report, straight from the Windows message loop: the mouse wheel, every key press with its
-modifiers and repeats, and typed text. Taichi 1.7 GGUI (ti.ui.Window) only knows letters, arrows, Esc, Tab, Return,
-Backspace, Space and the modifiers, as keys that are down or not.
+modifiers and repeats, typed text, and that the window has lost the focus. Taichi 1.7 GGUI (ti.ui.Window) only knows
+letters, arrows, Esc, Tab, Return, Backspace, Space and the modifiers, as keys that are down or not.
 
 The window procedure of the GGUI (GLFW) window is subclassed (comctl32 SetWindowSubclass), and every message is still
 passed on to GLFW, and so to ImGui. The hook runs on the thread that pumps the window's messages (the main thread, inside
@@ -12,8 +12,11 @@ import atexit
 import ctypes
 import os
 import sys
-from typing import NamedTuple
 
+from particle_mesh.ui.kit.events import KeyPress
+
+WM_SETFOCUS = 0x0007
+WM_KILLFOCUS = 0x0008
 WM_KEYDOWN = 0x0100
 WM_CHAR = 0x0102
 WM_MOUSEWHEEL = 0x020A
@@ -36,14 +39,6 @@ KEY_NAMES = {
 }
 
 
-class KeyPress(NamedTuple):
-    """One key that went down. key: "a".."z", "0".."9" or another of KEY_NAMES' values, whatever the modifiers."""
-    key: str
-    ctrl: bool = False
-    shift: bool = False
-    repeat: bool = False        # the key is being held down
-
-
 class WindowHook:
     """Notes the wheel, the keys and the text that one window receives. Each take_*() returns what came since the last
     one."""
@@ -54,6 +49,7 @@ class WindowHook:
         self._notches = 0.0
         self._keys = []
         self._text = ""
+        self._focused, self._lost_focus = True, False
         self._attached = False
         comctl = ctypes.WinDLL("comctl32")
         lresult = ctypes.c_ssize_t
@@ -84,6 +80,9 @@ class WindowHook:
             character = chr(wparam & 0xFFFF)
             if character.isprintable() and len(self._text) < _MAX_PENDING:
                 self._text += character
+        elif msg in (WM_SETFOCUS, WM_KILLFOCUS):
+            self._focused = msg == WM_SETFOCUS
+            self._lost_focus |= not self._focused
         elif msg == WM_NCDESTROY:
             self.detach()
         return self._default(hwnd, msg, wparam, lparam)
@@ -98,8 +97,9 @@ class WindowHook:
             self._keys.append(KeyPress(name, self._down(VK_CONTROL), self._down(VK_SHIFT), bool(flags & WAS_DOWN)))
 
     def ctrl_held(self) -> bool:
-        """Whether either Ctrl key is down, as of the last message. Not for AltGr."""
-        return self._down(VK_CONTROL) and not self._down(VK_ALT)
+        """Whether either Ctrl key is down, as of the last message. Not for AltGr, and not in another window: this one hears
+        nothing of a key that comes up there."""
+        return self._focused and self._down(VK_CONTROL) and not self._down(VK_ALT)
 
     def attach(self) -> bool:
         self._attached = bool(self._set(self.hwnd, self._proc, _SUBCLASS_ID, 0))
@@ -126,6 +126,11 @@ class WindowHook:
         """The keys that went down, in order. What is still down, and what was released, is for GGUI to say."""
         keys, self._keys = self._keys, []
         return keys
+
+    def take_focus_loss(self) -> bool:
+        """Whether the user has gone to another window. GLFW lets go of all keys and buttons then."""
+        lost, self._lost_focus = self._lost_focus, False
+        return lost
 
     def take_text(self) -> str:
         """The characters that were typed, as the keyboard layout has them."""

@@ -1,24 +1,16 @@
-"""InputController, KeyEdges and the camera behind them, driven by a scripted fake window (no GGUI)."""
+"""The input reader, the layers and the camera behind them, driven by a scripted fake window (no GGUI)."""
 import math
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import taichi as ti
 
-from fakes import CTRL, LMB, MMB, PANEL, RMB, SCENE, SPACE, FakeEngine, FakeWindow, H, W
+from fakes import CTRL, LMB, MMB, PANEL, RMB, SCENE, SPACE, FakeEngine, FakeHook, FakeWindow, H, Hands, W
 from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.ui.canvas_layer import KEY_ZOOM_RATE, WHEEL_ZOOM_STEP
 from particle_mesh.ui.gestures import Gesture
-from particle_mesh.ui.input import (
-    COMMAND_KEYS,
-    HELD_KEYS,
-    KEY_ZOOM_RATE,
-    MAX_KEY_DT,
-    WHEEL_ZOOM_STEP,
-    InputController,
-    KeyEdges,
-)
-from particle_mesh.ui.win32 import KeyPress
+from particle_mesh.ui.input import COMMAND_KEYS, HELD_KEYS, MAX_KEY_DT, InputReader, KeyEdges
+from particle_mesh.ui.kit.events import KeyPress
 from support import TEST_SETTINGS, WORLD_H, WORLD_W, make_session
 
 BRUSH = TEST_SETTINGS.param("brush_radius")
@@ -171,39 +163,65 @@ def test_tab_opens_a_text_field_only_while_the_panel_has_the_focus(rig):
 
 def test_the_right_ctrl_key_is_one_too():
     """GGUI only knows the left one."""
-    window, session = FakeWindow(), make_session(FakeEngine())
-    hook = SimpleNamespace(ctrl=True, keys=[], take_wheel=lambda: 0.0, take_text=lambda: "", ctrl_held=lambda: hook.ctrl)
-    hook.take_keys = lambda: hook.keys
-    controller = InputController(window, hook)
-    window.held, window.cursor = {LMB}, PANEL
-    controller.process(session)
-    hook.ctrl, hook.keys, window.held = False, [KeyPress("n")], set()
-    controller.process(session)
+    session, hook = make_session(FakeEngine()), FakeHook()
+    hands = Hands(session, hook=hook)
+    hook.ctrl = True
+    hands.frame({LMB}, PANEL)
+    hook.ctrl, hook.keys = False, [KeyPress("n")]
+    hands.frame(())
     assert not session.playback.paused              # it was typed into the text field
-    hook.ctrl, hook.keys, window.held, window.cursor = True, [], {LMB}, SCENE
-    assert not controller.process(session).spawn and session.gesture.owner is Gesture.ZOOM
+    hook.ctrl = True
+    assert not hands.frame({LMB}, SCENE).spawn and session.gesture.owner is Gesture.ZOOM
 
 
 def test_a_hook_reports_every_key_once():
     """With one, no command key is read from GGUI as well."""
-    window, engine = FakeWindow(), FakeEngine()
-    hook = SimpleNamespace(keys=[], text="", take_wheel=lambda: 0.0, ctrl_held=lambda: False)
-    hook.take_keys = lambda: [hook.keys.pop(0) for _ in range(len(hook.keys))]
-    hook.take_text = lambda: hook.text
-    session, controller = make_session(engine), InputController(window, hook)
-    assert set(controller.keys.keys) == set(HELD_KEYS)
-    assert set(InputController(window).keys.keys) == set(HELD_KEYS) | set(COMMAND_KEYS)
-    window.held = {"f"}
+    session, hook = make_session(FakeEngine()), FakeHook()
+    hands = Hands(session, hook=hook)
+    assert set(hands.reader.keys.keys) == set(HELD_KEYS)
+    assert set(InputReader(FakeWindow(), W, H).keys.keys) == set(HELD_KEYS) | set(COMMAND_KEYS)
     hook.keys = [KeyPress("f"), KeyPress("f", repeat=True)]
-    controller.process(session)
-    controller.process(session)
+    hands.frame({"f"})
+    hands.frame()
     assert session.view.show_field                  # once
     hook.keys = [KeyPress("f", ctrl=True)]          # not a chord of ours
-    controller.process(session)
+    hands.frame()
     assert session.view.show_field and not session.controls.help_open
     hook.text = "?"
-    controller.process(session)
+    hands.frame()
     assert session.controls.help_open
+
+
+def test_the_reader_counts_from_above():
+    """And hands on what was typed, the wheel and that the window has lost the focus."""
+    hook, window = FakeHook(), FakeWindow()
+    window.cursor, window.held, window.events = (0.25, 0.9), {RMB, SPACE, ti.ui.UP}, ["something"]
+    hook.text, hook.notches, hook.lost_focus = "12", 2.0, True
+    ticks = iter((5.0, 5.02, 9.0))
+    reader = InputReader(window, W, H, hook, clock=lambda: next(ticks))
+    frame = reader.read()
+    assert frame.pointer == (250.0, pytest.approx(50.0), False, True, False, False, False, 2.0, 5.0, True)
+    assert frame[1:] == ((), "12", True, False, 1.0 / 120.0, True) and not window.events
+    frame = reader.read()
+    assert (frame.text, frame.pointer.wheel, frame.lost_focus) == ("", 0.0, False) and frame.seconds == pytest.approx(0.02)
+    assert reader.read().seconds == MAX_KEY_DT
+
+
+def test_a_window_that_loses_the_focus_lets_go(rig):
+    """Space was held for a moment, but that was no tap."""
+    session, hook = make_session(FakeEngine()), FakeHook()
+    hands = Hands(session, hook=hook)
+    hook.keys = [KeyPress("space")]
+    hands.frame({SPACE})
+    assert hands.frame({LMB, SPACE}, SCENE).spawn is False
+    hands.frame(())
+    hands.frame({LMB})
+    hook.keys = [KeyPress("space"), KeyPress("up")]
+    assert hands.frame({LMB, SPACE, ti.ui.UP}).spawn and hands.router.owner is hands.canvas and hands.router.free("up")
+    hook.lost_focus = True
+    assert not hands.frame({LMB, SPACE, ti.ui.UP}).spawn and hands.router.owner is None and not hands.router.free("up")
+    hands.frame(())
+    assert session.gesture.owner is None and not session.playback.paused
 
 
 @pytest.mark.parametrize("pan_keys", [{ti.ui.SPACE, ti.ui.LMB}, {ti.ui.MMB}])
@@ -244,11 +262,11 @@ def test_ctrl_rmb_resizes_brush_with_clamp(rig):
 
 def test_brush_ring_stays_put_while_resizing(rig):
     """During a Ctrl+RMB resize the ring is drawn where the drag started, not at the moving cursor."""
-    assert rig.frame(cursor=(0.4, 0.5)).ring_norm == (0.4, 0.5)                       # follows the cursor
-    assert rig.frame(held={ti.ui.CTRL, ti.ui.RMB}, cursor=(0.6, 0.5)).ring_norm == (0.6, 0.5)
-    assert rig.frame(held={ti.ui.CTRL, ti.ui.RMB}, cursor=(0.62, 0.6)).ring_norm == (0.6, 0.5)
-    assert rig.frame(held={ti.ui.CTRL, ti.ui.RMB}, cursor=(0.7, 0.8)).ring_norm == (0.6, 0.5)
-    assert rig.frame(cursor=(0.7, 0.8)).ring_norm == (0.7, 0.8)                       # released: follows again
+    assert rig.frame(cursor=(0.4, 0.5)).ring_norm == pytest.approx((0.4, 0.5))                       # follows the cursor
+    assert rig.frame(held={ti.ui.CTRL, ti.ui.RMB}, cursor=(0.6, 0.5)).ring_norm == pytest.approx((0.6, 0.5))
+    assert rig.frame(held={ti.ui.CTRL, ti.ui.RMB}, cursor=(0.62, 0.6)).ring_norm == pytest.approx((0.6, 0.5))
+    assert rig.frame(held={ti.ui.CTRL, ti.ui.RMB}, cursor=(0.7, 0.8)).ring_norm == pytest.approx((0.6, 0.5))
+    assert rig.frame(cursor=(0.7, 0.8)).ring_norm == pytest.approx((0.7, 0.8))                       # released: follows again
 
 
 def test_z_no_longer_steers_the_view(rig):
@@ -435,7 +453,7 @@ def test_wheel_zooms_towards_the_cursor(rig):
         intent = rig.frame(cursor=(0.7, 0.3), notches=2.0 if not rig.camera.gliding else 0.0)
         assert rig.camera.gliding
         assert rig.camera.screen_to_world(0.7 * W, 0.3 * H) == pytest.approx(under)
-        assert (intent.world_x, intent.world_y) == rig.camera.screen_to_world(0.7 * W, 0.3 * H)
+        assert (intent.world_x, intent.world_y) == pytest.approx(rig.camera.screen_to_world(0.7 * W, 0.3 * H))
         assert intent.world_radius == rig.controls.radius / rig.camera.zoom
     rig.settle()
     intent = rig.frame()

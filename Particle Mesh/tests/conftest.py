@@ -70,10 +70,8 @@ def centre():
 def rig():
     """A window that a test holds the keys and buttons of, and the session and the camera behind it. frame() is one frame of
     input."""
-    from fakes import FakeClock, FakeEngine, FakeWindow, H, W
+    from fakes import FakeClock, FakeEngine, H, Hands, W
     from particle_mesh.render.camera import SimulationCamera
-    from particle_mesh.ui.input import InputController
-    window = FakeWindow()
     camera = SimulationCamera(W, H, 8192, 8192)
     wheel = SimpleNamespace(notches=0.0)
 
@@ -84,19 +82,16 @@ def rig():
     clock = FakeClock()
     engine = FakeEngine()
     session = support.make_session(engine, camera=camera, clock=clock)
-    controller = InputController(window, wheel=take, clock=clock)
+    hands = Hands(session, wheel=take, clock=clock)
 
     def frame(held=(), cursor=None, notches=0.0):
-        window.held = set(held)
-        if cursor is not None:
-            window.cursor = cursor
         wheel.notches += notches
-        return controller.process(session)
+        return hands.frame(held, cursor)
 
     def settle():
         """The camera arrives."""
         while camera.gliding:
             frame()
 
-    return SimpleNamespace(window=window, camera=camera, controls=session.controls, engine=engine, view=session.view,
-                           frame=frame, settle=settle, clock=clock, wheel=wheel, session=session)
+    return SimpleNamespace(hands=hands, window=hands.window, camera=camera, controls=session.controls, engine=engine,
+                           view=session.view, frame=frame, settle=settle, clock=clock, wheel=wheel, session=session)

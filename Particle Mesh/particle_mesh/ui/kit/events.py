@@ -15,15 +15,16 @@ class PointerState(NamedTuple):
     shift: bool = False
     wheel: float = 0.0
     time: float = 0.0
+    space: bool = False         # the space bar is down: with a drag it moves the view
 
 
 class KeyPress(NamedTuple):
-    """A key that went down. The names: "a".."z", "0".."9", "space", "enter", "escape", "tab", "backspace", "delete",
-    "left", "right", "up", "down", "home", "end", "f1".., "plus", "minus", "period"."""
+    """A key that went down. The names, whatever the modifiers: "a".."z", "0".."9", "space", "enter", "escape", "tab",
+    "backspace", "delete", "left", "right", "up", "down", "home", "end", "f1".., "plus", "minus", "period"."""
     key: str
     ctrl: bool = False
     shift: bool = False
-    repeat: bool = False
+    repeat: bool = False        # it was down before: the keyboard repeats it
 
 
 class Dirty(NamedTuple):

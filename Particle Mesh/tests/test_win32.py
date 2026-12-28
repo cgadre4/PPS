@@ -8,7 +8,7 @@ import taichi as ti
 
 from particle_mesh.ui import win32 as WH
 from particle_mesh.ui.input import GGUI_KEYS, KeyEdges
-from particle_mesh.ui.win32 import KeyPress
+from particle_mesh.ui.kit.events import KeyPress
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="the hook is Windows-only")
 
@@ -156,6 +156,19 @@ def test_hook_collects_text(hwnd):
         _send(hwnd, WH.WM_CHAR, ord("x"))
         _press(hwnd, 0x41, repeat=True)
     assert len(hook.take_text()) == len(hook.take_keys()) == WH._MAX_PENDING
+    hook.detach()
+
+
+@windows_only
+def test_hook_notes_that_the_focus_is_gone(hwnd, modifiers):
+    """The key that is held comes up in the other window, and this one never hears of it."""
+    hook = WH.attach(TITLE)
+    modifiers(WH.VK_CONTROL)
+    assert hook.ctrl_held() and not hook.take_focus_loss()
+    _send(hwnd, WH.WM_KILLFOCUS)
+    assert not hook.ctrl_held() and hook.take_focus_loss() and not hook.take_focus_loss()
+    _send(hwnd, WH.WM_SETFOCUS)
+    assert hook.ctrl_held() and not hook.take_focus_loss()
     hook.detach()
 
 

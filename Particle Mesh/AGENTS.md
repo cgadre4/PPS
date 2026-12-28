@@ -128,7 +128,8 @@ Layers, lowest first; a module imports only from its own or lower ones (`test_la
 | `render/potential.py`, `arrows.py`, `legend.py`, `viewport.py`, `overlays.py`, `camera.py` | potential view, force arrows, legend bar, sampling the mesh, brush ring, camera |
 | `render/frame_presenter.py`, `ggui_present.py` | from device image to window; the only use of Taichi's private canvas API |
 | `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `status.py` | everything the user can see, set and ask for, without a window |
-| `ui/input.py`, `gestures.py`, `painter.py`, `win32.py`, `panel.py`, `image_loader.py` | keys and mouse, who owns a drag, the brush, the window hook, the ImGui panel, images |
+| `ui/input.py`, `win32.py`, `router.py`, `canvas_layer.py`, `gestures.py`, `painter.py` | what keys and mouse report, the window hook, which layer gets it, what the mouse does in the scene, the brush |
+| `ui/panel.py`, `imgui_layer.py`, `image_loader.py`, `kit/` | the ImGui panel and its layer, images, our own widgets (not on the screen yet) |
 | `app.py` | `build_app()`, `App.frame()` and `run()`, `main()` |
 
 Only `particle_mesh.kernels` imports the `taichi_*` modules. Importing never initialises Taichi: call `configure_torch_env()` and `init_taichi()` before you make an engine, and keep Taichi fields out of module scope.
@@ -205,7 +206,7 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 
 **Input:**
 - A key and a button both run a command (`commands.run`). Presses come from the Win32 hook if there is one (`ui/win32.py`: wheel, all keys, modifiers, text), else from `KeyEdges`, never from both. GGUI itself knows only a-z, the arrows, Esc, Tab, Return, Backspace, Space, left Shift and left Ctrl, so every command with keys needs one of those.
-- A gesture belongs to its press: what was under the cursor and which modifiers were held when the button went down decide until it is released.
+- `Router` gives every press to one layer: the panel or the scene (`CanvasLayer`). A drag belongs to its press: the layer under the cursor and the modifiers held when the button went down decide until all buttons are up. A held arrow key zooms only while `router.free` says that no layer wanted it; never look at the held state itself.
 - ImGui lets the user move the panel without telling us: `gestures.PanelGuard` makes it a new window in its old place after a press on its title bar or corner. A drag by its empty background goes unnoticed; M twice repairs that.
 - A mesh switch can block for a second, so the panel only leaves a `ResolutionRequest`: the next frame says so, and the one after does it.
 - Nothing fails silently: edits return an `Outcome` with a sentence for the user, and a command that is not possible says why.

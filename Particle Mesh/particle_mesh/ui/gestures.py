@@ -1,17 +1,16 @@
 """
-What presses mean while something else is going on: who owns a mouse drag, whether a key was tapped, whether the keyboard
-belongs to a text field, and whether the user has moved the panel.
+What presses mean while something else is going on: what a mouse drag in the scene does, whether a key was tapped, whether
+the keyboard belongs to a text field of ImGui, and whether the user has moved its panel.
 Pure logic: no window, no camera.
 """
 import enum
 from collections.abc import Sequence
 
-from particle_mesh.ui.win32 import KeyPress
+from particle_mesh.ui.kit.events import KeyPress
 
 
 class Gesture(enum.Enum):
-    """What a mouse button that is held down does."""
-    UI = enum.auto()            # the press was over the panel or the "show panel" arrow
+    """What a mouse button that is held down in the scene does."""
     PAN = enum.auto()
     ZOOM = enum.auto()
     BRUSH_SIZE = enum.auto()
@@ -20,16 +19,16 @@ class Gesture(enum.Enum):
 
 
 class GestureTracker:
-    """Whoever gets the press keeps the gesture until that button is released."""
+    """The buttons and modifiers of the press decide what it is until that button is released."""
 
     def __init__(self):
         self.owner = None                       # the running Gesture, or None
         self._button = None                     # which of (lmb, rmb, mmb) started it, as an index
         self._before = (False, False, False)    # the buttons in the previous frame
 
-    def update(self, lmb: bool, rmb: bool, mmb: bool, ctrl: bool, space: bool, over_ui: bool) -> bool:
-        """One frame of input. Returns True on the frame a gesture starts. ctrl, space and over_ui only count on that
-        frame. A button pressed while another gesture runs starts nothing, not even once that one has ended."""
+    def update(self, lmb: bool, rmb: bool, mmb: bool, ctrl: bool, space: bool) -> bool:
+        """One frame of input. Returns True on the frame a gesture starts. ctrl and space only count on that frame. A
+        button pressed while another gesture runs starts nothing, not even once that one has ended."""
         now, before = (lmb, rmb, mmb), self._before
         self._before = now
         if self.owner is not None:
@@ -39,20 +38,20 @@ class GestureTracker:
         for button, (down, was_down) in enumerate(zip(now, before, strict=True)):
             if down and not was_down:
                 self._button = button
-                self.owner = Gesture.UI if over_ui else self._scene_gesture(button, ctrl, space)
+                self.owner = self._gesture(button, ctrl, space)
                 return True
         return False
 
     def cancel(self) -> bool:
-        """End a drag in the scene although its button is still down; the next one needs a press of its own. Returns
-        whether there was one. The panel's own drags go on: they are none of our business."""
-        if self.owner is None or self.owner is Gesture.UI:
+        """End the drag although its button is still down; the next one needs a press of its own. Returns whether there
+        was one."""
+        if self.owner is None:
             return False
         self.owner = self._button = None
         return True
 
     @staticmethod
-    def _scene_gesture(button, ctrl, space):
+    def _gesture(button, ctrl, space):
         left, middle = button == 0, button == 2
         if middle or (left and space):
             return Gesture.PAN

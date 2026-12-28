@@ -6,8 +6,10 @@ the others do nothing. The digits are free on purpose: tools will use them.
 from collections.abc import Mapping
 from typing import NamedTuple
 
+from particle_mesh.ui import commands
 from particle_mesh.ui.commands import COMMANDS
-from particle_mesh.ui.win32 import KeyPress
+from particle_mesh.ui.kit.events import KeyPress
+from particle_mesh.ui.session import Session
 
 
 class Chord(NamedTuple):
@@ -42,7 +44,7 @@ KEYMAP: tuple[tuple[Chord, str], ...] = (
 )
 _COMMAND_OF: Mapping[Chord, str] = dict(KEYMAP)
 
-# What the mouse and keys that are held down do. They are no commands: ui.input has them
+# What the mouse and keys that are held down do. They are no commands: ui.canvas_layer has them
 GESTURES: tuple[tuple[str, str], ...] = (
     ("Left button", "Paint"),
     ("Right button", "Erase"),
@@ -57,6 +59,13 @@ _SHOWN = {"plus": "+", "minus": "-", "period": ".", "escape": "Esc"}
 def command_for(press: KeyPress) -> str | None:
     """The id of the command that a key press runs, if any. Keys that repeat because they are held down run nothing."""
     return None if press.repeat else _COMMAND_OF.get(Chord(press.key, press.ctrl, press.shift))
+
+
+def run(session: Session, press: KeyPress) -> None:
+    """Run the command of a key press, if it has one."""
+    command = command_for(press)
+    if command is not None:
+        commands.run(session, command)
 
 
 def chord_text(chord: Chord) -> str:

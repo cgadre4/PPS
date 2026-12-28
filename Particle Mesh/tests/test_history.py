@@ -4,11 +4,10 @@ import pytest
 import taichi as ti
 import torch
 
-from fakes import FakeWindow
+from fakes import Hands
 from particle_mesh.physics.history import MAX_LEVELS, History
 from particle_mesh.ui import commands
 from particle_mesh.ui.image_loader import Images
-from particle_mesh.ui.input import InputController
 from particle_mesh.ui.painter import Painter
 from support import WORLD_H, WORLD_W, make_session
 
@@ -262,14 +261,12 @@ def test_an_image_can_be_undone(make_engine):
 
 @pytest.fixture
 def brush(make_engine):
-    """frame(*keys, cursor=...): a frame of input through the controller and the painter, with a real engine."""
+    """frame(*keys, cursor=...): a frame of input through the router and the painter, with a real engine."""
     session = make_session(make_engine(1000))
-    window = FakeWindow()
-    controller, painter = InputController(window), Painter(session)
+    hands, painter = Hands(session), Painter(session)
 
     def frame(*held, cursor=(0.5, 0.5)):
-        window.held, window.cursor = set(held), cursor
-        painter.frame(controller.process(session))
+        painter.frame(hands.frame(held, cursor))
         session.engine.step(DT)
         return session
     return frame

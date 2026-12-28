@@ -2,9 +2,16 @@
 Stand-ins for the window, the engine, the clock and ImGui: what the tests of the user interface press, set and read. The
 `rig` fixture (conftest.py) puts them together.
 """
+import functools
 from types import SimpleNamespace
 
 import taichi as ti
+
+from particle_mesh.ui import keymap
+from particle_mesh.ui.canvas_layer import CanvasLayer
+from particle_mesh.ui.imgui_layer import ImGuiLayer
+from particle_mesh.ui.input import InputReader
+from particle_mesh.ui.router import Router
 
 # The size of the rig's window, and two places in it
 W, H = 1000, 500
@@ -28,6 +35,58 @@ class FakeWindow:
     def get_events(self):
         events, self.events = self.events, []
         return events
+
+
+class FakeHook:
+    """What a ui.win32.WindowHook has noted: a test fills it in."""
+
+    def __init__(self):
+        self.keys, self.text, self.notches, self.ctrl, self.lost_focus = [], "", 0.0, False, False
+
+    def _take(self, name, empty):
+        value = getattr(self, name)
+        setattr(self, name, empty)
+        return value
+
+    def take_keys(self):
+        return self._take("keys", [])
+
+    def take_text(self):
+        return self._take("text", "")
+
+    def take_wheel(self):
+        return self._take("notches", 0.0)
+
+    def take_focus_loss(self):
+        return self._take("lost_focus", False)
+
+    def ctrl_held(self):
+        return self.ctrl
+
+
+class Hands:
+    """What the app puts between a window and a session: the reader, the router and its layers. frame() is one frame of
+    input."""
+
+    def __init__(self, session, window=None, hook=None, **options):
+        """options: of the InputReader."""
+        self.session = session
+        self.window = window or FakeWindow()
+        self.reader = InputReader(self.window, session.camera.width, session.camera.height, hook, **options)
+        self.canvas, self.panel = CanvasLayer(session), ImGuiLayer(session)
+        self.router = Router((self.panel, self.canvas), functools.partial(keymap.run, session))
+        self.panel.router = self.router
+
+    def frame(self, held=None, cursor=None):
+        """held, cursor: as they are from now on."""
+        if held is not None:
+            self.window.held = set(held)
+        if cursor is not None:
+            self.window.cursor = cursor
+        frame = self.reader.read()
+        self.router.process(frame)
+        self.panel_number = self.panel.number()
+        return self.canvas.frame(frame, self.router)
 
 
 class FakeEngine:

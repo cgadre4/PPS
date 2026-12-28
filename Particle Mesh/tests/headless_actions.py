@@ -154,7 +154,7 @@ GUI = APP.imgui = ScriptedGui(APP.imgui)
 ENG, CAM, WIN, SESSION, VIEW = APP.engine, APP.camera, APP.window, APP.session, APP.view
 SESSION.images = Images(browse=lambda: (None, None))        # nobody is there to answer the file dialog
 WHEEL = ScriptedWheel()
-APP.controller.wheel = WHEEL.take
+APP.reader.wheel = WHEEL.take
 
 RAN = []                    # the ids of all commands that have run, whoever asked for them
 POSSIBLE = set()            # those that this solver can run at all
@@ -586,9 +586,9 @@ def time_and_strokes():
 
 def panel_window():
     """The panel's title bar, after which the panel is a new window in its old place; hiding it; the arrow."""
-    number = APP.controller.panel_guard.number
+    number = APP.panel_layer.guard.number
     drag("drag the panel by its title", {LMB}, (0.05, 0.998), (0.6, 0.6))
-    expect(APP.controller.panel_guard.number == number + 1, "the panel was dragged by its title, but is not a new one")
+    expect(APP.panel_layer.guard.number == number + 1, "the panel was dragged by its title, but is not a new one")
     for _ in range(2):
         step("the new panel works", press=click("play_pause"))
     tap("hide panel (M)", 'm')
