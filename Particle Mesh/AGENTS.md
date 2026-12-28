@@ -73,7 +73,7 @@ uv run python main.py              # from this folder; the same as python -m par
 | kernels: torch against Taichi, sorting, parking | `test_kernels`, `test_particle_pass`, `test_particle_store`, `test_taichi_launch`, `test_step_paths` |
 | brush, crystals, scenes, gas, what is said when something fails | `test_strokes`, `test_crystal`, `test_scenes`, `test_gas`, `test_outcomes` |
 | picture: tone, dots, exposure, colours, legend, potential, arrows | `test_tone`, `test_footprint`, `test_exposure`, `test_color_modes`, `test_legend`, `test_palettes`, `test_potential_view`, `test_render*`, `test_presenter`, `test_indexed_image` |
-| the user interface in the picture | `test_ui_tiles`, `test_compositor` (the shader against torch) |
+| the user interface in the picture | `test_ui_tiles`, `test_compositor` (the shader against torch), `test_glass` |
 | input, camera, commands, panel, undo, pause | `test_router`, `test_controls`, `test_tool_table`, `test_menus`, `test_adapters`, `test_camera`, `test_commands`, `test_panel`, `test_resolution_controls`, `test_history`, `test_playback`, `test_win32`, `test_engine_commands`, `test_view_state` |
 | structure: layers, imports, settings, tables, meshes | `test_layering`, `test_imports`, `test_injection`, `test_settings`, `test_params`, `test_registry`, `test_geometry`, `test_multipliers` |
 | speed: nothing waits for the GPU or compiles late, the upload heap | `test_no_waits`, `test_warm_up`, `test_upload_heap`, `test_device` |
@@ -106,6 +106,7 @@ At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1
   - `OVERLAP_FRAMES`: show each frame one late while the GPU computes the next. `"auto"`: with CUDA and the fused kernels, where it saves 0.9-1.6 ms (§13).
   - `INDEXED_IMAGE`: give the window 16-bit numbers and their colours instead of RGBA (`ggui_window`, §14). `"auto"`: with CUDA, where it saves 0.7-1.5 ms.
   - `UI_COMPOSITOR`: what puts the cards over the picture. `"auto"`: our window's shader, or torch (`render/compose.py`) where there is none, with another version of Taichi. `"torch"`: always torch.
+  - `GLASS`: the picture shows through the cards, blurred (`render/glass.py`); otherwise they are darker and flat. `"auto"`: with CUDA and the mesh solver.
   - `HOLD_UPLOAD_HEAP`: without Resizable BAR, GGUI puts every image into a small CPU-visible GPU heap, which costs ~9 ms of a 4K frame. `build_app` fills that heap before the window exists, all but `LEAVE_FREE` (5 MiB; 3 and 7 are both worse, §13). Other programs cannot use it meanwhile.
   - `FFT_KERNEL`: `"auto"` takes the fused Taichi column kernel for 8192² on CUDA. It compiles for ~20 s on a machine's first start, then loads in ~1 s.
   - `SORT_INTERVAL`: steps between sorts by tile (12 with CUDA, 50 otherwise). `FIELD_INTERVAL`: steps that share one field (1). `UNDO_MEMORY_MB`: for undo and redo together, 17 bytes per particle and level.
@@ -130,7 +131,7 @@ Layers, lowest first; a module imports only from its own or lower ones (`test_la
 | `render/mesh_renderer.py` | `MeshRenderer.render_particles`: the whole picture, for both solvers |
 | `render/density.py`, `tone.py`, `footprint.py`, `color_modes.py`, `exposure.py`, `follow.py`, `palettes.py`, `colormap.py` | from counts to colours: the curve, dots, hues, exposure |
 | `render/ggui_window.py`, `window_shader.py`, `spirv.py` | the window with our shader, only for Taichi 1.7.4: it looks up pictures of numbers and draws the user interface; how the image that it reads is laid out; the assembler |
-| `render/ui_tiles.py`, `compose.py` | the cards for the shader, as tiles; the same with torch, for other windows and as the reference of the tests |
+| `render/ui_tiles.py`, `glass.py`, `compose.py` | the cards for the shader, as tiles, and the blurred picture behind them; the same with torch, for other windows and as the reference of the tests |
 | `render/potential.py`, `arrows.py`, `legend.py`, `viewport.py`, `camera.py` | potential view, force arrows, legend bar, sampling the mesh, camera |
 | `render/frame_presenter.py`, `ggui_present.py` | from device image to window; the only use of Taichi's private canvas API |
 | `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `readouts.py`, `menus.py` | everything the user can see, set and ask for, without a window |

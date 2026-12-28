@@ -7,7 +7,7 @@ from typing import NamedTuple
 import taichi as ti
 import torch
 
-from particle_mesh.geometry import RENDER_MULTIPLIERS
+from particle_mesh.geometry import RENDER_MULTIPLIERS, ViewSpec
 from particle_mesh.kernels.interface import ParticleKernels
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render import color_modes, footprint
@@ -17,6 +17,7 @@ from particle_mesh.render.colormap import ALPHA, MAX_COLORS, Indexed
 from particle_mesh.render.compose import UiPlane, blend
 from particle_mesh.render.density import DensityPicture, Picture
 from particle_mesh.render.frame_presenter import FramePresenter
+from particle_mesh.render.glass import Glass
 from particle_mesh.render.legend import EDGE_COLOR, Legend, LegendBar
 from particle_mesh.render.potential import BLACK, PotentialPicture
 from particle_mesh.render.ui_tiles import UiTiles
@@ -43,15 +44,17 @@ BAR = MAX_COLORS + len(_Marks._fields)
 
 class MeshRenderer:
     def __init__(self, kernels: ParticleKernels, settings: Settings, overlap: bool = False, shader: bool = False,
-                 indexed: bool = False):
+                 indexed: bool = False, glass: bool = False):
         """kernels: the particle backend (its splat_view draws the frames whose step did not). overlap: show each frame
         one frame late, so that the GPU computes the next one meanwhile (see FramePresenter). shader: the window has our
-        shader (ggui_window), which draws the user interface. indexed: hand it the picture as numbers."""
+        shader (ggui_window), which draws the user interface. Only with that: indexed: hand it the picture as numbers. glass:
+        the picture shows through the cards, blurred."""
         self.kernels = kernels
         self.settings = settings
         self.overlap = overlap
         self.shader = shader
         self.indexed = shader and indexed
+        self.frosted = shader and glass
         self._density = DensityPicture()
         self._potential = PotentialPicture()
         self.legend: Legend | None = None       # what the colours of the last picture stand for, if that is known
@@ -66,6 +69,7 @@ class MeshRenderer:
         # Only where a cell is a pixel: GGUI would have to mix the colours of cells, and numbers cannot be mixed
         self._numbers = self.indexed and picture.cell == 1 and picture.height % 2 == 0 and BAR + self._bar.length < 0xFFFF
         self._bar_numbers = None
+        self._glass = Glass(picture) if self.frosted else None
         self._arrows = ForceArrows(picture, self.settings, avoid=self._bar.around)
         self._presenter = FramePresenter(picture.width, picture.height, self.overlap, strokes(picture.screen_h),
                                           self.shader)
@@ -95,6 +99,10 @@ class MeshRenderer:
         used, which would hold up the first frame that shows it."""
         self._density.warm_up(color_map, view)
         self._presenter.warm_up(engine.device)
+        if self._glass is not None:
+            blank = torch.zeros((8, 8), dtype=torch.int32, device=engine.device)
+            for image in blank, Indexed(blank, blank[0]):
+                Glass(ViewSpec(8, 8)).picture(image, None)
         if not engine.solver.has_field:
             return
         self._potential_image(engine, camera, color_map, view)
@@ -128,7 +136,13 @@ class MeshRenderer:
         lines = None
         if view.show_field:
             lines = self._arrows.vertices(engine, self.window(camera), view.auto_exposure)
-        self._show(canvas, image, lines, ui)
+        self._show(canvas, image, lines, ui, self.window(camera), self._look(engine, color_map, view))
+
+    @staticmethod
+    def _look(engine, color_map, view):
+        """For Glass.picture."""
+        return (engine.scene_version, id(color_map), view.color_by, view.show_potential, view.auto_exposure, view.exposure,
+                view.contrast)
 
     def render_empty(self, canvas: ti.ui.Canvas, device: torch.device, ui: UiTiles | UiPlane | None = None) -> None:
         """Draws a frame without particles. It has the kind of picture that the others have, or GGUI would need time for
@@ -142,15 +156,16 @@ class MeshRenderer:
             image = torch.full(size, ALPHA, dtype=torch.int32, device=device)
         self._show(canvas, image, None, ui)
 
-    def _show(self, canvas, image, lines, ui):
-        self._submit(image, lines, ui)
+    def _show(self, canvas, image, lines, ui, window=None, look=None):
+        self._submit(image, lines, ui, window, look)
         self._presenter.present(canvas, ui if self.shader else None)
 
-    def _submit(self, image, lines, ui):
+    def _submit(self, image, lines, ui, window=None, look=None):
         """Everything up to the window, which has to wait for the frame before."""
         if isinstance(ui, UiPlane):
             image, ui = blend(image, ui), None
-        self._presenter.submit(image, lines, ui=ui)
+        glass = None if self._glass is None else self._glass.picture(image, window, look)
+        self._presenter.submit(image, lines, glass, ui)
 
     # Pictures are (picture.width, picture.height) on the sim device: GGUI's [x, y] layout
 

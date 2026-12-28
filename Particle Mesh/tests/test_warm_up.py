@@ -125,7 +125,7 @@ def test_no_view_has_operations_of_its_own(make_machine_engine):
     eng = make_machine_engine(3000)
     settings = eng.settings
     camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
-    renderer = MeshRenderer(eng.kernels, settings, overlap=True, shader=True, indexed=True)
+    renderer = MeshRenderer(eng.kernels, settings, overlap=True, shader=True, indexed=True, glass=True)
     colors = Palettes(eng.device).get(0)
     footprint._weights.cache_clear()                    # from other tests
     with Operations() as warmed:
@@ -145,7 +145,8 @@ def test_no_view_has_operations_of_its_own(make_machine_engine):
             camera.zoom_around_mouse(settings.width / 2, settings.height / 2, zoom / camera.zoom)
             with Operations() as used:
                 for _ in range(6):                      # in one of them the ranges are measured again
-                    join(renderer._image(eng, camera, colors, view))
+                    image = renderer._image(eng, camera, colors, view)
+                    join(image, renderer._glass.picture(image, None, object()))
                     assert renderer._arrows.vertices(eng, renderer.window(camera)) is not None
             assert not view.show_potential or renderer.legend.quantity == "Potential"
             late |= {name: (potential, view.show_potential) for name in used.names - warmed.names}

@@ -77,7 +77,7 @@ def make_session(engine, settings=TEST_SETTINGS, camera=None, renderer=None, pal
     from particle_mesh.ui.state import Controls
     camera = camera or SimulationCamera(settings.width, settings.height, settings.grid.world_w, settings.grid.world_h)
     renderer = renderer or SimpleNamespace(picture=settings.view, render_multiplier=settings.render_multiplier,
-                                           legend=None)
+                                           legend=None, frosted=False)
     palettes = palettes or SimpleNamespace(names=["one", "two", "three"], cycle=lambda index, step=1: (index + step) % 3)
     return Session(engine, camera, Controls.from_settings(settings), ViewState.from_settings(settings), palettes, renderer,
                    settings, **{"images": Images(browse=lambda: ("C:/x/picked.png", "picked.png"), scan=lambda: []), **options})

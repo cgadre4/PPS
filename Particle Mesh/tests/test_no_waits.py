@@ -70,7 +70,7 @@ class Scene:
         self.eng = eng
         eng.precompute_kernel()
         self.camera = SimulationCamera(eng.settings.width, eng.settings.height, eng.universe_w, eng.universe_h)
-        self.renderer = MR.MeshRenderer(eng.kernels, eng.settings, overlap=True, shader=True, indexed=True)
+        self.renderer = MR.MeshRenderer(eng.kernels, eng.settings, overlap=True, shader=True, indexed=True, glass=True)
         self.palettes = Palettes(eng.device)
         self.palette = 0
         self.view = ViewState.from_settings(eng.settings)
@@ -85,7 +85,8 @@ class Scene:
         """Everything of a density frame up to GGUI's hand-off, which has to wait for the frame before."""
         colors = self.palettes.get(self.palette)
         image = self.renderer._image(self.eng, self.camera, colors, self.view, self.step())
-        self.renderer._submit(image, None, self.interface)
+        look = self.renderer._look(self.eng, colors, self.view)
+        self.renderer._submit(image, None, self.interface, self.renderer.window(self.camera), look)
 
     def draw_with_torch(self):
         """The interface too: a card that has changed, a layer, the brush."""

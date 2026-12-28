@@ -197,6 +197,12 @@ def hands_over_numbers(choice: bool | str, device: torch.device) -> bool:
     return device.type == "cuda" if choice == "auto" else choice
 
 
+def has_glass(choice: bool | str, engine: SimulationEngine) -> bool:
+    """Whether the cards are frosted glass (display.GLASS) and not flat. "auto": with the mesh solver on CUDA. The exact one
+    makes so short a frame that it would show, and behind its cards there is little to see."""
+    return engine.device.type == "cuda" and engine.solver.has_field if choice == "auto" else choice
+
+
 def build_app(settings: Settings, window_factory: WindowFactory | None = None,
               engine_factory: Callable[[Settings], SimulationEngine] = SimulationEngine, warm_up: bool = True) -> App:
     """
@@ -225,7 +231,8 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     camera = SimulationCamera(settings.width, settings.height, engine.universe_w, engine.universe_h)
     mesh_renderer = MeshRenderer(engine.kernels, settings, overlap=overlaps_frames(settings.overlap_frames, engine),
                                  shader=uses_shader(settings.ui_compositor, window),
-                                 indexed=hands_over_numbers(settings.indexed_image, engine.device))
+                                 indexed=hands_over_numbers(settings.indexed_image, engine.device),
+                                 glass=has_glass(settings.glass, engine))
     if warm_up:
         mesh_renderer.warm_up(engine, camera, palettes.get(view.palette), view)
     session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, settings)

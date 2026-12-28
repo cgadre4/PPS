@@ -201,6 +201,7 @@ class Settings:
     overlap_frames: bool | str = option("auto", "display", "OVERLAP_FRAMES", choices=("auto", True, False), cast=_lower)
     indexed_image: bool | str = option("auto", "display", "INDEXED_IMAGE", choices=("auto", True, False), cast=_lower)
     ui_compositor: str = option("auto", "display", "UI_COMPOSITOR", choices=("auto", "shader", "torch"), cast=_lower)
+    glass: bool | str = option("auto", "display", "GLASS", choices=("auto", True, False), cast=_lower)
     hold_upload_heap: bool | str = option("auto", "display", "HOLD_UPLOAD_HEAP", choices=("auto", False), cast=_lower)
 
     solver: str = option("pm", "simulation", "SOLVER", choices=("pm", "nbody"), cast=_lower)

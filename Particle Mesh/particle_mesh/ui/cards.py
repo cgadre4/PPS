@@ -26,7 +26,7 @@ class CardsLayer:
         side = BUTTON + 2 * PAD
         self._opener = Panel("opener", Rect(T.MD, T.MD, side, side), [
             IconButton("toggle_panel", Rect(PAD, PAD, BUTTON, BUTTON), CommandAction(session, "toggle_panel"))],
-            color=T.SURFACE_SOLID)
+            color=T.SURFACE if session.renderer.frosted else T.SURFACE_SOLID)
         self.ui.panels.append(self._opener)
         self._follow()
 
