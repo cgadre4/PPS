@@ -856,9 +856,29 @@ What each change gave. Pairs of runs that alternate, before and after; 3840×216
 - **Erasing** takes the erased particles' share out of the density (`park_disk_kernel`) and then sets the nodes that only they can have touched to exactly 0 (`tidy_disk_kernel`), so that no rounding is left where nothing is.
 - **N-body** no longer waits for the number of its escapes in every step.
 - **The picture as numbers** (`display.INDEXED_IMAGE`): every kind of picture is a table of colours and a number for each pixel. GGUI copies an image twice on the CPU, 33 MB each at 4K. Two 16-bit numbers per texel and the table in the last rows of the same image are 17 MB; a fragment shader of our own looks the colours up (`render/ggui_window.py`, which has the GLSL and puts the SPIR-V together). It is only used with exactly the shader of Taichi 1.7.4 in place, at render x1, and for at most 64,512 colours: the directions have more and stay RGBA. Both ways give the same pixels (`test_indexed_image.py`).
-- **The brush ring** is painted into the host image just before GGUI gets it. As GGUI lines, its upload waited for the GPU in every frame. At render x2 and x4 it is still made of lines.
+- **The brush ring** was painted into the host image just before GGUI got it, since the upload of GGUI's lines waited for the GPU in every frame. Now the shader draws it (next section).
 - **The picture:** a million particles are drawn as dots, which costs 0.43 ms and makes the scene twice as bright instead of a dark grain. At 100M the middle of the ramp is darker. Render x4 and the view from far away show thin areas instead of one flat red, Silver has hues for the speed, the Lennard-Jones potential is no longer white, and its atoms are larger. The numbers of the legend are densities also where dots are drawn; with the largest dots they were 33 times too high at zoom 1, and more zoomed out. Contrast of the 99th percentile, after 30, 180 and 700 frames: 13.4 / 14.7 / 11.6 at 1M, 16.6 / 13.7 / 16.4 at 100M, 9.2 / 10.2 / 8.6 with N-body; at most 0.34 % clipped.
 - **N-body starts with other forces** (`nbody_sliders`), or its galaxies would stand still.
+
+### The interface in the window's shader (2026-12-28)
+
+Our own cards are to replace the ImGui panel. The shader that looks up the colours of the picture draws them too, with the brush ring, at every render multiplier and for pictures in colours as well as in numbers.
+
+- **Tiles** (`render/ui_tiles.py`): the interface is cut into tiles of 8 x 8 pixels, and each different one is kept once, in an atlas behind the picture in the same image. With all cards of the mock-up screen (`ui/kit/gallery_screen.py`) that is 2.2 MB at 4K instead of 33. The atlas has room for what comes and goes, 1,200 tiles times the scale. When it is full after all it grows by a quarter, which is a new texture: the slowest frame after that took 11.8 ms at 1M (median 10.5) and 8.8 ms with N-body (4.9).
+- **Layers:** menu, tooltip, messages and overlay have maps of their own, so that showing one changes nothing else. The kit still paints a layer anew in each frame of its fade, which costs about 4 ms with N-body for 0.12 s. The shader can do it with one number (`UiTiles.place`), but the kit does not use that yet.
+- **Glass** (`render/glass.py`): every fourth pixel both ways, averaged in linear light and blurred by 32 pixels, 1/256 of the picture. Made again in every 4th frame, in every 2nd while the view moves: every 4th showed as steps in a pan.
+- **Without our shader** (another version of Taichi, or `display.UI_COMPOSITOR: "torch"`) `render/compose.py` blends the same with torch. The tests compare the two; they are at most one level apart.
+
+What it costs, against a frame without any interface (4K, offscreen, median of the paired differences of alternating blocks of 30 frames, with their quartiles):
+
+| | Cards | Glass | A slider is dragged |
+|---|---|---|---|
+| 1M (40 pairs; drag 20) | +0.13 [-0.10, +0.26] | +0.14 [+0.01, +0.39] | +0.25 [+0.15, +0.40] |
+| 100M (16) | -0.08 [-0.50, +0.28] | +0.02 [-0.49, +0.76] | |
+| N-body, 25,000 (20) | +0.08 [+0.01, +0.21] | | +0.09 [-0.05, +0.32] |
+| N-body, 8,000 (50; drag 30) | +0.25 [+0.10, +0.40] | | +1.18 [+0.98, +1.28] |
+
+Targets were 0.15 for the cards, 0.25 with glass and 0.6 for the drag. **Both were missed with 8,000 bodies**, where the CPU is what the frame waits for. The cards cost what the larger image costs GGUI: as many empty texels take as long. Of the drag, 0.4 ms are the painting of the slider and 0.35 its tiles.
 
 ### What was tried and rejected
 
@@ -894,7 +914,7 @@ What AGENTS.md said until December 2026 and is too long for it: the design of th
 
 ### Frame loop and simulation
 
-A pending resolution change → input (`InputController.process(session)` runs the commands of keys and moves the camera → `FrameIntent`) → brush spawn/erase (`Painter.frame`) → `engine.step(dt, window)`, or `engine.refresh(dt, need_field)` while paused → render (`MeshRenderer.render_particles`, which paints the brush ring into the picture at render x1) → ImGui panel (GGUI draws it on top whatever the order) → brush ring as lines at render x2 and x4 or without particles; their upload waits for the GPU, so everything that does not comes before it → "show panel" arrow while the panel is hidden → `window.show()`. `App.run()` adds the FPS throttle (`FrameLimiter` with `controls.fps_cap`, 0 = none); it keeps a schedule, because `time.sleep` wakes up 0.2-0.3 ms late and that would add up. `dt = (1/FPS_TARGET) * controls.time_scale` (the previous frame's slider value), whatever the cap: a higher frame rate than FPS_TARGET makes the simulation run faster in real time.
+A pending resolution change → input (`InputController.process(session)` runs the commands of keys and moves the camera → `FrameIntent`) → brush spawn/erase (`Painter.frame`) → `engine.step(dt, window)`, or `engine.refresh(dt, need_field)` while paused → the cards hand over what has changed on them (`CardsLayer.draw`), and the brush its ring → render (`MeshRenderer.render_particles`, or `render_empty` without particles), which passes them on with the picture → ImGui panel (GGUI draws it on top whatever the order) → `window.show()`. `App.run()` adds the FPS throttle (`FrameLimiter` with `controls.fps_cap`, 0 = none); it keeps a schedule, because `time.sleep` wakes up 0.2-0.3 ms late and that would add up. `dt = (1/FPS_TARGET) * controls.time_scale` (the previous frame's slider value), whatever the cap: a higher frame rate than FPS_TARGET makes the simulation run faster in real time.
 
 **Paused** (`ui/playback.Playback`; Space, which counts when it is let go and only if it was a tap, `ui/gestures.Tap`): no particle moves and `engine.sim_time` stands still, but everything else goes on. `engine.refresh` gives painted disks their speeds, builds a changed kernel one stage per frame and, if the potential or the arrows are shown, keeps the field, its strength and the gas up to date (`ParticleMeshSolver.prepare`, the part of a step before the particle pass). Without that the sliders would seem dead exactly when a user compares settings. The picture then comes from `kernels.splat_view`.
 
