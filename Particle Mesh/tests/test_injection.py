@@ -117,6 +117,19 @@ def test_cards_of_another_size_wait_until_nobody_needs_the_old_ones():
     assert app._next is None
 
 
+def test_the_first_frames_do_not_count_for_the_frame_rate(monkeypatch):
+    """They take most of a second, and "1 FPS" is the first thing one would read."""
+    app = build_app(SMALL, window_factory=FakeWindow)
+    clock = [100.0]
+    monkeypatch.setattr(A.time, "time", lambda: clock[0])
+    monkeypatch.setattr(app.reader, "read", lambda: Input(PointerState(-1.0, -1.0, time=clock[0])))
+    for seconds in (0.7, 0.7, 0.7, *[0.02] * 40):
+        app.frame()
+        assert app.session.fps == 0.0 or app.session.fps == pytest.approx(50.0, rel=0.05)
+        clock[0] += seconds
+    assert app.session.fps
+
+
 def test_a_mistake_in_the_configuration_needs_no_traceback(monkeypatch):
     def load():
         raise ConfigError(["display.WIDTH: 3 is not a width"])

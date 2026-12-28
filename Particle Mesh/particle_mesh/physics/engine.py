@@ -469,7 +469,7 @@ class SimulationEngine:
         room = self.free_slots(count)
         start = end = self.num_active
         if room > 0:
-            pos = spawner.disk(room, x, y, radius, self.uniform_spawn, self.device)
+            pos = spawner.disk(room, x, y, radius, self.uniform_spawn, self.device, soft=self.potential.orbits)
             # What would lie outside the mesh is not wanted. Only looked for if the brush reaches over an edge
             wanted = None if self.particles.contains_disk(x, y, radius) else self.particles.inside(pos)
             start, end = self.spawn(pos, vel_mult, charge, wanted)

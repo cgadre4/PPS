@@ -669,8 +669,9 @@ def place_pictures():
             before = ENG.live_count
             step(f"{name}: a click", held={LMB}, cursor=SCENE)
             release(SCENE)
-            expect(pictures.placement is not None, f"{name}: the click did not start it")
-            tap(f"{name}: undone before it is there", CTRL, "z")
+            # A small one can be there already, after these two frames: then this undoes it
+            expect(pictures.placement is not None or ENG.live_count > before, f"{name}: the click did not start it")
+            tap(f"{name}: undone at once", CTRL, "z")
             expect(pictures.placement is None and ENG.live_count == before, f"{name}: it came all the same")
             paint(f"{name}: place it", 1)
             _until(f"{name}: wait for it", lambda: pictures.placement is None)

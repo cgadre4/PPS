@@ -39,6 +39,7 @@ from particle_mesh.view_state import ViewState
 
 WINDOW_TITLE = "PyTorch + Taichi Flexible Physical Sandbox"
 BACKGROUND = (0.0, 0.0, 0.0)         # as an empty place in a picture
+WARM_UP_FRAMES = 3                  # that do not count for the frame rate
 
 WindowFactory = Callable[..., ti.ui.Window]     # called like ti.ui.Window
 
@@ -85,8 +86,8 @@ class App:
         self.hook = None                # ui.win32.WindowHook, set by build_app
         self.upload_heap = None         # runtime.upload_heap.UploadHeapHold, set by build_app
         self.frame_dt = 1.0 / session.settings.fps_target       # simulated seconds per frame at time scale 1
-        # For the readouts of FPS and speed, refreshed every 0.5 s
-        self._fps_frames, self._fps_simulated = 0, 0.0
+        # For the readouts of FPS and speed, refreshed every 0.5 s. The first frames do not count: much is made in them
+        self._fps_frames, self._fps_simulated = -1 - WARM_UP_FRAMES, 0.0
         self._fps_since = time.time()
 
     def _interface_for(self, app_ui):
@@ -138,7 +139,9 @@ class App:
         # FPS and speed, as measured over half a second
         self._fps_frames += 1
         now = time.time()
-        if now - self._fps_since >= 0.5:
+        if self._fps_frames <= 0:
+            self._fps_since, self._fps_simulated = now, 0.0
+        elif now - self._fps_since >= 0.5:
             self.session.fps = self._fps_frames / (now - self._fps_since)
             self.session.speed = self._fps_simulated / (now - self._fps_since)
             self._fps_frames, self._fps_simulated = 0, 0.0

@@ -30,6 +30,7 @@ TRACK, SHORT_TRACK = 96, 60     # of a slider in the bar
 OPTIONS = 300                   # width of the card with the others
 CHOSEN = 170                    # width of the button with what the tool is used with
 DETAILS, DETAIL = STATUS, 25       # width of the card with all numbers, height of a row
+NO_COLORS = np.full((2, 3), 58, np.uint8)
 
 
 # ---------------------------------------------------------------------- the numbers
@@ -217,26 +218,27 @@ class ShownLegend:
 
 
 def _color_bar(shown: ShownLegend, place: Rect, roomy: bool) -> ColorBar:
-    """roomy: there is room for the unit, and for more numbers than those at the ends."""
-    return ColorBar("legend", place, lambda: shown.colors, lambda: shown.legend.quantity,
-                    lambda: legend_ticks(shown.legend, roomy), lambda: shown.legend.unit if roomy else "")
+    """roomy: there is room for the unit, and for more numbers than those at the ends. Grey and without numbers if there is
+    nothing that could have a colour, as before the first frame and in an empty world."""
+    return ColorBar("legend", place, lambda: shown.colors if shown.there else NO_COLORS,
+                    lambda: shown.legend.quantity if shown.there else "Colours",
+                    lambda: legend_ticks(shown.legend, roomy) if shown.there else [],
+                    lambda: shown.legend.unit if roomy and shown.there else "")
 
 
 def legend_card(parts: Parts, places: Places, shown: ShownLegend) -> Panel:
     """The colours, and how large the world is shown."""
     def build(panel: Panel) -> list[Widget]:
-        row, widgets = Row(Rect(8, 0, 0, DOCK), 2), []
-        if shown.there:
-            row.skip(PAD - 8)
-            widgets += [_color_bar(shown, row.take(places.ramp, 44, gap=8), places.roomy), line(row, "legend.line", 32)]
-        widgets += [*icon_buttons(row, parts.action("zoom_out")),
+        row = Row(Rect(PAD, 0, 0, DOCK), 2)
+        widgets = [_color_bar(shown, row.take(places.ramp, 44, gap=8), places.roomy), line(row, "legend.line", 32),
+                   *icon_buttons(row, parts.action("zoom_out")),
                     Text("zoom", row.take(50), lambda: readouts.zoom(parts.session), "strong", align="c",
                          tip=Tip("Zoom", "100%: a pixel of the screen for every unit of the world")),
                     *icon_buttons(row, parts.action("zoom_in"), parts.action("fit"))]
         panel.place(places.bottom_right(row.x + 6))
         return widgets
 
-    return Panel("legend", places.bottom_right(200), build=build, structure=lambda: shown.there, color=parts.color)
+    return Panel("legend", places.bottom_right(200), build=build, color=parts.color)
 
 
 def bare_legend_card(parts: Parts, places: Places, shown: ShownLegend) -> Panel:

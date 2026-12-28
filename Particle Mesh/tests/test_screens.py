@@ -242,7 +242,7 @@ def test_a_press_on_a_card_and_beside_it(interface):
         assert len(panels) >= 2
         for panel in panels:
             (x, y), r = panel.rect.centre, panel.rect
-            assert ui.hit(x * scale, y * scale)
+            assert ui.hit(x * scale, y * scale) != panel.passive
             for beside in ((r.x - 2, y), (r.right + 2, y), (x, r.y - 2), (x, r.bottom + 2)):
                 assert not ui.hit(beside[0] * scale, beside[1] * scale), panel.name
 
@@ -462,8 +462,29 @@ def test_the_legend_follows_the_picture(interface):
     assert shown(0.1) == (True, 87.0) and shown(0.2) == (True, 99.0)        # not in every frame, one could not read it
     renderer.legend = Legend("Speed", "units/s", 0.0, 9.0)
     assert shown() == (True, 9.0)                                           # something else: at once
-    renderer.legend = None
-    assert shown()[1] is None and "legend.bar" not in {widget.key for widget in ui.legend.widgets}
+    card, bar = ui.legend.rect, ui.options.bar.rect
+    renderer.legend = None                                                  # nothing moves, but the numbers are gone
+    assert shown()[1] is None and (ui.legend.rect, ui.options.bar.rect) == (card, bar)
+    colors, title, unit, ticks = ui.legend.get("legend").state()
+    assert (title, unit, ticks) == ("Colours", "", ()) and len({*colors}) == 1
+
+
+def test_an_empty_world_says_what_to_do(interface):
+    ui = interface()
+    hint, engine = ui._empty, ui.session.engine
+    draw(ui)
+    assert hint.visible and "Paint with the left button" in hint.get("empty").text
+    ui.session.controls.tool = "erase"
+    draw(ui)
+    assert "Paint with" not in hint.get("empty").text
+    x, y = hint.rect.centre
+    assert not ui.hit(x * ui.ui.scale, y * ui.ui.scale), "one cannot paint there"
+    ui.session.controls.ui_open = False
+    assert not hint.visible or hint not in follow(ui)
+    ui.session.controls.ui_open = True
+    engine.add_disk(500.0, 500.0, 100.0, 50)
+    assert hint not in follow(ui)
+    engine.clear()
 
 
 def test_nothing_is_handed_over_when_nothing_changes(interface):

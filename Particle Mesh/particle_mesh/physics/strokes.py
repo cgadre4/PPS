@@ -87,7 +87,8 @@ class Stroke:
         if room == 0:
             return Outcome(count, 0, full(engine.num_active, engine.capacity()))
         centres = self._centres(room, x, y)
-        pos = centres + spawner.disk(room, 0.0, 0.0, self.radius, engine.uniform_spawn, engine.device)
+        pos = centres + spawner.disk(room, 0.0, 0.0, self.radius, engine.uniform_spawn, engine.device,
+                                     soft=engine.potential.orbits)
         # What would lie outside the mesh is not wanted. Only looked for if the brush reaches over an edge
         contains = engine.particles.contains_disk
         wanted = None

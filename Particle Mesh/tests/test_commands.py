@@ -10,6 +10,7 @@ from particle_mesh.params import PARAMS
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.ui import commands, keymap, tools
+from particle_mesh.ui.adapters import CommandAction
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.input import GGUI_KEYS
 from particle_mesh.ui.keymap import GESTURES, KEYMAP, Chord
@@ -163,3 +164,10 @@ def test_the_size_of_the_interface_goes_in_steps_of_ten_percent():
     for _ in range(4):
         commands.run(small, "ui_scale.larger")
     assert small.controls.ui_scale == pytest.approx(1.2) and "no room" in small.notices.current.text
+
+
+def test_undo_says_if_it_is_turned_off():
+    for memory, why in ((100.0, "nothing to undo"), (0.0, "turned off by UNDO_MEMORY_MB")):
+        session = make_session(FakeEngine(), settings=dataclasses.replace(TEST_SETTINGS, undo_memory_mb=memory))
+        commands.run(session, "undo")
+        assert why in session.notices.current.text and why in CommandAction(session, "undo").help.replace("Nothing", "nothing")

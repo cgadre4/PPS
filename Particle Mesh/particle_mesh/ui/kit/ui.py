@@ -218,7 +218,7 @@ class Ui:
             return None
         modal = self.floating.modal
         for panel in modal.panels if modal else reversed(self.panels):
-            if panel.visible and panel.contains(x, y):
+            if panel.visible and not panel.passive and panel.contains(x, y):
                 return panel
         return None
 

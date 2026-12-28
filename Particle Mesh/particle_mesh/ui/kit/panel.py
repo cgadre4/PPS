@@ -55,6 +55,7 @@ class Panel:
         self.radius, self.color = radius, color
         self.fit, self.foot = fit, foot
         self.visible = True
+        self.passive = False                    # only there to be read: the mouse goes through it
         self.stale = True                       # its place or its widgets changed: the Surface has to show it anew
         self.dirty: list[Box] = []              # what changed since the Surface last asked, in its pixels
         self.widgets: list[Widget] = []

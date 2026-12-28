@@ -1,4 +1,5 @@
-"""What is left when the panels are hidden: the way back, and what would otherwise surprise the user."""
+"""What is left when the panels are hidden: the way back, and what would otherwise surprise the user. And what an empty world
+says."""
 from collections.abc import Mapping
 
 from particle_mesh.ui.kit import tokens as T
@@ -7,11 +8,13 @@ from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.widgets.buttons import IconButton
 from particle_mesh.ui.kit.widgets.readouts import Glyph
+from particle_mesh.ui.kit.widgets.text import Text
 from particle_mesh.ui.screens.layout import BAR, GAP, Places
 from particle_mesh.ui.screens.parts import BUTTON, Parts
 from particle_mesh.ui.tools import Tool
 
 PAD = (BAR - BUTTON) / 2
+HINT = 44                       # height
 
 
 def _button(parts: Parts, places: Places, command: str, position: int, primary: bool = False) -> Panel:
@@ -42,3 +45,21 @@ def tool_mark(parts: Parts, places: Places, tools: Mapping[str, Tool], beside: P
 
     return Panel("bare tool", places.top_right(BAR), build=build, structure=lambda: (tool().key, beside.visible),
                  color=parts.color)
+
+
+def empty_world(parts: Parts, places: Places) -> Panel:
+    """What to do when there is nothing to see. It is so high in the scene that no card which opens at the bottom reaches it,
+    and the mouse goes through it."""
+    def text() -> str:
+        if parts.session.controls.tool == "paint":
+            return "Empty. Paint with the left button, or pick a scene"
+        return "Empty. Pick a scene, or take the tool that paints"
+
+    def build(panel: Panel) -> list[Text]:
+        width, x, y = parts.width(text(), "body"), places.free.centre[0], 0.3 * places.window.h
+        panel.place(Rect(round(x - width / 2 - T.LG), round(y - HINT / 2), width + 2 * T.LG, HINT))
+        return [Text("empty", Rect(T.LG, 0, width, HINT), text(), color=T.TEXT_2)]
+
+    panel = Panel("empty world", places.free, build=build, structure=text, color=parts.color)
+    panel.passive = True
+    return panel

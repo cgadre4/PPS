@@ -84,7 +84,7 @@ pointer on anything to read what it does.
 
 What the brush paints depends on the force:
 
-- **Gravity, springs:** a disk that turns and holds its size (Spin 1).
+- **Gravity, springs:** a disk with a soft edge that turns and holds its size (Spin 1).
 - **Coulomb:** positive charges, which push each other apart. The brush can switch to negative or mixed ones (behind its
   three dots).
 - **Lennard-Jones:** a piece of crystal, about 40 particles with the default brush, wherever there is room. A held brush

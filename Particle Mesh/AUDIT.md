@@ -902,6 +902,17 @@ Targets were 0.15 for the cards, 0.25 with glass and 0.6 for the drag. **Both we
 
 The window says what it is waiting for: one frame with a card, 2.4 s after the start, then `engine.warm_up`. The first frame of the scene follows after 5.1 s (5.0 to 5.1 without the card), and about 20 s later (an estimate) where no kernels have been compiled yet. **The window does not react in between.** Taichi compiles on the thread that calls it, a second one is not safe, and Windows may put "not responding" into the title if it is clicked meanwhile.
 
+### Small states (2026-12-28)
+
+Looked at as pictures of the running app, at 3840×2160, 2880×1800 and 1920×1080 (not every state at every size): both solvers, all forces but the springs, paused, full, 100M, the potential, the frames before the first legend, a resolution that is being prepared, no undo, and an empty world. What was wrong:
+
+- "1 FPS, 677 ms" was the first number to read, because the first frames are slow. They do not count any more.
+- Without a legend its card was shorter, so the bar of the tool jumped with the first stroke in an empty world. The card keeps its size now, grey and without numbers.
+- An empty world was a black window. It says what to do now, and the mouse goes through the words.
+- With undo turned off, its button said that there was nothing to undo. Now it says who turned it off.
+
+Painted disks that turn fade out over the outer 15 % of their radius. `test_strokes.py` holds unchanged: a disk keeps its median radius within 3 %.
+
 ### Pictures that become particles (2026-12-28)
 
 Choosing a file, reading it and making the points are jobs of one thread (`ui/image_loader.py`); before, the program stood still meanwhile. The points go to the device through one pinned buffer, at most a million per frame (8 MB, copied in under a millisecond). A picture is one level of the undo history, recorded when its first piece arrives. Undo or Esc before that only takes it back. An edit while it arrives adds the rest first, because otherwise the history would hold half a picture.

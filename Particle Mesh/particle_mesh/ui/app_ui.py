@@ -82,7 +82,8 @@ class AppUi:
         self._opener, self._paused = minimal.opener(parts, places), minimal.paused(parts, places)
         self._bare_legend = bottom.bare_legend_card(parts, places, shown)
         self._tool_mark = minimal.tool_mark(parts, places, tools, beside=self._paused)
-        ui.panels[:] = [*self._always, self.details, self.options.card,
+        self._empty = minimal.empty_world(parts, places)
+        ui.panels[:] = [self._empty, *self._always, self.details, self.options.card,
                         self._opener, self._paused, self._tool_mark, self._bare_legend]
         ui.load_overlay(shortcut_groups())
         self._follow()
@@ -181,6 +182,7 @@ class AppUi:
         self.options.card.visible = is_open and "options" in opened and self.options.has_more
         self.details.visible = is_open and "details" in opened and not (
             self._parts.one_at_a_time and self.options.card.visible)
+        self._empty.visible = is_open and not session.engine.live_count
         self._opener.visible = not is_open
         self._paused.visible = not is_open and session.playback.paused
         self._tool_mark.visible = not is_open and session.controls.tool != next(iter(self.tools))

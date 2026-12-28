@@ -116,7 +116,7 @@ class CommandAction:
     @property
     def help(self) -> str:
         """What it does. If it cannot be run now, first why not."""
-        return self._command.help if self.enabled() else f"{self._command.refusal}. {self._command.help}"
+        return self._command.help if self.enabled() else f"{self._command.why_not(self._session)}. {self._command.help}"
 
     @property
     def is_choice(self) -> bool:

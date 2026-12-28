@@ -39,8 +39,12 @@ class Command:
     run: Callable[[Session], None]
     enabled: Callable[[Session], bool] = always
     active: Callable[[Session], bool] | None = None     # for switches and choices: whether it is on
-    refusal: str = "Not possible now"                   # what the user is told if it is not enabled
+    refusal: str | Callable[[Session], str] = "Not possible now"        # what the user is told if it is not enabled
     short: str = ""                                     # its name among others of its kind. "": the label
+
+    def why_not(self, session: Session) -> str:
+        """What the user is told while it is not enabled."""
+        return self.refusal if isinstance(self.refusal, str) else self.refusal(session)
 
 
 def run(session: Session, command_id: str) -> None:
@@ -49,7 +53,8 @@ def run(session: Session, command_id: str) -> None:
     if command.enabled(session):
         command.run(session)
     else:
-        session.notices.say(f"{command.label}: {command.refusal[0].lower()}{command.refusal[1:]}", "warning")
+        reason = command.why_not(session)
+        session.notices.say(f"{command.label}: {reason[0].lower()}{reason[1:]}", "warning")
 
 
 # ---------------------------------------------------------------------- what the rows do
@@ -110,6 +115,10 @@ def _show_density(session):
 def _reset_view(session):
     session.reset_view()
     session.notices.say("View reset")
+
+
+def _no_history(usual):
+    return lambda session: usual if session.settings.undo_memory_mb else "It is turned off by UNDO_MEMORY_MB in config.json"
 
 
 def _scale_ui(step):
@@ -199,10 +208,10 @@ def build() -> Mapping[str, Command]:
         Command("slower", "Slower", "Time", "Smaller time steps", lambda s: s.change_speed(faster=False)),
         Command("faster", "Faster", "Time", "Larger time steps", lambda s: s.change_speed(faster=True)),
         Command("undo", "Undo", "Edit", "Back to before the last edit: painting, erasing, clearing, a picture, another force "
-                "or scene", Session.undo, refusal="Nothing to undo",
+                "or scene", Session.undo, refusal=_no_history("Nothing to undo"),
                 enabled=lambda s: s.history.can_undo or s.pictures.placement is not None),
         Command("redo", "Redo", "Edit", "Undo the undo", Session.redo, enabled=lambda s: s.history.can_redo,
-                refusal="Nothing to redo"),
+                refusal=_no_history("Nothing to redo")),
         Command("clear", "Clear", "Edit", "Remove all particles", Session.clear),
         Command("restart", "Restart", "Edit", "The start scene again. The force and all settings stay", Session.restart),
         Command("view_density", "Particles", "View", "Show the particles, in the colours chosen for them", _show_density,
