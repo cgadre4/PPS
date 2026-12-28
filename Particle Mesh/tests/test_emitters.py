@@ -127,6 +127,12 @@ def test_the_mouth_and_the_cone():
     assert float(across.abs().max()) == pytest.approx(20.0, rel=0.02) and abs(float(across.mean())) < 1.0
 
 
+def test_a_nozzle_that_sprays_all_around_throws_nothing_backwards():
+    vel = flow(Stream(10_000.0, 500.0, 0.0, 2.0 * math.pi, 0.0), [1.0])[1]
+    assert 249.0 <= float(vel.norm(dim=1).min()) and float(vel.norm(dim=1).max()) <= 751.0
+    assert float(vel.mean(dim=0).norm()) < 20.0                         # and it does so evenly
+
+
 def test_a_moving_nozzle_leaves_no_gaps():
     stream, g = Stream(1000.0, 0.0, 0.0, 0.0, 0.0), torch.Generator(DEVICE).manual_seed(0)
     stream.emit(0.0, 0.0, 0.01, g, DEVICE)

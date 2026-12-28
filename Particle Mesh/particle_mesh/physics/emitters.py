@@ -95,7 +95,8 @@ class Stream:
     """
 
     def __init__(self, rate: float, speed: float, angle: float, spread: float, radius: float):
-        """rate: particles per second. spread: the angle of the cone in radians; the speeds differ by the same part.
+        """rate: particles per second. spread: the angle of the cone in radians; the speeds differ by the same part, up to
+        half of the mean either way: with more, a wide cone would throw some of them backwards.
         radius: half the width of the mouth, which lies across the direction."""
         self.rate = rate
         self.speed = speed
@@ -107,7 +108,8 @@ class Stream:
 
     def emit(self, x: float, y: float, seconds: float, generator: torch.Generator | None,
              device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
-        """The (n, 2) positions and velocities of what has left the nozzle on its way to (x, y) in the last `seconds`."""
+        """The (n, 2) positions and velocities of what has left the nozzle on its way to (x, y) in the last `seconds`. Those
+        are seconds of the simulation, whatever the time scale: the particles have moved on meanwhile."""
         x0, y0 = self._at or (x, y)
         self._at = x, y
         due = self._carry + self.rate * max(seconds, 0.0)
@@ -118,7 +120,7 @@ class Stream:
         left = (torch.arange(count, device=device, dtype=torch.float32) + first) / self.rate        # seconds into the frame
         turn, faster, across = _random(3, count, generator, device)
         angle = self.angle + (turn - 0.5) * self.spread
-        speed = self.speed * (1.0 + (faster - 0.5) * self.spread)
+        speed = self.speed * (1.0 + (faster - 0.5) * min(self.spread, 1.0))
         vel = torch.stack((torch.cos(angle) * speed, torch.sin(angle) * speed), dim=1)
         way, across = left / seconds, (2.0 * across - 1.0) * self.radius
         mouth = torch.stack((x0 + (x - x0) * way - math.sin(self.angle) * across,
