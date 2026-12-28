@@ -12,6 +12,7 @@ from particle_mesh.render.legend import EDGE_COLOR, Legend, LegendBar, number
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.render.potential import PotentialPicture
+from particle_mesh.render.tone import MAX_ENTRIES
 from particle_mesh.view_state import ViewState
 from support import DEVICE, TEST_SETTINGS, make_session
 from test_controls import FakeImGui
@@ -37,6 +38,21 @@ def test_the_bar_is_as_large_on_every_screen(screen, cell, length, thickness):
     x, y = lit.any(dim=1).nonzero().view(-1), lit.any(dim=0).nonzero().view(-1)
     assert (len(x), len(y)) == (length, thickness) and lit.sum() == length * thickness
     assert x[0] > view.width / 2 and view.width - x[-1] == y[0] + 1         # in the lower right corner
+
+
+def test_the_bar_ends_where_a_table_that_would_be_too_long_does():
+    """Zoomed far out, with large cells and a dense scene."""
+    scale = 0.234 / 4.0
+    counts = torch.full((64, 64), int(5000.0 / scale ** 2), dtype=torch.int32, device=DEVICE)
+    counts[:, 32:] //= 4
+    picture = DensityPicture()
+    image = picture.draw(counts.clone(), scale, COLORS, ViewState(exposure=-2.0))
+    top = picture.scale.legend.high
+    assert top == pytest.approx(0.9 * MAX_ENTRIES * scale ** 2)
+    colors = picture.scale.colors(501)
+    for shown, density in ((image[0, 0], 5000.0), (image[0, 40], 1250.0)):
+        bar = colors[min(500, round(500 * math.log(density) / math.log(top)))]
+        assert all(abs(((int(shown) >> shift) & 0xFF) - ((int(bar) >> shift) & 0xFF)) <= 3 for shift in (0, 8, 16))
 
 
 def test_the_density_bar_has_the_colours_of_the_picture():

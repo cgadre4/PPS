@@ -89,6 +89,6 @@ def test_below_one_the_light_fades_in_proportion():
 
 def test_tables_have_a_longest():
     share = 1.0 / 16.0
-    longest = T.count_light(PALETTES.get(0), T.tone(1e6), share)
+    longest = T.count_light(PALETTES.get(0), T.within_table(T.tone(1e6), share), share)
     assert 0.9 * T.MAX_ENTRIES < len(longest) <= T.MAX_ENTRIES and luminance(longest[-1]) > 0.9     # the ramp fits in it
     assert len(T.count_table(PALETTES.get(0), T.tone(300.0), 1.0)) == 302

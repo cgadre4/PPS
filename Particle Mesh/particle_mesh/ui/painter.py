@@ -50,16 +50,17 @@ class Painter:
         return self.session.engine.particles.reaches_mesh(intent.world_x, intent.world_y, intent.world_radius)
 
     def _paint(self, intent):
-        controls, stroke = self.session.controls, self._stroke
+        controls, engine, stroke = self.session.controls, self.session.engine, self._stroke
         x, y = intent.world_x, intent.world_y
         if not intent.spawn:            # over the panel: the user cannot see what it does
             if stroke is not None:
                 stroke.lift(x, y)
             return
-        if self._reaches(intent):
+        # Without any room nothing comes of it, and levels that change nothing would push the others out of the history
+        if not self._recorded and self._reaches(intent) and engine.free_slots(1):
             self._record("paint")
         if stroke is None:
-            self._stroke = Stroke(self.session.engine, intent.world_radius, intent.spawn_count, controls.spawn_vel,
+            self._stroke = Stroke(engine, intent.world_radius, intent.spawn_count, controls.spawn_vel,
                                   controls.brush_charge, controls.spawn_rate)
             outcome = self._stroke.begin(x, y)
             self._arriving = outcome.arriving

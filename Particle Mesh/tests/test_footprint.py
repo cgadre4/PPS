@@ -95,13 +95,29 @@ def test_a_scene_of_many_is_drawn_without_dots(make_engine, monkeypatch):
     camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, eng.universe_w, eng.universe_h)
     colors, view = Palettes(DEVICE).get(0), ViewState(auto_exposure=False)
     counts = eng.kernels.splat_view(eng.pos, 1000, renderer.window(camera))
-    many = SimpleNamespace(num_active=10 ** 6, scene_version=0, potential=eng.potential, solver=eng.solver)
+    many = SimpleNamespace(num_active=10 ** 6, live_count=10 ** 6, scene_version=0, potential=eng.potential, solver=eng.solver)
     calls = []
     monkeypatch.setattr(footprint, "spread", lambda counts, *_: calls.append(1) or counts.float())
     renderer._density_image(counts.clone(), many, camera, colors, view)
     assert not calls
     renderer._density_image(counts.clone(), eng, camera, colors, view)
     assert calls
+
+
+def test_erased_particles_have_no_say_in_the_size_of_a_dot(make_engine, monkeypatch):
+    """While paused they keep their slots."""
+    eng = make_engine(800_000)
+    renderer = MeshRenderer(eng.kernels, TEST_SETTINGS)
+    camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, eng.universe_w, eng.universe_h)
+    points = []
+    monkeypatch.setattr(footprint, "spread", lambda counts, scale, point: points.append(point) or counts.float())
+    eng.remove_particles(eng.universe_w / 2 + 300.0, eng.universe_h / 2, eng.universe_w / 2)
+    left = int((eng.pos[:eng.num_active, 0] > 0.0).sum())
+    while eng.live_count > left:
+        eng.refresh(1e-3)
+    eng.precompute_kernel()
+    renderer._density_image(None, eng, camera, Palettes(DEVICE).get(0), ViewState(auto_exposure=False))
+    assert points == [point_size(left)] and points[0] == MAX_POINT and left < FEW
 
 
 def test_both_solvers_draw_a_particle_in_the_same_place(make_engine):

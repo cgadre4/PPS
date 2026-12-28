@@ -52,6 +52,26 @@ def test_no_room_left(app):
     assert text == "Full: 2,000 of 2,000. Erase or clear to add more"
 
 
+def test_what_does_not_fit_is_nothing_to_undo(app):
+    """Clicks into a full scene must not push the last real edits out of the history."""
+    session, frame = app(n=2000, solver="nbody", nbody_max_particles=2000)
+    frame(RMB)
+    frame()
+    left = session.engine.num_active
+    assert left < 2000 and session.history.depths == (1, 0)
+    frame(LMB)
+    frame()
+    session.engine.load_particles_from_array(np.full((2000, 2), 1000.0, dtype=np.float32))
+    assert session.engine.num_active == 2000 and session.history.depths == (2, 0)
+    for _ in range(3):
+        assert frame(LMB, LMB).startswith("Full: ")
+        frame()
+        assert _spawn(session, np.full((5, 2), 1000.0, dtype=np.float32)).startswith("galaxy.png: Full: ")
+    assert session.history.depths == (2, 0)
+    session.undo()
+    assert session.history.depths == (1, 1) and session.engine.num_active == left
+
+
 @BOTH
 def test_beside_the_mesh(app, solver):
     session, frame = app(solver=solver)

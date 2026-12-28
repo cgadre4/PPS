@@ -67,7 +67,7 @@ class DensityPicture:
             counts = counts if counts is not None else sums[-1].int()
             share = scale ** 2                      # of a world unit squared, per cell
             top = self.exposure.follow(counts, Measured(share, scatter=scatter(scale)), view.auto_exposure)
-            curve = tone.tone(top, view.exposure, view.contrast)
+            curve = tone.within_table(tone.tone(top, view.exposure, view.contrast), share)
             image = tone.color_counts(counts, self._table_for(tone.count_table, greys if hue else color_map, curve, share))
         if hue:
             image = hue.color(image, sums, crowd_cell, view.auto_exposure, wait=first)

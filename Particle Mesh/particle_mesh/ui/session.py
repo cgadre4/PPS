@@ -25,6 +25,7 @@ from particle_mesh.view_state import ViewState
 
 # A second Esc within this many seconds quits
 QUIT_SECONDS = 2.0
+NO_PARTICLES = "There are no particles to show"
 # Frame rate caps on offer besides FPS_TARGET, the configured one and none
 FPS_CAPS = (240.0,)
 
@@ -98,11 +99,11 @@ class Session:
 
     def fit(self) -> None:
         """Show all the particles, but for the outermost few, as soon as it is known where they are: some frames later."""
-        if self.engine.num_active == 0:
-            self.notices.say("There are no particles to show", "error")
-            return
-        self._extent = self.engine.particles.extent()
-        self.notices.say("View fits the particles")
+        if self.engine.live_count == 0:
+            self._extent = None
+            self.notices.say(NO_PARTICLES, "error")
+        else:
+            self._extent = self.engine.particles.extent()
 
     def move_camera(self, seconds: float) -> None:
         """Let the camera go on to where it was sent. Call once per frame, after all input; seconds: since the last one."""
@@ -112,12 +113,18 @@ class Session:
             left, right, bottom, top = extent
             if math.isfinite(left):
                 self._aim().fit((left, bottom, right, top))
+                self.notices.say("View fits the particles")
+            else:                       # the last ones were gone, but the count did not know yet
+                self.notices.say(NO_PARTICLES, "error")
         self.camera.update(seconds)
 
     def color_by(self, key: str) -> None:
         """What the colours of the particles stand for: a key of render.color_modes.MODES, or color_modes.AUTO."""
-        view, engine = self.view, self.engine
-        view.color_by, view.show_potential = key, False
+        self.view.color_by, self.view.show_potential = key, False
+        self._say_color_mode()
+
+    def _say_color_mode(self):
+        key, engine = self.view.color_by, self.engine
         mode = color_modes.in_use(key, engine.potential, engine.solver.has_field)
         self.notices.say(f"Colours show the {mode.label.lower()}{' (automatic)' if key == color_modes.AUTO else ''}")
 
@@ -125,7 +132,9 @@ class Session:
         """Call when the force law may be another one: it may not have what the colours stand for."""
         mode = color_modes.MODES.get(self.view.color_by)
         if mode is not None and mode.uses_charge and not self.engine.potential.uses_charge:
-            self.color_by(color_modes.AUTO)
+            self.view.color_by = color_modes.AUTO
+            if not self.view.show_potential:        # which stays, and does not have these colours
+                self._say_color_mode()
 
     # ------------------------------------------------------------------ edits, which can be undone
 
@@ -207,19 +216,25 @@ class Session:
         if len(points) == 0:
             self.notices.say(f"{name}: no particles. It is too dark, or beside the mesh", "warning")
             return
-        self.record("image")
+        if engine.free_slots(1):            # otherwise nothing comes of it, so there is nothing to undo
+            self.record("image")
         outcome = engine.load_particles_from_array(points)
         if outcome.reason:
             self.notices.say(f"{name}: {outcome.reason}", "warning")
         else:
             self.notices.say(f"{name}: {short(outcome.done)} particles")
 
+    @property
+    def help_visible(self) -> bool:
+        """Whether the list of keys can be seen: it is in the panel."""
+        return self.controls.help_open and self.controls.ui_open
+
     def cancel(self) -> None:
         """End the drag that is going on, or close the help. If there is neither, ask whether to quit, and quit if that
         has just been asked: nothing is saved, so one Esc too many must not close the app."""
         if self.end_drag():
             self.notices.say("Cancelled")
-        elif self.controls.help_open:
+        elif self.help_visible:
             self.controls.help_open = False
         elif self._clock() - self._quit_asked <= QUIT_SECONDS:
             self.quit = True

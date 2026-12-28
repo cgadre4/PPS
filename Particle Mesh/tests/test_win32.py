@@ -138,6 +138,11 @@ def test_hook_reports_modifiers(hwnd, modifiers):
     modifiers(WH.VK_CONTROL, WH.VK_ALT)             # AltGr + Q, which types "@" in Germany
     _press(hwnd, 0x51)
     assert hook.take_keys() == [KeyPress("z", ctrl=True), KeyPress("z", ctrl=True, shift=True)]
+    assert not hook.ctrl_held()
+    modifiers(WH.VK_CONTROL)                        # Windows sets it for either of the two keys
+    assert hook.ctrl_held()
+    modifiers()
+    assert not hook.ctrl_held()
     hook.detach()
 
 

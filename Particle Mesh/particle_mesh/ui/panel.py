@@ -20,6 +20,8 @@ from particle_mesh.ui.session import Session
 
 # ---------------------------------------------------------------------- widgets
 
+ROUNDED = 0.00051       # what ImGui's rounding to "%.3f" can take away, and a little for float32
+
 
 def slider(gui: ti.ui.Gui, label: str, value: float, low: float, high: float) -> float:
     """The slider's new value, or `value` itself if the user did not move it. ImGui works in float32, so an untouched
@@ -28,24 +30,35 @@ def slider(gui: ti.ui.Gui, label: str, value: float, low: float, high: float) ->
     return value if ctypes.c_float(new).value == ctypes.c_float(value).value else new
 
 
+def log_slider(gui: ti.ui.Gui, label: str, value: float, low: float, high: float, base: int = 10) -> float:
+    """The same along the logarithm of the value to `base` (10 or 2). ImGui knows the exponent only. It rounds it to the
+    three decimals that it shows, so whatever is that close to an end means the end; and it takes any number that is
+    typed, however large."""
+    log = math.log10 if base == 10 else math.log2
+    shown, first, last = log(value), log(low), log(high)
+    new = slider(gui, label, shown, first, last)
+    if new == shown:
+        return value
+    if new <= first + ROUNDED:
+        return low
+    if new >= last - ROUNDED:
+        return high
+    return float(base) ** new
+
+
 def param_slider(gui: ti.ui.Gui, session: Session, key: str) -> None:
     """The slider of a parameter (params.PARAMS), labelled "<label>###<key>": ImGui identifies it by what follows ###, so
-    the label may change. On a logarithmic scale ImGui would show the exponent only, so there the label contains the
-    value. The value is only written if the user moved it."""
+    the label may change. On a logarithmic scale the label contains the value, because ImGui shows only its exponent.
+    The value is only written if the user moved it."""
     spec, value = session.settings.param(key), session.param(key)
     if spec.scale == "log":
-        low, high, shown = math.log10(spec.low), math.log10(spec.high), math.log10(value)
-        new = slider(gui, f"{spec.label}: {spec.text(value)}###{key}", shown, low, high)
+        new = log_slider(gui, f"{spec.label}: {spec.text(value)}###{key}", value, spec.low, spec.high)
     else:
-        low, high, shown = spec.low, spec.high, value
-        new = slider(gui, f"{spec.label}###{key}", shown, low, high)
-    if new == shown:
-        return
-    if ctypes.c_float(new).value in (ctypes.c_float(low).value, ctypes.c_float(high).value):
-        new = spec.low if new < (low + high) / 2 else spec.high     # an end means the end, not nearly
-    elif spec.scale == "log":
-        new = 10.0 ** new
-    session.set_param(key, new)
+        new = slider(gui, f"{spec.label}###{key}", value, spec.low, spec.high)
+    if new != value:
+        # A float32 that stands for an end means the end, not nearly
+        ends = {ctypes.c_float(end).value: end for end in (spec.low, spec.high)}
+        session.set_param(key, ends.get(ctypes.c_float(new).value, spec.clamp(new)))
 
 
 def button(gui: ti.ui.Gui, session: Session, command_id: str) -> None:
@@ -124,10 +137,9 @@ class View(Section):
         param_slider(gui, session, "exposure")
         param_slider(gui, session, "contrast")
         gui.text(f"Zoom: {camera.zoom:.2f}x")
-        log_zoom = math.log2(camera.zoom)
-        new = slider(gui, "Zoom (log2)", log_zoom, math.log2(camera.min_zoom), math.log2(camera.max_zoom))
-        if new != log_zoom:
-            session.zoom_by(2.0 ** new / camera.zoom)
+        zoom = log_slider(gui, "Zoom (log2)", camera.zoom, camera.min_zoom, camera.max_zoom, base=2)
+        if zoom != camera.zoom:
+            session.zoom_by(zoom / camera.zoom)
         for command in ("fit", "zoom_in", "zoom_out", "reset_view"):
             button(gui, session, command)
 

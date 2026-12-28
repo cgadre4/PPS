@@ -92,6 +92,9 @@ def test_every_command_does_or_says_something(session):
         was_on = command.active is not None and command.active(session)
         before = _state(session)
         commands.run(session, id_)
+        if session._extent is not None:                 # of "fit", which speaks up once it knows where to go
+            session._extent.wait()
+            session.move_camera(0.0)
         assert was_on or _state(session) != before, id_
         assert command.active is None or type(command.active(session)) is bool, id_
         session.notices._newest = None
@@ -105,6 +108,24 @@ def test_what_cannot_be_run_says_why(session):
     commands.run(session, "charge.minus")
     assert session.notices.current.text == "Paint: -: only with charges (Coulomb)"
     assert session.controls.brush_charge == "+"
+
+
+@pytest.mark.parametrize("session", ["pm"], indirect=True)
+def test_another_force_does_not_close_the_potential_view(session):
+    """Not even if the colours, which are not to be seen, stood for charges that are gone."""
+    for id_ in ("potential.coulomb", "color.charge", "view_potential", "potential.gravity"):
+        commands.run(session, id_)
+    assert session.view.show_potential and session.view.color_by == "auto"
+    assert "Colours show" not in session.notices.current.text or "charge" in session.notices.current.text
+    commands.run(session, "undo")
+    commands.run(session, "color.charge")
+    commands.run(session, "view_potential")
+    commands.run(session, "redo")
+    assert session.view.show_potential and session.view.color_by == "auto"
+    commands.run(session, "undo")
+    commands.run(session, "color.charge")
+    commands.run(session, "potential.gravity")          # with the particles to be seen it says so
+    assert session.notices.current.text == "Colours show the density (automatic)"
 
 
 @BOTH

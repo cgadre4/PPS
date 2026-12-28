@@ -100,7 +100,7 @@ def _reset_view(session):
 
 def _toggle_help(session):
     controls = session.controls
-    controls.help_open = not controls.help_open
+    controls.help_open = not session.help_visible
     if controls.help_open:
         controls.ui_open = True         # that is where the list is
 

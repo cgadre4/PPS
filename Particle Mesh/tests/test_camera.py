@@ -55,17 +55,34 @@ def test_wheel_notches_add_up_while_it_glides():
     assert cam.zoom == pytest.approx(1.2 ** 5)
 
 
-def test_moving_by_hand_acts_at_once_and_ends_a_glide():
-    for act in (lambda cam: cam.pan(10.0, 0.0), lambda cam: cam.zoom_around_mouse(0.0, 0.0, 1.5)):
-        cam = camera()
-        cam.zoom_around_mouse(0.0, 0.0, 100.0, seconds=0.1)
-        cam.update(0.02)
-        halfway = cam.zoom
-        act(cam)
-        now = place(cam)
-        assert not cam.gliding and now[2] in (halfway, halfway * 1.5)
-        cam.update(1.0)
-        assert place(cam) == now
+def test_zooming_by_hand_acts_at_once_and_ends_a_glide():
+    cam = camera()
+    cam.zoom_around_mouse(0.0, 0.0, 100.0, seconds=0.1)
+    cam.update(0.02)
+    halfway = cam.zoom
+    cam.zoom_around_mouse(0.0, 0.0, 1.5)
+    now = place(cam)
+    assert not cam.gliding and now[2] == halfway * 1.5
+    cam.update(1.0)
+    assert place(cam) == now
+
+
+def test_a_pan_acts_at_once_and_moves_the_way_of_a_glide():
+    """It ends where it would have, but for the pan at the zoom of its end."""
+    cam, still = camera(), camera()
+    for c in (cam, still):
+        c.zoom_around_mouse(900.0, 500.0, 100.0, seconds=0.1)
+        c.update(0.02)
+    before = place(cam)
+    cam.pan(10.0, -20.0)
+    assert place(cam) == pytest.approx((before[0] - 10.0 / before[2], before[1] + 20.0 / before[2], before[2]))
+    for c in (cam, still):
+        c.update(0.03)
+    assert place(cam) == pytest.approx((still.cam_x - 10.0 / still.zoom, still.cam_y + 20.0 / still.zoom, still.zoom))
+    for c in (cam, still):
+        c.update(1.0)
+    assert not cam.gliding and cam.zoom == 100.0
+    assert (cam.cam_x, cam.cam_y) == pytest.approx((still.cam_x - 0.1, still.cam_y + 0.2))
 
 
 def test_the_middle_of_the_view_stays_on_the_world():

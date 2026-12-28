@@ -84,27 +84,36 @@ class Tap:
 
 class TypingGuard:
     """
-    Keeps what the user types into a slider away from the commands. ImGui turns a slider into a text field on Ctrl + click
-    and does not tell us, but everybody sees the same keys: "-" would slow the simulation down. So after a Ctrl + press on
-    the panel the keyboard belongs to ImGui, until Enter, Esc or the next press of a mouse button. Tab does not end it,
-    because ImGui may move on to the next field.
+    Keeps what the user types into a slider away from the commands. ImGui turns a slider into a text field on Ctrl + click,
+    and on Tab while the panel has the focus, and does not tell us; but everybody sees the same keys: "-" would slow the
+    simulation down. So from then on the keyboard belongs to ImGui, until Enter, Esc or the next press of a mouse button.
+    Another Tab does not end it, because ImGui moves on to the next field.
     """
 
     def __init__(self):
         self.active = False
+        self._focused = True            # the panel has ImGui's focus: when it appears, and after a click on it
+        self._was_open = True
 
-    def filter(self, presses: Sequence[KeyPress], mouse_pressed: bool, ctrl: bool, on_panel: bool) -> list[KeyPress]:
+    def filter(self, presses: Sequence[KeyPress], mouse_pressed: bool, ctrl: bool, over_ui: bool,
+               is_open: bool) -> list[KeyPress]:
         """One frame of input: the key presses that are for the commands. mouse_pressed: a button went down in this frame,
-        with or without Ctrl, on the panel or not."""
+        with or without Ctrl, over the panel or not. is_open: whether the panel is shown."""
+        if is_open and not self._was_open:
+            self._focused = True
+        self._was_open = is_open
         if mouse_pressed:
-            self.active = ctrl and on_panel
-        if not self.active:
-            return list(presses)
-        for i, press in enumerate(presses):
-            if press.key in ("enter", "escape"):        # that one still was for the text field
-                self.active = False
-                return list(presses[i + 1:])
-        return []
+            self._focused = over_ui and is_open
+            self.active = ctrl and self._focused
+        ours = []
+        for press in presses:
+            if self.active:
+                self.active = press.key not in ("enter", "escape")      # that one still was for the text field
+            elif press.key == "tab" and self._focused and is_open:
+                self.active = True
+            else:
+                ours.append(press)
+        return ours
 
 
 class PanelGuard:

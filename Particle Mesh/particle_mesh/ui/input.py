@@ -23,9 +23,9 @@ GGUI_KEYS = {**{letter: letter for letter in "abcdefghijklmnopqrstuvwxyz"}, ti.u
 _GGUI_NAMES = {name: key for key, name in GGUI_KEYS.items()}
 # What is read as held down or not, with and without a window hook
 HELD_KEYS = (ti.ui.CTRL, ti.ui.SHIFT, ti.ui.SPACE, ti.ui.UP, ti.ui.DOWN, ti.ui.LMB, ti.ui.RMB, ti.ui.MMB)
-# The keys of commands and the end of a text field (TypingGuard), for windows without one
+# The keys of commands, and those that begin and end a text field (TypingGuard), for windows without one
 COMMAND_KEYS = tuple(dict.fromkeys([_GGUI_NAMES[chord.key] for chord, _ in keymap.KEYMAP if chord.key in _GGUI_NAMES]
-                                   + [ti.ui.RETURN]))
+                                   + [ti.ui.TAB, ti.ui.RETURN]))
 # Drag sensitivity: zoom / brush radius scale by exp(DRAG_RATE * vertical drag in window heights)
 DRAG_RATE = 5.0
 # Up/Down arrow zoom speed, ln(zoom factor) per second: 1.02x per frame at 120 FPS, now independent of the frame rate
@@ -123,7 +123,8 @@ class InputController:
         # Capture key states
         dt = self._frame_dt()
         keys.update()
-        ctrl_pressed = keys.held(ti.ui.CTRL)
+        # GGUI knows only the left one, ImGui both
+        ctrl_pressed = keys.held(ti.ui.CTRL) or (self.hook is not None and self.hook.ctrl_held())
         space_pressed = keys.held(ti.ui.SPACE)
         mouse_norm = window.get_cursor_pos()
 
@@ -141,7 +142,7 @@ class InputController:
 
         # The keys of commands, unless they are being typed into a slider. Space only counts once it is let go
         mouse_pressed = any(map(keys.pressed, buttons))
-        presses = self.typing.filter(self._presses(), mouse_pressed, ctrl_pressed, over_ui and panel_was_open)
+        presses = self.typing.filter(self._presses(), mouse_pressed, ctrl_pressed, over_ui, panel_was_open)
         for press in presses:
             command = keymap.command_for(press)
             if command is not None and press.key != "space":
@@ -168,7 +169,7 @@ class InputController:
             # Drag up zooms in, anchored at the point where the drag started
             if started:
                 self.zoom_anchor = mouse_norm
-            else:
+            elif dy != 0.0:             # held still it must not end a glide
                 camera.zoom_around_mouse(self.zoom_anchor[0] * width, self.zoom_anchor[1] * height,
                                          math.exp(dy * DRAG_RATE))
         elif gesture is Gesture.BRUSH_SIZE:

@@ -11,7 +11,7 @@ from particle_mesh.params import PARAMS
 from particle_mesh.physics import registry
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.ui.commands import ZOOM_STEP
-from particle_mesh.ui.gestures import PanelGuard
+from particle_mesh.ui.gestures import Gesture, PanelGuard
 from particle_mesh.ui.image_loader import Images
 from particle_mesh.ui.input import (
     COMMAND_KEYS,
@@ -24,11 +24,13 @@ from particle_mesh.ui.input import (
 )
 from particle_mesh.ui.panel import Panel, forget_windows
 from particle_mesh.ui.win32 import KeyPress
-from support import TEST_SETTINGS, make_session
+from support import TEST_SETTINGS, WORLD_H, WORLD_W, make_session
 
 W, H = 1000, 500
 BRUSH = TEST_SETTINGS.param("brush_radius")
 LIMITS = BRUSH.low, BRUSH.high
+LMB, RMB, MMB, CTRL, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SPACE
+PANEL, SCENE = (0.1, 0.5), (0.5, 0.5)
 
 
 class FakeWindow:
@@ -52,7 +54,7 @@ class FakeWindow:
 class FakeEngine:
     def __init__(self, solver="pm"):
         self.solver = SimpleNamespace(has_field=solver == "pm")
-        self.num_active = 0
+        self.num_active = self.live_count = 0
         self.erased = 0             # strokes that have ended
 
     def end_erasing(self):
@@ -174,6 +176,20 @@ def test_escape_first_cancels_whatever_there_is(rig):
     assert escape()
 
 
+def test_help_that_cannot_be_seen_does_not_count(rig):
+    """M hid the panel, and the list with it."""
+    def tap(key):
+        rig.frame(held={key})
+        rig.frame()
+        return rig.controls.ui_open, rig.controls.help_open
+    assert tap("h") == (True, True) and tap("m") == (False, True)
+    assert tap("h") == (True, True) and tap("h") == (True, False)
+    tap("h")
+    tap("m")
+    tap(ti.ui.ESCAPE)
+    assert rig.session.notices.current.text == "Press Esc again to quit"
+
+
 def test_ctrl_q_quits_and_q_does_not(rig):
     rig.frame(held={"q"})
     rig.frame()
@@ -209,10 +225,48 @@ def test_what_is_typed_into_a_slider_runs_no_command(rig):
     assert tap("f")
 
 
+def test_tab_opens_a_text_field_only_while_the_panel_has_the_focus(rig):
+    """As in ImGui: after the panel appeared or was clicked, and not after a click on the scene."""
+    def typed():
+        for key in (ti.ui.TAB, "f"):
+            rig.frame(held={key})
+            rig.frame()
+        shown, rig.view.show_field = rig.view.show_field, False
+        rig.frame(held={ti.ui.RETURN})
+        rig.frame()
+        return not shown
+    assert typed() and typed()                      # it has it from the start
+    rig.frame(held={MMB}, cursor=SCENE)
+    rig.frame()
+    assert not typed()
+    rig.frame(held={LMB}, cursor=PANEL)
+    rig.frame()
+    assert typed()
+    for open_ in (False, True):
+        rig.frame(held={"m"}, cursor=SCENE)
+        rig.frame()
+        assert rig.controls.ui_open == open_ and typed() == open_
+
+
+def test_the_right_ctrl_key_is_one_too():
+    """GGUI only knows the left one."""
+    window, session = FakeWindow(), make_session(FakeEngine())
+    hook = SimpleNamespace(ctrl=True, keys=[], take_wheel=lambda: 0.0, take_text=lambda: "", ctrl_held=lambda: hook.ctrl)
+    hook.take_keys = lambda: hook.keys
+    controller = InputController(window, hook)
+    window.held, window.cursor = {LMB}, PANEL
+    controller.process(session)
+    hook.ctrl, hook.keys, window.held = False, [KeyPress("n")], set()
+    controller.process(session)
+    assert not session.playback.paused              # it was typed into the text field
+    hook.ctrl, hook.keys, window.held, window.cursor = True, [], {LMB}, SCENE
+    assert not controller.process(session).spawn and session.gesture.owner is Gesture.ZOOM
+
+
 def test_a_hook_reports_every_key_once():
     """With one, no command key is read from GGUI as well."""
     window, engine = FakeWindow(), FakeEngine()
-    hook = SimpleNamespace(keys=[], text="", take_wheel=lambda: 0.0)
+    hook = SimpleNamespace(keys=[], text="", take_wheel=lambda: 0.0, ctrl_held=lambda: False)
     hook.take_keys = lambda: [hook.keys.pop(0) for _ in range(len(hook.keys))]
     hook.take_text = lambda: hook.text
     session, controller = make_session(engine), InputController(window, hook)
@@ -318,8 +372,6 @@ def test_a_stroke_knows_its_first_frame_and_its_end(rig):
 
 # ---- a gesture belongs to whoever got the press
 
-LMB, RMB, MMB, CTRL, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SPACE
-PANEL, SCENE = (0.1, 0.5), (0.5, 0.5)
 
 
 @pytest.mark.parametrize("button,action", [(LMB, "spawn"), (RMB, "erase")])
@@ -478,6 +530,31 @@ def test_wheel_zooms_towards_the_cursor(rig):
     assert not intent.spawn and not intent.erase
 
 
+@pytest.mark.parametrize("fps", [60.0, 240.0])
+@pytest.mark.parametrize("speed", [0.0, 0.3])
+@pytest.mark.parametrize("held", [{MMB}, {SPACE, LMB}], ids=["middle", "space"])
+def test_the_wheel_zooms_during_a_pan(rig, held, speed, fps):
+    """All the way, and the point under the cursor stays under it. speed: of the drag, in window widths per second."""
+    rig.clock.step = 1.0 / fps
+    x = 0.4
+    rig.frame(held=held, cursor=(x, 0.5))
+    under = rig.camera.screen_to_world(x * W, 0.5 * H)
+    for i in range(int(fps)):
+        x += speed / fps
+        rig.frame(held=held, cursor=(x, 0.5), notches=1.0 if i < 5 else 0.0)
+        assert rig.camera.screen_to_world(x * W, 0.5 * H) == pytest.approx(under)
+    assert rig.camera.zoom == pytest.approx(WHEEL_ZOOM_STEP ** 5) and not rig.camera.gliding
+
+
+@pytest.mark.parametrize("held", [{MMB}, {CTRL, LMB}], ids=["pan", "zoom"])
+def test_a_drag_that_is_held_still_does_not_stop_a_reset(rig, held):
+    rig.camera.zoom_around_mouse(500.0, 250.0, 50.0)
+    rig.frame(held=held, cursor=SCENE)
+    for _ in range(60):
+        rig.frame(held={"r", *held} - {CTRL})         # which may be let go before the button
+    assert rig.camera.zoom == 1.0
+
+
 def test_wheel_over_the_panel_does_not_zoom(rig):
     z0 = rig.camera.zoom
     rig.frame(cursor=(0.05, 0.5), notches=3.0)                     # over the panel: ImGui scrolls instead
@@ -613,10 +690,12 @@ def test_images_are_offered_by_name(make_engine):
 
 
 class Float32Gui(FakeImGui):
-    """Returns every value as ImGui does, which works in float32."""
+    """Returns every value as ImGui does, which works in float32 and rounds what is dragged to three decimals
+    (SliderBehaviorT in imgui_widgets.cpp)."""
 
     def slider_float(self, label, value, lo, hi):
-        return ctypes.c_float(super().slider_float(label, value, lo, hi)).value
+        new = super().slider_float(label, value, lo, hi)
+        return ctypes.c_float(new if new == value else float(f"{new:.3f}")).value
 
 
 def test_untouched_panel_zoom_slider_never_drifts(make_engine):
@@ -661,10 +740,12 @@ def test_the_panel_shows_what_the_engine_has(make_engine):
     assert engine.softening_length == 3.0
 
 
-@pytest.mark.parametrize("key", ["gravity_range", "brush_radius", "friction"])
+@pytest.mark.parametrize("key", PARAMS)
 def test_the_ends_of_a_slider_are_exact(make_engine, key):
-    """ImGui's float32 of log10(8192) is a little less, and that would be a force range of 8191.99 instead of none."""
+    """ImGui's log10(8192) is 3.913, and that would be a force range of 8184.65 instead of none."""
     session, render = _panel(make_engine)
+    session.engine.pressure_model = "polytropic"
+    session.engine.potential_type = next((kind for kind, row in registry.POTENTIALS.items() if key in row.params), "gravity")
     spec = PARAMS[key]
     owner = session._owners[spec.owner]
     scale = math.log10 if spec.scale == "log" else float
@@ -672,6 +753,18 @@ def test_the_ends_of_a_slider_are_exact(make_engine, key):
         setattr(owner, spec.attribute, spec.from_unit(0.3))
         render(Float32Gui({key: scale(end)}))
         assert getattr(owner, spec.attribute) == end
+
+
+def test_a_number_that_is_typed_stays_in_the_range(make_engine):
+    """ImGui limits only what is dragged. On a logarithmic slider the number is an exponent, so 500 was an overflow."""
+    session, render = _panel(make_engine)
+    render(FakeImGui({"brush_radius": 500.0, "gravity_range": 4000.0, "time_scale": -1e30, "friction": math.inf,
+                      "Zoom (log2)": 5000.0}))
+    assert [session.param(key) for key in ("brush_radius", "gravity_range", "time_scale", "friction")] == [
+        1000.0, 8192.0, 0.01, 5.0]
+    assert session.camera.zoom == session.camera.max_zoom
+    render(FakeImGui({"Zoom (log2)": -5000.0}))
+    assert session.camera.zoom == pytest.approx(session.camera.min_zoom)
 
 
 def test_the_label_shows_what_a_logarithmic_slider_stands_for(make_engine):
@@ -755,7 +848,7 @@ def test_fit_shows_all_particles(make_engine):
     session.fit()
     session._extent.wait()
     session.move_camera(0.05)
-    assert camera.gliding
+    assert camera.gliding and session.notices.current.text == "View fits the particles"
     session.move_camera(1.0)
     assert (camera.zoom, camera.cam_x, camera.cam_y) != before
     left, bottom, _, _ = camera.free_area
@@ -768,3 +861,19 @@ def test_fit_without_particles_says_so(rig):
     rig.frame(held={'g'})
     rig.frame()
     assert rig.session.notices.current.text == "There are no particles to show" and not rig.camera.gliding
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_fit_after_everything_was_erased_says_so(make_engine, known):
+    """While paused, erased particles keep their slots. known: whether their number has arrived."""
+    session = make_session(make_engine(2000))
+    engine = session.engine
+    engine.remove_particles(WORLD_W / 2, WORLD_H / 2, 10000.0)
+    while known and engine.live_count:
+        engine.refresh(1e-3)
+    session.fit()
+    if session._extent is not None:
+        assert not known
+        session._extent.wait()
+        session.move_camera(0.01)
+    assert session.notices.current.text == "There are no particles to show" and not session.camera.gliding

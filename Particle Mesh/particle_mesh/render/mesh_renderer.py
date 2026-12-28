@@ -129,7 +129,7 @@ class MeshRenderer:
         """The particles in colour. Overwrites counts; None: they are counted here."""
         point = self.settings.point_size
         if point == "auto":
-            point = footprint.point_size(engine.num_active)
+            point = footprint.point_size(engine.live_count)
         window, sums, counted, crowd_cell = self.window(camera), None, False, 1
         mode = color_modes.in_use(view.color_by, engine.potential, engine.solver.has_field)
         if mode.sums:

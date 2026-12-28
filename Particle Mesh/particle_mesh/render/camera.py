@@ -65,8 +65,13 @@ class SimulationCamera:
         self._move(x - middle_x / zoom, y - middle_y / zoom, zoom, seconds)
 
     def pan(self, dx_screen: float, dy_screen: float) -> None:
-        """Move the picture by so many pixels, at once."""
-        self._move(self.cam_x - dx_screen / self.zoom, self.cam_y - dy_screen / self.zoom, self.zoom, 0.0)
+        """Move the picture by so many pixels, at once. A glide goes on: all of its way moves by as many pixels, so the
+        point that a wheel notch zooms towards stays under the cursor that drags it."""
+        def moved(x, y, zoom):
+            return self._on_world(x - dx_screen / zoom, y - dy_screen / zoom, zoom)
+        self.cam_x, self.cam_y, self.zoom = moved(self.cam_x, self.cam_y, self.zoom)
+        if self._goal is not None:
+            self._start, self._goal = moved(*self._start), moved(*self._goal)
 
     def zoom_around_mouse(self, mouse_x_screen: float, mouse_y_screen: float, zoom_factor: float,
                           seconds: float = 0.0) -> None:
@@ -100,11 +105,14 @@ class SimulationCamera:
     def _allowed(self, zoom):
         return max(self.min_zoom, min(self.max_zoom, zoom))
 
-    def _move(self, x, y, zoom, seconds):
-        """Put the lower left corner of the view at (x, y), now or in so many seconds. The middle of the window stays on the
-        world."""
+    def _on_world(self, x, y, zoom):
+        """(x, y, zoom) with the lower left corner of the view moved so far that the middle of the window is on the world."""
         half_w, half_h = self.width / 2.0 / zoom, self.height / 2.0 / zoom
-        goal = (min(max(x, -half_w), self.universe_w - half_w), min(max(y, -half_h), self.universe_h - half_h), zoom)
+        return min(max(x, -half_w), self.universe_w - half_w), min(max(y, -half_h), self.universe_h - half_h), zoom
+
+    def _move(self, x, y, zoom, seconds):
+        """Put the lower left corner of the view at (x, y), now or in so many seconds."""
+        goal = self._on_world(x, y, zoom)
         if seconds <= 0.0:
             (self.cam_x, self.cam_y, self.zoom), self._goal = goal, None
         else:

@@ -61,14 +61,19 @@ def _light(ramp, curve, u):
     return light.mul_(u.clamp(max=1.0)[..., None]).mul_(curve.gain)
 
 
+def within_table(curve: Tone, share: float) -> Tone:
+    """The curve as a table of counts can hold it (count_light): its ramp ends earlier if the table would get too long."""
+    return curve._replace(top=min(curve.top, 0.9 * MAX_ENTRIES * share))
+
+
 def count_light(color_map: torch.Tensor, curve: Tone, share: float, floor: float = FLOOR) -> torch.Tensor:
     """
-    (n, 3) linear light of a render cell that contains 0, 1, 2, ... particles; more than n - 1 look like n - 1.
+    (n, 3) linear light of a render cell that contains 0, 1, 2, ... particles; more than n - 1 look like n - 1. curve: one
+    that within_table() has cut.
     share: the world units squared that a cell covers are 1 / share, at least 1. Its particles lie in them at random, and
     the cell shows their mean colour (binomial distribution).
     """
     ramp = to_linear(color_map / 255.0)
-    curve = curve._replace(top=min(curve.top, 0.9 * MAX_ENTRIES * share))
     # Where the end of the ramp stands for few particles, a mean of it takes more of them: some places get none by chance
     full = curve.top + 5.0 * math.sqrt(curve.top) if share < 1.0 else curve.top
     entries = min(MAX_ENTRIES, math.ceil(full / share) + 2)

@@ -97,6 +97,10 @@ class WindowHook:
         if name is not None and not self._down(VK_ALT) and len(self._keys) < _MAX_PENDING:
             self._keys.append(KeyPress(name, self._down(VK_CONTROL), self._down(VK_SHIFT), bool(flags & WAS_DOWN)))
 
+    def ctrl_held(self) -> bool:
+        """Whether either Ctrl key is down, as of the last message. Not for AltGr."""
+        return self._down(VK_CONTROL) and not self._down(VK_ALT)
+
     def attach(self) -> bool:
         self._attached = bool(self._set(self.hwnd, self._proc, _SUBCLASS_ID, 0))
         if self._attached:
