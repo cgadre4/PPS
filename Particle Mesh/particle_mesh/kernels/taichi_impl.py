@@ -21,8 +21,9 @@ SPEED, VELOCITY, SPREAD, CHARGE = range(len(SUMS))         # `what` of splat_sum
 
 # Block-local deposit, for CUDA and particles sorted by tiles of at most MAX_LOCAL_TILE cells: BLOCK consecutive
 # particles sum their deposit into a patch of SIDE x SIDE cells in shared memory, in fixed point, and add every touched
-# cell to the grid once. The patch is the sort tile of the block's middle particle plus a margin of 8 cells or more.
-# Particles outside it use global atomics, so a stale sort costs time, never accuracy.
+# cell to the grid once. The patch is the sort tile of the block's middle particle plus a margin of 8 cells or more, moved
+# by as many cells as that particle moves in the step (the others have about its velocity). Particles outside it use
+# global atomics, so a stale sort costs time, never accuracy.
 BLOCK = 512
 SIDE = 48
 MAX_LOCAL_TILE = 32
@@ -113,9 +114,15 @@ def _to_fixed(v):
 
 
 @ti.func
+def _middle(p, n):
+    # The particle in the middle of thread p's block
+    return ti.min(p - (p & (BLOCK - 1)) + BLOCK // 2, n - 1)
+
+
+@ti.func
 def _patch_origin(pos: ti.template(), p, n, inv_cell, tile):
     # Cell (0, 0) of the patch of thread p's block. Call it before any thread of the block moves its particle.
-    middle = ti.min(p - (p & (BLOCK - 1)) + BLOCK // 2, n - 1)
+    middle = _middle(p, n)
     margin = (SIDE - tile) // 2
     ox = ti.cast(ti.max(pos[middle, 0] * inv_cell, 0.0), ti.i32) // tile * tile - margin
     oy = ti.cast(ti.max(pos[middle, 1] * inv_cell, 0.0), ti.i32) // tile * tile - margin
@@ -252,14 +259,34 @@ def advance_local_kernel(
     ti.loop_config(block_dim=BLOCK)
     for p in range((n + BLOCK - 1) // BLOCK * BLOCK):           # whole blocks: every thread reaches every barrier
         patch = ti.simt.block.SharedArray((SIDE * SIDE,), ti.i32)
+        shift = ti.simt.block.SharedArray((2,), ti.i32)         # cells that the middle particle moves
         _clear_patch(patch, p)
         ox, oy = _patch_origin(pos, p, n, inv_cell, tile)
         ti.simt.block.sync()
+        x = 0.0
+        y = 0.0
+        m = 0.0
+        alive = 0
+        x_before = 0.0
+        y_before = 0.0
+        if p == _middle(p, n):
+            x_before = pos[p, 0]
+            y_before = pos[p, 1]
         if p < n:
             x, y, m, alive = _push_particle(
                 p, pos, vel, mass, phi, rho, pressure, escaped, grid_w, grid_h, inv_cell, grid_w * cell_size, grid_h * cell_size,
                 dt, damping, strength, use_charge, uniform_x, uniform_y, gas_w, gas_h, gas_inv_cell, gas_scale,
                 gas_floor, with_gas)
+        if p == _middle(p, n):
+            shift[0] = 0
+            shift[1] = 0
+            if alive != 0:
+                shift[0] = ti.cast(ti.floor((x - x_before) * inv_cell + 0.5), ti.i32)
+                shift[1] = ti.cast(ti.floor((y - y_before) * inv_cell + 0.5), ti.i32)
+        ti.simt.block.sync()
+        ox += shift[0]
+        oy += shift[1]
+        if p < n:
             if alive != 0:
                 i0, j0, i1, j1, wx, wy = _cic_corners(x, y, inv_cell, grid_w, grid_h)
                 _add_to_patch(patch, density, ox, oy, m, i0, j0, i1, j1, wx, wy)

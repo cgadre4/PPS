@@ -75,6 +75,8 @@ def test_the_particles_do_not_notice(make_engine, backend):
     eng.vel[:200] = 1e5                                     # they leave the mesh: parked, where the backend does that
     for _ in range(10):
         eng.step(1e-2)
+        if DEVICE.type == "cuda":
+            torch.cuda.synchronize()                        # so that the host has seen them leave, however busy it is
     eng.remove_particles(WORLD_W / 2, WORLD_H / 2, 100.0)
     before = _state(eng)
     assert before[3] > before[4] or not eng.kernels.fused
