@@ -862,10 +862,10 @@ What each change gave. Pairs of runs that alternate, before and after; 3840×216
 
 ### The interface in the window's shader (2026-12-28)
 
-Our own cards are to replace the ImGui panel. The shader that looks up the colours of the picture draws them too, with the brush ring, at every render multiplier and for pictures in colours as well as in numbers.
+Our own cards have replaced the ImGui panel (next section). The shader that looks up the colours of the picture draws them too, with the brush ring, at every render multiplier and for pictures in colours as well as in numbers.
 
 - **Tiles** (`render/ui_tiles.py`): the interface is cut into tiles of 8 x 8 pixels, and each different one is kept once, in an atlas behind the picture in the same image. With all cards of the mock-up screen (now `tests/ui_sample.py`) that is 2.2 MB at 4K instead of 33. The atlas has room for what comes and goes, 1,200 tiles times the scale. When it is full after all it grows by a quarter, which is a new texture: the slowest frame after that took 11.8 ms at 1M (median 10.5) and 8.8 ms with N-body (4.9).
-- **Layers:** menu, tooltip, messages and overlay have maps of their own, so that showing one changes nothing else. The kit still paints a layer anew in each frame of its fade, which costs about 4 ms with N-body for 0.12 s. The shader can do it with one number (`UiTiles.place`), but the kit does not use that yet.
+- **Layers:** menu, tooltip, messages and overlay have maps of their own, so that showing one changes nothing else. A layer is painted once, and the shader fades it with one number (`UiTiles.place`).
 - **Glass** (`render/glass.py`): every fourth pixel both ways, averaged in linear light and blurred by 32 pixels, 1/256 of the picture. Made again in every 4th frame, in every 2nd while the view moves: every 4th showed as steps in a pan.
 - **Without our shader** (another version of Taichi, or `display.UI_COMPOSITOR: "torch"`) `render/compose.py` blends the same with torch. The tests compare the two; they are at most one level apart.
 
@@ -879,6 +879,24 @@ What it costs, against a frame without any interface (4K, offscreen, median of t
 | N-body, 8,000 (50; drag 30) | +0.25 [+0.10, +0.40] | | +1.18 [+0.98, +1.28] |
 
 Targets were 0.15 for the cards, 0.25 with glass and 0.6 for the drag. **Both were missed with 8,000 bodies**, where the CPU is what the frame waits for. The cards cost what the larger image costs GGUI: as many empty texels take as long. Of the drag, 0.4 ms are the painting of the slider and 0.35 its tiles.
+
+### The cards in place of ImGui (2026-12-28)
+
+`App.frame` offscreen at 4K, medians of the paired differences from `master`, whose panel is open too, with the range of all pairs. Negative is faster. 16M was measured before the cards took turns, and the rows with 25,000 bodies or hidden panels before a click counted towards the 2 ms.
+
+| | Difference in ms | Target |
+|---|---|---|
+| 100M (9 pairs) | -2.41 [-3.56, -1.41] | -1.5 |
+| 16M (7) | -0.67 [-1.60, -0.39] | -0.4 |
+| 1M (9) | -0.34 [-1.72, +0.48] | -0.4: **just missed**. Four runs gave -0.52, -0.28, -0.40 and -0.34 |
+| N-body, 25,000 (9) | -0.03 [-0.24, +0.07] | +0.15 |
+| N-body, 8,000 (9) | +0.37 [+0.03, +0.73] | +0.25: **missed**. +0.30 in the run before |
+| the same two, panels hidden (9) | -0.02 and -0.03 | +0.15 |
+
+- **While nothing is done** the cards take turns: each is asked in one of 4 frames whether it shows something else now. To ask all of them in every frame took 0.15 ms, now it is 0.09. Within one run, open cards cost 0.06 ms more than hidden ones with 8,000 bodies, so most of the 0.37 is not explained by what the cards do.
+- **A change of the layout** is painted within 2 ms per frame, what the click itself took included, and shows when all of it is ready: after 20 to 60 ms, and 60 to 300 after a change of the force (the longer times probably because the legend is read again only every 0.25 s). A card behind it stays as it was until then. The interface then takes 2 to 5 ms in a frame. The target was no frame more than 4 ms over the median. Menus, folds, messages and the overlay keep it at 1M. With 8,000 bodies single frames are up to 5 ms over.
+- **A change of the force** misses it with the mesh solver: one frame is 17 to 27 ms longer. 9 to 13 ms of that are the CPU's part of the new kernel, made by the same code as in `master`, about 5 are waited for when the picture is shown, and the rest is the interface. With N-body the first change to Coulomb, which gives out charges, is 11 to 15 ms over, the others 5 to 8.
+- **Menu, messages and overlay** are at their full strength 125 to 170 ms after the click (target 150), of which 120 are the fade.
 
 ### What was tried and rejected
 
@@ -936,7 +954,7 @@ The passes of a step and what differs between devices: AGENTS.md. The CPU does w
   - **Undo:** `snapshot()` clones the particles in use on the device, without a wait (`SimulationEngine.restore` puts exactly those slots back), and `physics/history.History` keeps the lists. The history records before every change of the particles that the user makes: a whole brush drag (`ui/painter.Painter`), an image, another potential, `clear()`, `restart()`; not before a change of a parameter. Go through the `Session` methods for these, not the engine's. Undo is reversible: it first puts the present on the redo list, because it throws away everything simulated since the edit. Memory is only taken when something is recorded.
   - `restart()` makes the start scene again with the same random numbers (`runtime.device.random_state`), under the present potential and parameters.
 - **Painting** (`physics/strokes.Stroke`, driven by `ui/painter.Painter`): a press adds exactly one disk. After 0.25 s, or once the brush has moved by half its radius, it sprays `spawn_rate` disks' worth of particles per **real** second, spread evenly over its way, whatever the frame rate. N-body disks have at most a 20th of the capacity.
-- **The cards** (`ui/app_ui.py`, `ui/screens/`): `AppUi` is a layer of the router and is brought up to date once per frame. Which cards there are follows from the `Session`; only which of them are unfolded is their own. `Places` has where each is, in logical pixels, for every window from 1280 x 720; in a smaller one everything is smaller (`fitting_scale`). There is no ImGui any more: the app never asks GGUI for it.
+- **The cards** (`ui/app_ui.py`, `ui/screens/`): `AppUi` is a layer of the router and is brought up to date once per frame, or card by card over four frames while the user does nothing. Which cards there are follows from the `Session`; only which of them are unfolded is their own. `Places` has where each is, in logical pixels, for every window from 1280 x 720; in a smaller one everything is smaller (`fitting_scale`). There is no ImGui any more: the app never asks GGUI for it.
 - **Nothing fails silently:** `add_disk`, `remove_particles`, `load_particles_from_array` and `set_physics_multiplier` return an `outcome.Outcome`: requested, done, and a sentence for the user if they differ. `done` is -1 where only the GPU knows; for the places of a crystal the number arrives a few frames later (`Outcome.arriving`, a `Readback`). The caller in `ui/` passes the reason on to `Session.notices`. An image that does not fit is thinned out at random. `load_image_particles` raises `ImageError` for a file that cannot be read, and nothing else is caught.
 - **View state:** `App.view`, a `ViewState`: what is shown and how. Input and panel write it, the renderers get it as an argument, and the engine does not know it.
 - **UI state:** `App.session`, a `Session`, has all of it: the engine, the camera, the `ViewState`, `Controls` (brush radius, spawn velocity/density, time scale, FPS cap, whether the panels and the help are open, a requested resolution), the `Palettes` and the `Notices`. The keys, the cards and scripts work on it; `session.param(key)` and `set_param` reach every row of `params.PARAMS`, whatever holds it. A new thing to ask for is a row in `ui/commands.py`, with its key in `ui/keymap.py` and its place on a card or in a menu. Choices between the rows of another table (palettes, potentials, gas models, charges, cell sizes) make their own rows. A command that is not `enabled` says why instead of doing nothing.

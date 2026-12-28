@@ -23,6 +23,7 @@ from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.ui import TURNS
 from particle_mesh.ui.kit.widgets.base import Ctx
 from particle_mesh.ui.menus import MORE_MENU, SCENE_MENU
+from particle_mesh.ui.session import HOW_TO_GET_HELP
 from particle_mesh.ui.tools import TOOLS
 from support import NO_WIDGET, TEST_SETTINGS, make_engine, make_session
 
@@ -362,8 +363,10 @@ def test_cards_that_open(interface):
 def test_the_help(interface):
     ui = interface()
     controls, escape = ui.session.controls, KeyPress("escape")
+    ui.session.notices.say(HOW_TO_GET_HELP, seconds=99)
     controls.help_open = True                                   # what the command does
     assert draw(ui, 60).dimmed == 0.5 and ui.ui.floating.overlay.open and ui.takes_keys()
+    assert not ui.session.notices.showing                       # it is found
     assert ui.keys([KeyPress("c")], "") == []                   # nothing gets past it
     assert ui.keys([KeyPress("h")], "") == []
     assert draw(ui, 60).dimmed == 0.0 and not controls.help_open

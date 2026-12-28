@@ -29,7 +29,7 @@ from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.canvas_layer import CanvasLayer
 from particle_mesh.ui.input import InputReader
 from particle_mesh.ui.router import Router
-from particle_mesh.ui.session import Session
+from particle_mesh.ui.session import HOW_TO_GET_HELP, Session
 from particle_mesh.ui.state import Controls, ResolutionRequest
 from particle_mesh.view_state import ViewState
 
@@ -229,7 +229,7 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, settings)
     app = App(window, session, InputReader(window, settings.width, settings.height, hook))
     session.reset_view(seconds=0.0)         # only the app knows what its cards leave free
-    session.notices.say("F1 shows what all keys and the mouse do", seconds=8.0)
+    session.notices.say(HOW_TO_GET_HELP, seconds=8.0)
     app.hook = hook
     app.upload_heap = upload_heap
     return app

@@ -29,6 +29,7 @@ QUIT_SECONDS = 2.0
 LOSS_SECONDS = 6.0              # the same for quitting in one step, which would lose an edited scene
 CLEARED = "Cleared. T brings the start scene back"
 HOW_TO_RETURN = "Press M to show the panels"
+HOW_TO_GET_HELP = "F1 shows what all keys and the mouse do"
 NO_PARTICLES = "There are no particles to show"
 # Frame rate caps on offer besides FPS_TARGET, the configured one and none
 FPS_CAPS = (240.0,)
