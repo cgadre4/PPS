@@ -21,7 +21,7 @@ from particle_mesh.ui.kit.widgets.readouts import Divider, Glyph, Keycaps
 from particle_mesh.ui.kit.widgets.text import Text
 
 EDGE = 8                        # how close to the edge of the window a popover may come
-MENU_ROW, MENU_ROWS, MENU_LINE = 32, 12, 9
+MENU_ROW, MENU_ROWS, MENU_LINE, MENU_TITLE = 32, 12, 9, 24
 TIP_WIDTH = 280
 TOASTS, TOAST_WIDTH = 3, 420
 
@@ -155,15 +155,20 @@ class MenuRow(Widget):
 def menu_panel(anchor: Rect, actions: Sequence[Action], window: Rect, pick: Callable[[Action], None],
                scale: float) -> Panel:
     """A menu under `anchor` (above it if there is more room), as wide as its texts need."""
-    checks, icons = any(a.active() for a in actions), any(a.icon for a in actions)
+    rows = [a for a in actions if a.id != DIVIDER.id]
+    checks, icons = any(a.active() for a in rows), any(a.icon for a in rows)
     texts = max((fonts.text_width(a.label, "body", scale) + 28 * bool(a.shortcut)
                  + fonts.text_width(a.shortcut.split(", ")[0], "caption", scale) for a in actions), default=0)
     width = min(360.0, max(anchor.w, 176.0, texts + 40 + 24 * checks + 26 * icons))
     column, widgets, shown = Column(Rect(6, 6, width - 12, 0)), [], 0.0
     for i, action in enumerate(actions):
-        if action is DIVIDER:
-            widgets.append(Divider(f"line{i}", Rect(6, column.y + MENU_LINE // 2, width - 12, 1)))
-            column.skip(MENU_LINE)
+        if action.id == DIVIDER.id:
+            if widgets:
+                widgets.append(Divider(f"line{i}", Rect(6, column.y + MENU_LINE // 2, width - 12, 1)))
+                column.skip(MENU_LINE)
+            if action.label:
+                place = column.take(MENU_TITLE).inset(10, 0)
+                widgets.append(Text(f"title{i}", place, action.label, "caption", T.TEXT_3))
             continue
         widgets.append(MenuRow(action.id, column.take(MENU_ROW), action, pick, (checks, icons)))
         if sum(isinstance(w, MenuRow) for w in widgets) <= MENU_ROWS:
@@ -203,6 +208,13 @@ def tooltip_panel(tip: Tip, target: Rect, card: Rect, window: Rect, scale: float
         above = card.y + card.h / 2 > window.y + window.h / 2
         place = Rect(x - w / 2, card.y - 10 - h if above else card.bottom + 10, w, h)
     return Panel("tooltip", place.fitted(window.inset(EDGE)), widgets, radius=T.R_TIP, color=T.POPOVER)
+
+
+def tag_panel(text: str, x: float, y: float, window: Rect, scale: float) -> Panel:
+    """A few words centred at a place of the screen."""
+    w, h = fonts.text_width(text, "strong", scale) + 2 * T.MD, 28
+    return Panel("tag", Rect(x - w / 2, y - h / 2, w, h).fitted(window.inset(EDGE)),
+                 [Text("text", Rect(0, 0, w, h), text, "strong", align="c")], radius=T.R_TIP, color=T.POPOVER)
 
 
 # ---- toasts
@@ -268,7 +280,7 @@ def overlay_panel(groups: Sequence[tuple[str, Sequence[Action]]], window: Rect) 
             break
     total = len(columns) * (width + gap) - gap + 2 * T.XL
     header = Row(Rect(T.XL, 18, total - 2 * T.XL, 28))
-    widgets: list[Widget] = [Text("title", header.take(300), "Keyboard shortcuts", "heading"),
+    widgets: list[Widget] = [Text("title", header.take(300), "Keys and mouse", "heading"),
                              Text("hint", header.rest(), "Esc closes this", "label", T.TEXT_3, "r")]
     for i, column in enumerate(columns):
         places = Column(Rect(T.XL + i * (width + gap), 62, width, 0))

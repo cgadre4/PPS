@@ -21,7 +21,8 @@ class Legend(NamedTuple):
     unit: str
     low: float
     high: float
-    scale: str = "linear"           # or "log": what is halfway along the colours
+    # What is halfway along the colours: "linear", "log", or "directions", which go once around from the right
+    scale: str = "linear"
 
     @property
     def text(self) -> str:

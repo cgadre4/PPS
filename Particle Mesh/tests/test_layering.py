@@ -59,6 +59,16 @@ def test_layering(module, path):
                 pytest.fail(f"{module} calls ti.{node.attr} (only runtime.bootstrap may)")
 
 
+@pytest.mark.parametrize("module,path", [row for row in MODULES if row[0].startswith("particle_mesh.ui.screens")],
+                         ids=lambda value: value.rsplit(".", 1)[-1] if value.startswith("particle_mesh") else "")
+def test_the_cards_know_only_the_tables(module, path):
+    """What a card shows comes from a table or the session, never from what computes it."""
+    for name in _imports(ast.parse(open(path, encoding="utf-8").read())):
+        assert not name.startswith(("particle_mesh.kernels", "particle_mesh.runtime", "torch", "taichi")), name
+        if name.startswith("particle_mesh.physics."):
+            assert name.split(".")[2] in ("registry", "scenes"), name
+
+
 def _public_functions(body):
     for node in body:
         if isinstance(node, ast.ClassDef) and not node.name.startswith("_"):

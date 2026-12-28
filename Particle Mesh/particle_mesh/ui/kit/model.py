@@ -1,6 +1,6 @@
 """
 What the widgets show and change. The simulator adapts its own tables to these two protocols, Value for a number and
-Action for a command; the kit never imports them. SimpleValue and SimpleAction are for the tests.
+Action for a command; the kit never imports them. SimpleAction is for what no table has, SimpleValue for the tests.
 """
 import math
 from collections.abc import Callable
@@ -114,5 +114,9 @@ class SimpleAction:
         return self.active_when()
 
 
-# In a list of menu entries: a line between two groups
-DIVIDER = SimpleAction("-")
+def heading(title: str) -> SimpleAction:
+    """In a list of menu entries: a line, and under it what the next ones have in common."""
+    return SimpleAction("-", title)
+
+
+DIVIDER = heading("")           # only the line

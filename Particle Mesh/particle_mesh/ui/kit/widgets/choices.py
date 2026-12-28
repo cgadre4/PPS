@@ -4,6 +4,7 @@ from collections.abc import Hashable, Sequence
 
 import numpy as np
 
+from particle_mesh.ui.kit import fonts
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import KeyPress, Tip, Touch
 from particle_mesh.ui.kit.layout import Rect
@@ -96,12 +97,17 @@ class Choice(Widget):
 
 
 class Segmented(Choice):
-    """Two to five short texts side by side."""
+    """Two to five short texts side by side, or more of them in rows of `columns`."""
+
+    def __init__(self, key: str, rect: Rect, options: Sequence[Action], *, columns: int = 0):
+        """columns: 0: all in one row."""
+        super().__init__(key, rect, options)
+        self.columns = columns or len(options)
 
     def option_rect(self, i: int) -> Rect:
         x, y, w, h = self.rect
-        width = (w - 4) / len(self.options)
-        return Rect(x + 2 + i * width, y + 2, width, h - 4)
+        width, height = (w - 4) / self.columns, (h - 4) / -(-len(self.options) // self.columns)
+        return Rect(x + 2 + i % self.columns * width, y + 2 + i // self.columns * height, width, height)
 
     def draw(self, c: Ctx) -> None:
         c.fill(self.rect, T.FILL_1, T.R_CTRL)
@@ -125,12 +131,22 @@ class Segmented(Choice):
 
 
 class IconTiles(Segmented):
-    """The same with an icon over each text, for the choices that change everything."""
+    """The same with an icon over each text, for the choices that change everything. If the longest text does not fit
+    into equal parts, every tile gets as much room around its text as the others."""
+    MARGIN = 4                      # on each side of a text
+
+    def option_rect(self, i: int) -> Rect:
+        texts = [fonts.text_width(option.label, "caption") for option in self.options]
+        x, y, w, h = self.rect
+        if max(texts) + 2 * self.MARGIN <= (w - 4) / len(texts):
+            return super().option_rect(i)
+        more = (w - 4 - sum(texts)) / len(texts)
+        return Rect(x + 2 + sum(texts[:i]) + i * more, y + 2, texts[i] + more, h - 4)
 
     def _draw_option(self, c: Ctx, box: Rect, option: Action, active: bool, lit: bool, on: bool) -> None:
         (x, y), color = box.centre, self._ink(active, lit, on)
         c.icon(x, y - 8, option.icon, 23, T.ACCENT if active and on else color)
-        c.text(x, box.bottom - 13, option.label, "caption", color, "c", room=box.w - 4)
+        c.text(x, box.bottom - 13, option.label, "caption", color, "c", room=box.w - self.MARGIN)
 
 
 class Swatches(Choice):

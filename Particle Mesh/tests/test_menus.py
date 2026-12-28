@@ -66,7 +66,7 @@ def _session(**state):
               "solver_type": "pm", **state}
     engine = SimpleNamespace(
         live_count=values["live_count"], capacity=lambda: 10 ** 8, sim_time=values["sim_time"], physics_multiplier=2,
-        solver=SimpleNamespace(has_field=values["has_field"], sound_speed=values["sound_speed"]),
+        solver=SimpleNamespace(has_field=values["has_field"], has_gas=values["has_field"], sound_speed=values["sound_speed"]),
         solver_type=values["solver_type"], grid=TEST_SETTINGS.grid, pressure=SimpleNamespace(active=values["active"]),
         potential=SimpleNamespace(crowded=values["crowded"]), crowding=SimpleNamespace(value=values["value"]),
         crystal_spacing=45.0)
@@ -78,6 +78,8 @@ def _session(**state):
 # (readout, state in which it speaks, what it says, state in which it does not: None if it always does)
 CASES = [
     ("particles", {}, "1,234,567 of 100,000,000", None),
+    ("count", {}, "1.23 M", None),
+    ("room", {}, "of 100 M", None),
     ("solver", {}, "Particle mesh", None),
     ("solver", {"has_field": False}, "Exact forces", None),
     ("frame_rate", {}, "100.0 FPS (at most 120)", {"fps": 0.0}),
@@ -94,6 +96,7 @@ CASES = [
     ("crowding", {"crowded": True, "value": 190}, "Dense scene: force divided by 190", {"crowded": True}),
     ("sound_speed", {"active": True, "sound_speed": (30.0, 80.0)}, "Limited by the time step: 30 of 80 units/s",
      {"sound_speed": (30.0, 80.0)}),
+    ("sound_speed", {"active": True, "sound_speed": (30.0, 80.0)}, None, {"has_field": False, "active": True}),
     ("stamp", {"solver_type": "nbody"}, None, {}),
     ("stamp", {"crowded": True}, None, {}),
 ]

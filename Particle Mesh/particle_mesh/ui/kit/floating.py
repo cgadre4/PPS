@@ -29,6 +29,8 @@ class Floating:
         self._time: float | None = None                             # of the last refresh
         self._pointed: tuple[Widget | None, int] = (None, -1)       # what a tooltip would be about, which part of it
         self._since = self._closed = _NEVER                         # when that began, when the last tooltip went
+        self._tag: tuple[str, float, float] | None = None           # what tag() shows
+        self._tagged = False                                        # it was called since the last refresh
         self._used = False                                          # no tooltip until the cursor is over something else
 
     @property
@@ -46,7 +48,11 @@ class Floating:
         if self._time is None:                  # messages from before the first frame count from now
             self.messages = [m._replace(until=m.until + time) for m in self.messages]
         self._time = time
-        if not busy:
+        if self._tag and not self._tagged:
+            self._tag = None
+            self.close_tooltip(until_moved=True)
+        self._tagged = False
+        if not busy and not self._tag:
             self._maybe_tooltip()
         if any(message.until <= time for message in self.messages):
             self.messages = [m for m in self.messages if m.until > time]
@@ -66,7 +72,7 @@ class Floating:
     # ---- menu and overlay
 
     def open_menu(self, anchor: Rect, actions: Sequence[Action]) -> None:
-        if all(action is DIVIDER for action in actions):
+        if all(action.id == DIVIDER.id for action in actions):
             return
         self.close_tooltip(until_moved=True)
         self.menu.show([popovers.menu_panel(anchor, actions, self.window, self.pick, self.scale)], self.scale)
@@ -91,6 +97,9 @@ class Floating:
             self.menu.hide()
             self.close_tooltip(until_moved=True)
             self.overlay.open = True
+
+    def close_overlay(self) -> None:
+        self.overlay.hide()
 
     # ---- toasts
 
@@ -124,6 +133,13 @@ class Floating:
             self.toasts.hide()
 
     # ---- tooltip
+
+    def tag(self, text: str, x: float, y: float) -> None:
+        """A few words centred at a place of the screen instead of a tooltip, for this frame: call it in every one."""
+        self._tagged = True
+        if self._tag != (text, x, y):
+            self._tag = text, x, y
+            self.tooltip.show([popovers.tag_panel(text, x, y, self.window, self.scale)], self.scale)
 
     def point(self, widget: Widget | None, time: float) -> None:
         """The widget under the cursor, in every frame without a button down."""

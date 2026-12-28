@@ -69,17 +69,21 @@ def test_keys_that_are_held_run_a_command_once():
 
 
 def test_the_help_lists_everything_once():
-    lines = keymap.help_lines()
-    assert ("Esc", "Cancel") in lines and ("F1, H, ?", "Keys") in lines and ("Ctrl+Q", "Quit") in lines
-    assert len(lines) == len(GESTURES) + len({id_ for _, id_ in KEYMAP}) == len({what for _, what in lines})
+    groups = keymap.help_groups()
+    assert list(groups) == ["Mouse", "Tools", "Time", "Edit", "View", "Program"] and groups["Mouse"] == list(GESTURES)
+    assert ("Esc", "Cancel or close") in groups["Program"] and ("Ctrl+Q", "Quit") in groups["Program"]
+    assert ("F1, H, ?", "Keys and mouse") in groups["Program"] and ("1", "Paint") in groups["Tools"]
+    lines = [line for rows in groups.values() for line in rows]
+    assert len(set(lines)) == len(lines) == len(GESTURES) + len({id_ for _, id_ in KEYMAP})
     assert keymap.chord_text(Chord("z", ctrl=True, shift=True)) == "Ctrl+Shift+Z"
     assert keymap.chord_text(Chord("plus", shift=True)) == "+" and keymap.shortcut("zoom_in") == ""
 
 
 def test_the_readme_lists_the_same_keys():
     readme = (pathlib.Path(__file__).parents[2] / "README.md").read_text(encoding="utf-8")
-    for keys, what in keymap.help_lines():
-        assert f"| {keys} | **{what}**" in readme
+    for rows in keymap.help_groups().values():
+        for keys, what in rows:
+            assert f"| {keys} | **{what}**" in readme
 
 
 # ---- running them
@@ -180,8 +184,8 @@ def test_every_section_draws_and_everything_is_somewhere(session):
             seen |= set(gui.labels)
     if engine.solver.has_field:
         assert set(PARAMS) <= seen
-        assert {command.label for command in COMMANDS.values()} - seen == {"Panel", "Cancel", "Previous colours", "Next colours",
-                                                                               "Show something else"}
+        assert {command.label for command in COMMANDS.values()} - seen == {
+            "Show the panels", "Cancel or close", "Previous colours", "Next colours", "Next colour mode"}
     for section in panel.SECTIONS:
         gui = RecordingGui()
         if section.visible(session):

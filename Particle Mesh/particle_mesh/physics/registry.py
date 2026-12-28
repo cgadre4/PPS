@@ -102,7 +102,7 @@ POTENTIALS: Mapping[str, Potential] = _table(
         thermal_speed=lambda p, n: 0.3 * math.sqrt(p.epsilon),
         speed_scale=lambda p, n: math.sqrt(p.epsilon)),
     Potential(
-        "harmonic", "Mutual springs", "Every pair of particles is joined by a spring",
+        "harmonic", "Springs", "Every pair of particles is joined by a spring",
         attraction=_spring,
         strength=lambda p, n: p.spring_k / max(n, 1),       # mean field: the force per unit of the total mass
         taichi_kind=2, params=("spring_k",), orbits=True,

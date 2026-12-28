@@ -50,7 +50,7 @@ class Panel:
         self._view: Viewport | None = None      # what the widgets are painted into
         self._new = True                        # the widgets are others than those in the viewport
         self._bar: ScrollBar | None = None      # only if it scrolls
-        self._folded: set[str] = set()
+        self.folded: set[str] = set()           # the sections that are
         self.place(rect)
         self._build, self._structure, self._built_for = build, structure, None
         if build:
@@ -93,11 +93,11 @@ class Panel:
             widget.focused = widget.key in focused
 
     def is_open(self, section: str) -> bool:
-        return section not in self._folded
+        return section not in self.folded
 
     def toggle(self, section: str) -> None:
         """Folds or unfolds a section."""
-        self._folded ^= {section}
+        self.folded ^= {section}
         self.rebuild()
 
     def edit(self, value: Value, key: str, rect: Rect) -> None:

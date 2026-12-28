@@ -104,7 +104,7 @@ def keycap_width(key: str) -> float:
 def shortcut_keys(shortcut: str) -> list[str]:
     """ "Ctrl+Shift+Z" -> its keys. A plus at the end is the key itself."""
     keys = shortcut.removesuffix("+").split("+") if shortcut else []
-    return [k for k in keys if k] + ["+"] * shortcut.endswith("+")
+    return [k.strip() for k in keys if k] + ["+"] * shortcut.endswith("+")
 
 
 class Widget:

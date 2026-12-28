@@ -43,11 +43,12 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Left button | **Use the tool**, which is Paint at the start |
 | Right button | **Erase**. All particles under the brush, whatever the tool is |
 | Middle drag, Space + left drag | **Pan** |
-| Wheel, Ctrl + left drag, Up/Down | **Zoom**. The wheel zooms towards the cursor. Out until the whole world is in view |
-| Ctrl + right drag | **Brush size** |
-| 1 | **Tool: paint**. Click: one disk of particles. Hold or drag: spray more (Spray rate, disks per second) |
-| 2 | **Tool: erase**. For the left button, too |
-| 4 | **Tool: move view**. The left button pans |
+| Wheel | **Zoom to the pointer**. Out until the whole world is in view |
+| Ctrl + left drag, Up/Down | **Zoom evenly**. The drag about where it began, the keys about the pointer |
+| Ctrl + right drag | **Size of the brush** |
+| 1 | **Paint**. Click: one disk of particles. Hold or drag: spray more (Spray rate, disks per second) |
+| 2 | **Erase**. For the left button, too |
+| 4 | **Move view**. The left button pans |
 | Space | **Pause**. Stop the time, or let it go on. You can paint and erase meanwhile |
 | N, . | **One step**. Pause, and go on by a single step |
 | -, J | **Slower**. Smaller time steps |
@@ -58,15 +59,15 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | T | **Restart**. The start scene again. The force and all settings stay |
 | P | **Potential**. The potential of the field as a landscape with contour lines (particle mesh only) |
 | F | **Force arrows**. Where the particles are being pulled, and how hard (particle mesh only) |
-| V | **Show something else**. What the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the density with the particle mesh, the speed with the exact solver |
+| V | **Next colour mode**. What the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the density with the particle mesh, the speed with the exact solver |
 | E | **Automatic exposure**. The densest places are just below white, and the colours of the potential cover what is on the screen. Off: both stay as they are |
 | Left | **Previous colours**. Another palette |
 | Right | **Next colours**. Another palette |
 | G | **Fit**. Show all particles, as large as they can be |
-| R | **Reset View**. Back to the middle of the world, at zoom 1 |
-| M | **Panel**. Show or hide the panel. Twice puts it back at the left edge |
-| F1, H, ? | **Keys**. The list of all keys, in the panel |
-| Esc | **Cancel**. End a drag or close the help; twice in a row: quit |
+| R | **Reset view**. Back to the middle of the world, at zoom 1 |
+| M | **Show the panels**, or hide them for a view of the scene alone |
+| F1, H, ? | **Keys and mouse**. A list like this one |
+| Esc | **Cancel or close**. End a drag, or close what is open; twice in a row: quit |
 | Ctrl+Q | **Quit**. Close the program |
 
 The card in the lower right corner says what the colours stand for, from the lowest to the highest value. Everything else is in

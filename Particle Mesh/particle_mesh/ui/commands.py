@@ -37,6 +37,7 @@ class Command:
     enabled: Callable[[Session], bool] = always
     active: Callable[[Session], bool] | None = None     # for switches and choices: whether it is on
     refusal: str = "Not possible now"                   # what the user is told if it is not enabled
+    short: str = ""                                     # its name among others of its kind. "": the label
 
 
 def run(session: Session, command_id: str) -> None:
@@ -128,46 +129,49 @@ def _choices():
     """A row for every row of the tables of tools, scenes, palettes, potentials, gas models, charges and cell sizes."""
     for key, tool in tools.TOOLS.items():
         yield Command(f"tool.{key}", f"Tool: {tool.label.lower()}", "Tools", tool.help, run=_use_tool(tool),
-                      active=lambda s, key=key: s.controls.tool == key, enabled=tool.enabled, refusal=tool.refusal)
+                      active=lambda s, key=key: s.controls.tool == key, enabled=tool.enabled, refusal=tool.refusal,
+                      short=tool.label)
     for key, scene in START_SCENES.items():
         yield Command(f"scene.{key}", scene.label, "Scene", f"{scene.help}. The force and all settings stay",
                       run=lambda s, key=key: s.restart(key), active=lambda s, key=key: s.engine.start_scene == key)
     for index, palette in enumerate(PALETTES):
         yield Command(f"palette.{palette.name.lower()}", f"Colours: {palette.name}", "View",
                       "The colours from a few particles to many", run=lambda s, i=index: setattr(s.view, "palette", i),
-                      active=lambda s, i=index: s.view.palette == i)
+                      active=lambda s, i=index: s.view.palette == i, short=palette.name)
     for key in (color_modes.AUTO, *color_modes.MODES):
         mode = color_modes.MODES.get(key)
         yield Command(f"color.{key}", f"Show: {mode.label.lower() if mode else 'automatic'}", "View",
                       mode.help if mode else "Charges where there are any, the speed of a few particles, the density of many",
                       run=lambda s, key=key: s.color_by(key), active=lambda s, key=key: s.view.color_by == key,
-                      enabled=lambda s, key=key: _color_mode_of(s, key), refusal=CHARGES_ONLY)
+                      enabled=lambda s, key=key: _color_mode_of(s, key), refusal=CHARGES_ONLY,
+                      short=mode.label if mode else "Automatic")
     for key, potential in registry.POTENTIALS.items():
         yield Command(f"potential.{key}", f"Force: {potential.label}", "Force", potential.help,
                       run=lambda s, key=key: s.set_potential(key),
-                      active=lambda s, key=key: s.engine.potential_type == key)
+                      active=lambda s, key=key: s.engine.potential_type == key, short=potential.label)
     for key, model in registry.GAS_MODELS.items():
         yield Command(f"gas.{key}", f"Gas: {model.label}", "Gas", model.help,
                       run=lambda s, key=key: s.engine.set_pressure_model(key),
                       active=lambda s, key=key: s.engine.pressure_model == key,
-                      enabled=lambda s: s.engine.solver.has_gas, refusal=MESH_ONLY)
+                      enabled=lambda s: s.engine.solver.has_gas, refusal=MESH_ONLY, short=model.label)
     for sign, name in zip(registry.CHARGES, ("plus", "minus", "mixed"), strict=True):
         yield Command(f"charge.{name}", f"Paint: {sign}", "Brush", "What the brush paints when particles have charges",
                       run=lambda s, sign=sign: setattr(s.controls, "brush_charge", sign),
                       active=lambda s, sign=sign: s.controls.brush_charge == sign,
-                      enabled=lambda s: s.engine.potential.uses_charge, refusal=CHARGES_ONLY)
+                      enabled=lambda s: s.engine.potential.uses_charge, refusal=CHARGES_ONLY,
+                      short={"-": "\u2212"}.get(sign, sign.capitalize()))
     for multiplier in PHYSICS_MULTIPLIERS:
         yield Command(f"physics.x{multiplier}", f"Physics x{multiplier}", "Resolution",
                       "Cells of the physics mesh, compared with the finest one: larger ones are faster",
                       run=_ask_for("physics", multiplier),
                       active=lambda s, m=multiplier: s.engine.physics_multiplier == m,
                       enabled=lambda s, m=multiplier: _has_field(s) and m in s.engine.base_grid.multipliers(),
-                      refusal="Not with this mesh")
+                      refusal="Not with this mesh", short=f"x{multiplier}")
     for multiplier in RENDER_MULTIPLIERS:
         yield Command(f"render.x{multiplier}", f"Render x{multiplier}", "Resolution",
                       "Screen pixels per cell of the picture, along each side: larger ones are faster",
                       run=_ask_for("render", multiplier),
-                      active=lambda s, m=multiplier: s.renderer.render_multiplier == m)
+                      active=lambda s, m=multiplier: s.renderer.render_multiplier == m, short=f"x{multiplier}")
 
 
 def build() -> Mapping[str, Command]:
@@ -193,25 +197,27 @@ def build() -> Mapping[str, Command]:
         Command("auto_exposure", "Automatic exposure", "View",
                 "Keep the densest places just below white. Off: keep the exposure as it is",
                 **_flip("view", "auto_exposure")),
-        Command("color_by_next", "Show something else", "View", "What the colours stand for: density, speed, direction, ...",
+        Command("color_by_next", "Next colour mode", "View", "What the colours stand for: density, speed, direction, ...",
                 _next_color_mode),
         Command("palette_previous", "Previous colours", "View", "Another palette", _change_palette(-1)),
         Command("palette_next", "Next colours", "View", "Another palette", _change_palette(1)),
-        Command("reset_view", "Reset View", "View", "Back to the middle of the world, at zoom 1", _reset_view),
+        Command("reset_view", "Reset view", "View", "Back to the middle of the world, at zoom 1", _reset_view),
         Command("fit", "Fit", "View", "Show all particles, as large as they can be", lambda s: s.fit()),
-        Command("zoom_in", "Zoom In", "View", "Closer to the middle of the picture",
+        Command("zoom_in", "Zoom in", "View", "Closer to the middle of the picture",
                 lambda s: s.zoom_by(ZOOM_STEP, EASE_SECONDS)),
-        Command("zoom_out", "Zoom Out", "View", "Further away", lambda s: s.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),
+        Command("zoom_out", "Zoom out", "View", "Further away", lambda s: s.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),
         Command("spawn_mode", "Even disks", "Brush", "Paint disks that are as dense at the edge as in the middle",
                 **_flip("engine", "uniform_spawn")),
         Command("image.browse", "Choose a picture...", "Image", "Offer a picture from any folder",
                 lambda s: s.browse_image()),
         Command("image.rescan", "Rescan Images", "Image", "Look for new pictures in the working folder",
                 lambda s: s.rescan_images()),
-        Command("toggle_panel", "Panel", "Program", "Show or hide the panel", **_flip("controls", "ui_open")),
-        Command("help", "Keys", "Program", "List what the keys and the mouse do", _toggle_help,
+        Command("toggle_panel", "Show the panels", "Program", "Hide them for a view of the scene alone",
+                **_flip("controls", "ui_open")),
+        Command("help", "Keys and mouse", "Program", "What every key and every button does", _toggle_help,
                 active=lambda s: s.help_visible),
-        Command("cancel", "Cancel", "Program", "End a drag or close the help; twice in a row: quit", Session.cancel),
+        Command("cancel", "Cancel or close", "Program", "End a drag, or close what is open; twice in a row: quit",
+                Session.cancel),
         Command("quit", "Quit", "Program", "Close the program", _quit),
         *_choices(),
     ]

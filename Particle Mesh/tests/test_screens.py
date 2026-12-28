@@ -1,0 +1,357 @@
+"""The cards of the simulator (ui/screens) and what brings them to life (ui/app_ui.py), without a window."""
+import itertools
+from types import SimpleNamespace
+
+import pytest
+
+from particle_mesh.params import PARAMS
+from particle_mesh.physics import registry
+from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.legend import Legend
+from particle_mesh.render.palettes import PALETTES
+from particle_mesh.render.ui_tiles import UiTiles
+from particle_mesh.ui.adapters import CommandAction, ParamValue
+from particle_mesh.ui.app_ui import AppUi
+from particle_mesh.ui.commands import COMMANDS
+from particle_mesh.ui.image_loader import Images
+from particle_mesh.ui.kit.events import KeyPress, PointerState
+from particle_mesh.ui.kit.layout import Rect
+from particle_mesh.ui.kit.widgets.base import Ctx
+from particle_mesh.ui.menus import MORE_MENU, SCENE_MENU
+from particle_mesh.ui.screens.bottom import legend_ticks
+from particle_mesh.ui.tools import TOOLS
+from support import TEST_SETTINGS, make_engine, make_session
+
+SIZES = (3840, 2160), (2880, 1800), (2560, 1440), (1920, 1080), (1600, 900), (1280, 720)
+SOLVERS = "pm", "nbody"
+# The commands that no card and no menu has, and why
+NO_WIDGET = {"cancel": "Esc", "slower": "the slider of the time scale", "faster": "the slider of the time scale",
+             "color_by_next": "a key for what the choice shows at once", "palette_previous": "likewise",
+             "palette_next": "likewise"}
+# What belongs to the user interface alone: it opens something, and is in no table
+OWN = {"scene", "more", "status", "options.more"}
+LEGEND = Legend("Density", "per px at zoom 1", 1.0, 87.0, "log")
+
+
+@pytest.fixture(scope="module")
+def engines():
+    return {solver: make_engine(0, solver=solver) for solver in SOLVERS}
+
+
+@pytest.fixture
+def interface(engines):
+    """Makes an AppUi for a solver and a size of the window. clock.now is the time."""
+    def make(solver="pm", size=(1920, 1080), **options):
+        engine = engines[solver]
+        engine.clear()
+        engine.set_potential("gravity")
+        engine.set_pressure_model("none")
+        renderer = SimpleNamespace(picture=TEST_SETTINGS.view, render_multiplier=1, scale=None, legend=LEGEND, frosted=True)
+        clock = SimpleNamespace(now=100.0)
+        session = make_session(engine, camera=SimulationCamera(*size, 8192, 8192), renderer=renderer,
+                               clock=lambda: clock.now, **options)
+        ui = AppUi(session)
+        ui._ramp = SimpleNamespace(poll=lambda scale: PALETTES[0].ramp)
+        ui.clock = clock
+        return ui
+    return make
+
+
+class Nowhere:
+    """Takes what the interface hands over, and notes the layers."""
+
+    def __init__(self):
+        self.layers, self.dimmed = [], 0.0
+
+    def put(self, dirty):
+        self.layers.append("cards")
+
+    def show(self, layer, dirty):
+        self.layers.append(layer)
+
+    def place(self, layer, opacity):
+        pass
+
+    def dim(self, amount):
+        self.dimmed = amount
+
+
+def draw(ui, frames=1, to=None, seconds=1.0 / 60.0):
+    to = to or Nowhere()
+    for _ in range(frames):
+        ui.clock.now += seconds
+        ui.draw(to, ui.clock.now)
+    return to
+
+
+def follow(ui):
+    """The cards as they are after a frame, without painting them."""
+    ui._follow_legend(ui.clock.now)
+    ui._follow()
+    for panel in ui.ui.panels:
+        if panel.visible:
+            panel.refresh()
+    return [panel for panel in ui.ui.panels if panel.visible]
+
+
+def press(ui, key):
+    """A click on a widget."""
+    x, y = ui.ui.find(key).centre()
+    for left in (False, True, False):
+        ui.clock.now += 1.0
+        ui.pointer(PointerState(x, y, left=left, time=ui.clock.now), True)
+
+
+# ---- everything has its place
+
+def _rows(widget):
+    """(the actions, the values) of a widget."""
+    actions = [widget.action] if hasattr(widget, "action") else list(getattr(widget, "options", ()))
+    return actions, [widget.value] if hasattr(widget, "value") else []
+
+
+def _menu(ui, button):
+    ui.ui.find(button).action.run()
+    rows = [widget.action.id for widget in ui.ui.floating.menu.panel.widgets if hasattr(widget, "action")]
+    ui.ui.floating.menu.hide()
+    return rows
+
+
+def test_every_row_of_the_tables_can_be_reached(interface):
+    seen, values = set(), set()
+    pictures = Images(browse=lambda: (None, None), scan=lambda: ["a.png", "b.png"])
+    for solver in SOLVERS:
+        ui = interface(solver, images=pictures)
+        ui._parts.opened = {"details", "options"}
+        for potential, model, tool in itertools.product(registry.POTENTIALS, registry.GAS_MODELS, TOOLS):
+            ui.session.engine.set_potential(potential)
+            ui.session.engine.pressure_model = model
+            ui.session.controls.tool = tool
+            for panel in follow(ui):
+                for widget in panel.widgets:
+                    actions, numbers = _rows(widget)
+                    assert all(isinstance(action, CommandAction) or action.id in OWN for action in actions), widget.key
+                    assert all(isinstance(value, ParamValue) for value in numbers), widget.key
+                    seen |= {action.id for action in actions}
+                    values |= {value.key for value in numbers}
+        for button, menu in (("scene", SCENE_MENU), ("more", MORE_MENU)):
+            offered = _menu(ui, button)
+            wanted = [row if isinstance(row, str) else row.id for group in menu for row in group.rows(ui.session)]
+            assert offered == wanted and len(set(offered)) == len(offered)
+            seen |= set(offered)
+    assert values == set(PARAMS)
+    assert set(COMMANDS) - seen - {"image.rescan"} == set(NO_WIDGET)
+    assert OWN <= seen
+
+
+def test_what_the_solver_can_never_do_is_not_there(interface):
+    ui = interface("nbody")
+    ui._parts.opened = {"details"}
+    ids = {action.id for panel in follow(ui) for widget in panel.widgets for action in _rows(widget)[0]}
+    assert ids and not [id_ for id_ in ids if id_.startswith(("gas.", "physics.")) or id_ in ("arrows", "view_potential")]
+    keys = {widget.key for panel in follow(ui) for widget in panel.widgets}
+    assert "sound_speed" not in keys and "mesh" not in keys and "solver" in keys
+
+
+# ---- where the cards are
+
+class NoPaint:
+    """A painter that paints nothing: only which texts are cut is of interest."""
+
+    def __getattr__(self, name):
+        return lambda *a, **k: 0.0
+
+
+def _cut(panel, scale):
+    texts = []
+    for widget in panel.widgets:
+        c = Ctx(NoPaint(), scale, 0, 0)
+        widget.draw(c)
+        texts += c.cut
+    return texts
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_no_card_lies_on_another_and_no_text_is_cut(interface, monkeypatch, solver, size):
+    ui = interface(solver, size)
+    engine, window = ui.session.engine, ui.ui.window
+    monkeypatch.setattr(engine, "crowding", SimpleNamespace(value=16, reset=lambda: None))
+    for potential, tool in itertools.product(registry.POTENTIALS, TOOLS):
+        engine.set_potential(potential)
+        ui.session.controls.tool = tool
+        for ui.session.controls.ui_open, opened in ((True, {"details", "options"}), (True, set()), (False, set())):
+            ui._parts.opened = opened
+            panels = follow(ui)
+            for panel in panels:
+                assert window.x + 8 <= panel.rect.x and panel.rect.right <= window.right - 8, panel.name
+                assert window.y + 8 <= panel.rect.y and panel.rect.bottom <= window.bottom - 8, panel.name
+                assert not _cut(panel, ui.ui.scale), (panel.name, potential, tool)
+            for a, b in itertools.combinations(panels, 2):
+                assert not a.rect.inset(-3).overlaps(b.rect.inset(-3)), (a.name, b.name, potential, tool)
+
+
+def test_the_overlay_fits_every_window(interface):
+    for size in SIZES:
+        ui = interface(size=size)
+        panel, = ui.ui.floating.overlay.panels
+        assert not _cut(panel, ui.ui.scale) and panel.scroll_limit == 0 and panel.rect.bottom <= ui.ui.window.bottom - 8, size
+
+
+def test_a_press_on_a_card_and_beside_it(interface):
+    ui = interface()
+    scale = ui.ui.scale
+    for ui.session.controls.ui_open in (True, False):
+        panels = follow(ui)
+        assert len(panels) >= 2
+        for panel in panels:
+            (x, y), r = panel.rect.centre, panel.rect
+            assert ui.hit(x * scale, y * scale)
+            for beside in ((r.x - 2, y), (r.right + 2, y), (x, r.y - 2), (x, r.bottom + 2)):
+                assert not ui.hit(beside[0] * scale, beside[1] * scale), panel.name
+
+
+def test_another_size_of_the_window(interface):
+    ui = interface(size=(3840, 2160))
+    draw(ui)
+    ui.inspector.toggle("force")
+    ui.resize(1280, 720)
+    assert ui.ui.window == Rect(0, 0, 1280, 720) and ui.ui.scale == 1.0
+    to = draw(ui, 2)
+    assert "cards" in to.layers and not ui.inspector.is_open("force")
+    assert ui.ui.find("play_pause").on_screen().right < 1280
+
+
+@pytest.mark.parametrize("size", [(3840, 2160), (2880, 1800), (1920, 1080)])
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_all_of_it_fits_into_the_atlas(interface, solver, size):
+    """As it is at the start: a larger one would have to be uploaded again as a whole."""
+    ui = interface(solver, size)
+    tiles = UiTiles(*size, ui.ui.scale)
+    draw(ui, 2, tiles)
+    before = tiles.size
+    ui._parts.opened = {"details", "options"}
+    for text in ("one", "another one", "a third one that is a good deal longer than the others"):
+        ui.session.notices.say(text)
+    ui.ui.find("scene").action.run()
+    draw(ui, 20, tiles)
+    assert ui.ui.floating.menu.open and len(ui.ui.floating.messages) == 3
+    ui.session.controls.help_open = True
+    draw(ui, 120, tiles)
+    assert ui.ui.dim == 0.5 and tiles.size == before
+
+
+# ---- what the user does
+
+def test_the_panels_follow_the_session(interface):
+    ui = interface()
+    session = ui.session
+    draw(ui)
+    assert ui.ui.find("options.name").text == "Paint"
+    press(ui, "tool.erase")
+    draw(ui)
+    assert session.controls.tool == "erase" and ui.ui.find("options.name").text == "Erase"
+    press(ui, "toggle_panel")
+    assert {panel.name for panel in follow(ui)} == {"bare toggle_panel", "bare tool", "bare legend"}
+    session.controls.tool = "move"                              # by its key
+    draw(ui)
+    assert ui.ui.find("tool").icon == TOOLS["move"].icon
+    session.playback.toggle()
+    session.controls.tool = "paint"
+    assert {panel.name for panel in follow(ui)} == {"bare toggle_panel", "bare play_pause", "bare legend"}
+    press(ui, "play_pause")
+    assert not session.playback.paused
+    press(ui, "toggle_panel")
+    draw(ui)
+    assert ui.ui.find("options.name").text == "Paint"
+
+
+def test_the_camera_knows_what_is_free(interface):
+    ui = interface()
+    left, bottom, right, top = ui.session.free_area()
+    assert 60 < left < 120 and 60 < bottom < 160 and 1500 < right < 1560 and 980 < top < 1020
+    ui.session.controls.ui_open = False
+    assert ui.session.free_area() == (0.0, 0.0, 1920.0, 1080.0)
+
+
+def test_cards_that_open(interface):
+    ui = interface()
+    draw(ui)
+    press(ui, "status")
+    draw(ui)
+    assert ui.details.visible and ui.ui.find("sim_time").text() == "0.00 s"
+    press(ui, "options.more")
+    follow(ui)
+    assert ui.options.card.visible and ui.ui.find("spawn_rate")
+    ui.session.controls.tool = "erase"                          # has nothing more
+    draw(ui, 2)
+    assert not ui.options.card.visible
+    ui.session.controls.tool = "paint"
+    draw(ui, 2)
+    assert ui.options.card.visible and ui.session.close_card()
+    draw(ui)
+    assert not ui.options.card.visible and ui.details.visible and ui.cancel()
+    draw(ui)
+    assert not ui.details.visible and not ui.cancel()
+
+
+def test_the_help(interface):
+    ui = interface()
+    controls, escape = ui.session.controls, KeyPress("escape")
+    controls.help_open = True                                   # what the command does
+    assert draw(ui, 60).dimmed == 0.5 and ui.ui.floating.overlay.open and ui.takes_keys()
+    assert ui.keys([KeyPress("c")], "") == []                   # nothing gets past it
+    assert ui.keys([KeyPress("h")], "") == []
+    assert draw(ui, 60).dimmed == 0.0 and not controls.help_open
+    controls.help_open = True
+    draw(ui)
+    assert ui.keys([escape], "") == []
+    draw(ui)
+    assert not controls.help_open and ui.keys([escape], "") == [escape]
+
+
+def test_messages_become_toasts(interface):
+    ui = interface()
+    notices, floating = ui.session.notices, ui.ui.floating
+    notices.say("Full", "warning")
+    draw(ui)
+    message, = floating.messages
+    assert (message.text, message.level) == ("Full", "warning")
+    for _ in range(60):                                         # said again and again: it stays
+        notices.say("Full", "warning")
+        draw(ui, seconds=0.1)
+    assert len(floating.messages) == 1 and message.until < ui.clock.now
+    assert floating.toast_place[1] < ui.options.bar.rect.y
+    draw(ui, seconds=5.0)
+    assert not floating.messages
+
+
+def test_a_note_lies_in_the_section_that_it_concerns(interface, monkeypatch):
+    ui = interface()
+    ui.session.engine.set_potential("lennard_jones")
+    monkeypatch.setattr(ui.session.engine, "crowding", SimpleNamespace(value=8, reset=lambda: None))
+    draw(ui, 2, seconds=1.0)
+    keys = [widget.key for widget in ui.inspector.widgets]
+    assert keys.index("friction") < keys.index("force.crowding") < keys.index("gas")
+    assert ui.ui.find("force.crowding").text() == "Dense scene: force divided by 8"
+
+
+def test_the_curve_shows_the_last_frames(interface):
+    ui = interface()
+    draw(ui, 60)
+    draw(ui, seconds=0.5)
+    assert len(ui._curve) == 48 and max(ui._curve) == ui._curve[-1] > 2 * min(ui._curve)
+
+
+def test_the_ticks_of_a_legend():
+    def ticks(scale, low, high):
+        return legend_ticks(LEGEND._replace(scale=scale, low=low, high=high))
+    assert ticks("log", 1.0, 100.0) == [(0.0, "1"), (0.5, "10"), (1.0, "100")]
+    assert ticks("linear", -4.0, 4.0) == [(0.0, "-4"), (0.5, "0"), (1.0, "4")]
+    assert [text for _, text in ticks("directions", 0.0, 360.0)] == ["right", "up", "left", "down", "right"]
+
+
+def test_nothing_is_handed_over_when_nothing_changes(interface):
+    ui = interface()
+    draw(ui, 80)                                                # the overlay is painted by then
+    assert draw(ui, 10, seconds=1e-4).layers == []

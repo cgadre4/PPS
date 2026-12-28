@@ -78,6 +78,22 @@ class ColorBar(Widget):
             c.text(x + at * w, y + h - 6, text, "caption", T.TEXT_3, "l" if at <= 0 else "r" if at >= 1 else "c")
 
 
+class Figure(Widget):
+    """A number that matters, and right after it what it is a number of."""
+
+    def __init__(self, key: str, rect: Rect, number: Live[str], rest: Live[str], tip: Tip | None = None):
+        super().__init__(key, rect, tip)
+        self.number, self.rest = number, rest
+
+    def state(self) -> Hashable:
+        return current(self.number), current(self.rest)
+
+    def draw(self, c: Ctx) -> None:
+        x, y, w, h = self.rect
+        n = c.text(x, y + h / 2, current(self.number), "title", T.TEXT, room=w) + 7
+        c.text(x + n, y + h / 2 + .5, current(self.rest), "label", T.TEXT_2, room=w - n)
+
+
 class Meter(Widget):
     """How full something is, 0 to 1. Amber above `warn`."""
 

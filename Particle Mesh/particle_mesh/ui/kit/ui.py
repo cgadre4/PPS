@@ -107,6 +107,18 @@ class Ui:
         """Escape or a press beside it closes it."""
         self.floating.open_overlay()
 
+    def close_overlay(self) -> None:
+        self.floating.close_overlay()
+
+    @property
+    def takes_keys(self) -> bool:
+        """Whether all keys are for the UI now: a menu, the overlay or a number field is open."""
+        return self.floating.modal is not None or any(panel.editor for panel in self.panels)
+
+    def tag(self, text: str, x: float, y: float) -> None:
+        """A few words centred at a place of the screen (in its pixels), for this frame: call it in every one."""
+        self.floating.tag(text, x / self.scale, y / self.scale)
+
     def covers(self, x: float, y: float) -> bool:
         """Whether something of the UI is at this place, in screen pixels, or has the mouse for itself."""
         x, y = x / self.scale, y / self.scale

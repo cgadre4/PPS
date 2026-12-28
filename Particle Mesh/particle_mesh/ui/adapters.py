@@ -88,18 +88,30 @@ ICONS: Mapping[str, str] = MappingProxyType({
 })
 
 
+# The icon and the name of a switch whose button shows what the next press does, while it is on
+WHILE_ACTIVE: Mapping[str, tuple[str, str]] = MappingProxyType({"play_pause": ("play", "Go on")})
+
+
 class CommandAction:
     """A kit.model.Action: one row of commands.COMMANDS."""
 
-    def __init__(self, session: Session, id: str):
+    def __init__(self, session: Session, id: str, short: bool = False):
+        """short: it stands among others of its kind, and is called what tells it from them."""
         self.id = id
-        self.icon = ICONS.get(id)
         self._session = session
         self._command = commands.COMMANDS[id]
+        self._look = ICONS.get(id), self._command.short if short and self._command.short else self._command.label
+
+    def _now(self):
+        return WHILE_ACTIVE[self.id] if self.id in WHILE_ACTIVE and self.active() else self._look
+
+    @property
+    def icon(self) -> str | None:
+        return self._now()[0]
 
     @property
     def label(self) -> str:
-        return self._command.label
+        return self._now()[1]
 
     @property
     def help(self) -> str:

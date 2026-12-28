@@ -2,10 +2,12 @@
 What the program tells the user all the time, as one table: how large the scene is, how fast it runs, and what holds a
 parameter back. How it is shown is up to whoever shows it.
 """
+import math
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import NamedTuple
 
+from particle_mesh.number_text import format_number
 from particle_mesh.physics.spawner import crystal_count
 from particle_mesh.physics.strokes import disk_limit
 from particle_mesh.ui.session import Session
@@ -22,6 +24,7 @@ class Readout(NamedTuple):
     level: Callable[[Session], str] = lambda session: "info"        # "info" | "warning"
     group: str = "Now"                              # "Now" | "Limits", whose texts are whole sentences
     every: float = 0.25                             # seconds between two readings
+    detail: bool = True                             # belongs into a list of all of them; else another row says more
 
 
 # ---------------------------------------------------------------------- what the rows say
@@ -67,6 +70,8 @@ def _crowding(session):
 
 def _sound_speed(session):
     engine = session.engine
+    if not engine.solver.has_gas:
+        return ""
     used, wanted = engine.solver.sound_speed
     limited = engine.pressure.active and used < wanted
     return f"Limited by the time step: {used:.0f} of {wanted:.0f} units/s" if limited else ""
@@ -82,11 +87,26 @@ def stamp(session: Session) -> str:
     return f"A stamp is a crystal of about {places} (whatever the density)"
 
 
+def zoom(session: Session) -> str:
+    """How large the world is on the screen."""
+    return f"{session.camera.zoom * 100.0:.3g}%" if session.camera.zoom < 10.0 else f"{session.camera.zoom:.3g}x"
+
+
+def measured_speed(session: Session) -> str:
+    """How fast the time really goes, in a word."""
+    if session.playback.paused:
+        return "Paused"
+    return f"now {session.speed:.2g}x" if session.speed else ""
+
+
 def _warning(session):
     return "warning"
 
 
 READOUTS: tuple[Readout, ...] = (
+    Readout("count", "Particles", "How many there are", lambda s: format_number(s.engine.live_count), detail=False),
+    Readout("room", "Room", "How many particles there is memory for", lambda s: f"of {format_number(s.engine.capacity())}",
+            detail=False),
     Readout("particles", "Particles", "How many there are, and how many there is room for", _particles),
     Readout("solver", "Solver", "Particle mesh: forces from a grid, for millions of particles. Exact forces: between all "
             "pairs, for some thousands", lambda s: "Particle mesh" if s.engine.solver.has_field else "Exact forces"),
@@ -108,3 +128,25 @@ READOUTS: tuple[Readout, ...] = (
 BY_KEY: Mapping[str, Readout] = MappingProxyType({readout.key: readout for readout in READOUTS})
 # Which of them are shown inside a section of the settings, as warnings
 NOTES: Mapping[str, tuple[str, ...]] = MappingProxyType({"force": ("crowding",), "gas": ("sound_speed",)})
+
+
+class Readings:
+    """The texts of the table, each read again only after its time: nobody can follow numbers that change in every frame."""
+
+    def __init__(self, session: Session):
+        self._session = session
+        self._now = 0.0
+        self._texts: dict[str, tuple[str, float]] = {}      # and when to read them again
+
+    def refresh(self, now: float) -> None:
+        """Once per frame. now: seconds."""
+        self._now = now
+
+    def text(self, key: str) -> str:
+        """Of a row of READOUTS."""
+        text, until = self._texts.get(key, ("", -math.inf))
+        if self._now >= until:
+            readout = BY_KEY[key]
+            text = readout.text(self._session)
+            self._texts[key] = text, self._now + readout.every
+        return text

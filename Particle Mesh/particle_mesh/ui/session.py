@@ -48,6 +48,11 @@ class Session:
         self.notices = Notices(clock)
         # Ends the mouse drag in the scene, and says whether there was one. ui.canvas_layer puts its own here
         self.cancel_drag: Callable[[], bool] = lambda: False
+        # Closes what lies over the scene, the topmost first, and says whether there was something. ui.app_ui puts its own here
+        self.close_card: Callable[[], bool] = lambda: False
+        # What the panels leave free of the window, in pixels: left, bottom, right, top. ui.app_ui puts its own here
+        self.free_area: Callable[[], tuple[float, float, float, float]] = lambda: (0.0, 0.0, float(camera.width),
+                                                                                   float(camera.height))
         self.playback = Playback()
         self.history = History(engine, settings.undo_memory_mb * 2 ** 20)
         self._undo_works = settings.undo_memory_mb > 0

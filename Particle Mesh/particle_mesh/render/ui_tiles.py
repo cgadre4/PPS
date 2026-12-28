@@ -19,10 +19,10 @@ from particle_mesh.render.window_shader import TILE
 
 # Slots for what comes and goes over the cards, per unit of scale, besides those that the cards need at the start. A larger
 # atlas is a new texture, which would come just when the user does something
-RESERVE = 1200
+RESERVE = 2600
 SLOT_STEP = 512                 # the number of slots is a multiple of this
 GROWTH = 1.25                   # if they run out after all
-LAYER_ROOM = 10_700             # tiles in the maps of all layers together, per unit of scale squared: the overlay takes 7,800
+LAYER_ROOM = 11_200             # tiles in the maps of all layers together, per unit of scale squared: the overlay takes 7,800
 # In a map: 0 is nothing, a number below this is a slot (from 1), any other the premultiplied colour of the whole tile, whose
 # alpha is in the upper 8 bits
 COLOR = 1 << 24

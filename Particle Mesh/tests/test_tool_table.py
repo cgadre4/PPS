@@ -27,7 +27,7 @@ def test_a_new_row_is_all_it_takes(monkeypatch):
     monkeypatch.setattr(tools, "TOOLS", {**TOOLS, "glue": glue})
     monkeypatch.setattr(commands, "COMMANDS", commands.build())
     monkeypatch.setattr(keymap, "KEYMAP", keymap.build())
-    assert ("9", "Tool: glue") in keymap.help_lines() and commands.COMMANDS["tool.glue"].help == "Sticks"
+    assert ("9", "Glue") in keymap.help_groups()["Tools"] and commands.COMMANDS["tool.glue"].help == "Sticks"
     session, hook = make_session(FakeEngine()), FakeHook()
     hands = Hands(session, hook, ToolNotes(tools.TOOLS))
 

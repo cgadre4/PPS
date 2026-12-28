@@ -1,0 +1,185 @@
+"""
+The user interface of the simulator as a layer of the router: the cards of ui.screens on the UI kit, brought up to date
+once per frame. It holds no settings: everything that it shows is asked for.
+"""
+import math
+from collections import deque
+from collections.abc import Mapping, Sequence
+
+from particle_mesh.render.compose import UiPlane
+from particle_mesh.render.legend import LegendRamp
+from particle_mesh.render.ui_tiles import UiTiles
+from particle_mesh.ui import keymap
+from particle_mesh.ui.kit.events import KeyPress, PointerState
+from particle_mesh.ui.kit.model import Action, SimpleAction
+from particle_mesh.ui.kit.ui import Ui, ui_scale
+from particle_mesh.ui.screens import bottom, inspector, minimal, rail, top
+from particle_mesh.ui.screens.layout import GAP, Places
+from particle_mesh.ui.screens.parts import Parts
+from particle_mesh.ui.session import Session
+from particle_mesh.ui.tools import TOOLS, Tool
+
+AWAY = -1.0                     # no place of the screen
+READ_AGAIN = 0.25               # seconds: numbers that move cannot be read any faster
+FRAMES = 48                     # in the curve of the frame times
+# Seconds for painting and pixels for handing over in a frame. A new layout then takes a few frames, and none of them long
+BUDGET, ROOM = 0.0025, 3e5
+
+
+class AppUi:
+    def __init__(self, session: Session, tools: Mapping[str, Tool] = TOOLS):
+        self.session, self.tools = session, tools
+        self.ui = Ui(session.camera.width, session.camera.height)
+        self._ramp, self._shown = LegendRamp(), bottom.ShownLegend()
+        self._legend_due = self._curve_due = -math.inf      # when to look again
+        self._frames: deque[float] = deque(maxlen=FRAMES)   # seconds that the last frames took
+        self._curve: tuple[float, ...] = ()                 # the same as they are shown, 0 to 1
+        self._time: float | None = None                     # of the last frame
+        self._told: dict[str, float] = {}                   # the messages that are shown, and until when
+        self._help = False                                  # whether the overlay was open, or should have been
+        self._make()
+        session.close_card, session.free_area = self.cancel, self.free_area
+
+    def _make(self):
+        """All cards, for the size of the window."""
+        ui, tools, shown = self.ui, self.tools, self._shown
+        self._parts = parts = Parts(self.session, ui)
+        self._places = places = Places.of(ui.window)
+        scene, tool_rail = top.scene_card(parts, places), rail.rail(parts, places, tools)
+        self.legend, status = bottom.legend_card(parts, places, shown), bottom.status_card(parts, places, lambda: self._curve)
+        self.options = bottom.ToolOptions(parts, places, tools, self.legend)
+        self.details = bottom.details_card(parts, places, status, self.options.bar, tool_rail)
+        self.inspector = inspector.inspector(parts, places)
+        self._always = [scene, top.transport_card(parts, places, scene), top.view_card(parts, places), tool_rail,
+                        self.inspector, self.legend, status, self.options.bar]
+        self._opener, self._paused = minimal.opener(parts, places), minimal.paused(parts, places)
+        self._bare_legend = bottom.bare_legend_card(parts, places, shown)
+        self._tool_mark = minimal.tool_mark(parts, places, tools, beside=self._paused)
+        ui.panels[:] = [*self._always, self.details, self.options.card,
+                        self._opener, self._paused, self._tool_mark, self._bare_legend]
+        ui.load_overlay(shortcut_groups())
+        self._follow()
+
+    def resize(self, width: int, height: int, factor: float = 1.0) -> None:
+        """Another size of the window in pixels. factor: how much larger than usual everything is."""
+        opened, folded = self._parts.opened, self.inspector.folded
+        self.ui.resize(width, height, ui_scale(height, factor))
+        self._make()
+        self._parts.opened, self.inspector.folded = opened, folded
+
+    # ---- as a layer of the router
+
+    def hit(self, x: float, y: float) -> bool:
+        self._follow()
+        return self.ui.covers(x, y)
+
+    def pointer(self, state: PointerState, active: bool) -> None:
+        self.ui.pointer(state if active else state._replace(x=AWAY, y=AWAY))
+
+    def keys(self, presses: Sequence[KeyPress], text: str) -> Sequence[KeyPress]:
+        if self.ui.floating.overlay.open and any(keymap.command_for(press) == "help" for press in presses):
+            self.ui.close_overlay()
+            return []
+        return self.ui.keys(presses, text)
+
+    def takes_keys(self) -> bool:
+        return self.ui.takes_keys
+
+    def cancel(self) -> bool:
+        """Closes what has been opened last. The kit does that itself for a number field, a menu and the overlay, as long as
+        the keys go through it."""
+        opened, floating = self._parts.opened, self.ui.floating
+        if floating.modal:
+            floating.modal.hide()
+        elif typing := next((panel for panel in self.ui.panels if panel.editor), None):
+            typing.close_editor()
+        elif opened and self.session.controls.ui_open:
+            opened.discard("options" if "options" in opened else "details")
+        else:
+            return False
+        return True
+
+    # ---- once per frame
+
+    def draw(self, interface: UiTiles | UiPlane, time: float) -> None:
+        """After the router: brings the cards up to date and hands over what has changed. time: seconds."""
+        self._parts.readings.refresh(time)
+        self._measure(time)
+        self._follow_legend(time)
+        self._follow_help()
+        self._follow()
+        self.ui.refresh(time, BUDGET)
+        self._show_messages(time)
+        for dirty in self.ui.take_dirty(ROOM):
+            if dirty.layer == "cards":
+                interface.put(dirty)
+            else:
+                interface.show(dirty.layer, dirty)
+        for layer, opacity in self.ui.opacity.items():
+            interface.place(layer, opacity)
+        interface.dim(self.ui.dim)
+
+    def free_area(self) -> tuple[float, float, float, float]:
+        """The part of the window that no card covers, in pixels, y up: left, bottom, right, top."""
+        ui, scale = self.ui, self.ui.scale
+        if not self.session.controls.ui_open:
+            return 0.0, 0.0, float(ui.width), float(ui.height)
+        scene, _, _, tool_rail, settings, _, _, options = self._always
+        return ((tool_rail.rect.right + GAP) * scale, ui.height - (options.rect.y - GAP) * scale,
+                (settings.rect.x - GAP) * scale, ui.height - (scene.rect.bottom + GAP) * scale)
+
+    def _follow(self):
+        """Shows the cards that belong to the state of the session."""
+        session, opened = self.session, self._parts.opened
+        is_open, legend = session.controls.ui_open, self._shown.there
+        for panel in self._always:
+            panel.visible = is_open
+        if is_open:
+            self.options.bar.refresh()          # what is left for the card depends on it
+        self.details.visible = is_open and "details" in opened
+        self.options.card.visible = is_open and "options" in opened and self.options.has_more
+        self._opener.visible = not is_open
+        self._paused.visible = not is_open and session.playback.paused
+        self._tool_mark.visible = not is_open and session.controls.tool != next(iter(self.tools))
+        self._bare_legend.visible = not is_open and legend
+
+    def _follow_legend(self, time):
+        legend, scale = self.session.legend, self.session.renderer.scale
+        shown = self._shown
+        shown.colors = self._ramp.poll(scale)
+        if legend is None or shown.legend is None or legend.quantity != shown.legend.quantity or time >= self._legend_due:
+            shown.legend, self._legend_due = legend, time + READ_AGAIN
+
+    def _follow_help(self):
+        """The overlay is open if the session says so, and the session knows if the user has closed it."""
+        controls, overlay = self.session.controls, self.ui.floating.overlay
+        if controls.help_open != self._help:
+            (self.ui.open_overlay if controls.help_open else self.ui.close_overlay)()
+        self._help = controls.help_open = overlay.open
+
+    def _measure(self, time):
+        """The curve of the frame times. The middle of its height is their mean."""
+        if self._time is not None and time > self._time:
+            self._frames.append(time - self._time)
+        self._time = time
+        if time >= self._curve_due and self._frames:
+            self._curve_due = time + READ_AGAIN
+            most = 2.0 * sum(self._frames) / len(self._frames)
+            self._curve = tuple(round(seconds / most, 2) for seconds in self._frames)
+
+    def _show_messages(self, time):
+        """Where they go depends on the bar of the tool, which has its place by now."""
+        bar = self.options.bar.rect if self.session.controls.ui_open else None
+        window = self.ui.window
+        self.ui.place_toasts(*((bar.centre[0], bar.y - GAP) if bar else (window.centre[0], window.bottom - 2 * GAP)))
+        told = {notice.text: notice for notice in self.session.notices.showing}
+        for text, notice in told.items():
+            if notice.until > self._told.get(text, -math.inf):      # a new one, or it is to stay for longer
+                self.ui.toast(text, notice.level, notice.until - time)
+        self._told = {text: notice.until for text, notice in told.items()}
+
+
+def shortcut_groups() -> list[tuple[str, list[Action]]]:
+    """What the overlay lists."""
+    return [(title, [SimpleAction(f"{title}: {what}", what, shortcut=keys) for keys, what in rows])
+            for title, rows in keymap.help_groups().items()]

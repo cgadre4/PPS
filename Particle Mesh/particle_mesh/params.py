@@ -51,7 +51,7 @@ class ParamSpec:
         if self.top_text and value >= self.high:
             return self.top_text
         number = format_number(value, self.digits)
-        return f"{number} {self.unit}" if self.unit else number
+        return f"{number}{' ' * (self.unit != 'x')}{self.unit}" if self.unit else number
 
     def parse(self, text: str) -> float | None:
         """The number that the user has typed, which may lie outside the range. None: it is not one."""
@@ -90,23 +90,23 @@ PARAMS: Mapping[str, ParamSpec] = _table(
     ParamSpec("softening_length", "engine", "softening_length", "Softening", 0.1, 10.0, 1.5, "units",
               help="Closer than this, forces fade out instead of growing without limit"),
     # ---- what else acts on the particles
-    ParamSpec("friction", "engine", "friction", "Drag", 0.0, 5.0, 0.0, "1/s", help="Slows every particle down"),
+    ParamSpec("friction", "engine", "friction", "Drag", 0.0, 5.0, 0.0, "per s", help="Slows every particle down"),
     ParamSpec("sound_speed", "engine", "sound_speed", "Sound speed", 0.05, 2.0, 0.5, "x typical speed", "log",
               help="How hard the gas pushes back when it is compressed"),
     ParamSpec("polytropic_gamma", "engine", "gamma", "Gamma", 1.0, 3.0, 5.0 / 3.0,
               help="How fast the pressure rises with the density: 1.67 for a gas of single atoms, 1.4 for air"),
-    ParamSpec("uniform_gravity_mag", "engine", "uniform_gravity_mag", "Uniform field", 0.0, 10000.0, 0.0, "units/s^2",
+    ParamSpec("uniform_gravity_mag", "engine", "uniform_gravity_mag", "Strength", 0.0, 10000.0, 0.0, "units/s\u00b2",
               help="The same acceleration everywhere"),
     ParamSpec("uniform_gravity_angle", "engine", "uniform_gravity_angle", "Field angle", 0.0, 360.0, 270.0, "deg",
               help="Where the uniform field points: 0 is right, 90 is up"),
     ParamSpec("time_scale", "controls", "time_scale", "Time scale", 0.01, 10.0, 1.0, "x", "log",
               help="How fast the simulation runs. Larger steps are less exact"),
     # ---- the brush
-    ParamSpec("brush_radius", "controls", "radius", "Brush radius", 20.0, 1000.0, 150.0, "px", "log",
+    ParamSpec("brush_radius", "controls", "radius", "Radius", 20.0, 1000.0, 150.0, "px", "log",
               help="On the screen, whatever the zoom"),
     ParamSpec("spawn_velocity", "controls", "spawn_vel", "Spin", -2.0, 2.0, 1.0, "x orbit",
               help="Speed of painted particles. At 1, a disk turns and holds its size. Negative: it turns the other way"),
-    ParamSpec("spawn_density", "controls", "spawn_density", "Density", 0.001, 2.0, 1.0, "per px^2", "log",
+    ParamSpec("spawn_density", "controls", "spawn_density", "Density", 0.001, 2.0, 1.0, "per px\u00b2", "log",
               help="Particles that the brush paints per screen pixel"),
     ParamSpec("spawn_rate", "controls", "spawn_rate", "Spray rate", 0.5, 20.0, 2.0, "disks/s", "log",
               help="What a brush that is held down or moved adds. A click always adds one disk"),

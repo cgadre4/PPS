@@ -129,8 +129,9 @@ class Keys(Section):
     def draw(self, gui: ti.ui.Gui, session: Session) -> None:
         choice(gui, session, ["help"])
         if session.controls.help_open:
-            for keys, what in keymap.help_lines():
-                gui.text(f"{keys}: {what}")
+            for rows in keymap.help_groups().values():
+                for keys, what in rows:
+                    gui.text(f"{keys}: {what}")
 
 
 class View(Section):

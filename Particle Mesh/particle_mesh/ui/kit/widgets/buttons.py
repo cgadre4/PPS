@@ -119,6 +119,14 @@ class ToolButton(IconButton):
         c.text(self.rect.right - 5, self.rect.bottom - 9, self.action.shortcut, "caption", color, "r")
 
 
+class Area(Pressable):
+    """A part of a card that can be pressed as a whole. Put it before the widgets that lie on it."""
+
+    def draw(self, c: Ctx) -> None:
+        if self.enabled() and (self.hover or self.pressed or self.action.active()):
+            c.fill(self.rect, T.FILL_2 if self.pressed else T.FILL_1, 10)
+
+
 class Toggle(Pressable):
     """A label and a switch; the whole row is the target."""
     labelled = True

@@ -63,7 +63,7 @@ class Screen:
 
     def fresh(self, overlap=False):
         self.presenter = FramePresenter(self.width, self.height, overlap, shader=True)
-        self.tiles, self.plane = UiTiles(self.width, self.height, 1.0), UiPlane(self.width, self.height, DEVICE)
+        self.tiles, self.plane = UiTiles(self.width, self.height, 0.5), UiPlane(self.width, self.height, DEVICE)
         self.tell("put", drawing(0, 0, self.width, self.height, seed=0))
         return self
 

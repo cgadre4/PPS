@@ -204,7 +204,7 @@ def test_the_panel_says_what_the_colours_stand_for(make_engine):
         return gui.texts
     assert not any(" to " in line and "zoom 1" in line for line in texts())
     renderer._image(engine, session.camera, COLORS, session.view)
-    assert session.legend.text in texts() and session.legend.text.endswith("particles per pixel at zoom 1")
+    assert session.legend.text in texts() and session.legend.text.endswith("per px at zoom 1")
     session.view.show_potential = True
     engine.refresh(1e-3, need_field=True)
     renderer._image(engine, session.camera, COLORS, session.view)

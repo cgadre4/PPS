@@ -60,6 +60,7 @@ class ColorMode:
     # For the legend: what the ends of the scale are, given its upper end, in which unit, and the row at 0 to 1 between them
     ends: Callable[[float], tuple[float, float]] = lambda top: (0.0, top)
     unit: str = ""
+    scale: str = "linear"       # what is halfway along it, and how it is labelled: render.legend.Legend.scale
     bar: Callable[[torch.Tensor], torch.Tensor] = lambda at: at * (HUES - 1)
     unknown: int = HUES // 2    # the row of cells whose particles were all left out
     emphasis: float = 0.0       # how much brighter the last row is than the first, relative to it
@@ -132,19 +133,19 @@ def _table(*rows):
 
 # In the order in which they are shown
 MODES: Mapping[str, ColorMode] = _table(
-    ColorMode("density", "Density", "How many particles there are", unit="particles per pixel at zoom 1"),
+    ColorMode("density", "Density", "How many particles there are", unit="per px at zoom 1"),
     ColorMode("speed", "Speed", "How fast the particles are", "speed",
               amount=lambda means: means[0], row=lambda means, top: means[0] * ((HUES - 1) / top), hues=_palette_hues,
-              unit="units per second", emphasis=EMPHASIS),
+              unit="units/s", emphasis=EMPHASIS),
     ColorMode("direction", "Direction", "Where they move: a hue for every direction, grey where they do not agree or rest",
               "velocity", amount=lambda means: torch.hypot(*means), row=_flow_row, hues=_flow_hues,
-              ends=lambda top: (0.0, 360.0), unit="degrees, counterclockwise from the right", bar=_flow_bar, unknown=0),
+              ends=lambda top: (0.0, 360.0), unit="degrees", scale="directions", bar=_flow_bar, unknown=0),
     ColorMode("spread", "Spread", "How different the velocities at one place are: the temperature of the crowd", "spread",
               amount=_spread, row=lambda means, top: _spread(means).mul_((HUES - 1) / top), hues=_palette_hues,
-              unit="units per second", emphasis=EMPHASIS, crowd=12),
+              unit="units/s", emphasis=EMPHASIS, crowd=12),
     ColorMode("charge", "Charge", "Orange: more positive than negative, blue: the reverse, grey: as many of both", "charge",
               amount=lambda means: means[0].abs(), row=lambda means, top: (means[0] / top + 1.0).mul_((HUES - 1) / 2.0),
-              hues=_constant(_signed(SIGNED_HUES.ramp)), ends=lambda top: (-top, top), unit="charge per particle",
+              hues=_constant(_signed(SIGNED_HUES.ramp)), ends=lambda top: (-top, top), unit="per particle",
               near=6, share=0.95, uses_charge=True),
 )
 

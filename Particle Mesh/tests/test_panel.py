@@ -42,10 +42,10 @@ def test_panel_zoom_slider_and_buttons(make_engine):
     render(FakeImGui({"Zoom (log2)": 3.0}))
     assert cam.zoom == pytest.approx(8.0)
     assert cam.screen_to_world(*centre) == pytest.approx(world_before)     # zooms about the scene centre
-    render(FakeImGui({}, press={"Zoom In"}))
+    render(FakeImGui({}, press={"Zoom in"}))
     session.move_camera(1.0)
     assert cam.zoom == pytest.approx(8.0 * ZOOM_STEP)
-    render(FakeImGui({}, press={"Zoom Out"}))
+    render(FakeImGui({}, press={"Zoom out"}))
     session.move_camera(1.0)
     assert cam.zoom == pytest.approx(8.0)
     render(FakeImGui({"Zoom (log2)": -100.0}))
@@ -79,10 +79,10 @@ def test_panel_in_lennard_jones_mode(make_engine):
 def test_the_panel_lists_the_keys_on_demand(make_engine):
     session, render = _panel(make_engine)
     assert not any("Esc" in line for line in render(FakeImGui({})).texts)
-    render(FakeImGui({}, press={"Keys"}))
+    render(FakeImGui({}, press={"Keys and mouse"}))
     texts = render(FakeImGui({})).texts
-    assert "Esc: Cancel" in texts and "Left button: Use the tool" in texts and "1: Tool: paint" in texts
-    render(FakeImGui({}, press={"Keys"}))
+    assert "Esc: Cancel or close" in texts and "Left button: Use the tool" in texts and "1: Paint" in texts
+    render(FakeImGui({}, press={"Keys and mouse"}))
     assert not session.controls.help_open
 
 

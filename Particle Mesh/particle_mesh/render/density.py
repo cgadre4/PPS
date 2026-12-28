@@ -132,7 +132,8 @@ class _HueScale:
         self.scale = None if mode.amount else self._scale_to(1.0)
 
     def _scale_to(self, top):
-        return ColorScale(Legend(self.mode.label, self.mode.unit, *self.mode.ends(top)), self._bar, self.mode.key, self.color_map)
+        mode = self.mode
+        return ColorScale(Legend(mode.label, mode.unit, *mode.ends(top), mode.scale), self._bar, mode.key, self.color_map)
 
     def _bar(self, length):
         rows = self.mode.bar(torch.linspace(0.0, 1.0, length, device=self._shades.device)).round_().int()
