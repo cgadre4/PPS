@@ -116,7 +116,7 @@ def test_another_force_does_not_close_the_potential_view(session):
     for id_ in ("potential.coulomb", "color.charge", "view_potential", "potential.gravity"):
         commands.run(session, id_)
     assert session.view.show_potential and session.view.color_by == "auto"
-    assert "Colours show" not in session.notices.current.text or "charge" in session.notices.current.text
+    assert "density" not in session.notices.current.text
     commands.run(session, "undo")
     commands.run(session, "color.charge")
     commands.run(session, "view_potential")

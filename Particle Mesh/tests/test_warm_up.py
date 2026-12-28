@@ -5,10 +5,12 @@ import pkgutil
 
 import pytest
 import torch
+from torch.utils._python_dispatch import TorchDispatchMode
 
 from particle_mesh import kernels as K
 from particle_mesh.kernels import taichi_launch
 from particle_mesh.kernels.interface import SUMS
+from particle_mesh.render import footprint
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
@@ -97,3 +99,46 @@ def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
             for what in SUMS:
                 eng.kernels.splat_sums(eng.particles, renderer.window(camera), what)
     assert compiled() == done
+
+
+class Operations(TorchDispatchMode):
+    """Collects the names of the torch operations that run."""
+
+    def __init__(self):
+        super().__init__()
+        self.names = set()
+
+    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+        self.names.add(str(func))
+        return func(*args, **(kwargs or {}))
+
+
+def test_no_view_has_operations_of_its_own(make_machine_engine):
+    """torch loads the code of an operation when it is first used, so warm_up has to have used all of them, although it
+    runs before there is a field to show."""
+    eng = make_machine_engine(3000)
+    settings = eng.settings
+    camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
+    renderer = MeshRenderer(eng.kernels, settings, overlap=True)
+    colors = Palettes(eng.device).get(0)
+    footprint._weights.cache_clear()                    # from other tests
+    with Operations() as warmed:
+        eng.warm_up()
+        renderer.warm_up(eng, camera, colors, ViewState())
+        assert renderer._potential.scale is None and renderer._arrows.range.values is None   # nothing of it is left
+        renderer._image(eng, camera, colors, ViewState())           # what the first frame shows
+    late = {}
+    for potential, gas in (("gravity", "none"), ("coulomb", "isothermal")):
+        eng.set_potential(potential)
+        eng.set_pressure_model(gas)
+        eng.step(1e-3)
+        for view, zoom in ((ViewState(show_potential=True), 1.0), (ViewState(show_potential=True), camera.min_zoom),
+                           (ViewState(), 1.0)):
+            camera.zoom_around_mouse(settings.width / 2, settings.height / 2, zoom / camera.zoom)
+            with Operations() as used:
+                for _ in range(6):                      # in one of them the ranges are measured again
+                    renderer._image(eng, camera, colors, view)
+                    assert renderer._arrows.vertices(eng, renderer.window(camera)) is not None
+            assert not view.show_potential or renderer.legend.quantity == "Potential"
+            late |= {name: (potential, view.show_potential) for name in used.names - warmed.names}
+    assert not late

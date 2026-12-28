@@ -72,9 +72,8 @@ class MeshRenderer:
         if not engine.solver.has_field:
             return
         self._potential_image(engine, camera, color_map, view)
-        if self._potential.scale is not None:
-            self._potential.scale.colors(8)
-        self._arrows.vertices(engine, self.window(camera))
+        PotentialPicture().warm_up(color_map)
+        self._arrows.warm_up(engine, self.window(camera))
         # What they have just seen is not a picture to follow
         self._potential, self._arrows = PotentialPicture(), ForceArrows(self.picture, self.settings, avoid=self._bar.around)
         self._view_grid = self._view_grid_key = None        # 66 MB at 4K, for a view that may never be opened

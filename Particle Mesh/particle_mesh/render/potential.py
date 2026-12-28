@@ -37,6 +37,14 @@ class PotentialPicture:
         self._scene = None
         self._table = self._table_key = self._table_map = None
 
+    def warm_up(self, color_map: torch.Tensor) -> None:
+        """Colour a small slope once in every way, so that no frame waits while torch loads the code of an operation. The
+        real potential will not do: there is none before the first step, and then the picture is just black."""
+        phi = torch.linspace(-1.0, 1.0, (4 * STEP) ** 2, device=color_map.device).view(4 * STEP, 4 * STEP)
+        for signed in (False, True):
+            self.draw(phi, color_map, signed)
+            self.scale.colors(8)
+
     def draw(self, phi: torch.Tensor, color_map: torch.Tensor, signed: bool = False, automatic: bool = True,
              scene: int = 0, cell: int = 1) -> torch.Tensor:
         """

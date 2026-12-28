@@ -948,7 +948,7 @@ The passes of a step and what differs between devices: AGENTS.md. The CPU does w
 
 `build_app(warm_up=True)` prepares everything a frame can need before the first one, about 1.2 s more at start-up (Taichi's cache warm). Otherwise the first use of gas pressure alone would hold up a frame for 200 ms.
 - `engine.warm_up()`: the FFT kernel and every specialisation of every particle kernel (`TaichiBackend.warm_up`), or the N-body kernels (`DirectNBodySolver.warm_up`). Also after a change of the mesh, where it finds nothing left to do.
-- `MeshRenderer.warm_up()`: every way to colour the particles, the potential view and the force arrows once, undrawn, because torch loads an operation's code when it is first used.
+- `MeshRenderer.warm_up()`: every way to colour the particles, the potential view and the force arrows once, undrawn, because torch loads an operation's code when it is first used. The potential and the arrows also get a small made-up slope: before the first step there is no field, and an empty one skips most of the operations.
 - A new kernel, template argument or view belongs in there. `tests/test_warm_up.py` fails for a kernel it does not know, and for one that is still uncompiled after `warm_up()`.
 
 ### Array layout conventions

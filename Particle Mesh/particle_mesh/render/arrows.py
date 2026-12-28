@@ -123,7 +123,19 @@ class ForceArrows:
         corners, gas_corners, inside = self._sample_points(engine, window)
         ax, ay = engine.pm_solver.sample_forces(corners, gas_corners)
         uniform_x, uniform_y = engine.uniform_acceleration
-        ax, ay = ax.add_(uniform_x).mul_(inside), ay.add_(uniform_y).mul_(inside)
+        return self._lines(ax.add_(uniform_x).mul_(inside), ay.add_(uniform_y).mul_(inside), automatic)
+
+    def warm_up(self, engine: SimulationEngine, window: ViewWindow) -> None:
+        """Build the lines once, so that no frame waits while torch loads the code of an operation. Not only for the real
+        forces: there are none before the first step."""
+        if self.count:
+            self._build_constants(engine.device)
+            slope = torch.linspace(0.0, 1.0, self.count, device=engine.device)
+            self._lines(slope, slope.clone(), True)
+            self.vertices(engine, window)
+
+    def _lines(self, ax, ay, automatic):
+        """The vertices for these forces, one for each foot."""
         size = torch.hypot(ax, ay)
         ends = self.range.follow(lambda: (_weakest_and_strongest(size), _range), automatic, wait=True)
         if ends is None:
