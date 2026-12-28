@@ -68,6 +68,27 @@ def test_a_round_trip(make_engine, path, potential):
     assert float((engine.pos[:4999] - torch.from_numpy(saved.pos).to(DEVICE)).norm(dim=1).max()) > 0.1
 
 
+def test_the_kernel_is_the_right_one_at_once(make_engine):
+    """Although the one for a slider that was moved and moved back is still being built."""
+    engine = make_engine(500)
+    saved = collect(engine, {})
+    engine.set_param("gravity_range", 500.0)
+    engine.step(DT)
+    engine.set_param("gravity_range", 1e9)
+    restore(engine, saved)
+    for _ in range(6):
+        engine.step(DT)
+        assert engine.pm_solver.kernel_params == engine.potential.shape(engine.force_params)
+
+
+def test_it_comes_back_in_pieces(make_engine, monkeypatch):
+    monkeypatch.setattr(state_io, "CHUNK", 7)
+    engine, saved = make_engine(3), state(30)
+    assert restore(engine, saved).done == engine.num_active == 30
+    assert np.array_equal(engine.pos[:30].cpu().numpy(), saved.pos)
+    assert np.array_equal(engine.vel[:30].cpu().numpy(), saved.vel)
+
+
 def test_a_copy_does_not_follow_the_engine(make_engine):
     engine = make_engine(100)
     saved = collect(engine, {})

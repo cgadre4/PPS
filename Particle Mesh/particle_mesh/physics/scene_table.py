@@ -2,6 +2,7 @@
 The scenes on offer, as a table: what each is called, the force, the parameters and the gas that it needs, how many
 particles suit it and how it is best looked at. A new scene is a row here and a builder in scene_builders.
 """
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -44,8 +45,7 @@ class SceneSpec:
     shuffled: bool = False
 
 
-def _always(**values: float) -> Callable[[int], Mapping[str, float]]:
-    return lambda count: values
+ATOMS = _by_count({"sigma": 40.0, "epsilon": 5000.0})
 
 
 SCENES: Mapping[str, SceneSpec] = MappingProxyType({spec.key: spec for spec in (
@@ -67,13 +67,13 @@ SCENES: Mapping[str, SceneSpec] = MappingProxyType({spec.key: spec for spec in (
     SceneSpec("plasma", "Hot plasma", "Streams of both charges pass through each other and bunch up", "coulomb",
               builders.plasma, potential="coulomb", params=_by_count(coulomb=4e6), color_by="charge"),
     SceneSpec("crystal", "Crystal and droplet", "A droplet of atoms hits a crystal at rest", "lj", builders.crystal,
-              potential="lennard_jones", params=_always(sigma=40.0, epsilon=5000.0), counts=(4000, 4000), nbody_count=4000,
+              potential="lennard_jones", params=ATOMS, counts=(4000, 4000), nbody_count=4000,
               span=2.0, color_by="speed"),
     SceneSpec("melt", "Melting block", "One end of a crystal is hot: it melts and boils away", "lj", builders.melt,
-              potential="lennard_jones", params=_always(sigma=40.0, epsilon=5000.0), counts=(4000, 4000), nbody_count=4000,
+              potential="lennard_jones", params=ATOMS, counts=(4000, 4000), nbody_count=4000,
               span=2.0, color_by="speed"),
     SceneSpec("springs", "Spring blobs", "Two turning blobs circle each other and fold themselves up", "spring", builders.springs,
-              potential="harmonic", params=_always(spring_k=3.0, gravity_range=1500.0), palette="Aurora"),
+              potential="harmonic", params=_by_count({"spring_k": 3.0, "gravity_range": 1500.0}), palette="Aurora"),
     SceneSpec("rain", "Gas under gravity", "A jet of gas falls on a star and splashes", "attract", builders.rain,
               params=_by_count({"sound_speed": builders.STAR_SOUND, "polytropic_gamma": 2.0}, gravity=2.0 * GRAVITY),
               gas="polytropic", counts=(4_000_000, 100_000_000), nbody_count=None, span=2.6),
@@ -99,6 +99,23 @@ def _refusal(engine, spec, count):
     if engine.solver_type == "nbody" and spec.nbody_count is None:
         return Outcome(wanted, 0, f"{spec.label} needs the particle mesh")
     return None
+
+
+def set_force(engine: SimulationEngine, potential: str, gas: str, params: Mapping[str, float]) -> list[str]:
+    """Give an empty engine another force and gas, and every parameter of its own: those of params, and defaults for the
+    others. Returns the keys of those that are beyond their configured range and were set to its end."""
+    beyond = []
+    for key, spec in engine.settings.params.items():
+        if spec.owner == "engine":
+            value = params.get(key, spec.default)
+            if not math.isclose(engine.set_param(key, value), value, rel_tol=1e-6):
+                beyond.append(key)
+    engine.set_pressure_model(gas)
+    if potential != engine.potential_type:
+        engine.set_potential(potential)             # makes the kernel for these parameters
+    else:
+        engine.precompute_kernel()                  # whatever they were before: that kernel may still have been on its way
+    return beyond
 
 
 def fill_scene(engine: SimulationEngine, key: str, count: int | None = None, seed: int = 0) -> Outcome:
@@ -141,14 +158,5 @@ def load_scene(engine: SimulationEngine, key: str, count: int | None = None, see
         return refusal
     engine.clear()
     n = fitting_count(spec, _wanted(engine, spec, count), engine.capacity(), engine.solver_type)
-    values = spec.params(n)
-    shape = engine.potential.shape(engine.force_params)
-    for name, param in engine.settings.params.items():
-        if param.owner == "engine":
-            engine.set_param(name, values.get(name, param.default))
-    engine.set_pressure_model(spec.gas)
-    if spec.potential != engine.potential_type:
-        engine.set_potential(spec.potential)            # makes the kernel for these parameters
-    elif engine.potential.shape(engine.force_params) != shape:
-        engine.precompute_kernel()
+    set_force(engine, spec.potential, spec.gas, spec.params(n))
     return fill_scene(engine, key, count, seed)

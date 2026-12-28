@@ -20,8 +20,10 @@ import torch
 
 from particle_mesh.params import PARAMS
 from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.physics.orbits import CHUNK
 from particle_mesh.physics.outcome import OUTSIDE, Outcome, short
 from particle_mesh.physics.registry import GAS_MODELS, POTENTIALS
+from particle_mesh.physics.scene_table import set_force
 
 VERSION = 1
 SUFFIX = ".npz"
@@ -88,30 +90,16 @@ def restore(engine: SimulationEngine, state: SavedState) -> Outcome:
         rows = tuple(t[keep] for t in rows)
 
     engine.clear()
-    before = engine.potential.shape(engine.force_params)
-    reasons += _set_params(engine, state.params)
-    engine.set_pressure_model(state.gas)
-    if state.potential != engine.potential_type:
-        engine.set_potential(state.potential)               # makes the kernel for these parameters
-    elif engine.potential.shape(engine.force_params) != before:
-        engine.precompute_kernel()
-    engine.particles.append(*(t.to(engine.device) for t in rows))
+    specs = engine.settings.params
+    reasons += [f"{specs[key].label} {specs[key].text(state.params[key])} is beyond the range here"
+                for key in set_force(engine, state.potential, state.gas, state.params)]
+    for piece in zip(*(t.split(CHUNK) for t in rows), strict=True):     # at once, they would be on the device twice
+        engine.particles.append(*(t.to(engine.device) for t in piece))
     engine.sim_time = state.sim_time
     if state.crowding is not None:
         tile, held = state.crowding
         engine.crowding.restore((tile, torch.tensor(held, device=engine.device), round(held)))
     return Outcome(wanted, room, ". ".join(reasons))
-
-
-def _set_params(engine, values):
-    """The saved values, and defaults for those that are missing. Returns what could not be set as it was."""
-    problems = []
-    for key, spec in engine.settings.params.items():
-        if spec.owner == "engine":
-            value = values.get(key, spec.default)
-            if not math.isclose(engine.set_param(key, value), value, rel_tol=1e-6):
-                problems.append(f"{spec.label} {spec.text(value)} is beyond the range here")
-    return problems
 
 
 # ---------------------------------------------------------------------- the file

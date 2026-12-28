@@ -168,6 +168,20 @@ def test_loading_replaces_everything():
         version = engine.scene_version
 
 
+def test_loading_does_not_wait_for_an_old_kernel():
+    """A slider has just been moved and moved back, and the kernel for the value in between is on its way or in use."""
+    engine = make_engine(500)
+    for steps in (1, 6):
+        engine.set_param("gravity_range", 500.0)
+        for _ in range(steps):
+            engine.step(DT)
+        engine.set_param("gravity_range", 1e9)
+        load_scene(engine, "rectangle", 500)
+        for _ in range(6):
+            assert engine.pm_solver.kernel_params == engine.potential.shape(engine.force_params)
+            engine.step(DT)
+
+
 @EVERY
 @pytest.mark.parametrize("potential", POTENTIALS)
 def test_filling_changes_no_force(key, potential):
