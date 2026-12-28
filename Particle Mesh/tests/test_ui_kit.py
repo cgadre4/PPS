@@ -7,6 +7,7 @@ Runs without the shared set-up as well:  python -m pytest tests/test_ui_kit.py -
 import ast
 import glob
 import itertools
+import math
 import os
 import sys
 
@@ -463,6 +464,27 @@ def test_showing_and_hiding_a_card_is_exact_and_local():
     b.visible = True
     surface.settle()
     assert np.array_equal(surface.pixels, both)
+
+
+def test_a_change_just_before_a_card_is_hidden_is_told():
+    """While the card that comes in its place is still being painted, the image shows the old one as it is now."""
+    surface = Surface("cards", 260, 170, 1.0)
+    old = Panel("old", Rect(20, 20, 180, 80), [Slider("s", Rect(16, 20, 148, 44), value())])
+    new = Panel("new", Rect(20, 20, 180, 100), [Text("t", Rect(8, 8, 80, 20), "Instead")])
+    new.visible, surface.panels = False, [old, new]
+    surface.settle()
+    surface.take()
+    plane = surface.pixels.copy()
+    old.get("s").hover = True
+    old.refresh()
+    old.visible, new.visible = False, True
+    assert not surface.settle(-1.0)
+    for budget in (0, math.inf):
+        for _, x, y, pixels, _ in surface.take():
+            plane[y:y + pixels.shape[0], x:x + pixels.shape[1]] = pixels
+        assert np.array_equal(plane, surface.pixels)
+        surface.settle(budget)
+    assert not old.dirty
 
 
 def crossing_cards():

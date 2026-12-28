@@ -1156,6 +1156,7 @@ def leave():
     expect(not WIN.running, "quit button: window still running")
     reopen()
     tap("clear", 'c')                   # or there may be no room
+    slide("defaults", spawn_density="default", brush_radius="default")      # or the brush may be too thin
     paint("something to lose")
     press("quit button, after an edit", "quit")
     expect(WIN.running, "quit button: it did not say that the scene is not saved")

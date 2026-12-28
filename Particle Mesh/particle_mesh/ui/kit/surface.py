@@ -111,6 +111,7 @@ class Surface:
         for i, (panel, _) in self._shown.items():
             if i not in wanted:                             # perhaps not even in the list any more
                 panel.detach()
+                panel.dirty = []
         if [i for i in self._shown if i in wanted] != [i for i in wanted if i in self._shown]:
             changed, fits = [self.area], []                 # another order
         self._shown = {i: (p, p.box) for i, p in wanted.items()}

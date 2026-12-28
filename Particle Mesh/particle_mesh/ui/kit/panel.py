@@ -242,8 +242,9 @@ class Panel:
         self._clean = np.zeros((*self.size[::-1], 4), np.uint8)
 
     def detach(self) -> None:
-        """It is hidden or gone: it changes nothing in the image any more. A number that was being typed is dropped."""
-        self._image, self.dirty = None, []
+        """It is hidden or gone: it changes nothing in the image any more. A number that was being typed is dropped.
+        `dirty` stays: the image shows these changes until the Surface puts something else there."""
+        self._image = None
         self.close_editor()
 
     def lie(self, part: Box) -> None:
