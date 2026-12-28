@@ -10,7 +10,7 @@ from particle_mesh.ui.kit.widgets.buttons import Button, IconButton
 from particle_mesh.ui.kit.widgets.choices import Segmented
 from particle_mesh.ui.kit.widgets.readouts import Glyph
 from particle_mesh.ui.kit.widgets.text import Text
-from particle_mesh.ui.menus import MORE_MENU, SCENE_MENU
+from particle_mesh.ui.menus import EDIT_MENU, MORE_MENU, SCENE_MENU
 from particle_mesh.ui.screens.layout import BAR, GAP, INSPECTOR, Places
 from particle_mesh.ui.screens.parts import BUTTON, OpenMenu, Parts, icon_buttons, inline_slider, line
 
@@ -25,7 +25,7 @@ def scene_card(parts: Parts, places: Places) -> Panel:
     widgets = [Glyph("logo", row.take(24, 24, gap=8), "logo", T.ACCENT, Tip("Particle Mesh")),
                Button("scene", row.take(names + 72, T.CTRL_H), OpenMenu(
                    parts, "scene", lambda: START_SCENES[engine.start_scene].label,
-                   "Scenes to start from, and pictures that become particles", SCENE_MENU,
+                   "Scenes to start from", SCENE_MENU,
                    lambda: START_SCENES[engine.start_scene].icon), trailing="chevron")]
     return Panel("scene", places.top_left(row.x + 8), widgets, color=parts.color)
 
@@ -33,15 +33,17 @@ def scene_card(parts: Parts, places: Places) -> Panel:
 def transport_card(parts: Parts, places: Places, scene: Panel) -> Panel:
     """Edits, and the course of time. scene: the card on its left."""
     row = Row(Rect(8, 0, 0, BAR), 2)
-    widgets: list[Widget] = icon_buttons(row, *map(parts.action, ("undo", "redo", "clear")))
+    edits, start = (("undo", "redo", "clear"), ("restart",)) if places.roomy else (("undo", "redo"), ())
+    widgets: list[Widget] = icon_buttons(row, *map(parts.action, edits))
     widgets.append(line(row, "transport.line1"))
-    widgets += [*icon_buttons(row, parts.action("restart")),
+    widgets += [*icon_buttons(row, *map(parts.action, start)),
                 IconButton("play_pause", row.take(BUTTON, BUTTON), parts.action("play_pause"), primary=True),
                 *icon_buttons(row, parts.action("single_step")), line(row, "transport.line2")]
     row.skip(6)                             # a text has no margin of its own, as the icons have
     widgets.append(inline_slider(parts, row, "time_scale", SPEED_TRACK, gap=8))
-    widgets.append(Text("speed", row.take(64, 20), lambda: readouts.measured_speed(parts.session), "caption", T.TEXT_3,
-                        "r", Tip("Measured speed", readouts.BY_KEY["time_step"].help)))
+    if places.fair:
+        widgets.append(Text("speed", row.take(64, 20), lambda: readouts.measured_speed(parts.session), "caption", T.TEXT_3,
+                            "r", Tip("Measured speed", readouts.BY_KEY["time_step"].help)))
     place = places.top_middle(row.x + 14, scene.rect.right + GAP)
     return Panel("transport", place, widgets, color=parts.color)
 
@@ -54,7 +56,8 @@ def view_card(parts: Parts, places: Places) -> Panel:
     if parts.session.engine.solver.has_field:
         widgets.append(Segmented("view", row.take(row.rect.w - icons - 12, T.CTRL_H, gap=12),
                                  parts.options(("view_density", "view_potential"))))
-    more = OpenMenu(parts, "more", "More", "Frame rate, view, and the end of the program", MORE_MENU, "more")
+    menu = MORE_MENU if places.roomy else (*EDIT_MENU, *MORE_MENU)
+    more = OpenMenu(parts, "more", "More", "Frame rate, size of the buttons, and the end of the program", menu, "more")
     row.gap = 1
     widgets += icon_buttons(row, parts.action("help"), parts.action("toggle_panel"), more)
     return Panel("view", places.top_right(row.x + 7), widgets, color=parts.color)

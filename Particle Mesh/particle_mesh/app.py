@@ -7,6 +7,7 @@ cards over the picture -> window.show() -> FPS throttle (run() only).
 dt = (1 / FPS_TARGET) * controls.time_scale, however many frames per second there are.
 """
 import functools
+import gc
 import sys
 import time
 from collections.abc import Callable
@@ -78,10 +79,8 @@ class App:
         self.mesh_renderer = session.renderer
         self.reader = reader
         self.canvas_layer, self.app_ui = CanvasLayer(session), AppUi(session)
-        # What the picture is shown with, where the cards go
-        ui = self.app_ui.ui
-        self.interface = (UiTiles(ui.width, ui.height, ui.scale) if self.mesh_renderer.shader
-                          else UiPlane(ui.width, ui.height, self.engine.device))
+        self.interface = self._interface_for(self.app_ui)       # what the picture is shown with, where the cards go
+        self._next: tuple[AppUi, UiTiles | UiPlane] | None = None       # the same in another size, until all of it is painted
         self.router = Router((self.app_ui, self.canvas_layer), functools.partial(keymap.run, session))
         self.hook = None                # ui.win32.WindowHook, set by build_app
         self.upload_heap = None         # runtime.upload_heap.UploadHeapHold, set by build_app
@@ -89,6 +88,29 @@ class App:
         # For the readouts of FPS and speed, refreshed every 0.5 s
         self._fps_frames, self._fps_simulated = 0, 0.0
         self._fps_since = time.time()
+
+    def _interface_for(self, app_ui):
+        ui = app_ui.ui
+        return (UiTiles(ui.width, ui.height, ui.scale) if self.mesh_renderer.shader
+                else UiPlane(ui.width, ui.height, self.engine.device))
+
+    def _change_ui_scale(self, time):
+        """Cards of another size are made beside those on the screen, a little in every frame, and take their place when all
+        of them are there and nobody has a hand on the old ones."""
+        wanted, shown = self.controls.ui_scale, self.app_ui
+        if wanted != (self._next[0] if self._next else shown).scale:
+            self._next = None
+            if wanted != shown.scale:
+                app_ui = AppUi(self.session, before=shown)
+                self._next = app_ui, self._interface_for(app_ui)
+        elif self._next:
+            app_ui, interface = self._next
+            app_ui.draw(interface, time)
+            if app_ui.complete and self.router.owner is None and not shown.takes_keys():
+                interface.make_room()
+                self.router.replace(shown, app_ui)
+                app_ui.begin()
+                self.app_ui, self.interface, self._next = app_ui, interface, None
 
     def _change_resolution(self):
         """Grant what the buttons for the resolution asked for. The frame after the click only says that it is coming."""
@@ -140,6 +162,7 @@ class App:
         canvas.set_background_color(BACKGROUND)
         active_map = self.palettes.get(view.palette)
         self.app_ui.draw(self.interface, frame.pointer.time, self.canvas_layer.tag)
+        self._change_ui_scale(frame.pointer.time)
         self.interface.ring(self.canvas_layer.ring)
         self.mesh_renderer.set_covered(self.app_ui.ui.covered())
         if engine.num_active > 0:
@@ -154,6 +177,8 @@ class App:
         self.window.show()
 
     def run(self) -> None:
+        # What the libraries have made by now stays. Without this Python looks through all of it now and then: 80 ms
+        gc.freeze()
         limiter = FrameLimiter()
         try:
             while self.window.running:
@@ -215,7 +240,7 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     hook = win32.attach(WINDOW_TITLE)
     size, shader = (settings.width, settings.height), uses_shader(settings.ui_compositor, window)
     if warm_up:
-        show_start(window, *size, fitting_scale(*size), shader, get_torch_device())
+        show_start(window, *size, fitting_scale(*size, settings.ui_scale), shader, get_torch_device())
 
     engine = engine_factory(settings)
     bootstrap.print_status(engine)

@@ -26,6 +26,7 @@ class Floating:
         self.layers = self.toasts, self.menu, self.tooltip, self.overlay        # from the lowest to the topmost
         self.toast_place = self.window.w / 2, self.window.h - 96.0       # (middle, lower edge) of the newest message
         self.messages: list[Toast] = []
+        self.most = popovers.TOASTS                                 # messages at once
         self._waiting: list[tuple[str, str, float]] = []            # what say() was given while the overlay was open
         self._time: float | None = None                             # of the last refresh
         self._pointed: tuple[Widget | None, int] = (None, -1)       # what a tooltip would be about, which part of it
@@ -114,7 +115,7 @@ class Floating:
             self._waiting.append((text, level, seconds))
             return
         others = [m for m in self.messages if m.text != text]
-        self.messages = [*others[1 - popovers.TOASTS:], Toast(text, level, (self._time or 0.0) + seconds)]
+        self.messages = [*others, Toast(text, level, (self._time or 0.0) + seconds)][-self.most:]
         self._show_messages()
 
     def place_toasts(self, middle: float, bottom: float) -> None:

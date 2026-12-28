@@ -19,6 +19,7 @@ from dataclasses import dataclass, field, fields, replace
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
+from particle_mesh import monitor
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS, GridSpec, ViewSpec
 from particle_mesh.params import PARAMS, ParamSpec
 
@@ -43,6 +44,9 @@ class ConfigError(ValueError):
         count = len(self.problems)
         super().__init__(f"config.json has {count} problem{'s' if count > 1 else ''}:" +
                          "".join(f"\n  {problem}" for problem in self.problems))
+
+
+UI_SCALES = 0.75, 2.0           # the smallest and the largest size of the user interface
 
 
 # ---------------------------------------------------------------------- the machine's profile
@@ -140,13 +144,22 @@ def option(default: object, section: str, key: str, *, choices: tuple | None = N
            words: tuple[str, ...] = ()) -> Any:
     """A Settings field that config.json's section.key sets. optional: the type of a value whose default is None. words:
     what it can be instead of a number."""
-    kind = optional or (float if words else type(default))
+    kind = optional or (float if isinstance(default, str) and words else type(default))
     return field(default=default, metadata={"option": Option(section, key, kind, choices, low, high, cast,
                                                              optional is not None, words)})
 
 
 def _lower(value):
     return value.lower() if isinstance(value, str) else value
+
+
+def _of_monitor(side):
+    """A cast: "auto" is as wide (0) or as high (1) as the main monitor, or as the base profile says if that is not known."""
+    def cast(value):
+        if _lower(value) != "auto":
+            return value
+        return (monitor.main_monitor() or (Settings.width, Settings.height))[side]
+    return cast
 
 
 def _whole(value):
@@ -188,8 +201,9 @@ def _parse_slider(name, value):
 class Settings:
     """Everything the app is started with. For other sizes or start values use dataclasses.replace. However it is made,
     its values have been checked: SettingsError if they cannot be."""
-    width: int = option(2880, "display", "WIDTH", low=320)
-    height: int = option(1800, "display", "HEIGHT", low=200)
+    width: int = option(2880, "display", "WIDTH", low=320, cast=_of_monitor(0), words=("auto",))
+    height: int = option(1800, "display", "HEIGHT", low=200, cast=_of_monitor(1), words=("auto",))
+    ui_scale: float = option(1.0, "display", "UI_SCALE", low=UI_SCALES[0], high=UI_SCALES[1])     # beside what fits the window
     fps_target: float = option(120.0, "display", "FPS_TARGET", low=1)               # a frame simulates 1 / FPS_TARGET s
     fps_cap: float | None = option(None, "display", "FPS_CAP", low=0, optional=float)   # 0: none; None: FPS_TARGET
     arrow_length_scale: float = option(1.0, "display", "arrow_length_scale", low=0)

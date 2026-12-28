@@ -71,7 +71,7 @@ def text_width(text: str, role: str, scale: float | None = None) -> float:
     """Width in logical pixels as drawn at this scale. Without one: a measure that is the same at every scale, for a
     layout that has room to spare, since letter widths are rounded and small text can turn out 8% wider."""
     if scale is not None:
-        return text_mask(text, *pixels(role, scale))[1] / scale
+        return _face(*pixels(role, scale))[0].getlength(text) / scale       # the same width as that of text_mask()
     size, weight = tokens.TYPE[role]
     return _face(weight, _MEASURE)[0].getlength(text) * size / _MEASURE
 

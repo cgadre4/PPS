@@ -53,6 +53,8 @@ class Ui:
         self._recent: Panel | None = None       # the panel used last: Tab starts there
         self._turn = 0                          # whose turn it is in refresh()
         self._started = self._handed_out = False
+        self.complete = False                   # the last refresh() and take_dirty() left nothing for the next ones
+        self._hidden = False                    # in_stages() was called, and not all has been painted once
 
     def resize(self, width: int, height: int, scale: float | None = None) -> None:
         """Another window size: popovers close, panels are painted again where they are. Give them new places
@@ -75,6 +77,11 @@ class Ui:
         return self.floating.window
 
     # ---- for the caller
+
+    def in_stages(self) -> None:
+        """For a user interface that nobody sees before it is `complete`. Called before the first refresh(), which then
+        keeps to its budget like the later ones, and so does take_dirty()."""
+        self._started = self._handed_out = self._hidden = True
 
     def find(self, key: str) -> Widget:
         """The widget with this key: in an open popover, else in the topmost panel that has one. KeyError if none."""
@@ -152,7 +159,7 @@ class Ui:
                 panel.refresh()
         # What the new widgets took to make counts too, but something is painted in every frame
         budget = max(budget - (perf_counter() - began), budget / 4)
-        settled = self._cards.settle(budget)
+        self.complete = settled = self._cards.settle(budget)
         self.floating.refresh(time, self._owner is not None, budget if settled else 0.0)
 
     def take_dirty(self, room: float = math.inf) -> list[Dirty]:
@@ -161,7 +168,12 @@ class Ui:
         rest follows, from the top down."""
         room = room if self._handed_out else math.inf
         self._handed_out = True
-        return self._cards.take(room) + self.floating.take()
+        if self._hidden and not self.complete:
+            return []
+        self._hidden = False
+        changes = self._cards.take(room) + self.floating.take()
+        self.complete = self.complete and self._cards.told
+        return changes
 
     @property
     def opacity(self) -> dict[str, float]:

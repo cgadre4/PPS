@@ -60,8 +60,11 @@ SCENE_MENU: tuple[MenuGroup, ...] = (
 )
 # Of the tool that places one of them
 PICTURE_MENU: tuple[MenuGroup, ...] = (MenuGroup("Pictures", pictures),)
+# Comes before the next one in a window that is too small for these buttons
+EDIT_MENU: tuple[MenuGroup, ...] = (MenuGroup("", lambda session: ["clear", "restart"]),)
 # What has no place of its own
 MORE_MENU: tuple[MenuGroup, ...] = (
     MenuGroup("Frame rate", frame_rates),
+    MenuGroup("Size of the interface", lambda session: ["ui_scale.larger", "ui_scale.smaller", "ui_scale.reset"]),
     MenuGroup("", lambda session: ["reset_view", "quit"]),
 )

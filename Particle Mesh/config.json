@@ -2,6 +2,7 @@
   "display": {
     "WIDTH": 2880,
     "HEIGHT": 1800,
+    "UI_SCALE": 1.0,
     "FPS_TARGET": 120.0,
     "FPS_CAP": null,
     "POINT_SIZE": "auto",
@@ -143,8 +144,8 @@
   "profiles": {
     "cuda": {
       "display": {
-        "WIDTH": 3840,
-        "HEIGHT": 2160
+        "WIDTH": "auto",
+        "HEIGHT": "auto"
       },
       "simulation": {
         "MAX_PARTICLES": 100000000,
@@ -155,6 +156,10 @@
       }
     },
     "xpu": {
+      "display": {
+        "WIDTH": "auto",
+        "HEIGHT": "auto"
+      },
       "simulation": {
         "UNDO_MEMORY_MB": 1024
       }

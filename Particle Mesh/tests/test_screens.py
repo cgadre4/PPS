@@ -17,7 +17,6 @@ from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.kit import fonts
 from particle_mesh.ui.kit.events import KeyPress, PointerState
-from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.ui import TURNS
 from particle_mesh.ui.kit.widgets.base import Ctx
@@ -27,7 +26,10 @@ from particle_mesh.ui.session import FIRST_STEPS
 from particle_mesh.ui.tools import TOOLS
 from support import NO_WIDGET, TEST_SETTINGS, make_engine, make_session
 
-SIZES = (3840, 2160), (2880, 1800), (2560, 1440), (1920, 1080), (1600, 900), (1280, 720)
+# Of the window, and the user's own factor. What decides is the size in logical pixels
+SIZES = [((3840, 2160), 1.0), ((2880, 1800), 1.0), ((2560, 1440), 1.0), ((1920, 1080), 1.0), ((1600, 900), 1.0),
+         ((1280, 720), 1.0), ((1100, 620), 1.0), ((3840, 2160), 0.75), ((3840, 2160), 1.3), ((3840, 2160), 1.6),
+         ((3840, 2160), 2.0), ((2880, 1800), 2.0)]
 SOLVERS = "pm", "nbody"
 # What belongs to the user interface alone: it opens something, and is in no table
 OWN = {"scene", "more", "status", "options.more", "options.menu"}
@@ -42,7 +44,7 @@ def engines():
 @pytest.fixture
 def interface(engines):
     """Makes an AppUi for a solver and a size of the window. clock.now is the time."""
-    def make(solver="pm", size=(1920, 1080), **options):
+    def make(solver="pm", size=(1920, 1080), factor=1.0, **options):
         engine = engines[solver]
         engine.clear()
         engine.set_potential("gravity")
@@ -51,6 +53,7 @@ def interface(engines):
         clock = SimpleNamespace(now=100.0)
         session = make_session(engine, camera=SimulationCamera(*size, 8192, 8192), renderer=renderer,
                                clock=lambda: clock.now, **options)
+        session.controls.ui_scale = factor
         ui = AppUi(session)
         ui._ramp = SimpleNamespace(poll=lambda scale: PALETTES[0].ramp)
         ui.clock = clock
@@ -167,10 +170,10 @@ def _cut(panel, scale):
     return texts
 
 
-@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("size,factor", SIZES)
 @pytest.mark.parametrize("solver", SOLVERS)
-def test_no_card_lies_on_another_and_no_text_is_cut(interface, monkeypatch, solver, size):
-    ui = interface(solver, size)
+def test_no_card_lies_on_another_and_no_text_is_cut(interface, monkeypatch, solver, size, factor):
+    ui = interface(solver, size, factor)
     engine, window = ui.session.engine, ui.ui.window
     monkeypatch.setattr(engine, "crowding", SimpleNamespace(value=16, reset=lambda: None))
     for potential, tool in itertools.product(registry.POTENTIALS, TOOLS):
@@ -210,6 +213,8 @@ def test_the_numbers_fit_at_both_ends_also_in_another_font(interface, without_se
 def test_the_longest_inspector_scrolls_in_a_low_window(interface):
     ui = interface(size=(1280, 720))
     ui.session.engine.set_potential("lennard_jones")
+    for section in tuple(ui.inspector.folded):
+        ui.inspector.toggle(section)
     draw(ui)
     assert ui.inspector.scroll_limit > 0
     ui.inspector.reveal(ui.ui.find("render.cells"))
@@ -218,13 +223,13 @@ def test_the_longest_inspector_scrolls_in_a_low_window(interface):
 
 
 def test_a_window_that_is_too_small_gets_smaller_cards(interface):
-    ui = interface(size=(640, 480))
-    assert ui.ui.scale == 0.5 and all(panel.rect.right <= 1280 for panel in follow(ui))
+    ui = interface(size=(548, 480))
+    assert ui.ui.scale == 0.5 and all(panel.rect.right <= 1096 for panel in follow(ui))
 
 
 def test_the_overlay_fits_every_window(interface):
-    for size in SIZES:
-        ui = interface(size=size)
+    for size, factor in SIZES:
+        ui = interface(size=size, factor=factor)
         panel, = ui.ui.floating.overlay.panels
         assert not _cut(panel, ui.ui.scale) and panel.scroll_limit == 0 and panel.rect.bottom <= ui.ui.window.bottom - 8, size
 
@@ -242,22 +247,55 @@ def test_a_press_on_a_card_and_beside_it(interface):
                 assert not ui.hit(beside[0] * scale, beside[1] * scale), panel.name
 
 
-def test_another_size_of_the_window(interface):
-    ui = interface(size=(3840, 2160))
-    draw(ui)
-    ui.inspector.toggle("force")
-    ui.resize(1280, 720)
-    assert ui.ui.window == Rect(0, 0, 1280, 720) and ui.ui.scale == 1.0
-    to = draw(ui, 2)
-    assert "cards" in to.layers and not ui.inspector.is_open("force")
-    assert ui.ui.find("play_pause").on_screen().right < 1280
+def test_what_a_small_window_leaves_out(interface):
+    """All of it can still be reached."""
+    def keys(ui):
+        return {widget.key for panel in follow(ui) for widget in panel.widgets}
+    roomy, small, least = (interface(size=size) for size in ((1600, 900), (1280, 720), (1100, 620)))
+    assert not roomy.inspector.folded and small.inspector.folded == {"gas", "field", "resolution"}
+    assert keys(roomy) >= {"clear", "restart", "frames", "speed", "ms"} and small.legend.rect.w < roomy.legend.rect.w
+    for ui in small, least:
+        assert not keys(ui) & {"clear", "restart", "frames"} and _menu(ui, "more")[:2] == ["clear", "restart"]
+        assert ("speed" in keys(ui)) == (ui is small)
+        for text in "one", "two", "three":
+            ui.session.notices.say(text)
+        draw(ui)
+        assert [message.text for message in ui.ui.floating.messages] == (["one", "two", "three"] if ui is small else ["three"])
+    numbers = [widget for widget in least.options.bar.widgets if hasattr(widget, "value")]
+    assert 1 <= len(numbers) <= 2
 
 
-@pytest.mark.parametrize("size", [(3840, 2160), (2880, 1800), (1920, 1080)])
+def test_another_size_takes_the_place_of_what_is_shown_when_all_of_it_is_there(interface):
+    before = interface(size=(3840, 2160))
+    draw(before, 3)
+    before.inspector.toggle("force")
+    before._parts.opened.add("details")
+    before.session.controls.ui_scale = 1.3
+    after = AppUi(before.session, before=before)
+    after.clock = before.clock
+    assert after.ui.scale == pytest.approx(1.3 * before.ui.scale) and before.session.close_card == before.cancel
+    tiles, whole, parts = UiTiles(3840, 2160, after.ui.scale), Nowhere(), []
+    while not after.complete:
+        assert len(parts) < 400
+        before.clock.now += 1.0 / 60.0
+        after.draw(tiles, before.clock.now)
+        parts.append(tiles.used)
+    assert len(parts) > 20 and not any(parts[:5]), "it is not painted a little at a time"
+    tiles.make_room()
+    size = tiles.size
+    after.begin()
+    assert before.session.close_card == after.cancel and before.session.free_area == after.free_area
+    assert not after.inspector.is_open("force") and after.details.visible
+    draw(after, 20, tiles)
+    assert tiles.size == size and (tiles.image()[:2160] == after.ui._cards._packed).all()
+    assert after.cancel() and not after._parts.opened and draw(after, 2, whole)
+
+
+@pytest.mark.parametrize("size,factor", [((3840, 2160), 1.0), ((2880, 1800), 1.0), ((1920, 1080), 1.0), ((3840, 2160), 1.7)])
 @pytest.mark.parametrize("solver", SOLVERS)
-def test_all_of_it_fits_into_the_atlas(interface, solver, size):
+def test_all_of_it_fits_into_the_atlas(interface, solver, size, factor):
     """As it is at the start: a larger one would have to be uploaded again as a whole."""
-    ui = interface(solver, size)
+    ui = interface(solver, size, factor)
     tiles = UiTiles(*size, ui.ui.scale)
     draw(ui, 2, tiles)
     before = tiles.size

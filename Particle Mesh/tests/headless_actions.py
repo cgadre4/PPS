@@ -62,7 +62,7 @@ from particle_mesh.app import build_app
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.kernels.interface import PARKED
 from particle_mesh.physics import registry
-from particle_mesh.ui import commands
+from particle_mesh.ui import app_ui, commands
 from particle_mesh.ui.adapters import ParamValue
 from particle_mesh.ui.canvas_layer import RING_COLORS
 from particle_mesh.ui.commands import COMMANDS
@@ -75,6 +75,16 @@ from particle_mesh.ui.kit.widgets.sliders import Dial
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.session import QUIT_SECONDS
 from support import NO_WIDGET, lit_fraction, machine_settings
+
+
+class _Interface:
+    """The cards that are on the screen now: another size of them is another AppUi."""
+
+    def __getattr__(self, name):
+        return getattr(APP.app_ui, name)
+
+
+UI = _Interface()
 
 LMB, RMB, MMB, CTRL, SHIFT, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SHIFT, ti.ui.SPACE
 UP, DOWN, ESCAPE = ti.ui.UP, ti.ui.DOWN, ti.ui.ESCAPE
@@ -93,7 +103,7 @@ RNG = random.Random(ARGS.seed)
 # ====================================================================== the harness
 
 APP = build_app(SETTINGS, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible, read_back=False))
-ENG, CAM, WIN, SESSION, VIEW, UI = APP.engine, APP.camera, APP.window, APP.session, APP.view, APP.app_ui
+ENG, CAM, WIN, SESSION, VIEW = APP.engine, APP.camera, APP.window, APP.session, APP.view
 SESSION.pictures = Pictures(ImageLoader(ask=lambda owner: None))        # nobody is there to answer the file dialog
 HOOK = FakeHook()
 APP.reader = InputReader(WIN, CAM.width, CAM.height, HOOK)
@@ -268,7 +278,9 @@ def _close_what_is_open():
 
 
 # Which button opens the menu that has rows with these beginnings
-MENUS = {"scene.": "scene", "image.": "options.menu", "fps_cap.": "more", "reset_view": "more", "quit": "more"}
+MENUS = {"scene.": "scene", "image.": "options.menu", "fps_cap.": "more", "ui_scale.": "more", "reset_view": "more",
+         "quit": "more"}
+IN_THE_MENU_OF_A_SMALL_WINDOW = "clear", "restart"
 
 
 def _settle(name):
@@ -285,6 +297,18 @@ def _settle(name):
     return found
 
 
+def _wait_for_another_size():
+    """Cards of another size are painted a little at a time. Here all of it in one frame, or the walk would be longer."""
+    usual, app_ui.BUDGET, app_ui.ROOM = (app_ui.BUDGET, app_ui.ROOM), math.inf, math.inf
+    for _ in range(8):
+        if APP.app_ui.scale == APP.controls.ui_scale:
+            break
+        _close_what_is_open()
+        release()
+    app_ui.BUDGET, app_ui.ROOM = usual
+    expect(APP.app_ui.scale == APP.controls.ui_scale, "the cards do not get their new size")
+
+
 def _open(label, name):
     """Click a button that something is behind."""
     if found := _settle(name):
@@ -294,6 +318,7 @@ def _open(label, name):
 def _reach(name):
     """The place of the widget that runs this command or sets this parameter, after opening whatever it is on. None: it
     belongs to something else than what is chosen now."""
+    _wait_for_another_size()
     _close_what_is_open()
     if not APP.controls.ui_open and name != "toggle_panel":
         tap("show the panels", 'm')
@@ -305,6 +330,8 @@ def _reach(name):
         if name == "image.browse":                      # it has a button of its own, too
             return place_of(UI, name)
     button = next((button for start, button in MENUS.items() if name.startswith(start)), None)
+    if name in IN_THE_MENU_OF_A_SMALL_WINDOW and place_of(UI, name) is None:
+        button = "more"
     if button:
         _open(f"open the menu {button}", button)
         return place_of(UI, name)

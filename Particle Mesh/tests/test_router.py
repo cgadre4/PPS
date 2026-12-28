@@ -119,6 +119,15 @@ def test_space_runs_its_command_once_it_is_let_go(desk):
     assert desk.ran == ["space"]
 
 
+def test_a_layer_can_take_the_place_of_another(desk):
+    desk.frame()
+    other = Notes(100)
+    desk.router.replace(desk.card, other)
+    assert desk.router.over(other)
+    desk.frame("l")
+    assert other.seen == [("l", 0.0, True)] and desk.router.owner is other and len(desk.card.seen) == 1
+
+
 def test_a_lost_focus_releases_everything(desk):
     desk.frame("l", BOTTOM, keys=["up", "space"], up=True, space=True)
     assert desk.router.owner is desk.canvas and desk.router.free("up")

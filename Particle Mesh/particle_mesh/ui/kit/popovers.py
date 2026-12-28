@@ -268,10 +268,12 @@ def toast_panels(toasts: Sequence[Toast], centre: float, bottom: float, scale: f
 
 
 def overlay_panel(groups: Sequence[tuple[str, Sequence[Action]]], window: Rect) -> Panel:
-    """All shortcuts, in as many columns as it takes to fit the window, one to four."""
+    """All shortcuts, in as many columns as it takes to fit the window, one to four, but not more than its width has
+    room for: then it scrolls."""
     row, head, width, gap = 28, 34, 268, 40
+    room = max(1, int((window.w - 2 * EDGE - 2 * T.XL + gap) // (width + gap)))         # for columns
     heights = [head + row * len(actions) + T.MD for _, actions in groups]
-    for count in range(min(3, len(groups)), 5):
+    for count in range(min(3, len(groups), room), min(4, room) + 1):
         limit = max(sum(heights) / count, *heights)
         columns, filled = [[]], 0.0
         for group, h in zip(groups, heights, strict=True):

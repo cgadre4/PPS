@@ -11,6 +11,8 @@ from particle_mesh.app import build_app
 from particle_mesh.geometry import GridSpec, ViewSpec
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.settings import ConfigError
+from particle_mesh.ui.kit.events import PointerState
+from particle_mesh.ui.router import Input
 from support import TEST_SETTINGS, make_engine
 from test_layering import MODULES
 from test_presenter import PublicCanvas
@@ -80,6 +82,33 @@ def test_the_window_says_what_it_waits_for(warm_up):
     lit = np.argwhere(image.max(axis=2) > 120)                          # of the texts on the card
     assert shown == 1 and image.shape == (640, 360, 3) and len(lit) > 100
     assert abs(lit.min(axis=0) + lit.max(axis=0) - (640, 360)).max() < 24 and not image[:100].any()
+
+
+def test_cards_of_another_size_wait_until_nobody_needs_the_old_ones():
+    app = build_app(dataclasses.replace(SMALL, width=1280, height=720), window_factory=FakeWindow)
+    app.app_ui.draw(app.interface, 0.0)
+    before, texture = app.app_ui, app.interface
+
+    def frames(first):
+        for i in range(first, first + 300):
+            app._change_ui_scale(i / 60.0)
+    app.router.process(Input(PointerState(640.0, 300.0, left=True)))
+    app.controls.ui_scale = 0.8
+    frames(1)
+    assert app.app_ui is before and app._next[0].complete, "the cards changed under a hand that is painting"
+    app.router.process(Input(PointerState(640.0, 300.0)))
+    before.ui.open_overlay()
+    frames(301)
+    assert app.app_ui is before
+    before.ui.close_overlay()
+    frames(601)
+    assert app.app_ui is not before and app.interface is not texture and app._next is None
+    assert app.app_ui.ui.scale == 0.8 and app.router._layers == (app.app_ui, app.canvas_layer)
+    app.controls.ui_scale = 1.0
+    app._change_ui_scale(20.0)
+    app.controls.ui_scale = 0.8                         # changed again before they were there
+    app._change_ui_scale(20.0)
+    assert app._next is None
 
 
 def test_a_mistake_in_the_configuration_needs_no_traceback(monkeypatch):

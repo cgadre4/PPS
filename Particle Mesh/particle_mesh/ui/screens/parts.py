@@ -21,13 +21,18 @@ BUTTON = 36
 
 
 class Parts:
-    """The session as the cards want it. They hold nothing of their own, but for which of them are open: `opened`."""
+    """The session as the cards want it. They hold nothing of their own, but for which of them are open (`opened`) and which
+    sections are not (`folded`)."""
 
-    def __init__(self, session: Session, ui: Ui):
+    def __init__(self, session: Session, ui: Ui, opened: set[str] | None = None, folded: set[str] | None = None,
+                 one_at_a_time: bool = False):
+        """opened, folded: as they were before. This changes them. one_at_a_time: there is room for one open card only."""
         self.session, self.ui = session, ui
         self.readings = Readings(session)
         self.color = T.SURFACE if session.renderer.frosted else T.SURFACE_SOLID
-        self.opened: set[str] = set()
+        self.opened: set[str] = set() if opened is None else opened
+        self.one_at_a_time = one_at_a_time
+        self.folded: set[str] = set() if folded is None else folded
         self._number_widths: dict[tuple, float] = {}
 
     def action(self, id: str) -> CommandAction:
@@ -60,6 +65,8 @@ class Parts:
 
     def flip(self, card: str) -> None:
         """Opens or closes one of the cards that are not always there."""
+        if self.one_at_a_time:
+            self.opened &= {card}
         self.opened ^= {card}
 
 

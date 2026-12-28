@@ -21,11 +21,11 @@ from particle_mesh.ui.kit.widgets.choices import Segmented
 from particle_mesh.ui.kit.widgets.readouts import ColorBar, Divider, Figure, Glyph, Meter, Sparkline
 from particle_mesh.ui.kit.widgets.sliders import Slider
 from particle_mesh.ui.kit.widgets.text import Text
-from particle_mesh.ui.screens.layout import DOCK, PAD, RAMP, STATUS, Places
+from particle_mesh.ui.screens.layout import DOCK, PAD, STATUS, Places
 from particle_mesh.ui.screens.parts import OpenMenu, Parts, icon_buttons, inline_slider, line
 from particle_mesh.ui.tools import Tool
 
-FIRST, FEWEST = 3, 2            # so many settings of the tool stay in the bar if it has not enough room, and if it has less
+FEWER = 3, 2, 1                 # so many settings of the tool stay in the bar, if it has no room for all: the first that fit
 TRACK, SHORT_TRACK = 96, 60     # of a slider in the bar
 OPTIONS = 300                   # width of the card with the others
 CHOSEN = 170                    # width of the button with what the tool is used with
@@ -36,9 +36,9 @@ DETAILS, DETAIL = STATUS, 25       # width of the card with all numbers, height 
 
 def status_card(parts: Parts, places: Places, frame_times: Callable[[], Sequence[float]]) -> Panel:
     """How many particles there are, and how fast it runs. frame_times: of the last frames, in milliseconds."""
-    session = parts.session
+    session, roomy = parts.session, places.roomy
     engine, reading = session.engine, parts.reading
-    left, right = 168, STATUS - PAD - 104
+    left, right = 168, places.status - PAD - (104 if roomy else 60)
     details = SimpleAction("status", "All numbers", "Time, mesh, picture, and what holds the simulation back",
                            command=lambda: parts.flip("details"), active_when=lambda: "details" in parts.opened)
 
@@ -46,15 +46,16 @@ def status_card(parts: Parts, places: Places, frame_times: Callable[[], Sequence
         return engine.live_count / engine.capacity()
 
     widgets = [
-        Area("status", Rect(5, 5, STATUS - 10, DOCK - 10), details),
+        Area("status", Rect(5, 5, places.status - 10, DOCK - 10), details),
         Figure("count", Rect(PAD, 10, left, 22), reading("count"), reading("room")),
         Meter("filled", Rect(PAD, 40, left, 4), filled),
         Divider("status.line", Rect(PAD + left + 12, 14, 1, DOCK - 28)),
-        Text("fps", Rect(right, 9, 58, 22), lambda: f"{session.fps:.0f} FPS" if session.fps else "", "strong"),
-        Text("ms", Rect(right + 54, 10, 50, 21), lambda: f"{1000.0 / session.fps:.1f} ms" if session.fps else "", "caption",
-             T.TEXT_2, "r"),
-        Sparkline("frames", Rect(right, 32, 104, 17), frame_times, 0.0, 1.0)]
-    return Panel("status", places.bottom_left(STATUS), widgets, color=parts.color)
+        Text("fps", Rect(right, 9, 60, 22), lambda: f"{session.fps:.0f} FPS" if session.fps else "", "strong"),
+        Text("ms", Rect(right + 54, 10, 50, 21) if roomy else Rect(right, 31, 60, 18),
+             lambda: f"{1000.0 / session.fps:.1f} ms" if session.fps else "", "caption", T.TEXT_2, "r" if roomy else "l")]
+    if roomy:
+        widgets.append(Sparkline("frames", Rect(right, 32, 104, 17), frame_times, 0.0, 1.0))
+    return Panel("status", places.bottom_left(places.status), widgets, color=parts.color)
 
 
 def details_card(parts: Parts, places: Places, status: Panel, options: Panel, rail: Panel) -> Panel:
@@ -123,8 +124,10 @@ class ToolOptions:
     def _build_bar(self, panel: Panel) -> list[Widget]:
         tool, places, right = self.tool, self._places, self._legend.rect.w
         everything = [*tool.params, *self._choices()]
-        counts = [len(everything), *(count for count in (FIRST, FEWEST) if count < len(everything))]
-        for room, most in ((lambda width: places.bottom_middle(width, right), 2), (places.second_row, 3)):
+        counts = [len(everything), *(count for count in FEWER if count < len(everything))]
+        if not places.fair:
+            counts = [count for count in counts if count <= 2]
+        for room, most in ((lambda width: places.bottom_middle(width, right), 2), (places.second_row, len(counts))):
             for shown, rest in ((everything[:count], everything[count:]) for count in counts[:most]):
                 for track in (TRACK, SHORT_TRACK):
                     widgets, width = self._bar_of(shown, rest, track)
@@ -213,9 +216,10 @@ class ShownLegend:
         return self.legend is not None and self.colors is not None
 
 
-def _color_bar(shown: ShownLegend, place: Rect) -> ColorBar:
-    return ColorBar("legend", place, lambda: shown.colors, lambda: shown.legend.quantity, lambda: legend_ticks(shown.legend),
-                    lambda: shown.legend.unit)
+def _color_bar(shown: ShownLegend, place: Rect, roomy: bool) -> ColorBar:
+    """roomy: there is room for the unit, and for more numbers than those at the ends."""
+    return ColorBar("legend", place, lambda: shown.colors, lambda: shown.legend.quantity,
+                    lambda: legend_ticks(shown.legend, roomy), lambda: shown.legend.unit if roomy else "")
 
 
 def legend_card(parts: Parts, places: Places, shown: ShownLegend) -> Panel:
@@ -224,7 +228,7 @@ def legend_card(parts: Parts, places: Places, shown: ShownLegend) -> Panel:
         row, widgets = Row(Rect(8, 0, 0, DOCK), 2), []
         if shown.there:
             row.skip(PAD - 8)
-            widgets += [_color_bar(shown, row.take(RAMP, 44, gap=8)), line(row, "legend.line", 32)]
+            widgets += [_color_bar(shown, row.take(places.ramp, 44, gap=8), places.roomy), line(row, "legend.line", 32)]
         widgets += [*icon_buttons(row, parts.action("zoom_out")),
                     Text("zoom", row.take(50), lambda: readouts.zoom(parts.session), "strong", align="c",
                          tip=Tip("Zoom", "100%: a pixel of the screen for every unit of the world")),
@@ -237,14 +241,18 @@ def legend_card(parts: Parts, places: Places, shown: ShownLegend) -> Panel:
 
 def bare_legend_card(parts: Parts, places: Places, shown: ShownLegend) -> Panel:
     """Only the colours, for when the panels are hidden."""
-    return Panel("bare legend", places.bottom_right(RAMP + 2 * PAD, over_all=True),
-                 [_color_bar(shown, Rect(PAD, 8, RAMP, 44))], color=parts.color)
+    return Panel("bare legend", places.bottom_right(places.ramp + 2 * PAD, over_all=True),
+                 [_color_bar(shown, Rect(PAD, 8, places.ramp, 44), places.roomy)], color=parts.color)
 
 
-def legend_ticks(legend: Legend) -> list[tuple[float, str]]:
-    """What is written under the colours: numbers at both ends and halfway along them, or the names of directions."""
+def legend_ticks(legend: Legend, all_of_them: bool = True) -> list[tuple[float, str]]:
+    """What is written under the colours: numbers at both ends and halfway along them, or the names of directions. Not
+    all_of_them: those that a short legend has room for."""
     if legend.scale == "directions":
-        return [(0.0, "right"), (0.25, "up"), (0.5, "left"), (0.75, "down"), (1.0, "right")]
+        names = [(0.0, "right"), (0.25, "up"), (0.5, "left"), (0.75, "down"), (1.0, "right")]
+        return names if all_of_them else names[::2]
     low, high = legend.low, legend.high
+    if not all_of_them:
+        return [(0.0, format_number(low)), (1.0, format_number(high))]
     middle = math.sqrt(low * high) if legend.scale == "log" and low > 0.0 else (low + high) / 2.0
     return [(at, format_number(value)) for at, value in ((0.0, low), (0.5, middle), (1.0, high))]

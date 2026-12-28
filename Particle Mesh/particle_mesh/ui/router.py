@@ -81,6 +81,11 @@ class Router:
         self._space = Tap()
         self.pressed = False                        # a button went down in this frame, wherever
 
+    def replace(self, old: Layer, new: Layer) -> None:
+        """`new` takes the place of a layer that has no drag."""
+        self._layers = tuple(new if layer is old else layer for layer in self._layers)
+        self._under = new if self._under is old else self._under
+
     @property
     def owner(self) -> Layer | None:
         """Who has the drag that is going on."""

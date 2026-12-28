@@ -28,12 +28,14 @@ class Panel:
     def __init__(self, name: str, rect: Rect, widgets: Sequence[Widget] = (), *,
                  build: Callable[["Panel"], Sequence[Widget]] | None = None,
                  structure: Callable[[], Hashable] | None = None,
-                 fit: bool = False, foot: float = T.MD, radius: float = T.R_CARD, color: T.Color = T.SURFACE):
+                 fit: bool = False, foot: float = T.MD, radius: float = T.R_CARD, color: T.Color = T.SURFACE,
+                 folded: set[str] | None = None):
         """
         rect: its place on the screen, in logical pixels. Widgets are placed relative to it.
         build: makes the widgets, instead of `widgets`. Called again when a section is folded (is_open) and when
         structure() returns something else than before, for a panel whose widgets depend on the simulation.
         fit: as high as its widgets plus `foot`, at most rect.h; it scrolls if that is not enough.
+        folded: the sections that are folded at first. The panel changes this set.
         """
         self.name = name
         self.radius, self.color = radius, color
@@ -50,7 +52,7 @@ class Panel:
         self._view: Viewport | None = None      # what the widgets are painted into
         self._new = True                        # the widgets are others than those in the viewport
         self._bar: ScrollBar | None = None      # only if it scrolls
-        self.folded: set[str] = set()           # the sections that are
+        self.folded: set[str] = set() if folded is None else folded     # the sections that are
         self.place(rect)
         self._build, self._structure, self._built_for = build, structure, None
         if build:

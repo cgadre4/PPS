@@ -100,8 +100,10 @@ At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1
 ## Configuration (`config.json`)
 
 - `load_settings()` returns a frozen, checked `Settings`; only `app.py` calls it, there is no global one, and importing the package reads no file. For other values pass `dataclasses.replace(settings, ...)`. Anything wrong in the file, in any profile, raises one `ConfigError` that lists every problem.
-- **Profiles:** `profiles.<name>` overrides keys of the base sections. The name is `$PPS_PROFILE`, else the torch build's tag (`cuda`, `xpu`, `cpu`), read without importing torch. The base values are the laptop's: 2048² mesh with cells of 4 (an 8192-wide world), 2880×1800, at most 4M particles; that mesh fits its 16 MB last-level cache. `cuda` has an 8192² mesh with cells of 1 over the same world, 3840×2160, 100M.
+- **Profiles:** `profiles.<name>` overrides keys of the base sections. The name is `$PPS_PROFILE`, else the torch build's tag (`cuda`, `xpu`, `cpu`), read without importing torch. The base values are the laptop's: 2048² mesh with cells of 4 (an 8192-wide world), 2880×1800, at most 4M particles; that mesh fits its 16 MB last-level cache. `cuda` has an 8192² mesh with cells of 1 over the same world, 100M. Both machines take the size of the window from the monitor.
 - Keys that need an explanation:
+  - `WIDTH`, `HEIGHT`: a number, or `"auto"`: that of the main monitor (`monitor.py`), and the base value where that is not known. `Settings` holds the number.
+  - `UI_SCALE` (0.75 to 2): times the size that suits the height of the window, but no larger than everything fits (`ui/screens/layout.fitting_scale`). What the user sets while the app runs is in `controls.ui_scale` and is not written to the file.
   - `FPS_TARGET`: a frame simulates 1/FPS_TARGET s at time scale 1, whatever the real rate. `FPS_CAP`: 0 is none, `null` the same as the target.
   - `OVERLAP_FRAMES`: show each frame one late while the GPU computes the next. `"auto"`: with CUDA and the fused kernels, where it saves 0.9-1.6 ms (§13).
   - `INDEXED_IMAGE`: give the window 16-bit numbers and their colours instead of RGBA (`ggui_window`, §14). `"auto"`: with CUDA, where it saves 0.7-1.5 ms.
@@ -118,11 +120,11 @@ At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1
 
 ### Package (`particle_mesh/`)
 
-Layers, lowest first; a module imports only from its own or lower ones (`test_layering.py`): geometry → number_text → params → settings → view_state → runtime → kernels → physics → render → ui → app.
+Layers, lowest first; a module imports only from its own or lower ones (`test_layering.py`): geometry → monitor → number_text → params → settings → view_state → runtime → kernels → physics → render → ui → app.
 
 | Module | Role |
 |---|---|
-| `geometry.py`, `number_text.py`, `params.py`, `settings.py`, `view_state.py` | `GridSpec` and `ViewSpec`; numbers as text, the only formatter; the parameter table; `Settings`; `ViewState` (what is shown and how) and `ViewWindow` (the part of the world on screen) |
+| `geometry.py`, `monitor.py`, `number_text.py`, `params.py`, `settings.py`, `view_state.py` | `GridSpec` and `ViewSpec`; how large the main monitor is; numbers as text, the only formatter; the parameter table; `Settings`; `ViewState` (what is shown and how) and `ViewWindow` (the part of the world on screen) |
 | `runtime/` | `bootstrap` (the only `ti.init`), `device` (`AsyncCounter`, `Readback`: device values without a wait), `upload_heap` |
 | `kernels/` | the `ParticleKernels` protocol and its two backends, the FFT convolution, grid operations, `launch` for every Taichi kernel |
 | `physics/engine.py`, `particles.py` | `SimulationEngine`: parameters, edits, `step`; `ParticleStore`: the arrays, sorting, parking |
@@ -137,7 +139,7 @@ Layers, lowest first; a module imports only from its own or lower ones (`test_la
 | `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `readouts.py`, `menus.py` | everything the user can see, set and ask for, without a window |
 | `ui/input.py`, `win32.py`, `router.py`, `canvas_layer.py` | what keys and mouse report, the window hook, which layer gets it, what the mouse does in the scene |
 | `ui/tools.py` | what the left button does, as a table: paint, erase, put a picture there, move the view. A `ToolUse` lasts from press to release and is one undo |
-| `ui/app_ui.py`, `screens/` | the cards on the screen as a layer of the router: what each holds, and where it is for every size of the window. They read the tables through `ui/adapters.py` and hold no settings |
+| `ui/app_ui.py`, `screens/` | the cards on the screen as a layer of the router: what each holds, and where it is for every size of the window (`layout.py`; below 1600×900 and 1280×720 logical pixels some leave something out). For another UI scale `App` makes a second `AppUi`, paints it a little per frame, and then puts it in the place of the first. They read the tables through `ui/adapters.py` and hold no settings |
 | `ui/kit/` | our own widgets, painted with Pillow and NumPy: it knows nothing of the app |
 | `ui/start_screen.py` | the frame that stands while the kernels are compiled |
 | `ui/image_loader.py`, `pictures.py` | pictures that become particles: the thread that asks for a file, reads it and makes the points; and the picture in hand, whose points go into the scene in pieces, one per frame |

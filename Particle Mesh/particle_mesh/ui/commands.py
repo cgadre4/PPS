@@ -3,6 +3,7 @@ Everything the user can ask for that is not a number on a slider, as one table. 
 card (ui.screens) both just run a command, so they always do the same. A new command is a new row, plus its key and its
 place on a card or in a menu. Choices between the rows of another table (tools, scenes, potentials) make their own rows.
 """
+import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -13,7 +14,9 @@ from particle_mesh.physics.scenes import START_SCENES
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import EASE_SECONDS
 from particle_mesh.render.palettes import PALETTES
+from particle_mesh.settings import UI_SCALES
 from particle_mesh.ui import tools
+from particle_mesh.ui.screens.layout import fitting_scale
 from particle_mesh.ui.session import Session
 
 # Zoom factor of the zoom_in and zoom_out commands
@@ -107,6 +110,22 @@ def _show_density(session):
 def _reset_view(session):
     session.reset_view()
     session.notices.say("View reset")
+
+
+def _scale_ui(step):
+    """1, -1: the next multiple of 10 %, larger or smaller. 0: as configured. The app makes the panels anew."""
+    def scale(session):
+        controls, camera, usual = session.controls, session.camera, session.settings.ui_scale
+        now = controls.ui_scale
+        wanted = min(max((math.floor(step * now * 10 + 1e-6) + 1) * step / 10, UI_SCALES[0]), UI_SCALES[1]) if step else usual
+        size = camera.width, camera.height
+        if step > 0 and fitting_scale(*size, wanted) == fitting_scale(*size, now):
+            session.notices.say(f"This window has no room for more than {now:.0%}", "warning")
+            return
+        controls.ui_scale = wanted
+        keep = "" if wanted == usual else f". To keep it, set display.UI_SCALE to {wanted:g} in config.json"
+        session.notices.say(f"Size of the interface: {wanted:.0%}{keep}", seconds=6.0 if keep else 3.0)
+    return scale
 
 
 def _ask_for(kind, multiplier):
@@ -212,6 +231,11 @@ def build() -> Mapping[str, Command]:
                 Session.toggle_panels, active=lambda s: s.controls.ui_open),
         Command("help", "Keys and mouse", "Program", "What every key and every button does",
                 **_flip("controls", "help_open")),
+        Command("ui_scale.larger", "Larger buttons and texts", "Program", "In steps of 10 %, as far as the window has room",
+                _scale_ui(1), enabled=lambda s: s.controls.ui_scale < UI_SCALES[1], refusal="It is as large as it can be"),
+        Command("ui_scale.smaller", "Smaller buttons and texts", "Program", "In steps of 10 %", _scale_ui(-1),
+                enabled=lambda s: s.controls.ui_scale > UI_SCALES[0], refusal="It is as small as it can be"),
+        Command("ui_scale.reset", "Usual size", "Program", "Buttons and texts as large as config.json says", _scale_ui(0)),
         Command("cancel", "Cancel or close", "Program", "End a drag, or close what is open; twice in a row: quit",
                 Session.cancel),
         Command("quit", "Quit", "Program", "Close the program. If you have changed the scene, it asks once",

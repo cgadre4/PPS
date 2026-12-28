@@ -19,10 +19,10 @@ from particle_mesh.render.window_shader import TILE
 
 # Slots for what comes and goes over the cards, per unit of scale, besides those that the cards need at the start. A larger
 # atlas is a new texture, which would come just when the user does something
-RESERVE = 2600
+RESERVE = 3000
 SLOT_STEP = 512                 # the number of slots is a multiple of this
 GROWTH = 1.25                   # if they run out after all
-LAYER_ROOM = 11_200             # tiles in the maps of all layers together, per unit of scale squared: the overlay takes 7,800
+LAYER_ROOM = 13_100             # tiles in the maps of all layers together, per unit of scale squared: the overlay takes 9,700
 # In a map: 0 is nothing, a number below this is a slot (from 1), any other the premultiplied colour of the whole tile, whose
 # alpha is in the upper 8 bits
 COLOR = 1 << 24
@@ -94,7 +94,7 @@ class UiTiles:
     # ---- what is shown
 
     def put(self, dirty: Dirty) -> None:
-        """A part of the cards. The first one has to be all of them: it says how many tiles there will be."""
+        """A part of the cards. If the first one is not all of them, call make_room() after the last one."""
         if dirty.pixels.size:
             self._write(0, self.across, dirty, dirty.x, dirty.y)
 
@@ -131,6 +131,12 @@ class UiTiles:
 
     def ring(self, ring: Ring | None) -> None:
         self._ring = ring
+
+    def make_room(self) -> None:
+        """Slots for what is still to come: before the window sees any of this. Later they would be another texture."""
+        wanted = self.used + round(RESERVE * self.scale)
+        if wanted > self.slots:
+            self._resize(wanted, self._room)
 
     # ---- for the window
 

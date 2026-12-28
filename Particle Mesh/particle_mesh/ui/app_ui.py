@@ -13,6 +13,7 @@ from particle_mesh.render.ui_tiles import UiTiles
 from particle_mesh.ui import keymap
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.kit.model import Action, SimpleAction
+from particle_mesh.ui.kit.popovers import TOASTS
 from particle_mesh.ui.kit.ui import TURNS, Ui
 from particle_mesh.ui.screens import bottom, inspector, minimal, rail, top
 from particle_mesh.ui.screens.layout import GAP, Places, fitting_scale
@@ -29,13 +30,15 @@ BUDGET, LEAST, ROOM = 0.002, 0.0005, 3e5
 
 
 class AppUi:
-    def __init__(self, session: Session, tools: Mapping[str, Tool] = TOOLS):
-        self.session, self.tools = session, tools
-        size = session.camera.width, session.camera.height
-        self.ui = Ui(*size, fitting_scale(*size))
-        self._ramp, self._shown = LegendRamp(), bottom.ShownLegend()
+    def __init__(self, session: Session, tools: Mapping[str, Tool] = TOOLS, before: "AppUi | None" = None):
+        """It is as large as session.controls says now. before: the one that is on the screen, which it is to replace: draw()
+        then paints it a little at a time, until it is `complete`, and begin() makes it the one that counts."""
+        self.session, self.tools, self._before = session, tools, before
+        size, self.scale = (session.camera.width, session.camera.height), session.controls.ui_scale
+        self.ui = Ui(*size, fitting_scale(*size, self.scale))
+        self._ramp, self._shown = (before._ramp, before._shown) if before else (LegendRamp(), bottom.ShownLegend())
         self._legend_due = self._curve_due = -math.inf      # when to look again
-        self._frames: deque[float] = deque(maxlen=FRAMES)   # seconds that the last frames took
+        self._frames: deque[float] = deque(before._frames if before else (), maxlen=FRAMES)     # seconds that the last ones took
         self._curve: tuple[float, ...] = ()                 # the same as they are shown, 0 to 1
         self._time: float | None = None                     # of the last frame
         self._told: dict[str, float] = {}                   # the messages that are shown, and until when
@@ -44,13 +47,31 @@ class AppUi:
         self._awake = TURNS                                 # frames for which everything is looked at: see _resting
         self._help = False                                  # whether the overlay was open, or should have been
         self._make()
-        session.close_card, session.free_area = self.cancel, self.free_area
+        if before:
+            self.ui.in_stages()
+        else:
+            self.begin()
+
+    def begin(self) -> None:
+        """From now on it is this one that the user sees."""
+        self.session.close_card, self.session.free_area = self.cancel, self.free_area
+        if self._before:
+            self.inspector.scroll_to(self._before.inspector.scroll)
+            self._before = None
+
+    @property
+    def complete(self) -> bool:
+        """Whether draw() has handed over all of it."""
+        return self.ui.complete
 
     def _make(self):
         """All cards, for the size of the window."""
-        ui, tools, shown = self.ui, self.tools, self._shown
-        self._parts = parts = Parts(self.session, ui)
+        ui, tools, shown, before = self.ui, self.tools, self._shown, self._before
         self._places = places = Places.of(ui.window)
+        opened, folded = (before._parts.opened, before._parts.folded) if before else (
+            None, set() if places.roomy else set(inspector.FOLDED))
+        self._parts = parts = Parts(self.session, ui, opened, folded, one_at_a_time=not places.fair)
+        ui.floating.most = TOASTS if places.fair else 1
         scene, tool_rail = top.scene_card(parts, places), rail.rail(parts, places, tools)
         self.legend, status = bottom.legend_card(parts, places, shown), bottom.status_card(parts, places, lambda: self._curve)
         self.options = bottom.ToolOptions(parts, places, tools, self.legend)
@@ -65,13 +86,6 @@ class AppUi:
                         self._opener, self._paused, self._tool_mark, self._bare_legend]
         ui.load_overlay(shortcut_groups())
         self._follow()
-
-    def resize(self, width: int, height: int, factor: float = 1.0) -> None:
-        """Another size of the window in pixels. factor: how much larger than usual everything is."""
-        opened, folded = self._parts.opened, self.inspector.folded
-        self.ui.resize(width, height, fitting_scale(width, height, factor))
-        self._make()
-        self._parts.opened, self.inspector.folded = opened, folded
 
     # ---- as a layer of the router
 
@@ -164,8 +178,9 @@ class AppUi:
             panel.visible = is_open
         if is_open:
             self.options.bar.refresh()          # what is left for the card depends on it
-        self.details.visible = is_open and "details" in opened
         self.options.card.visible = is_open and "options" in opened and self.options.has_more
+        self.details.visible = is_open and "details" in opened and not (
+            self._parts.one_at_a_time and self.options.card.visible)
         self._opener.visible = not is_open
         self._paused.visible = not is_open and session.playback.paused
         self._tool_mark.visible = not is_open and session.controls.tool != next(iter(self.tools))

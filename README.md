@@ -68,12 +68,16 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | R | **Reset view**. Back to the middle of the world, at zoom 1 |
 | M | **Show the panels**, or hide them for a view of the scene alone |
 | F1, H, ? | **Keys and mouse**. A list like this one |
+| Ctrl++ | **Larger buttons and texts**. In steps of 10 %, up to twice the usual size, as far as the window has room |
+| Ctrl+- | **Smaller buttons and texts**. In steps of 10 %, down to 75 % |
+| Ctrl+0 | **Usual size**. As `config.json` says |
 | Esc | **Cancel or close**. End a drag, or close what is open; twice in a row: quit |
 | Ctrl+Q | **Quit**. Close the program. If you have changed the scene, it asks once |
 
 Around the scene are, at the top, the scene to start from, undo, the time, and what is shown; on the left the tools; on the right the forces, gas, colours and resolution; and at the bottom the numbers of the
 simulation, the settings of the tool, and what the colours stand for. A click on the numbers shows all of them. The frame rate cap
-is behind the three dots.
+and the size of buttons and texts are behind the three dots. A small window leaves some of this out: clear and restart are
+behind the three dots then, too.
 
 Drag a slider, or click its number to type one. A double click sets the default, and Shift makes a drag finer. Rest the
 pointer on anything to read what it does.
@@ -122,7 +126,8 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 
 | Key | Meaning |
 |---|---|
-| `display.WIDTH`, `HEIGHT` | window size in pixels |
+| `display.WIDTH`, `HEIGHT` | window size in pixels. `"auto"` is that of the main monitor |
+| `display.UI_SCALE` | how large buttons and texts are, 0.75 to 2. `1` suits the height of the window. Ctrl and + or - change it while the app runs |
 | `display.FPS_TARGET` | one frame simulates 1/`FPS_TARGET` seconds |
 | `display.FPS_CAP` | most frames per second; `0` is no limit, `null` is the same as `FPS_TARGET`. Every frame simulates the same time, so above `FPS_TARGET` the simulation also runs faster |
 | `display.INDEXED_IMAGE` | `"auto"` hands the picture over as numbers of colours on NVIDIA cards, which saves about 1 ms of a 4K frame; `false` hands over the colours themselves. Both look the same |

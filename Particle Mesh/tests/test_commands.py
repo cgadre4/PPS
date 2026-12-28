@@ -1,9 +1,11 @@
 """The tables of commands and keys: complete, without clashes, and every command works in both solvers."""
 import copy
+import dataclasses
 import pathlib
 
 import pytest
 
+from fakes import FakeEngine
 from particle_mesh.params import PARAMS
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
@@ -31,7 +33,7 @@ BOTH = pytest.mark.parametrize("session", ["pm", "nbody"], indirect=True)
 # ---- the tables
 
 # Commands whose keys GGUI does not know. Without the window hook they have their widgets
-HOOK_ONLY = {f"tool.{key}" for key in tools.TOOLS}
+HOOK_ONLY = {*(f"tool.{key}" for key in tools.TOOLS), "ui_scale.larger", "ui_scale.smaller", "ui_scale.reset"}
 
 
 def test_every_command_is_complete():
@@ -47,7 +49,7 @@ def test_every_key_means_one_thing():
     assert {id_ for _, id_ in KEYMAP} <= set(COMMANDS)
     names = {*KEY_NAMES.values(), "?"}
     assert all(chord.key in names for chord in chords)
-    assert all(id_.startswith("tool.") for chord, id_ in KEYMAP if chord.key.isdigit())
+    assert all(id_.startswith("tool.") for chord, id_ in KEYMAP if chord.key.isdigit() and not chord.ctrl)
 
 
 def test_every_command_has_a_key_that_ggui_reports():
@@ -140,3 +142,24 @@ def test_the_session_reaches_every_parameter(session):
         assert session.param(key) == spec.from_unit(0.3), key
         session.set_param(key, spec.high + 1.0)
         assert session.param(key) == spec.high, key
+
+
+def test_the_size_of_the_interface_goes_in_steps_of_ten_percent():
+    session = make_session(FakeEngine(), settings=dataclasses.replace(TEST_SETTINGS, width=3840, height=2160, ui_scale=0.96))
+    controls = session.controls
+    assert controls.ui_scale == 0.96
+    for id_, scale in (("larger", 1.0), ("larger", 1.1), ("smaller", 1.0), ("smaller", 0.9), ("smaller", 0.8), ("smaller", 0.75)):
+        commands.run(session, f"ui_scale.{id_}")
+        assert controls.ui_scale == pytest.approx(scale)
+        assert f"{scale:.0%}" in session.notices.current.text and f"UI_SCALE to {scale:g} in" in session.notices.current.text
+    commands.run(session, "ui_scale.smaller")
+    assert session.notices.current.text.endswith("it is as small as it can be") and controls.ui_scale == 0.75
+    commands.run(session, "ui_scale.reset")
+    assert controls.ui_scale == 0.96 and "config" not in session.notices.current.text
+    for _ in range(20):
+        commands.run(session, "ui_scale.larger")
+    assert controls.ui_scale == 2.0
+    small = make_session(FakeEngine(), settings=dataclasses.replace(TEST_SETTINGS, width=1280, height=720))
+    for _ in range(4):
+        commands.run(small, "ui_scale.larger")
+    assert small.controls.ui_scale == pytest.approx(1.2) and "no room" in small.notices.current.text

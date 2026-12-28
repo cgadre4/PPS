@@ -53,6 +53,9 @@ class UiPlane:
         image, x, y = self._uploaded(dirty)
         shown.image[x - shown.x:, y - shown.y:][:image.shape[0], :image.shape[1]] = image
 
+    def make_room(self) -> None:
+        """It has all the room there is."""
+
     def place(self, layer: str, opacity: float) -> None:
         if layer in self._layers:
             self._opacity[layer] = opacity

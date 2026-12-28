@@ -31,10 +31,11 @@ class Controls:
     tool: str = "paint"     # what the left button does in the scene: a key of ui.tools.TOOLS
     brush_charge: str = "+"  # what the brush paints under a potential that uses charges: one of registry.CHARGES
     ui_open: bool = True    # panel visible
+    ui_scale: float = 1.0   # how large the panels are, relative to what suits the window
     help_open: bool = False     # the list of keys is shown
     resolution: ResolutionRequest = field(default_factory=ResolutionRequest)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "Controls":
         return cls(**{spec.attribute: spec.default for spec in settings.params.values() if spec.owner == "controls"},
-                   fps_cap=settings.fps_target if settings.fps_cap is None else settings.fps_cap)
+                   fps_cap=settings.fps_target if settings.fps_cap is None else settings.fps_cap, ui_scale=settings.ui_scale)

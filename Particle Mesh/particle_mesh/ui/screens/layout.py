@@ -11,9 +11,12 @@ from particle_mesh.ui.kit.ui import ui_scale
 MARGIN, GAP = T.LG, T.MD            # to the edge of the window, between two cards
 BAR, DOCK = 48, 60                  # height of the cards at the top and at the bottom
 INSPECTOR, RAIL = 352, 60           # widths
-STATUS, RAMP = 324, 176             # width of the status card, and of the colours in the legend
+STATUS, RAMP = 324, 176             # width of the status card, and of the colours in the legend...
+SHORT_STATUS, SHORT_RAMP = 280, 96  # ...in a window that is not ROOMY
 PAD = 16                            # inside a card
-SMALLEST = 1280, 720                # the window that all of it fits into. In a smaller one everything is smaller
+# Windows, in logical pixels. In one smaller than ROOMY some cards leave something out, in one that is not even FAIR more of
+# them do. SMALLEST: all of it still fits into that; for a smaller one everything is made smaller
+ROOMY, FAIR, SMALLEST = (1600, 900), (1280, 720), (1096, 616)
 
 
 def fitting_scale(width: int, height: int, factor: float = 1.0) -> float:
@@ -30,6 +33,24 @@ class Places(NamedTuple):
     def of(cls, window: Rect) -> "Places":
         width = window.w - 2 * MARGIN - INSPECTOR - GAP
         return cls(window, Rect(MARGIN, MARGIN, width, window.h - 2 * MARGIN))
+
+    @property
+    def roomy(self) -> bool:
+        return self.window.w >= ROOMY[0] and self.window.h >= ROOMY[1]
+
+    @property
+    def fair(self) -> bool:
+        return self.window.w >= FAIR[0] and self.window.h >= FAIR[1]
+
+    @property
+    def status(self) -> float:
+        """Width of the status card."""
+        return STATUS if self.roomy else SHORT_STATUS
+
+    @property
+    def ramp(self) -> float:
+        """Width of the colours in the legend."""
+        return RAMP if self.roomy else SHORT_RAMP
 
     @property
     def inspector(self) -> Rect:
@@ -60,7 +81,7 @@ class Places(NamedTuple):
 
     def bottom_middle(self, width: float, right_card: float) -> Rect | None:
         """Between the status card and one of the width right_card. None: there is no room for that."""
-        left, right = self.free.x + STATUS + GAP, self.free.right - right_card - GAP
+        left, right = self.free.x + self.status + GAP, self.free.right - right_card - GAP
         if width > right - left:
             return None
         x = round(self.free.centre[0] - width / 2)

@@ -21,6 +21,7 @@ from particle_mesh.ui.screens.parts import Parts
 HEAD, SWITCH, DIAL = 38, 34, 52         # heights
 COLORS = [f"color.{key}" for key in (color_modes.AUTO, *color_modes.MODES)]
 COLOR_COLUMNS = 3
+FOLDED = {"gas", "field", "resolution"}         # at the start, in a window that has no room for all of them
 
 
 def inspector(parts: Parts, places: Places) -> Panel:
@@ -30,10 +31,10 @@ def inspector(parts: Parts, places: Places) -> Panel:
         """Which widgets there are depends on this."""
         engine = session.engine
         notes = tuple(key for keys in readouts.NOTES.values() for key in keys if parts.readings.text(key))
-        return engine.potential_type, engine.pressure_model, notes
+        return engine.potential_type, engine.pressure_model, notes, frozenset(parts.folded)
 
     return Panel("inspector", places.inspector, build=lambda panel: _Sections(parts, panel).all(), structure=structure,
-                 fit=True, color=parts.color)
+                 fit=True, color=parts.color, folded=parts.folded)
 
 
 class _Sections:

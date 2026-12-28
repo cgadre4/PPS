@@ -119,6 +119,20 @@ class Scene:
         self.app_ui.draw(self.interface, self.now)
         self.draw()
 
+    def draw_with_cards_of_another_size(self):
+        """Those that take the place of the ones on the screen: another texture. They have been painted before that."""
+        self.draw_with_the_cards()
+        if not hasattr(self, "others"):
+            self.app_ui.session.controls.ui_scale = 1.2
+            app_ui = AppUi(self.app_ui.session, before=self.app_ui)
+            self.others = app_ui, UiTiles(self.camera.width, self.camera.height, app_ui.ui.scale)
+            while not app_ui.complete:
+                app_ui.draw(self.others[1], self.now)
+        (self.app_ui, self.interface), self.others = self.others, (self.app_ui, self.interface)
+        self.interface.make_room()
+        self.app_ui.begin()
+        self.draw_with_the_cards()
+
     def draw_with_an_interface(self):
         self.shade = 255 - getattr(self, "shade", 128)
         part = SimpleNamespace(x=100, y=100, pixels=np.full((300, 200, 4), self.shade, np.uint8), of=(100, 100, 300, 400))
@@ -333,6 +347,7 @@ class Scene:
 
 
 @pytest.mark.parametrize("action", ["step", "draw", "draw_with_tiles", "draw_with_torch", "draw_with_the_cards",
+                                    "draw_with_cards_of_another_size",
                                     "zoom_and_draw", "zoom_deeper_and_draw",
                                     "fit_and_draw_the_edge", "draw_without_dots", "change_palette_and_draw",
                                     "zoom_with_arrows", "cover_the_arrows", "measure_the_forces",
