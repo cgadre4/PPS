@@ -36,8 +36,9 @@ from particle_mesh.runtime.device import Readback
 # painted disks get their speeds in the step after the press
 INTERVAL = 0.5
 SETTLING_STEPS = 5
-# Beyond this many particles only every so many-th is looked at
-SAMPLED_FROM = 25_000_000
+# Beyond this many particles only every so many-th is looked at. Sampling the field takes torch 126 ms for 100 million (see
+# orbits.Turn), so this is about 3 ms, and one part in a thousand of the kinetic energy is noise
+SAMPLED_FROM = 2_000_000
 # The median and the 99th percentile of the speeds come from at most so many
 SPEED_SAMPLE = 200_000
 FASTEST_SHARE = 0.99
@@ -110,11 +111,6 @@ def _pair_energy(pos: torch.Tensor, charge: torch.Tensor, table: tuple[torch.Ten
     total -= 0.5 * values[0].double() * charge.double().square().sum()          # everybody with himself
 
 
-def _knows_potential(engine):
-    """Whether the forces of the present scene come from a potential."""
-    return not (engine.potential.crowded and engine.crowding.value > 1)
-
-
 # ---------------------------------------------------------------------- the sums
 
 def _phi_at(solver, corners):
@@ -128,11 +124,9 @@ def _mesh_sums(engine, dt, stride, sums):
     """Add all but the count and the speeds to sums. From pieces, because the corners of 100 million cells are large."""
     solver, damping, potential = engine.pm_solver, math.exp(-engine.friction * dt), engine.potential
     ux, uy = engine.uniform_acceleration
-    own = math.nan
-    if _knows_potential(engine):
-        params = solver.kernel_params or potential.shape(engine.force_params)
-        cell, reach = engine.grid.cell_size, engine.grid.isolated_size // 2 * engine.grid.cell_size
-        own = solver.strength * _self_energy(potential, params, cell, reach, solver.cic_deconvolve and potential.deconvolve)
+    params = solver.kernel_params or potential.shape(engine.force_params)
+    cell, reach = engine.grid.cell_size, engine.grid.isolated_size // 2 * engine.grid.cell_size
+    own = solver.strength * _self_energy(potential, params, cell, reach, solver.cic_deconvolve and potential.deconvolve)
     for start in range(0, engine.num_active, CHUNK * stride):
         part = slice(start, min(start + CHUNK * stride, engine.num_active), stride)
         pos, vel, charge = engine.pos[part], engine.vel[part], engine.masses[part].float()
@@ -171,15 +165,20 @@ class _Measurement:
         n = engine.num_active
         if n == 0:
             return
+        some = -(-n // SPEED_SAMPLE)
         if engine.solver.has_field:
             _mesh_sums(engine, dt, stride, self.sums)
             self.sums[COUNT] = n - engine.particles.escaped[0]
-            live = engine.pos[:n, 0] >= ALIVE_MIN
+            live = engine.pos[:n:some, 0] >= ALIVE_MIN
         else:
             live = engine.particles.inside(engine.pos[:n])
             self._pairs(engine, dt, live)
             self.sums[COUNT] = live.sum()
-        self._speeds(engine.vel[:n], live)
+            live = live[::some]
+        if engine.potential.crowded:        # what the forces are divided by, exactly: its `value` is rounded and late
+            _, held, _ = engine.crowding.save()
+            self.sums[POTENTIAL].masked_fill_(held > 1.0, math.nan)         # which stays, whatever is added to it
+        self._speeds(engine.vel[:n:some], live)
 
     def _pairs(self, engine, dt, live):
         n, potential, params, inside = engine.num_active, engine.potential, engine.force_params, live.float()
@@ -187,17 +186,13 @@ class _Measurement:
         ax, ay = engine.solver.solve(pos, mass, potential, params)
         ux, uy = engine.uniform_acceleration
         _add(self.sums, pos, engine.vel[:n], ax + ux, ay + uy, inside, engine, dt, math.exp(-engine.friction * dt))
-        if not _knows_potential(engine):
-            self.sums[POTENTIAL] = math.nan
-            return
         table = engine.pot_manager.radial_potential(potential, params.unit())
         charge = mass.float() * inside * math.sqrt(potential.strength(params, n))
         self._rest = _pair_energy(pos, charge, table, self.sums[POTENTIAL])
 
     def _speeds(self, vel, live):
         """The percentiles of the speeds, as they are: half a step does not matter to them."""
-        stride = -(-len(vel) // SPEED_SAMPLE)
-        speed = torch.where(live[::stride], vel[::stride].norm(dim=1), torch.inf).sort().values
+        speed = torch.where(live, vel.norm(dim=1), torch.inf).sort().values
         last = (torch.isfinite(speed).sum() - 1).clamp(min=0)
         places = torch.stack(((last * FASTEST_SHARE).long(), last // 2))
         found = speed.gather(0, places)

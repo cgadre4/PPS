@@ -125,6 +125,20 @@ def test_a_collapse_keeps_momentum_and_energy(make_engine, solver):
     assert now.particles == engine.num_active and fastest > 100.0 * before.kinetic
 
 
+def test_a_large_scene_is_only_sampled(make_engine, monkeypatch):
+    """Every particle of 100 million would take the GPU an eighth of a second."""
+    monkeypatch.setattr(conservation, "SAMPLED_FROM", 1000)
+    engine, watch, looked = make_engine(4500), Conservation(), []
+    corners = engine.pm_solver.corners
+    monkeypatch.setattr(engine.pm_solver, "corners", lambda pos: looked.append(len(pos)) or corners(pos))
+    for i in range(SETTLING_STEPS + 2):
+        engine.step(DT)
+        watch.update(engine, float(i))
+    assert looked and set(looked) == {900}
+    assert watch.latest.particles == 4500
+    assert watch.latest.motion == pytest.approx(totals(engine).motion, rel=0.05)
+
+
 def test_an_empty_scene(make_engine):
     engine = make_engine(0)
     assert totals(engine) == (0, (0.0, 0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
@@ -247,9 +261,12 @@ def test_particles_that_leave(run):
     assert run.watch.drift is None and run.watch.text == "3 particles left"
 
 
-def test_crowded_atoms_have_no_energy_to_compare(make_engine):
-    engine = make_engine(20_000)
+@BOTH
+def test_crowded_atoms_have_no_energy_to_compare(make_engine, solver):
+    engine = make_engine(20_000 if solver == "pm" else 2000, solver)
     engine.set_potential("lennard_jones")
+    if solver == "nbody":
+        engine.pos[:2000] = (engine.pos[:2000] - CX) * 0.2 + CX
     engine.step(DT)
     engine.step(DT)
     assert engine.crowding.value > 1 and totals(engine).potential is None
@@ -258,6 +275,10 @@ def test_crowded_atoms_have_no_energy_to_compare(make_engine):
     engine.step(DT)
     engine.step(DT)
     assert engine.crowding.value == 1 and totals(engine).potential < 0.0        # they hold on to each other
+    tile, _, seen = engine.crowding.save()
+    engine.crowding.restore((tile, torch.tensor(1.2, device=DEVICE), seen))     # a little is enough, though it rounds to 1
+    engine.step(DT)
+    assert engine.crowding.value == 1 and totals(engine).potential is None
 
 
 def test_an_update_never_waits(run, monkeypatch):
