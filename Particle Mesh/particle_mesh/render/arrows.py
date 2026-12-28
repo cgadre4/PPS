@@ -4,8 +4,9 @@ feet. They are drawn as light lines on wider dark ones, so that they show on eve
 """
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
+import numpy as np
 import torch
 
 from particle_mesh.geometry import ViewSpec
@@ -13,6 +14,7 @@ from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render.follow import Follower
 from particle_mesh.render.frame_presenter import Stroke
 from particle_mesh.render.ggui_present import VERTEX_POSITION, VERTEX_STRIDE
+from particle_mesh.runtime.device import host_buffer
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewWindow
 
@@ -46,16 +48,14 @@ def strokes(screen_h: int) -> tuple[Stroke, ...]:
 class ForceArrows:
     """
     Builds the arrows' line vertices on the simulation device, in as few operations as possible: launching them is what
-    the arrows cost. After the first frame it uploads nothing, because even a tiny tensor would wait for the GPU and so
-    defeat the overlapped frames.
+    the arrows cost. After the first frame it uploads nothing in the usual way, because even a tiny tensor would wait for the
+    GPU and so defeat the overlapped frames.
     """
 
-    def __init__(self, view: ViewSpec, settings: Settings, clock: Callable[[], float] = time.perf_counter,
-                 avoid: tuple[slice, slice] | None = None):
+    def __init__(self, view: ViewSpec, settings: Settings, clock: Callable[[], float] = time.perf_counter):
         """view: the picture's size (geometry.ViewSpec). settings: the arrows' shape. clock: seconds, for the range of
-        forces that follows the picture. avoid: render cells along x and y that no arrow starts in or close to."""
+        forces that follows the picture."""
         self.view = view
-        self.avoid = avoid
         # In render cells, but as far apart on the screen whatever their size
         self.spacing = max(1, round(_pixels(SPACING, view.screen_h) / view.cell))
         self.length_scale = settings.arrow_length_scale
@@ -65,22 +65,39 @@ class ForceArrows:
         self.range = Follower(clock, time_constant=TIME_CONSTANT)       # of the logarithms to base 2 of the forces
         self._scene = None
         self._feet = None               # (count, 2): the render cells the arrows start in
+        self._covered: tuple = ()       # what lies over the picture: see set_covered
         self._free = None               # (count,): there may be an arrow
         self._zero_length = None        # their vertices, (count, VERTICES_PER_ARROW, VERTEX_STRIDE)
         self._shape = None              # (2, 2 * VERTICES_PER_ARROW): shaft (x, y) -> offsets of the vertices
         self._samples = None            # where to sample the forces: see _sample_points
         self._samples_key = None
 
+    def set_covered(self, rects: Sequence[tuple[float, float, float, float]]) -> None:
+        """What lies over the picture: x, y, width and height in screen pixels, y down. GGUI draws lines after everything else,
+        so no arrow starts there or close by. For every frame: it only does something if they are others than before."""
+        rects = tuple(map(tuple, rects))
+        if rects != self._covered:
+            self._covered, self._free = rects, None
+
+    def _free_of(self, rects, device):
+        """(count,): whether the foot is not in one of these, nor within half a spacing of it."""
+        cell, half = self.view.cell, self.spacing // 2
+        x, y = (half + self.spacing * np.arange(size // self.spacing) for size in (self.view.width, self.view.height))
+        free = np.ones((len(x), len(y)), bool)
+        for left, top, width, height in rects:
+            low = self.view.screen_h - top - height
+            columns, rows = ((at > start / cell - half) & (at < (start + size) / cell + half)
+                             for at, start, size in ((x, left, width), (y, low, height)))
+            free[np.ix_(columns, rows)] = False
+        host = host_buffer((self.count,), torch.bool)
+        host.numpy()[:] = free.ravel()
+        return host.to(device, non_blocking=True)           # torch keeps such memory until it has been copied
+
     def _build_constants(self, device):
         half = self.spacing // 2
         self._feet = torch.cartesian_prod(*(
             torch.arange(half, half + size // self.spacing * self.spacing, self.spacing, device=device,
                          dtype=torch.float32) for size in (self.view.width, self.view.height)))
-        self._free = torch.ones(self.count, dtype=torch.bool, device=device)
-        if self.avoid is not None:
-            near = [(place > cells.start - half) & (place < cells.stop + half)
-                    for place, cells in zip(self._feet.unbind(1), self.avoid, strict=True)]
-            self._free = ~(near[0] & near[1])
         view = torch.tensor([self.view.width, self.view.height], device=device)
         self._zero_length = torch.zeros((self.count, VERTICES_PER_ARROW, VERTEX_STRIDE), device=device)
         self._zero_length[..., VERTEX_POSITION] = (self._feet / view)[:, None]
@@ -98,6 +115,8 @@ class ForceArrows:
         """(solver.corners and gas_corners of the feet, (count,) mask of those with an arrow), cached while the camera,
         the mesh and the grid of the gas stay the same."""
         solver = engine.pm_solver
+        if self._free is None:
+            self._free, self._samples_key = self._free_of(self._covered, engine.device), None
         key = window, engine.grid_version, solver.gas and solver.gas.cell_size
         if self._samples_key != key:
             world = (self._feet + 0.5) / window.scale       # the centre of the foot's render cell

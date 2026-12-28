@@ -132,7 +132,7 @@ Layers, lowest first; a module imports only from its own or lower ones (`test_la
 | `render/density.py`, `tone.py`, `footprint.py`, `color_modes.py`, `exposure.py`, `follow.py`, `palettes.py`, `colormap.py` | from counts to colours: the curve, dots, hues, exposure |
 | `render/ggui_window.py`, `window_shader.py`, `spirv.py` | the window with our shader, only for Taichi 1.7.4: it looks up pictures of numbers and draws the user interface; how the image that it reads is laid out; the assembler |
 | `render/ui_tiles.py`, `glass.py`, `compose.py` | the cards for the shader, as tiles, and the blurred picture behind them; the same with torch, for other windows and as the reference of the tests |
-| `render/potential.py`, `arrows.py`, `legend.py`, `viewport.py`, `camera.py` | potential view, force arrows, legend bar, sampling the mesh, camera |
+| `render/potential.py`, `arrows.py`, `legend.py`, `viewport.py`, `camera.py` | potential view, force arrows, legend, sampling the mesh, camera |
 | `render/frame_presenter.py`, `ggui_present.py` | from device image to window; the only use of Taichi's private canvas API |
 | `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `readouts.py`, `menus.py` | everything the user can see, set and ask for, without a window |
 | `ui/input.py`, `win32.py`, `router.py`, `canvas_layer.py`, `gestures.py` | what keys and mouse report, the window hook, which layer gets it, what the mouse does in the scene |
@@ -210,7 +210,7 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 - The viewport is measured in **render cells**, everything the user points at in screen pixels. Multiply a cell index by `view.cell` before you divide by the zoom, and test with multipliers 2 and 4: at 1 this kind of bug does not show.
 - A colour means particles per world unit squared, the same at every zoom and render multiplier; averages are taken in linear light. The more the densest places hold, the darker the middle of the ramp (`tone.DEEP`). The brightness is always the density, colour modes only add a hue. Few particles, or many from near by, are drawn as dots (a Gaussian blur of the counts). Those are brighter than their density says; the legend's numbers are not (`footprint.spread` returns the factor).
 - Exposure, colour scales and arrow lengths are measured on the picture, read back without a wait and followed smoothly. Whatever replaces all particles at once raises `engine.scene_version`, so that they jump instead.
-- Whoever changes a curve or a scale changes its `ColorScale` with it: `test_legend.py` compares bar and picture.
+- Whoever changes a curve or a scale changes its `ColorScale` with it: `test_legend.py` compares legend and picture.
 - Never write to an image after `FramePresenter.submit`: its copy is still running.
 
 **Input:**

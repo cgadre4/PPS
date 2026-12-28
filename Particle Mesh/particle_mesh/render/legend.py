@@ -1,21 +1,18 @@
 """
-What the colours of a picture stand for: as numbers and words for the panel (Legend), and as a bar with the colours
-themselves, drawn into the image (LegendBar).
+What the colours of a picture stand for: as numbers and words (Legend), and as the colours themselves (LegendRamp), both for
+the user interface.
 """
 from collections.abc import Callable, Hashable
 from typing import NamedTuple
 
+import numpy as np
 import torch
 
-from particle_mesh.geometry import ViewSpec
 from particle_mesh.number_text import format_number
-from particle_mesh.render.colormap import ALPHA
+from particle_mesh.runtime.device import Readback
 
-# In pixels of a screen of 1080 lines
-LENGTH, THICKNESS = 280, 14
-MARGIN = 24                         # to the corner of the picture
-EDGE = 1                            # a dark line around the bar, for bright pictures
-EDGE_COLOR = ALPHA + 0x0C0A0A
+COLORS = 256                        # in the ramp
+EVERY = 12                          # calls from one ramp to the next while the exposure moves
 
 
 class Legend(NamedTuple):
@@ -39,28 +36,28 @@ class ColorScale(NamedTuple):
     color_map: torch.Tensor
 
 
-class LegendBar:
-    """Draws the colours of a scale into the lower right corner of the picture."""
+class LegendRamp:
+    """The colours of a scale on the CPU, a few frames late: it never waits for the device."""
 
-    def __init__(self, view: ViewSpec):
-        """view: the size of the picture."""
-        pixels = view.screen_h / 1080 / view.cell                   # render cells per pixel of a screen of 1080 lines
-        length, thickness, margin, edge = (max(1, round(size * pixels)) for size in (LENGTH, THICKNESS, MARGIN, EDGE))
-        self.length = min(length, view.width - 2 * margin)
-        x, y = view.width - margin - self.length, margin
-        self._bar = slice(x, x + self.length), slice(y, y + thickness)
-        self.around = slice(x - edge, x + self.length + edge), slice(y - edge, y + thickness + edge)
-        self._colors = self._scale = None
+    def __init__(self):
+        self._colors: np.ndarray | None = None
+        self._of = None, None           # (key, color_map) of the last ones that were asked for
+        self._reading: Readback | None = None
+        self._calls = 0                 # since then
 
-    def colors(self, scale: ColorScale) -> torch.Tensor:
-        """(length,) the packed colours of the bar."""
-        last = self._scale
-        if last is None or last.key != scale.key or last.color_map is not scale.color_map:
-            self._colors = scale.colors(self.length)
-        self._scale = scale
+    def poll(self, scale: ColorScale | None) -> np.ndarray | None:
+        """Once per frame: (COLORS, 3) uint8, evenly from low to high, the newest that have arrived. None: none yet, or there
+        is no scale."""
+        self._calls += 1
+        if scale is None:
+            self._colors, self._of, self._reading = None, (None, None), None
+            return None
+        key, color_map = self._of
+        other_palette = color_map is not scale.color_map
+        if other_palette or (scale.key != key and self._reading is None and self._calls >= EVERY):
+            self._reading = Readback(scale.colors(COLORS))
+            self._of, self._calls = (scale.key, scale.color_map), 0
+        if self._reading is not None and (packed := self._reading.poll()) is not None:
+            self._colors = np.array(packed, np.int32).view(np.uint8).reshape(COLORS, 4)[:, :3].copy()
+            self._reading = None
         return self._colors
-
-    def draw(self, image: torch.Tensor, colors: torch.Tensor, edge: int = EDGE_COLOR) -> None:
-        """image: [x, y], packed colours like `colors` and `edge`; or all of them are numbers."""
-        image[self.around] = edge
-        image[self._bar] = colors[:, None]

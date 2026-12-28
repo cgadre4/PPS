@@ -15,6 +15,7 @@ from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.color_modes import MODES
 from particle_mesh.render.compose import UiPlane
 from particle_mesh.render.follow import EVERY
+from particle_mesh.render.legend import LegendRamp
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.render.ui_tiles import Ring
 from particle_mesh.view_state import ViewState
@@ -179,6 +180,16 @@ class Scene:
         self.zoom()
         self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera))
 
+    def cover_the_arrows(self):
+        """A card appears or goes, and the legend asks for its colours, as it does with every new palette."""
+        self.covered = not getattr(self, "covered", False)
+        self.renderer.set_covered([(100.0, 100.0, 400.0, 300.0)] if self.covered else [])
+        self.palette = self.palettes.cycle(self.palette)
+        self.draw()
+        self.ramp = getattr(self, "ramp", None) or LegendRamp()
+        self.ramp.poll(self.renderer.scale)
+        self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera))
+
     def measure_the_forces(self):
         """In the frames of a measurement of what the arrows show, with a uniform field."""
         self.eng.uniform_gravity_mag = 50.0
@@ -289,7 +300,7 @@ class Scene:
 
 @pytest.mark.parametrize("action", ["step", "draw", "draw_with_torch", "zoom_and_draw", "zoom_deeper_and_draw",
                                     "fit_and_draw_the_edge", "draw_without_dots", "change_palette_and_draw",
-                                    "zoom_with_arrows", "measure_the_forces",
+                                    "zoom_with_arrows", "cover_the_arrows", "measure_the_forces",
                                     "zoom_the_potential", "measure_the_potential",
                                     "measure_the_exposure", "draw_a_new_scene",
                                     "drag_the_exposure", "drag_the_exposure_zoomed_out",

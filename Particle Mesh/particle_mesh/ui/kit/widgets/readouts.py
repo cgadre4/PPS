@@ -57,20 +57,21 @@ class ColorBar(Widget):
     """The colour ramp of the picture with numbers under it."""
 
     def __init__(self, key: str, rect: Rect, ramp: Live[np.ndarray], title: Live[str],
-                 ticks: Live[Sequence[tuple[float, str]]], unit: str = "", tip: Tip | None = None):
+                 ticks: Live[Sequence[tuple[float, str]]], unit: Live[str] = "", tip: Tip | None = None):
         """ramp: (n, 3) uint8. ticks: (position 0..1, text). unit: at the right end of the title's line."""
         super().__init__(key, rect, tip)
         self.ramp, self.title, self.ticks, self.unit = ramp, title, ticks, unit
 
     def state(self) -> Hashable:
-        return current(self.ramp).tobytes(), current(self.title), tuple(current(self.ticks))
+        return current(self.ramp).tobytes(), current(self.title), current(self.unit), tuple(current(self.ticks))
 
     def look(self) -> Hashable:
         return self.state()             # nothing else changes it
 
     def draw(self, c: Ctx) -> None:
         x, y, w, h = self.rect
-        n = c.text(x + w, y + 7, self.unit, "caption", T.TEXT_3, "r") + 8 if self.unit else 0
+        unit = current(self.unit)
+        n = c.text(x + w, y + 7, unit, "caption", T.TEXT_3, "r") + 8 if unit else 0
         c.text(x, y + 7, current(self.title), "caption", T.TEXT_2, room=w - n)
         c.gradient(Rect(x, y + h / 2 - 4, w, 8), current(self.ramp), 4)
         for at, text in current(self.ticks):

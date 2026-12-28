@@ -307,7 +307,7 @@ def look(label, lit=True):
     WIN.read_back = False
     if not ARGS.visible:
         width, height = WIN.last_image.shape[:2]
-        scene = WIN.last_image[width // 5:, height // 20:]          # without the panel and the legend
+        scene = WIN.last_image[width // 5:, height // 10:]          # without the panel and the legend
         expect(np.isfinite(scene[::3, ::3]).all(), f"{label}: a frame with colours that are no numbers")
         expect(not lit or lit_fraction(scene) > 0.0, f"{label}: empty frame")
 

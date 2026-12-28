@@ -1,21 +1,23 @@
-"""The legend: its numbers are those that the colours were made with, and its bar has the colours of the picture."""
+"""The legend: its numbers are those that the colours were made with, and its colours are those of the picture."""
 import math
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import torch
 
-from fakes import FakeImGui
-from particle_mesh.geometry import ViewSpec
+from fakes import FakeEngine, FakeImGui
 from particle_mesh.kernels.interface import SUMS
 from particle_mesh.kernels.torch_impl import splat_view
 from particle_mesh.render import color_modes
 from particle_mesh.render.density import DensityPicture, Picture
-from particle_mesh.render.legend import EDGE_COLOR, Legend, LegendBar
+from particle_mesh.render.legend import EVERY, ColorScale, Legend, LegendRamp
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.render.potential import PotentialPicture
 from particle_mesh.render.tone import MAX_ENTRIES
+from particle_mesh.render.ui_tiles import UiTiles
+from particle_mesh.ui.cards import CardsLayer, legend_ticks
 from particle_mesh.view_state import ViewState
 from support import DEVICE, TEST_SETTINGS, make_session
 
@@ -27,19 +29,71 @@ def test_numbers_are_short():
     assert Legend("Speed", "units/s", -0.012345, 12345.0).text == "Speed: -0.0123 to 12.3 k units/s"
 
 
-@pytest.mark.parametrize("screen,cell,length,thickness", [((3840, 2160), 1, 560, 28), ((3840, 2160), 4, 140, 7),
-                                                          ((1920, 1080), 1, 280, 14)])
-def test_the_bar_is_as_large_on_every_screen(screen, cell, length, thickness):
-    view = ViewSpec(*screen, cell)
-    image = torch.zeros((view.width, view.height), dtype=torch.int32)
+def scale_of(value, key="key", color_map=None):
+    """A scale of COLORS equal colours."""
+    color_map = COLORS if color_map is None else color_map
+    return ColorScale(Legend("Density", "", 0.0, 1.0), lambda n: torch.full((n,), value, dtype=torch.int32, device=DEVICE), key,
+                      color_map)
+
+
+def arrived(ramp, scale):
+    """What a ramp says once the device is done."""
+    ramp.poll(scale)
+    if DEVICE.type == "cuda":
+        torch.cuda.synchronize()
+    return ramp.poll(scale)
+
+
+def test_the_ramp_has_the_colours_of_the_scale():
     picture = DensityPicture()
-    picture.draw(Picture(torch.ones((8, 8), dtype=torch.int32), 1.0), COLORS.cpu(), ViewState())
-    bar = LegendBar(view)
-    bar.draw(image, bar.colors(picture.scale))
-    lit = (image != 0) & (image != EDGE_COLOR)
-    x, y = lit.any(dim=1).nonzero().view(-1), lit.any(dim=0).nonzero().view(-1)
-    assert (len(x), len(y)) == (length, thickness) and lit.sum() == length * thickness
-    assert x[0] > view.width / 2 and view.width - x[-1] == y[0] + 1         # in the lower right corner
+    picture.draw(Picture(torch.ones((8, 8), dtype=torch.int32, device=DEVICE), 1.0), COLORS, ViewState())
+    colors = arrived(LegendRamp(), picture.scale)
+    assert colors.shape == (256, 3) and colors.dtype == np.uint8
+    packed = picture.scale.colors(256).cpu().numpy().view(np.uint8).reshape(256, 4)
+    assert np.array_equal(colors, packed[:, :3])
+
+
+def test_the_ramp_is_read_again_when_it_is_another():
+    ramp = LegendRamp()
+    first = arrived(ramp, scale_of(0x112233))
+    assert first[0].tolist() == [0x33, 0x22, 0x11]
+    assert arrived(ramp, scale_of(0x445566)) is first               # the same key: the same colours
+    # While the exposure moves, now and then; the ones before stay until then
+    moving = [arrived(ramp, scale_of(0x445566, key=k))[0, 0] for k in range(EVERY)]
+    assert moving[0] == 0x33 and moving[-1] == 0x66
+    assert arrived(ramp, scale_of(0x778899, key=EVERY - 1, color_map=COLORS.clone()))[0, 0] == 0x99     # a palette: at once
+    assert ramp.poll(None) is None
+    assert arrived(ramp, scale_of(1))[0, 0] == 1
+
+
+def test_the_numbers_under_the_colours():
+    assert legend_ticks(Legend("Density", "", 1.0, 100.0, "log")) == [(0.0, "1"), (0.5, "10"), (1.0, "100")]
+    assert legend_ticks(Legend("Charge", "", -3.0, 3.0)) == [(0.0, "-3"), (0.5, "0"), (1.0, "3")]
+
+
+def test_the_card_of_the_legend():
+    scale = scale_of(0x112233)
+    renderer = SimpleNamespace(picture=TEST_SETTINGS.view, render_multiplier=1, frosted=False, scale=None, legend=None)
+    session = make_session(FakeEngine(), renderer=renderer)
+    cards, plane = CardsLayer(session), UiTiles(session.camera.width, session.camera.height, 1.0)
+
+    def shown(time):
+        for _ in range(2):
+            cards.draw(plane, time)
+            if DEVICE.type == "cuda":
+                torch.cuda.synchronize()
+        return cards.legend.visible and cards.legend.widgets[0].ticks()[-1][1]
+    assert shown(0.0) is False                                      # nothing is known yet
+    renderer.scale, renderer.legend = scale, scale.legend
+    assert shown(1.0) == "1"
+    rect = cards.ui.covered()[-1]
+    assert cards.hit(rect.x + rect.w / 2, rect.y + rect.h / 2) and rect.x > session.camera.width / 2
+    renderer.legend = scale.legend._replace(high=2.0)
+    assert shown(1.1) == "1" and shown(1.3) == "2"                  # not in every frame, one could not read it
+    renderer.legend = Legend("Speed", "units/s", 0.0, 9.0)
+    assert shown(1.31) == "9"                                       # something else: at once
+    renderer.scale = renderer.legend = None
+    assert shown(2.0) is False and not cards.hit(rect.x + rect.w / 2, rect.y + rect.h / 2)
 
 
 def test_the_bar_ends_where_a_table_that_would_be_too_long_does():
@@ -102,17 +156,33 @@ def test_the_bar_of_the_potential(low, high, signed, ends):
     assert any(abs((c & 0xFF) - b) <= 6 for c in near.tolist() for b in bar)
 
 
-def test_no_arrow_starts_on_the_bar(make_engine):
+@pytest.mark.parametrize("multiplier", [1, 4])
+def test_no_arrow_starts_under_a_card(make_engine, multiplier):
     engine = make_engine(5000)
     engine.precompute_kernel()
     engine.step(1e-3)
     renderer, camera = MeshRenderer(engine.kernels, TEST_SETTINGS), make_session(engine).camera
-    lines = renderer._arrows.vertices(engine, renderer.window(camera)).view(-1, 6, 12)[..., :2].cpu()
-    feet = lines[:, 0] * torch.tensor([renderer.picture.width, renderer.picture.height])
-    there = (lines[:, 1] != lines[:, 0]).any(dim=1)
-    x, y = renderer._bar.around
-    on_it = (feet[:, 0] > x.start) & (feet[:, 0] < x.stop) & (feet[:, 1] < y.stop)
-    assert there[~on_it].any() and not there[on_it].any() and on_it.any()
+    renderer.set_covered([(700.0, 0.0, 200.0, 150.0)])
+    if multiplier != 1:
+        renderer.set_render_multiplier(multiplier)             # it still knows
+    screen_w, screen_h = renderer.picture.screen_w, renderer.picture.screen_h
+
+    def arrows():
+        """Where they start, in screen pixels, y down; and whether there is one."""
+        lines = renderer._arrows.vertices(engine, renderer.window(camera)).view(-1, 6, 12)[..., :2].cpu()
+        feet = lines[:, 0] * torch.tensor([screen_w, -screen_h]) + torch.tensor([0, screen_h])
+        return feet[:, 0], feet[:, 1], (lines[:, 1] != lines[:, 0]).any(dim=1)
+    x, y, there = arrows()
+    half = renderer._arrows.spacing * renderer.picture.cell / 2
+    under = (x > 700.0) & (x < 900.0) & (y < 150.0)
+    near = (x > 700.0 - half) & (x < 900.0 + half) & (y < 150.0 + half)
+    assert under.any() and not there[under].any() and there[~near].all()
+    free = renderer._arrows._free
+    renderer.set_covered([(700, 0, 200, 150)])
+    arrows()
+    assert renderer._arrows._free is free               # the same cards: nothing is worked out again
+    renderer.set_covered([])
+    assert arrows()[2].all()
 
 
 def test_a_flat_potential_has_no_legend():

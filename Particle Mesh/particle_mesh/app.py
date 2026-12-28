@@ -145,6 +145,7 @@ class App:
         active_map = self.palettes.get(view.palette)
         self.cards.draw(self.interface, frame.pointer.time)
         self.interface.ring(self.canvas_layer.ring)
+        self.mesh_renderer.set_covered(self.cards.ui.covered())
         if engine.num_active > 0:
             # Density or potential view and force arrows; possibly those of the previous frame (FramePresenter)
             self.mesh_renderer.render_particles(canvas, engine, self.camera, active_map, view, counts,

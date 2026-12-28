@@ -8,7 +8,7 @@ import torch
 
 # Opaque alpha in the packed RGBA8 word (little-endian bytes R, G, B, A), as a signed int32
 ALPHA = -(1 << 24)  # 0xFF000000
-# A window takes pictures of up to this many colours as 16-bit numbers. The numbers above are for what is drawn over them
+# A window takes pictures of up to this many colours as 16-bit numbers. The numbers above are for what is drawn into them
 MAX_COLORS = 252 * 256
 
 

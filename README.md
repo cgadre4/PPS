@@ -69,8 +69,8 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Esc | **Cancel**. End a drag or close the help; twice in a row: quit |
 | Ctrl+Q | **Quit**. Close the program |
 
-The bar in the lower right corner shows the colours from the lowest to the highest value; the numbers are in the panel under
-VIEW. Everything else is in the panel, too: what the colours show, palettes, exposure and contrast, forces and their
+The card in the lower right corner says what the colours stand for, from the lowest to the highest value. Everything else is in
+the panel: what the colours show, palettes, exposure and contrast, forces and their
 strength, time scale, drag, gas, spawning from an image, resolution and frame rate cap.
 
 What the brush paints depends on the force:

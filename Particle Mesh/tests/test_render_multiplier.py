@@ -15,7 +15,7 @@ from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.ui.image_loader import load_image_particles
 from particle_mesh.view_state import ViewState
-from support import DEVICE, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W, without_legend
+from support import DEVICE, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W
 from test_presenter import RecordingCanvas
 from test_tone import brightness
 
@@ -112,7 +112,7 @@ def test_things_are_drawn_where_the_cursor_put_them(make_engine, headless_canvas
     eng.pos[:50] = torch.tensor(camera.screen_to_world(pixel[0] + 0.5, pixel[1] + 0.5))
     eng.num_active = 50
     renderer.render_particles(canvas, eng, camera, ramp, ViewState())
-    lit = np.argwhere(without_legend(window.get_image_buffer_as_numpy())[..., 1] > 0.5)
+    lit = np.argwhere(window.get_image_buffer_as_numpy()[..., 1] > 0.5)
     assert len(lit) >= multiplier ** 2 / 2                  # GGUI blends neighbouring cells, which rounds the corners
     cell = np.array(pixel) // multiplier * multiplier       # its lower left pixel
     assert (lit >= cell - 1).all() and (lit <= cell + multiplier).all()

@@ -1,6 +1,6 @@
 """
-Hands finished frames and overlay vertices to GGUI. The only module that touches Taichi's private canvas API
-(PyCanvas.set_image / lines / triangles with host-mapped buffers); where that attribute is missing (for example
+Hands finished frames and the vertices of lines to GGUI. The only module that touches Taichi's private canvas API
+(PyCanvas.set_image / lines with host-mapped buffers); where that attribute is missing (for example
 in a future Taichi), the public Canvas API is used instead.
 """
 import numpy as np
@@ -18,11 +18,6 @@ def _py_canvas(canvas, method):
     """The PyCanvas behind a ti.ui.Canvas if it has `method`, else None."""
     py_canvas = getattr(canvas, "canvas", None)
     return py_canvas if py_canvas is not None and hasattr(py_canvas, method) else None
-
-
-def host_vertex_buffer(n: int) -> np.ndarray:
-    """Persistent zeroed host vertex buffer for n vertices in GGUI's layout."""
-    return np.zeros((n, VERTEX_STRIDE), dtype=np.float32)
 
 
 def draw_host_image(canvas: ti.ui.Canvas, image: np.ndarray) -> None:
@@ -43,7 +38,7 @@ def draw_host_image(canvas: ti.ui.Canvas, image: np.ndarray) -> None:
 def draw_host_lines(canvas: ti.ui.Canvas, vbo: np.ndarray, width: float, color: Color = (0.0, 0.0, 0.0),
                     per_vertex_color: bool = False) -> bool:
     """
-    Line segments (consecutive vertex pairs of a host_vertex_buffer), in one colour or in each vertex's own; width is
+    Line segments (consecutive pairs of vertices, (n, VERTEX_STRIDE) float32), in one colour or in each vertex's own; width is
     relative to the window height. The vertices go to PyCanvas.lines as host-mapped memory: what Canvas.lines does after
     copying a field into such a buffer, minus that Taichi kernel and its Vulkan wait. Returns False when the PyCanvas
     attribute is missing (the caller then uses the public API).
@@ -52,15 +47,6 @@ def draw_host_lines(canvas: ti.ui.Canvas, vbo: np.ndarray, width: float, color: 
     if py_canvas is None:
         return False
     py_canvas.lines(get_field_info(vbo), get_field_info(None), per_vertex_color, color, width)
-    return True
-
-
-def draw_host_triangles(canvas: ti.ui.Canvas, vbo: np.ndarray, color: Color) -> bool:
-    """One-colour triangles (consecutive vertex triples of a host_vertex_buffer); see draw_host_lines."""
-    py_canvas = _py_canvas(canvas, "triangles")
-    if py_canvas is None:
-        return False
-    py_canvas.triangles(get_field_info(vbo), get_field_info(None), False, color)
     return True
 
 

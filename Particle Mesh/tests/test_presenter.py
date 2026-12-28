@@ -19,7 +19,7 @@ from particle_mesh.runtime.device import copy_stream
 from particle_mesh.ui.kit.events import PointerState
 from particle_mesh.ui.router import Input
 from particle_mesh.view_state import ViewState, ViewWindow
-from support import DEVICE, TEST_SETTINGS, make_session, without_legend
+from support import DEVICE, TEST_SETTINGS, make_session
 
 W, H = 6, 4
 STROKES = Stroke(0.5, (0.1, 0.1, 0.1)), Stroke(0.25, (0.9, 0.9, 0.9))
@@ -295,7 +295,9 @@ def make_app(eng, canvas, overlap):
     stub = SimpleNamespace(read=lambda: frame, render=lambda *a: None)
     session = make_session(eng, eng.settings, palettes=Palettes(eng.device),
                            renderer=MR.MeshRenderer(eng.kernels, eng.settings, overlap=overlap))
-    return A.App(StubWindow(canvas), session, stub, stub)
+    app = A.App(StubWindow(canvas), session, stub, stub)
+    app.cards.ui.panels.clear()             # the picture alone
+    return app
 
 
 @pytest.mark.parametrize("overlap", [False, True])
@@ -350,7 +352,7 @@ def test_an_empty_universe_is_black(make_engine):
     eng.num_active = 10
     for _ in range(2):
         app.frame()
-    lit = (without_legend(canvas.images[-1]) > 0).any(axis=-1)
+    lit = (canvas.images[-1] > 0).any(axis=-1)
     assert 0 < lit.sum() < 20 ** 2                  # the dot of the new particles, not the 5000 of the queued frame
 
 
