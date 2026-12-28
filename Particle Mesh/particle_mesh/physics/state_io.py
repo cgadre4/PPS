@@ -28,6 +28,8 @@ from particle_mesh.physics.scene_table import set_force
 VERSION = 1
 SUFFIX = ".npz"
 MAX_META = 1 << 20              # bytes of the JSON text
+LARGEST = 1e12                  # number in it: anything beyond makes no sense, and would overflow float32 further on
+MOST_CROWDED = 2 ** 31 - 1      # potentials.Crowding rounds to int32
 _ARRAYS = {"pos": (np.dtype("<f4"), 2), "vel": (np.dtype("<f4"), 2), "masses": (np.dtype("int8"), 1)}     # (dtype, axes)
 
 
@@ -47,7 +49,7 @@ class SavedState(NamedTuple):
     pos: np.ndarray                     # (n, 2) float32
     vel: np.ndarray
     masses: np.ndarray                  # (n,) int8, +1 or -1
-    view: Mapping[str, float | str]     # the caller's, only stored
+    view: Mapping[str, float | str]     # the caller's, only stored. True and False are fine, too
 
 
 # ---------------------------------------------------------------------- the engine's side
@@ -106,9 +108,13 @@ def restore(engine: SimulationEngine, state: SavedState) -> Outcome:
 
 def write(state: SavedState, path: str) -> None:
     """Under another name first, so that nothing that goes wrong can harm an older file. StateError if it cannot be
-    written."""
+    written, or if read() would not take it back."""
     meta = {name: value for name, value in state._asdict().items() if name not in _ARRAYS}
-    text = json.dumps({**meta, "params": dict(state.params), "view": dict(state.view)}, allow_nan=False)
+    try:
+        text = json.dumps({**meta, "params": dict(state.params), "view": dict(state.view)})
+    except TypeError as error:
+        raise StateError(f"It cannot be saved: {error}") from error
+    _read_meta(text.encode())
     part = path + ".part"
     try:
         with open(part, "wb") as file:
@@ -136,11 +142,11 @@ def read(path: str) -> SavedState:
     try:
         with zipfile.ZipFile(path) as archive:
             size = os.path.getsize(path)
-            meta = _read_meta(_read_array(archive, "meta", np.dtype(np.uint8), 1, size))
+            meta = _read_meta(_read_array(archive, "meta", np.dtype(np.uint8), 1, size).tobytes())
             arrays = {name: _read_array(archive, name, *form, size) for name, form in _ARRAYS.items()}
     except OSError as error:
         raise StateError(f"The file cannot be opened: {error.strerror or error}") from error
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError) as error:
+    except (zipfile.BadZipFile, zlib.error, EOFError, ValueError, RuntimeError) as error:       # all that zipfile raises
         raise StateError("This is not a saved simulation, or the file is damaged") from error
     except MemoryError as error:
         raise StateError("There is not enough memory for this file") from error
@@ -172,10 +178,10 @@ def _read_array(archive, name, dtype, axes, file_size):
         raise damaged from error
 
 
-def _read_meta(raw) -> dict[str, Any]:
+def _read_meta(text: bytes) -> dict[str, Any]:
     """The checked fields of a SavedState but the arrays."""
     try:
-        meta = json.loads(raw.tobytes().decode())
+        meta = json.loads(text.decode())
     except ValueError as error:
         raise StateError("The file is damaged: its description cannot be read") from error
     if not isinstance(meta, dict) or not isinstance(meta.get("version"), int):
@@ -189,13 +195,13 @@ def _read_meta(raw) -> dict[str, Any]:
     params, view, world, crowding = (meta.get(name) for name in ("params", "view", "world", "crowding"))
     if not isinstance(params, dict) or not all(map(_is_number, params.values())):
         raise StateError("The file has parameters that are not numbers")
-    if not isinstance(view, dict) or not all(isinstance(value, str) or _is_number(value) for value in view.values()):
+    if not isinstance(view, dict) or not all(isinstance(value, (str, bool)) or _is_number(value) for value in view.values()):
         raise StateError("The file has view settings that make no sense")
     if not _is_pair(world) or min(world) <= 0.0:
         raise StateError("The file has a world without a size")
     if not _is_number(meta.get("sim_time")):
         raise StateError("The file has no valid time")
-    if crowding is not None and not (_is_pair(crowding) and crowding[0] > 0.0 and crowding[1] >= 1.0):
+    if crowding is not None and not (_is_pair(crowding) and crowding[0] > 0.0 and 1.0 <= crowding[1] <= MOST_CROWDED):
         raise StateError("The file has a crowding that makes no sense")
     known = {key: float(value) for key, value in params.items() if key in PARAMS and PARAMS[key].owner == "engine"}
     return {"version": VERSION, "potential": meta["potential"], "gas": meta["gas"], "params": known, "solver": meta["solver"],
@@ -204,7 +210,7 @@ def _read_meta(raw) -> dict[str, Any]:
 
 
 def _is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and abs(value) < 1e300      # false for NaN
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and abs(value) <= LARGEST      # false for NaN
 
 
 def _is_pair(value):

@@ -16,7 +16,7 @@ from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2
-VIEW = {"zoom": 2.5, "cam_x": -3.0, "palette": "Ice", "color_by": "speed"}
+VIEW = {"zoom": 2.5, "cam_x": -3.0, "palette": "Ice", "color_by": "speed", "show_potential": True}
 
 
 def state(n=5, **values):
@@ -179,6 +179,9 @@ FORGERIES = {
     "time": ({"sim_time": math.inf}, "time"),
     "view": ({"view": {"zoom": [1]}}, "view"),
     "crowding": ({"crowding": [40.0, 0.0]}, "crowding"),
+    "more atoms than there can be": ({"crowding": [40.0, 1e11]}, "crowding"),
+    "a world beyond float32": ({"world": [1e39, 1e39]}, "without a size"),
+    "a number of 400 digits": ({"params": {"gravity": 10 ** 400}}, "not numbers"),
 }
 
 
@@ -212,6 +215,19 @@ def test_files_of_another_kind(path, tmp_path):
             file.write(contents)
         with pytest.raises(StateError):
             read(path)
+
+
+def test_a_name_that_is_no_text(path):
+    """zipfile decodes the names of what is in the file before anybody asks for one."""
+    write(state(), path)
+    contents = bytearray(open(path, "rb").read())
+    entry = contents.index(b"PK\x01\x02")                               # of the list of contents
+    contents[entry + 9] |= 0x08                                         # its name is UTF-8 ...
+    contents[entry + 46] = 0xFF                                         # ... which this is not
+    with open(path, "wb") as file:
+        file.write(contents)
+    with pytest.raises(StateError, match="damaged"):
+        read(path)
 
 
 def _member(name, shape, data=b"", dtype="<f4"):
@@ -269,5 +285,9 @@ def test_a_failing_write_leaves_the_old_file_alone(path, monkeypatch):
         write(state(7), path)
     monkeypatch.undo()
     assert len(read(path).pos) == 5 and os.listdir(os.path.dirname(path)) == ["scene.npz"]
+    for view in ({"zoom": math.nan}, {"zoom": torch.ones(1)}, {"zoom": [1.0]}):      # nor does one that could not be read
+        with pytest.raises(StateError):
+            write(state(7, view=view), path)
+    assert len(read(path).pos) == 5
     with pytest.raises(StateError, match="cannot be saved"):
         write(state(5), os.path.join(os.path.dirname(path), "no such folder", "scene.npz"))
