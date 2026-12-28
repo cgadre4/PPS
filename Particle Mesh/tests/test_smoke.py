@@ -2,29 +2,26 @@
 because GGUI supports a single window per process). One test per phase, so that a failure names it."""
 import json
 import os
-import subprocess
-import sys
-from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from support import machine_settings
+from support import Beside, machine_settings
 
 HARNESS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "headless_main.py")
+APPS = {solver: Beside(HARNESS, solver) for solver in ("pm", "nbody")}
+BESIDE = APPS.values()
 
 pytestmark = pytest.mark.machine
 
 
 @pytest.fixture(scope="session")
 def run():
-    """run(solver): the exit code of that run, its phases by name, and what it printed. Both run at the same time."""
-    def start(solver):
-        proc = subprocess.run([sys.executable, HARNESS, solver], capture_output=True, text=True, timeout=600)
+    """run(solver): the exit code of that run, its phases by name, and what it printed."""
+    def of(solver):
+        proc = APPS[solver].result()
         phases = [json.loads(line) for line in proc.stdout.splitlines() if line.startswith("{")]
         return proc.returncode, {phase["phase"]: phase for phase in phases}, proc.stdout[-2000:] + proc.stderr[-4000:]
-    with ThreadPoolExecutor() as pool:
-        runs = {solver: pool.submit(start, solver) for solver in ("pm", "nbody")}
-        yield lambda solver: runs[solver].result()
+    return of
 
 
 def _phase(run, solver, name):

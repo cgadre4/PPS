@@ -2,8 +2,8 @@
 import cleanly before ti.init(); bootstrap.init_taichi() is the only initialisation point. Nor does importing read
 config.json. Runs in a subprocess because this test session has already initialised Taichi via conftest."""
 import os
-import subprocess
-import sys
+
+from support import Beside
 
 PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -30,7 +30,11 @@ print("IMPORT_OK", len(names))
 """
 
 
+IMPORTS = Beside("-c", SCRIPT.format(pm=PM_DIR))
+BESIDE = [IMPORTS]
+
+
 def test_modules_import_before_taichi_init():
-    proc = subprocess.run([sys.executable, "-c", SCRIPT.format(pm=PM_DIR)], capture_output=True, text=True, timeout=300)
+    proc = IMPORTS.result()
     assert proc.returncode == 0 and "IMPORT_OK" in proc.stdout, proc.stdout[-2000:] + proc.stderr[-4000:]
     assert int(proc.stdout.split("IMPORT_OK")[1].split()[0]) >= 20      # the walk really covered the package

@@ -8,6 +8,9 @@ the machine's own profile are marked `machine` and use machine_settings().
 import dataclasses
 import functools
 import math
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import torch
@@ -31,6 +34,27 @@ VIEW = TEST_SETTINGS.view
 def machine_settings():
     """What the app starts with here: $PPS_PROFILE, or the profile of the installed torch build."""
     return load_settings()
+
+
+class Beside:
+    """A Python process that runs while the other tests do: most of what it takes is starting. A module with such processes
+    lists them in BESIDE. conftest.py starts them as soon as the tests are collected, and runs those of the module last."""
+    _threads = ThreadPoolExecutor(max_workers=4)
+
+    def __init__(self, *args, timeout=600, **options):
+        """args: after the interpreter. options: of subprocess.run."""
+        self._run = functools.partial(subprocess.run, [sys.executable, *args], capture_output=True, text=True,
+                                      timeout=timeout, **options)
+        self._future = None
+
+    def start(self):
+        if self._future is None:
+            self._future = self._threads.submit(self._run)
+
+    def result(self) -> subprocess.CompletedProcess:
+        """Waits until it has ended."""
+        self.start()
+        return self._future.result()
 
 
 def make_engine(n=0, solver='pm', settings=TEST_SETTINGS, device=None, **overrides):

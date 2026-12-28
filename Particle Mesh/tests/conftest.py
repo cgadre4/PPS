@@ -4,7 +4,7 @@ PPS_PROFILE=xpu uv run pytest -m machine  runs the tests of the machine's profil
 
 Taichi is initialised exactly as the app does it (runtime.bootstrap: CUDA, else Vulkan, ...). Everything runs
 headless; tests that need a full app loop (test_smoke.py) start it in a subprocess because GGUI supports one window
-per process.
+per process. Such processes run beside the other tests (support.Beside).
 """
 import functools
 import os
@@ -24,6 +24,17 @@ bootstrap.configure_torch_env()
 import support
 
 bootstrap.init_taichi(support.machine_settings().taichi_backend)
+
+
+def pytest_collection_modifyitems(items):
+    items.sort(key=lambda item: hasattr(item.module, "BESIDE"))
+
+
+def pytest_collection_finish(session):
+    if not session.config.option.collectonly:
+        for module in {item.module for item in session.items}:
+            for process in getattr(module, "BESIDE", ()):
+                process.start()
 
 
 @pytest.fixture
