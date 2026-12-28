@@ -1,0 +1,50 @@
+"""What goes into the UI (pointer and keys of one frame) and what comes out of it (rectangles of changed pixels)."""
+from typing import NamedTuple
+
+import numpy as np
+
+
+class PointerState(NamedTuple):
+    """The mouse in one frame. x and y in screen pixels, y down; wheel in notches, up is positive; time in seconds."""
+    x: float
+    y: float
+    left: bool = False
+    right: bool = False
+    middle: bool = False
+    ctrl: bool = False
+    shift: bool = False
+    wheel: float = 0.0
+    time: float = 0.0
+
+
+class KeyPress(NamedTuple):
+    """A key that went down. The names: "a".."z", "0".."9", "space", "enter", "escape", "tab", "backspace", "delete",
+    "left", "right", "up", "down", "home", "end", "f1".., "plus", "minus", "period"."""
+    key: str
+    ctrl: bool = False
+    shift: bool = False
+    repeat: bool = False
+
+
+class Dirty(NamedTuple):
+    """A rectangle that changed. `layer` "cards" is one image of the size of the screen, and this is a part of it. Every
+    other layer is a popover: `pixels` is all of it, wherever it was before, and an empty array means it is gone."""
+    layer: str
+    x: int                      # screen pixels
+    y: int
+    pixels: np.ndarray          # (h, w, 4) premultiplied RGBA8, contiguous
+
+
+class Touch(NamedTuple):
+    """The left button on a widget. x and y in the panel's logical pixels, perhaps outside the widget in a drag."""
+    x: float
+    y: float
+    shift: bool = False
+    double: bool = False        # the second press of a double click
+
+
+class Tip(NamedTuple):
+    """What a tooltip says."""
+    title: str
+    help: str = ""
+    shortcut: str = ""
