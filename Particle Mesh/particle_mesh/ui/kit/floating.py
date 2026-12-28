@@ -6,6 +6,7 @@ from particle_mesh.ui.kit import popovers
 from particle_mesh.ui.kit.events import Dirty
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.model import DIVIDER, Action
+from particle_mesh.ui.kit.painter import Box
 from particle_mesh.ui.kit.popovers import Layer, MenuRow, Toast
 from particle_mesh.ui.kit.tokens import Motion
 from particle_mesh.ui.kit.widgets.base import Widget
@@ -42,6 +43,11 @@ class Floating:
     def dim(self) -> float:
         """How much darker everything under the overlay is, 0 to 1."""
         return DIM * self.overlay.opacity
+
+    def covered(self) -> list[Box]:
+        """The cards on all layers in pixels of the screen, but for a tag(), which may move in every frame."""
+        return [box for layer in self.layers if layer.open and not (layer is self.tooltip and self._tag)
+                for box in layer.covered()]
 
     def refresh(self, time: float, busy: bool, budget: float = math.inf) -> None:
         """Once per frame. busy: a mouse button is down. budget: seconds for painting."""
@@ -124,6 +130,13 @@ class Floating:
                 if panel.contains(x, y):
                     return i
         return None
+
+    def withdraw(self, text: str) -> None:
+        self._waiting = [message for message in self._waiting if message[0] != text]
+        for i, message in enumerate(self.messages):
+            if message.text == text:
+                self.dismiss(i)
+                return
 
     def dismiss(self, message: int) -> None:
         del self.messages[message]

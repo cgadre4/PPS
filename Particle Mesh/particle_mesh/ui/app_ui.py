@@ -180,6 +180,8 @@ class AppUi:
         else:
             self.ui.place_toasts(window.centre[0], window.bottom - 2 * GAP)
         told = {notice.text: notice for notice in self.session.notices.showing}
+        for text in self._told.keys() - told.keys():
+            self.ui.withdraw_toast(text)
         for text, notice in told.items():
             if notice.until > self._told.get(text, -math.inf):      # a new one, or it is to stay for longer
                 self.ui.toast(text, notice.level, notice.until - time)

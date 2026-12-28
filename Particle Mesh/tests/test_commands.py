@@ -111,7 +111,7 @@ def test_what_cannot_be_run_says_why(session):
     assert not session.view.show_potential
     assert session.notices.current.text == "Potential: only with the mesh solver"
     commands.run(session, "charge.minus")
-    assert session.notices.current.text == "Paint: -: only with charges (Coulomb)"
+    assert session.notices.current.text == "Charge: -: only with charges (Coulomb)"
     assert session.controls.brush_charge == "+"
 
 
@@ -121,7 +121,7 @@ def test_another_force_does_not_close_the_potential_view(session):
     for id_ in ("potential.coulomb", "color.charge", "view_potential", "potential.gravity"):
         commands.run(session, id_)
     assert session.view.show_potential and session.view.color_by == "auto"
-    assert "density" not in session.notices.current.text
+    assert not any("density" in notice.text for notice in session.notices.showing)
     commands.run(session, "undo")
     commands.run(session, "color.charge")
     commands.run(session, "view_potential")

@@ -28,6 +28,10 @@ class Notices:
             until = max(until, known[text].until)
         self._kept = [*self._kept, Notice(text, level, until)][-MOST:]
 
+    def withdraw(self, text: str) -> None:
+        """It is no longer true."""
+        self._kept = [notice for notice in self._kept if notice.text != text]
+
     @property
     def showing(self) -> tuple[Notice, ...]:
         """What to show now, the newest last."""

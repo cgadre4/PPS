@@ -68,7 +68,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | M | **Show the panels**, or hide them for a view of the scene alone |
 | F1, H, ? | **Keys and mouse**. A list like this one |
 | Esc | **Cancel or close**. End a drag, or close what is open; twice in a row: quit |
-| Ctrl+Q | **Quit**. Close the program |
+| Ctrl+Q | **Quit**. Close the program. If you have changed the scene, it asks once |
 
 Around the scene are, at the top, the scene to start from (and pictures that become particles), undo, the time, and what is
 shown; on the left the tools; on the right the forces, gas, colours and resolution; and at the bottom the numbers of the

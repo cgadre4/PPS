@@ -88,6 +88,10 @@ class Ui:
         """A message at the bottom. level: info, ok, warning or error. The same text again only lasts longer."""
         self.floating.say(text, level, seconds)
 
+    def withdraw_toast(self, text: str) -> None:
+        """Takes a message away before its time."""
+        self.floating.withdraw(text)
+
     def place_toasts(self, middle: float, bottom: float) -> None:
         """Where the lower edge of the newest message goes, in logical pixels; those that are shown move there. After a
         resize it is the default again: the middle of the window, 96 above its lower edge."""
@@ -126,8 +130,10 @@ class Ui:
                 or self._panel_at(x, y) is not None)
 
     def covered(self) -> list[Rect]:
-        """Where the cards are in the picture that take_dirty() describes, in screen pixels."""
-        return [Rect(x0, y0, x1 - x0, y1 - y0) for x0, y0, x1, y1 in self._cards.covered()]
+        """Where the cards are in the picture that take_dirty() describes, in screen pixels, and what floats over
+        them."""
+        boxes = [*self._cards.covered(), *self.floating.covered()]
+        return [Rect(x0, y0, x1 - x0, y1 - y0) for x0, y0, x1, y1 in boxes]
 
     def refresh(self, time: float, budget: float = math.inf) -> None:
         """Once per frame: changes from outside, tooltips, toasts, fades. budget: seconds for painting what is new. A

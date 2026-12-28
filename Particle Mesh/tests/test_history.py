@@ -227,7 +227,7 @@ def test_the_session_says_what_it_did(make_engine):
         return session.notices.current.text
     assert says("undo") == "Undo: nothing to undo" and says("redo") == "Redo: nothing to redo"
     engine.sim_time = 12.41
-    assert says("clear") == "Cleared" and engine.num_active == 0
+    assert says("clear").startswith("Cleared") and engine.num_active == 0
     assert says("clear") == "There are no particles"            # and that is no edit
     assert says("undo") == "Undone: clear (back to 12.4 s). Ctrl+Y brings it back" and engine.num_active == 1000
     assert says("redo") == "Redone: clear" and says("restart") == "Started again" and engine.num_active == 1000

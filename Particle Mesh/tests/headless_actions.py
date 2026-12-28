@@ -896,8 +896,16 @@ def leave():
     tap("escape again", ESCAPE)
     expect(not WIN.running, "escape: window still running")
     reopen()
+    SESSION.edited = False
     press("quit button", "quit")
     expect(not WIN.running, "quit button: window still running")
+    reopen()
+    tap("clear", 'c')                   # or there may be no room
+    paint("something to lose")
+    press("quit button, after an edit", "quit")
+    expect(WIN.running, "quit button: it did not say that the scene is not saved")
+    press("quit button, again", "quit")
+    expect(not WIN.running, "quit button: the second one did not close the window")
 
 
 # ====================================================================== the walk

@@ -11,6 +11,7 @@ from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.legend import Legend
 from particle_mesh.render.palettes import PALETTES
 from particle_mesh.render.ui_tiles import UiTiles
+from particle_mesh.ui import commands
 from particle_mesh.ui.adapters import CommandAction, ParamValue
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.commands import COMMANDS
@@ -404,3 +405,33 @@ def test_a_message_moves_up_when_a_card_opens_where_it_is(interface):
     press(ui, "options.more")
     draw(ui, 20)
     assert ui.ui.floating.toasts.panels[0].rect.bottom > ui.options.card.rect.y
+
+
+def test_a_message_goes_when_it_is_no_longer_true(interface):
+    ui = interface()
+    session = ui.session
+
+    def texts():
+        draw(ui, 2)
+        return [message.text for message in ui.ui.floating.messages]
+    commands.run(session, "toggle_panel")
+    assert texts() == ["Press M to show the panels"]
+    commands.run(session, "play_pause")
+    commands.run(session, "play_pause")
+    assert texts() == ["Press M to show the panels", "Running"]
+    commands.run(session, "toggle_panel")
+    commands.run(session, "play_pause")             # the button shows it
+    assert texts() == []
+
+
+def test_no_arrow_is_drawn_over_a_message_or_a_menu(interface):
+    ui = interface()
+    draw(ui, 20)
+    cards = len(ui.ui.covered())
+    ui.session.notices.say("There is something to tell")
+    press(ui, "scene")
+    draw(ui, 20)
+    scale, boxes = ui.ui.scale, ui.ui.covered()
+    for panel in (ui.ui.floating.menu.panel, ui.ui.floating.toasts.panel):
+        assert any(abs(box.x - panel.rect.x * scale) <= 1 and abs(box.y - panel.rect.y * scale) <= 1 for box in boxes)
+    assert len(boxes) == cards + 2

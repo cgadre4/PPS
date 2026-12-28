@@ -63,14 +63,22 @@ def _flip(owner, attribute):
     return {"run": flip, "active": lambda session: getattr(getattr(session, owner), attribute)}
 
 
+def _say_without_panels(session, text):
+    """What the cards show anyway, if they are there."""
+    if not session.controls.ui_open:
+        session.notices.say(text, seconds=2.2)
+
+
 def _play_pause(session):
     session.playback.toggle()
-    session.notices.say("Paused" if session.playback.paused else "Running")
+    before, now = ("Running", "Paused") if session.playback.paused else ("Paused", "Running")
+    session.notices.withdraw(before)
+    _say_without_panels(session, now)
 
 
 def _single_step(session):
     session.playback.single_step()
-    session.notices.say("One step")
+    _say_without_panels(session, "One step")
 
 
 def _change_palette(step):
@@ -101,10 +109,6 @@ def _reset_view(session):
     session.notices.say("View reset")
 
 
-def _quit(session):
-    session.quit = True
-
-
 def _ask_for(kind, multiplier):
     """Changing the resolution can block, so the app does it after a frame has said so (ui.state.ResolutionRequest)."""
     return lambda session: setattr(session.controls.resolution, kind, multiplier)
@@ -113,8 +117,7 @@ def _ask_for(kind, multiplier):
 def _use_tool(tool):
     def choose(session):
         session.controls.tool = tool.key
-        if not session.controls.ui_open:        # nothing else shows which one it is
-            session.notices.say(tool.label, seconds=2.2)
+        _say_without_panels(session, tool.label)
     return choose
 
 
@@ -148,7 +151,7 @@ def _choices():
                       active=lambda s, key=key: s.engine.pressure_model == key,
                       enabled=lambda s: s.engine.solver.has_gas, refusal=MESH_ONLY, short=model.label)
     for sign, name in zip(registry.CHARGES, ("plus", "minus", "mixed"), strict=True):
-        yield Command(f"charge.{name}", f"Paint: {sign}", "Brush", "What the brush paints when particles have charges",
+        yield Command(f"charge.{name}", f"Charge: {sign}", "Brush", "What the brush paints when particles have charges",
                       run=lambda s, sign=sign: setattr(s.controls, "brush_charge", sign),
                       active=lambda s, sign=sign: s.controls.brush_charge == sign,
                       enabled=lambda s: s.engine.potential.uses_charge, refusal=CHARGES_ONLY,
@@ -181,7 +184,7 @@ def build() -> Mapping[str, Command]:
                 refusal="Nothing to redo"),
         Command("clear", "Clear", "Edit", "Remove all particles", Session.clear),
         Command("restart", "Restart", "Edit", "The start scene again. The force and all settings stay", Session.restart),
-        Command("view_density", "Density", "View", "Show how many particles there are", _show_density,
+        Command("view_density", "Particles", "View", "Show the particles, in the colours chosen for them", _show_density,
                 enabled=_has_field, active=lambda s: not s.view.show_potential, refusal=MESH_ONLY),
         Command("view_potential", "Potential", "View", "Show the potential of the field instead of the particles",
                 **_flip("view", "show_potential"), enabled=_has_field, refusal=MESH_ONLY),
@@ -209,7 +212,8 @@ def build() -> Mapping[str, Command]:
                 **_flip("controls", "help_open")),
         Command("cancel", "Cancel or close", "Program", "End a drag, or close what is open; twice in a row: quit",
                 Session.cancel),
-        Command("quit", "Quit", "Program", "Close the program", _quit),
+        Command("quit", "Quit", "Program", "Close the program. If you have changed the scene, it asks once",
+                lambda session: session.ask_to_quit()),
         *_choices(),
     ]
     return _table(rows)

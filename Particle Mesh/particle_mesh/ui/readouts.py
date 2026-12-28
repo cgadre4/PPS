@@ -159,5 +159,6 @@ class Readings:
         if self._now >= until:
             readout = BY_KEY[key]
             text = readout.text(self._session)
-            self._texts[key] = text, self._now + readout.every
+            # All rows on the same beat, or two that belong together would be of different times
+            self._texts[key] = text, (math.floor(self._now / readout.every) + 1) * readout.every
         return text

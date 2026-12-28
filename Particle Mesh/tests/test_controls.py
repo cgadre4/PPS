@@ -8,6 +8,7 @@ import taichi as ti
 from fakes import CTRL, LMB, MMB, PANEL, RMB, SCENE, SPACE, FakeEngine, FakeHook, FakeWindow, H, Hands, ToolNotes, W
 from particle_mesh.physics.outcome import Outcome
 from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.ui import commands
 from particle_mesh.ui.canvas_layer import KEY_ZOOM_RATE, RING_COLORS, WHEEL_ZOOM_STEP, Gesture
 from particle_mesh.ui.input import COMMAND_KEYS, HELD_KEYS, MAX_KEY_DT, InputReader, KeyEdges
 from particle_mesh.ui.kit.events import KeyPress
@@ -89,6 +90,31 @@ def test_escape_first_cancels_whatever_there_is(rig):
     assert not escape() and not rig.controls.help_open
     assert not escape()
     assert escape()
+
+
+def test_quitting_asks_once_if_something_would_be_lost(rig):
+    session, now = rig.session, [100.0]
+    session._clock = lambda: now[0]
+
+    def quits():
+        session.quit = False
+        commands.run(session, "quit")
+        return session.quit
+    session.history.record, session.engine.restart = lambda edit: True, lambda scene: None
+    session.engine.num_active = session.engine.live_count = 10
+    assert quits()
+    session.record("paint")
+    assert not quits() and "not saved" in session.notices.current.text
+    now[0] += 7.0
+    assert not quits()
+    now[0] += 5.0
+    assert quits()
+    session.restart()
+    now[0] += 60.0
+    assert quits()                                  # it can be made again at any time
+    session.record("paint")
+    session.engine.num_active = session.engine.live_count = 0
+    assert quits()
 
 
 def test_ctrl_q_quits_and_q_does_not(rig):

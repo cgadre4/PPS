@@ -26,6 +26,9 @@ from particle_mesh.view_state import ViewState
 
 # A second Esc within this many seconds quits
 QUIT_SECONDS = 2.0
+LOSS_SECONDS = 6.0              # the same for quitting in one step, which would lose an edited scene
+CLEARED = "Cleared. T brings the start scene back"
+HOW_TO_RETURN = "Press M to show the panels"
 NO_PARTICLES = "There are no particles to show"
 # Frame rate caps on offer besides FPS_TARGET, the configured one and none
 FPS_CAPS = (240.0,)
@@ -64,6 +67,8 @@ class Session:
         self.quit = False                       # the app ends after this frame
         self._clock = clock
         self._quit_asked = -math.inf            # when Esc last found nothing to cancel
+        self._loss_asked = -math.inf            # when the user was last told what quitting would lose
+        self.edited = False                     # since the start scene or another one was made
         self._refusal = ""                      # why nothing, or not all, came of the last use of a tool
         self._knows_the_key = False             # that brings the panels back
         self._owners = {"engine": engine, "controls": controls, "view": view}       # by ParamSpec.owner
@@ -129,7 +134,8 @@ class Session:
     def color_by(self, key: str) -> None:
         """What the colours of the particles stand for: a key of render.color_modes.MODES, or color_modes.AUTO."""
         self.view.color_by, self.view.show_potential = key, False
-        self._say_color_mode()
+        if not self.controls.ui_open:       # the legend says it, and the row of the modes
+            self._say_color_mode()
 
     def _say_color_mode(self):
         key, engine = self.view.color_by, self.engine
@@ -178,6 +184,7 @@ class Session:
     def record(self, edit: str) -> None:
         """Call before every change of the particles, with what it is about to do. If it cannot be undone, the user is
         told so, once."""
+        self.edited = True
         worked, self._undo_works = self._undo_works, self.history.record(edit)
         if worked and not self._undo_works:
             engine = self.engine
@@ -187,6 +194,7 @@ class Session:
     def undo(self) -> None:
         self.end_drag()                 # or the button that is still down would go on
         done = self.history.undo()
+        self.edited |= done is not None
         if done is None:
             self.notices.say("Nothing to undo")
         elif done.reversible:
@@ -206,7 +214,7 @@ class Session:
         if self.engine.num_active > 0:
             self.record("clear")
             self.engine.clear()
-            self.notices.say("Cleared")
+            self.notices.say(CLEARED)
         else:
             self.notices.say("There are no particles")
 
@@ -215,6 +223,8 @@ class Session:
         self.end_drag()
         self.record("restart" if scene is None else "scene")
         self.engine.restart(scene)
+        self.edited = False
+        self.notices.withdraw(CLEARED)
         self.notices.say("Started again" if scene is None else START_SCENES[scene].label)
 
     def set_potential(self, kind: str) -> None:
@@ -269,9 +279,11 @@ class Session:
     def toggle_panels(self) -> None:
         """Hide the panels, or show them again. How to get them back is said once."""
         self.controls.ui_open = not self.controls.ui_open
-        if not self.controls.ui_open and not self._knows_the_key:
+        if self.controls.ui_open:
+            self.notices.withdraw(HOW_TO_RETURN)
+        elif not self._knows_the_key:
             self._knows_the_key = True
-            self.notices.say("Press M to show the panels")
+            self.notices.say(HOW_TO_RETURN)
 
     def cancel(self) -> None:
         """End the drag that is going on, or close what is open. If there is neither, ask whether to quit, and quit if that
@@ -288,3 +300,11 @@ class Session:
             self.notices.say("Press Esc again to quit", "warning", QUIT_SECONDS)
             return
         self._quit_asked = -math.inf
+
+    def ask_to_quit(self) -> None:
+        """End the app. If that would lose something that the user has made, only when asked for a second time."""
+        if self.edited and self.engine.live_count and self._clock() - self._loss_asked > LOSS_SECONDS:
+            self._loss_asked = self._clock()
+            self.notices.say("This scene is not saved. Quit again to close it", "warning", LOSS_SECONDS)
+        else:
+            self.quit = True

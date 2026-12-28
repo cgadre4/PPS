@@ -28,7 +28,7 @@ from particle_mesh.ui.tools import Tool
 FIRST = 3                       # so many settings of the tool stay in the bar, whatever its room
 TRACK, SHORT_TRACK = 96, 60     # of a slider in the bar
 OPTIONS = 300                   # width of the card with the others
-DETAILS, DETAIL = 340, 25       # width of the card with all numbers, height of a row
+DETAILS, DETAIL = STATUS, 25       # width of the card with all numbers, height of a row
 
 
 # ---------------------------------------------------------------------- the numbers
@@ -50,7 +50,8 @@ def status_card(parts: Parts, places: Places, frame_times: Callable[[], Sequence
         Meter("filled", Rect(PAD, 40, left, 4), filled),
         Divider("status.line", Rect(PAD + left + 12, 14, 1, DOCK - 28)),
         Text("fps", Rect(right, 9, 58, 22), lambda: f"{session.fps:.0f} FPS" if session.fps else "", "strong"),
-        Text("ms", Rect(right + 54, 10, 50, 21), reading("frame_time"), "caption", T.TEXT_2, "r"),
+        Text("ms", Rect(right + 54, 10, 50, 21), lambda: f"{1000.0 / session.fps:.1f} ms" if session.fps else "", "caption",
+             T.TEXT_2, "r"),
         Sparkline("frames", Rect(right, 32, 104, 17), frame_times, 0.0, 1.0)]
     return Panel("status", places.bottom_left(STATUS), widgets, color=parts.color)
 

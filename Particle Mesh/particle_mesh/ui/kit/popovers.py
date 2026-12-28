@@ -13,7 +13,7 @@ from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import Dirty, Tip, Touch
 from particle_mesh.ui.kit.layout import Column, Rect, Row
 from particle_mesh.ui.kit.model import DIVIDER, Action
-from particle_mesh.ui.kit.painter import intersect
+from particle_mesh.ui.kit.painter import Box, intersect
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.surface import Surface
 from particle_mesh.ui.kit.widgets.base import Ctx, Widget
@@ -61,6 +61,10 @@ class Layer:
         for panel in self.panels:
             panel.stale = True                  # the image is another one
         self._surface.lay_out()
+
+    def covered(self) -> list[Box]:
+        """Where its cards are, in pixels of the screen."""
+        return self._surface.covered() if self._surface else []
 
     def show(self, panels: Sequence[Panel], scale: float) -> None:
         self.load(panels, scale)
