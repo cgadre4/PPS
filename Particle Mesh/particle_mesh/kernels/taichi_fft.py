@@ -10,11 +10,13 @@ column never reaches VRAM. Algorithm:
   shared memory (real parts, then imaginary parts, through the same array).
 - The forward stages leave the frequencies in "thread order" (thread_freq). The kernel is stored in that order
   (thread_kernel), so nothing is ever reordered, and the inverse runs the stages backwards from there.
-- The four inverse parts are summed straight into output rows 0..8191; the discarded half is never computed.
+- The four inverse parts are summed into output rows 0..8191; the discarded half is never computed.
 
-What the speed depends on (3.8 ms for the 8193 columns on an RTX 5090):
+What the speed depends on (3.3 ms for the 8193 columns on an RTX 5090):
 - Taichi compiles block kernels for at least two blocks per SM, which leaves 128 registers per thread at 256 threads.
-  Hence radix 16 (a 512-thread radix-8 version was slower) and partial sums kept in the output array.
+  Hence radix 16 (a 512-thread radix-8 version was slower) and partial sums kept outside the registers.
+- Those of rows 0..4095 stay in 32 KB more of shared memory, so that only their final values are written to VRAM. Those of
+  the other half pass through the output array: with 80 KB of shared memory per block the kernel crashes.
 - Each warp loads one contiguous line of the twiddle table; one sparse 16384-entry table cost 3 ms.
 - Complex values are loaded as one int64 (tensor.view(torch.int64)), not as two float32.
 
@@ -249,6 +251,7 @@ def column_conv(rows: _nd(), kernel: _nd(), out: _nd(), tw: _nd(), cols: ti.i32)
     ti.loop_config(block_dim=THREADS)
     for g in range(cols * THREADS):
         shared = ti.simt.block.SharedArray((POINTS,), ti.f32)
+        sums = ti.simt.block.SharedArray((2 * POINTS,), ti.f32)     # of the first kept quarter: re, im, re, im, ...
         c = g >> _COLUMN_SHIFT
         t = g & (THREADS - 1)
         xr = ti.Vector([0.0] * 32)
@@ -282,12 +285,22 @@ def column_conv(rows: _nd(), kernel: _nd(), out: _nd(), tw: _nd(), cols: ti.i32)
                 wr, wi = cmul(wr, wi, qr, qi)
                 a, b = cmul(re[r], im[r], wr, -wi)
                 u, v = cmul(a, b, pr, -pi)
+                at = 2 * (t + THREADS * r)
                 if q > 0:
-                    a0, b0 = unpack(out[c, t + THREADS * r])
-                    u0, v0 = unpack(out[c, t + THREADS * (r + 16)])
+                    a0 = sums[at]
+                    b0 = sums[at + 1]
+                    u0 = a0                                         # part 0 is the same in both quarters
+                    v0 = b0
+                    if q > 1:
+                        u0, v0 = unpack(out[c, t + THREADS * (r + 16)])
                     a += a0
                     b += b0
                     u += u0
                     v += v0
-                out[c, t + THREADS * r] = pack(a, b)
-                out[c, t + THREADS * (r + 16)] = pack(u, v)
+                if q == SPLIT - 1:
+                    out[c, t + THREADS * r] = pack(a, b)
+                else:
+                    sums[at] = a
+                    sums[at + 1] = b
+                if q > 0:
+                    out[c, t + THREADS * (r + 16)] = pack(u, v)
