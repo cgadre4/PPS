@@ -87,8 +87,9 @@ class Layer:
             self.opacity = max(0.0, self.opacity - passed / T.Motion.FADE)
         if self._surface is None or not (self.open or self.kept):
             return True
-        for panel in self.panels:
-            panel.refresh()
+        if self.open or not self._painted:
+            for panel in self.panels:
+                panel.refresh()
         self._painted = self._surface.settle(budget)
         return self._painted
 

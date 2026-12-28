@@ -7,6 +7,7 @@ own business.
 """
 import math
 from collections.abc import Sequence
+from time import perf_counter
 
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import Dirty, KeyPress, PointerState, Touch
@@ -19,6 +20,9 @@ from particle_mesh.ui.kit.widgets.base import Widget
 
 # Keys that put a character into the text of the same frame
 _PRINTING = {*"abcdefghijklmnopqrstuvwxyz0123456789", "space", "plus", "minus", "period"}
+
+
+TURNS = 4                       # frames until every card has been asked whether it has changed, while the user rests
 
 
 def ui_scale(height: int, factor: float = 1.0) -> float:
@@ -47,6 +51,7 @@ class Ui:
         self._clicked: tuple[Widget | None, PointerState] = (None, self._pointer)       # the last press and its widget
         self._focused: Widget | None = None
         self._recent: Panel | None = None       # the panel used last: Tab starts there
+        self._turn = 0                          # whose turn it is in refresh()
         self._started = self._handed_out = False
 
     def resize(self, width: int, height: int, scale: float | None = None) -> None:
@@ -135,14 +140,18 @@ class Ui:
         boxes = [*self._cards.covered(), *self.floating.covered()]
         return [Rect(x0, y0, x1 - x0, y1 - y0) for x0, y0, x1, y1 in boxes]
 
-    def refresh(self, time: float, budget: float = math.inf) -> None:
+    def refresh(self, time: float, budget: float = math.inf, resting: bool = False) -> None:
         """Once per frame: changes from outside, tooltips, toasts, fades. budget: seconds for painting what is new. A
-        card that needs more shows what it did until all of it is painted. The first call takes as long as it needs."""
-        budget = budget if self._started else math.inf
+        card that needs more shows what it did until all of it is painted. The first call takes as long as it needs.
+        resting: the user does nothing, so the cards take turns: each is asked in one of TURNS frames."""
+        began, budget = perf_counter(), budget if self._started else math.inf
         self._started = True
-        for panel in self.panels:
-            if panel.visible:
+        self._turn = (self._turn + 1) % TURNS
+        for i, panel in enumerate(self.panels):
+            if panel.visible and (not resting or i % TURNS == self._turn):
                 panel.refresh()
+        # What the new widgets took to make counts too, but something is painted in every frame
+        budget = max(budget - (perf_counter() - began), budget / 4)
         settled = self._cards.settle(budget)
         self.floating.refresh(time, self._owner is not None, budget if settled else 0.0)
 

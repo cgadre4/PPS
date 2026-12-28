@@ -5,6 +5,7 @@ once per frame. It holds no settings: everything that it shows is asked for.
 import math
 from collections import deque
 from collections.abc import Mapping, Sequence
+from time import perf_counter
 
 from particle_mesh.render.compose import UiPlane
 from particle_mesh.render.legend import LegendRamp
@@ -12,7 +13,7 @@ from particle_mesh.render.ui_tiles import UiTiles
 from particle_mesh.ui import keymap
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.kit.model import Action, SimpleAction
-from particle_mesh.ui.kit.ui import Ui
+from particle_mesh.ui.kit.ui import TURNS, Ui
 from particle_mesh.ui.screens import bottom, inspector, minimal, rail, top
 from particle_mesh.ui.screens.layout import GAP, Places, fitting_scale
 from particle_mesh.ui.screens.parts import Parts
@@ -22,8 +23,9 @@ from particle_mesh.ui.tools import TOOLS, Tool
 AWAY = -1.0                     # no place of the screen
 READ_AGAIN = 0.25               # seconds: numbers that move cannot be read any faster
 FRAMES = 48                     # in the curve of the frame times
-# Seconds for painting and pixels for handing over in a frame. A new layout then takes a few frames, and none of them long
-BUDGET, ROOM = 0.0025, 3e5
+# Seconds for all of it in a frame, and pixels for handing over. A new layout then takes a few frames, and none of them
+# long. LEAST: what is for painting even if a click has used up the time, or a slow computer would never get done.
+BUDGET, LEAST, ROOM = 0.002, 0.0005, 3e5
 
 
 class AppUi:
@@ -37,6 +39,9 @@ class AppUi:
         self._curve: tuple[float, ...] = ()                 # the same as they are shown, 0 to 1
         self._time: float | None = None                     # of the last frame
         self._told: dict[str, float] = {}                   # the messages that are shown, and until when
+        self._turn = 0                                      # it follows in one of TURNS frames then
+        self._spent = 0.0                                   # seconds since the last frame, by what the user did
+        self._awake = TURNS                                 # frames for which everything is looked at: see _resting
         self._help = False                                  # whether the overlay was open, or should have been
         self._make()
         session.close_card, session.free_area = self.cancel, self.free_area
@@ -71,13 +76,20 @@ class AppUi:
     # ---- as a layer of the router
 
     def hit(self, x: float, y: float) -> bool:
-        self._follow()
+        if not self._resting():
+            self._follow()
         return self.ui.covers(x, y)
 
     def pointer(self, state: PointerState, active: bool) -> None:
+        if state.left or state.right or state.middle or state.wheel:
+            self._awake = 2 * TURNS
+        began = perf_counter()
         self.ui.pointer(state if active else state._replace(x=AWAY, y=AWAY))
+        self._spent = perf_counter() - began
 
     def keys(self, presses: Sequence[KeyPress], text: str) -> Sequence[KeyPress]:
+        if presses or text:
+            self._awake = 2 * TURNS
         if self.ui.floating.overlay.open and any(keymap.command_for(press) == "help" for press in presses):
             self.ui.close_overlay()
             return []
@@ -105,14 +117,19 @@ class AppUi:
     def draw(self, interface: UiTiles | UiPlane, time: float, tag: tuple[str, float, float] | None = None) -> None:
         """After the router: brings the cards up to date and hands over what has changed. time: seconds. tag: words at the
         pointer, and the pixel where their middle is to be."""
+        began, self._spent = perf_counter() - self._spent, 0.0
         self._parts.readings.refresh(time)
         self._measure(time)
         self._follow_legend(time)
         self._follow_help()
-        self._follow()
+        resting = self._resting()
+        self._awake = max(0, self._awake - 1)
+        self._turn = (self._turn + 1) % TURNS
+        if not resting or self._turn == 0:
+            self._follow()
         if tag is not None:
             self.ui.tag(*tag)
-        self.ui.refresh(time, BUDGET)
+        self.ui.refresh(time, max(BUDGET - (perf_counter() - began), LEAST), resting)
         self._show_messages(time)
         for dirty in self.ui.take_dirty(ROOM):
             if dirty.layer == "cards":
@@ -131,6 +148,13 @@ class AppUi:
         scene, _, _, tool_rail, settings, _, _, options = self._always
         return ((tool_rail.rect.right + GAP) * scale, ui.height - (options.rect.y - GAP) * scale,
                 (settings.rect.x - GAP) * scale, ui.height - (scene.rect.bottom + GAP) * scale)
+
+    def _resting(self) -> bool:
+        """Whether nothing but the simulation changes, so that some frames may pass until the cards show it: to ask all of
+        them in every frame would take as long as a tenth of a small scene."""
+        if self.session.controls.ui_open != self._always[0].visible:
+            self._awake = 2 * TURNS
+        return not self._awake and not self.ui.takes_keys
 
     def _follow(self):
         """Shows the cards that belong to the state of the session."""

@@ -19,6 +19,8 @@ from particle_mesh.ui.image_loader import Images
 from particle_mesh.ui.kit import fonts
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.kit.layout import Rect
+from particle_mesh.ui.kit.panel import Panel
+from particle_mesh.ui.kit.ui import TURNS
 from particle_mesh.ui.kit.widgets.base import Ctx
 from particle_mesh.ui.menus import MORE_MENU, SCENE_MENU
 from particle_mesh.ui.tools import TOOLS
@@ -290,6 +292,42 @@ def test_the_panels_follow_the_session(interface):
     press(ui, "toggle_panel")
     draw(ui)
     assert ui.ui.find("options.name").text == "Paint"
+
+
+def test_the_cards_take_turns_while_nothing_is_done(interface, monkeypatch):
+    """Every one of them still shows within a few frames what has changed by itself. The first click wakes them all."""
+    ui, looks = interface(), []
+    refresh = Panel.refresh
+    monkeypatch.setattr(Panel, "refresh", lambda panel: (looks.append(panel), refresh(panel)))
+
+    def frame():
+        looks.clear()
+        ui.clock.now += .01
+        draw(ui)
+        return len(looks)
+
+    def all_asked():
+        return {panel for panel in ui.ui.panels if panel.visible} <= set(looks)
+
+    busy = frame()
+    assert all_asked()
+    for _ in range(2 * TURNS):
+        frame()
+    assert max(frame() for _ in range(TURNS)) <= busy / 2
+    ui.session.playback.toggle()
+    ui.session.controls.tool = "erase"
+    for _ in range(TURNS):
+        frame()
+    assert ui.ui.find("options.name").text == "Erase" and ui.ui.find("play_pause").shown == ui.ui.find("play_pause").look()
+    ui.pointer(PointerState(900, 500, left=True), True)
+    frame()
+    assert all_asked()
+    for is_open in False, True:                                 # at once, whoever has done it
+        for _ in range(3 * TURNS):
+            frame()
+        ui.session.controls.ui_open = is_open
+        frame()
+        assert all_asked() and any(panel.name == "options" for panel in looks) == is_open
 
 
 def test_the_camera_knows_what_is_free(interface):

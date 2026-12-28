@@ -28,6 +28,7 @@ class Parts:
         self.readings = Readings(session)
         self.color = T.SURFACE if session.renderer.frosted else T.SURFACE_SOLID
         self.opened: set[str] = set()
+        self._number_widths: dict[tuple, float] = {}
 
     def action(self, id: str) -> CommandAction:
         return CommandAction(self.session, id)
@@ -46,6 +47,16 @@ class Parts:
     def width(self, text: str, role: str) -> float:
         """How wide a text is, in logical pixels, at the size of this screen."""
         return fonts.text_width(text, role, self.ui.scale) + 1
+
+    def number_width(self, key: str) -> float:
+        """How wide the number of a parameter gets, whatever its value. Asked for with every change of the bar of the tool,
+        and slow to find out."""
+        value = self.value(key)
+        kind = key, self.session.engine.potential_type, value.spec
+        if kind not in self._number_widths:
+            texts = (value.text(value.from_unit(i / 40)) for i in range(41))
+            self._number_widths[kind] = max(self.width(text, "strong") for text in texts)
+        return self._number_widths[kind]
 
     def flip(self, card: str) -> None:
         """Opens or closes one of the cards that are not always there."""
@@ -108,6 +119,6 @@ def line(row: Row, key: str, height: float = 24, margin: float = 6) -> Divider:
 def inline_slider(parts: Parts, row: Row, key: str, track: float, gap: float | None = None) -> InlineSlider:
     """A slider for a bar, `track` pixels long without its label and its number."""
     value = parts.value(key)
-    number = max(parts.width(value.text(value.from_unit(i / 40)), "strong") for i in range(41)) + 3
+    number = parts.number_width(key) + 3
     width = parts.width(value.label, "label") + 14 + track + 10 + number
     return InlineSlider(key, row.take(width, T.CTRL_H, gap=gap), value, number)
