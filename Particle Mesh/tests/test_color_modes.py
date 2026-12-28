@@ -11,7 +11,7 @@ from particle_mesh.render import color_modes
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.color_modes import MODES
 from particle_mesh.render.colormap import to_linear
-from particle_mesh.render.density import DensityPicture, _enlarged
+from particle_mesh.render.density import DensityPicture, Picture, _enlarged
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import PALETTES, Palettes
 from particle_mesh.ui import commands
@@ -49,7 +49,8 @@ def draw(mode, store, window=WINDOW, palette=0):
         if mode.crowd:
             cell = color_modes.crowd_cell(mode, window, store.num_active, 320.0 * 180.0)
         sums = KERNELS.splat_sums(store, color_modes.crowd_window(window, cell), mode.sums)
-    image = picture.draw(counts, window.scale, COLORS.get(palette), ViewState(), mode=mode, sums=sums, crowd_cell=cell).image()
+    image = picture.draw(Picture(counts, window.scale, mode=mode, sums=sums, crowd_cell=cell), COLORS.get(palette),
+                         ViewState()).image()
     return torch.stack([(image >> shift) & 0xFF for shift in (0, 8, 16)], dim=-1) / 255.0
 
 
@@ -158,7 +159,7 @@ def test_cells_without_a_sampled_particle_have_a_hue(mode):
     """The counts are those of all particles, the sums those of some."""
     counts = torch.ones((8, 8), dtype=torch.int32, device=DEVICE)
     sums = torch.zeros((SUMS[mode.sums], 8, 8), device=DEVICE)
-    image = DensityPicture().draw(counts, 1.0, COLORS.get(0), ViewState(), mode=mode, sums=sums).image()
+    image = DensityPicture().draw(Picture(counts, 1.0, mode=mode, sums=sums), COLORS.get(0), ViewState()).image()
     assert (image & 0xFFFFFF).unique().numel() == 1 and int((image & 0xFFFFFF)[0, 0]) != 0
 
 
@@ -224,6 +225,18 @@ def test_the_picture_is_the_same_whoever_counts(make_engine, monkeypatch, key, p
     # Not equal: the order in which the GPU adds up velocities is another every time, and so is the rounding
     assert float((images[0] != images[1]).float().mean()) < 1e-3
     assert len(splats) == (key in ("density", "spread"))
+
+
+@pytest.mark.parametrize("point", [0.0, 0.7], ids=["pixels", "dots"])
+@pytest.mark.parametrize("key", ["speed", "direction", "charge"])
+def test_the_number_among_the_sums_serves_as_counts(key, point):
+    """They are blurred together, which saves a blur, and the picture is the same as with counts of their own."""
+    store, mode, images = crowd(), MODES[key], []
+    sums = KERNELS.splat_sums(store, WINDOW, mode.sums).clone()
+    for counts in (KERNELS.splat_view(store.pos, store.num_active, WINDOW), None):
+        picture = Picture(counts, 1.0, point=point, mode=mode, sums=sums.clone())
+        images.append(DensityPicture().draw(picture, COLORS.get(0), ViewState()).image())
+    assert float((images[0] != images[1]).float().mean()) < 1e-3        # not equal: see above
 
 
 def test_a_potential_without_a_field_or_charges_is_drawn_in_every_mode(make_engine):

@@ -7,7 +7,7 @@ import torch
 from particle_mesh.kernels.torch_impl import splat_view
 from particle_mesh.render import footprint
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.density import DensityPicture
+from particle_mesh.render.density import DensityPicture, Picture
 from particle_mesh.render.footprint import FEW, MAX_POINT, point_size, spread
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
@@ -24,7 +24,7 @@ def drawn(positions, scale, top=None, point=0.0, palette=0):
     if top is not None:
         picture.exposure = SimpleNamespace(follow=lambda *_: top, jump=lambda: None)
     counts = splat_view(positions, len(positions), 0.0, 0.0, scale, SIZE, SIZE)
-    return brightness(picture.draw(counts, scale, PALETTES.get(palette), ViewState(), point=point).image())
+    return brightness(picture.draw(Picture(counts, scale, point=point), PALETTES.get(palette), ViewState()).image())
 
 
 def strewn(count, side):

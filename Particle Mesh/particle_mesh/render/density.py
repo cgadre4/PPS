@@ -5,6 +5,7 @@ density (render.color_modes), the sums of what they stand for come along with th
 import math
 import time
 from collections.abc import Callable
+from typing import NamedTuple
 
 import torch
 
@@ -19,6 +20,19 @@ from particle_mesh.view_state import ViewState
 
 # The share of the lit cells that do not exceed the end of the scale of a colour mode
 SCALE_QUANTILE = 0.98
+
+
+class Picture(NamedTuple):
+    """The particles in every render cell, and what these cells are. DensityPicture.draw uses up the tensors."""
+    counts: torch.Tensor | None     # how many there are, integers. None: the last of the sums says so
+    scale: float                    # render cells per world unit
+    cell: int = 1                   # how many screen pixels wide a render cell is
+    point: float = 0.0              # the smallest dot of a particle, a standard deviation in render cells; 0: one cell will do
+    typical: float = 0.0            # particles per world unit squared, if all were spread over the window at zoom 1
+    scene: int = 0                  # another number: other particles than in the last frame (engine.scene_version)
+    mode: ColorMode = color_modes.MODES["density"]      # what the colours stand for
+    sums: torch.Tensor | None = None    # what the mode needs for that (kernels.splat_sums)
+    crowd_cell: int = 1             # for a mode with a `crowd`: how much larger the cells of the sums are (crowd_window)
 
 
 class DensityPicture:
@@ -39,18 +53,9 @@ class DensityPicture:
         if self._hue is not None:
             self._hue.end.jump()
 
-    def draw(self, counts: torch.Tensor | None, scale: float, color_map: torch.Tensor, view: ViewState, scene: int = 0,
-             point: float = 0.0, mode: ColorMode = color_modes.MODES["density"], sums: torch.Tensor | None = None,
-             crowd_cell: int = 1, cell: int = 1, typical: float = 0.0) -> Indexed:
-        """
-        The picture of integer counts, which are used up. scale: render cells per world unit. scene: another
-        number means that these are other particles than in the last frame (engine.scene_version). point: the smallest dot
-        of a particle, a standard deviation in render cells; 0: one cell will do. mode: what the colours stand for, and
-        sums what it needs for that (kernels.splat_sums; used up as well), for a mode with a `crowd` in cells
-        crowd_cell times as large (color_modes.crowd_window). counts may be None if the last of the sums, their number,
-        is about all the particles in these same cells. cell: how many screen pixels wide a render cell is. typical: the
-        density of the scene, in particles per world unit squared, if it were spread over the window at zoom 1.
-        """
+    def draw(self, picture: Picture, color_map: torch.Tensor, view: ViewState) -> Indexed:
+        """The particles in the colours of a palette."""
+        counts, scale, cell, point, typical, scene, mode, sums, crowd_cell = picture
         first = self._scene is None
         if scene != self._scene:
             self._scene = scene
@@ -70,20 +75,20 @@ class DensityPicture:
             # Lit: not by the outskirts of a dot alone
             top = self.exposure.follow(u, Measured(1.0, lit=tone.SMALLEST), view.auto_exposure)
             curve = tone.tone(top, view.exposure, view.contrast)
-            picture = tone.color_densities(u, self._table_for(tone.density_table, greys if hue else color_map, curve), curve.top)
+            image = tone.color_densities(u, self._table_for(tone.density_table, greys if hue else color_map, curve), curve.top)
         else:
             counts = counts if counts is not None else sums[-1].int()
             top = self.exposure.follow(counts, Measured(share, scatter=scatter(scale)), view.auto_exposure)
             curve = tone.within_table(tone.tone(top, view.exposure, view.contrast), share)
             table = self._table_for(tone.count_table, greys if hue else color_map, curve, share, least)
-            picture = tone.color_counts(counts, table)
+            image = tone.color_counts(counts, table)
         if hue:
-            picture = hue.color(picture.image(), sums, crowd_cell, view.auto_exposure, wait=first)
+            image = hue.color(image.image(), sums, crowd_cell, view.auto_exposure, wait=first)
             self.scale = hue.scale
         else:
             self.scale = ColorScale(Legend(mode.label, mode.unit, 1.0 / excess, curve.top / excess, "log"),
                                     lambda length: tone.bar(color_map, curve, length), curve, color_map)
-        return picture
+        return image
 
     @staticmethod
     def warm_up(color_map: torch.Tensor, view: ViewState) -> None:
@@ -92,10 +97,10 @@ class DensityPicture:
             for scale, point in ((1.0, 0.0), (0.5, 0.0), (1.0, 1.0)):
                 counts = torch.zeros((8, 8), dtype=torch.int32, device=color_map.device)
                 sums = torch.zeros((SUMS[mode.sums], 8, 8), device=color_map.device) if mode.sums else None
-                picture = DensityPicture()
-                picture.draw(counts, scale, color_map, view, 0, point, mode, sums)
-                if picture.scale is not None:
-                    picture.scale.colors(8)
+                density = DensityPicture()
+                density.draw(Picture(counts, scale, point=point, mode=mode, sums=sums), color_map, view)
+                if density.scale is not None:
+                    density.scale.colors(8)
 
     def _table_for(self, make, color_map, *key):
         """make(color_map, *key), kept until one of them is another."""

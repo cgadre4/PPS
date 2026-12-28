@@ -14,7 +14,7 @@ from particle_mesh.render import color_modes, footprint
 from particle_mesh.render.arrows import ForceArrows, strokes
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.colormap import ALPHA, MAX_COLORS
-from particle_mesh.render.density import DensityPicture
+from particle_mesh.render.density import DensityPicture, Picture
 from particle_mesh.render.frame_presenter import FramePresenter
 from particle_mesh.render.legend import EDGE_COLOR, Legend, LegendBar
 from particle_mesh.render.overlays import ERASE_COLOR, RING_COLOR, RingPainter
@@ -196,12 +196,16 @@ class MeshRenderer:
             stride = color_modes.stride(engine.num_active)
             sums = self.kernels.splat_sums(engine.particles, color_modes.crowd_window(window, crowd_cell), mode.sums, stride)
             counted = stride == 1 and not mode.crowd        # the last of the sums is what counts would be
-        if counts is None and not counted:
+        if counted:
+            counts = None           # or they would be blurred twice, as counts and among the sums
+        elif counts is None:
             counts = self.kernels.splat_view(engine.pos, engine.num_active, window)
-        return self._density.draw(counts, window.scale, color_map, view, engine.scene_version,
-                                  point / self.picture.cell,        # dots are as large with any render cells
-                                  mode, sums, crowd_cell, self.picture.cell,
-                                  engine.live_count / (self.picture.screen_w * self.picture.screen_h))
+        cell = self.picture.cell
+        picture = Picture(counts, window.scale, cell,
+                          point / cell,             # dots are as large with any render cells
+                          engine.live_count / (self.picture.screen_w * self.picture.screen_h),
+                          engine.scene_version, mode, sums, crowd_cell)
+        return self._density.draw(picture, color_map, view)
 
     def _potential_image(self, engine, camera, color_map, view):
         """The potential as a landscape, black beyond the mesh. The solver keeps phi per unit strength; rescaling the

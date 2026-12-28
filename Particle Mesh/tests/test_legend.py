@@ -9,7 +9,7 @@ from particle_mesh.geometry import ViewSpec
 from particle_mesh.kernels.interface import SUMS
 from particle_mesh.kernels.torch_impl import splat_view
 from particle_mesh.render import color_modes
-from particle_mesh.render.density import DensityPicture
+from particle_mesh.render.density import DensityPicture, Picture
 from particle_mesh.render.legend import EDGE_COLOR, Legend, LegendBar, number
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
@@ -33,7 +33,7 @@ def test_the_bar_is_as_large_on_every_screen(screen, cell, length, thickness):
     view = ViewSpec(*screen, cell)
     image = torch.zeros((view.width, view.height), dtype=torch.int32)
     picture = DensityPicture()
-    picture.draw(torch.ones((8, 8), dtype=torch.int32), 1.0, COLORS.cpu(), ViewState())
+    picture.draw(Picture(torch.ones((8, 8), dtype=torch.int32), 1.0), COLORS.cpu(), ViewState())
     bar = LegendBar(view)
     bar.draw(image, bar.colors(picture.scale))
     lit = (image != 0) & (image != EDGE_COLOR)
@@ -48,7 +48,7 @@ def test_the_bar_ends_where_a_table_that_would_be_too_long_does():
     counts = torch.full((64, 64), int(5000.0 / scale ** 2), dtype=torch.int32, device=DEVICE)
     counts[:, 32:] //= 4
     picture = DensityPicture()
-    image = picture.draw(counts.clone(), scale, COLORS, ViewState(exposure=-2.0)).image()
+    image = picture.draw(Picture(counts.clone(), scale), COLORS, ViewState(exposure=-2.0)).image()
     top = picture.scale.legend.high
     assert top == pytest.approx(0.9 * MAX_ENTRIES * scale ** 2)
     colors = picture.scale.colors(501)
@@ -60,7 +60,7 @@ def test_the_bar_ends_where_a_table_that_would_be_too_long_does():
 def test_the_density_bar_has_the_colours_of_the_picture():
     counts = torch.tensor([1, 1, 1, 10, 100, 100], dtype=torch.int32, device=DEVICE).repeat(64, 16)
     picture = DensityPicture()
-    image = picture.draw(counts.clone(), 1.0, COLORS, ViewState(auto_exposure=True)).image()
+    image = picture.draw(Picture(counts.clone(), 1.0), COLORS, ViewState(auto_exposure=True)).image()
     legend, colors = picture.scale.legend, picture.scale.colors(201)
     assert (legend.low, legend.high, legend.scale) == (1.0, pytest.approx(100.0, rel=0.05), "log")
 
@@ -81,7 +81,7 @@ def test_every_mode_has_a_bar(key):
     sums[-1] = 4.0                                      # a mean of 3
     if key == "spread":
         sums[-2] = 4.0 * (9.0 + 9.0 + 25.0)
-    picture.draw(counts, 1.0, COLORS, ViewState(), mode=mode, sums=sums)
+    picture.draw(Picture(counts, 1.0, mode=mode, sums=sums), COLORS, ViewState())
     legend, colors = picture.scale.legend, picture.scale.colors(64)
     assert legend.quantity == mode.label and legend.unit and colors.shape == (64,) and len(colors.unique()) > 30
     assert (legend.low, legend.high) == pytest.approx({"speed": (0.0, 3.0), "spread": (0.0, 5.0), "direction": (0.0, 360.0),
@@ -154,7 +154,7 @@ def test_the_numbers_are_densities_also_with_dots(zoom):
         scale, cells = zoom / multiplier, 1024 // multiplier
         counts = splat_view(pos, len(pos), 0.0, 0.0, scale, cells, cells)
         picture = DensityPicture()
-        picture.draw(counts, scale, COLORS, ViewState(), point=2.0 / multiplier, cell=multiplier)
+        picture.draw(Picture(counts, scale, multiplier, 2.0 / multiplier), COLORS, ViewState())
         # The brightest dots stand for some more than the mean. They used to stand for 28 times as many and more
         assert 3.0 < picture.scale.legend.high < 6.0
         assert picture.scale.legend.low < 1.0
