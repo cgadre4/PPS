@@ -9,6 +9,7 @@ from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.interface import ALIVE_MIN, PARKED
 from particle_mesh.physics import scenes
 from particle_mesh.physics.particles import SORT_PATIENCE, ParticleStore
+from particle_mesh.runtime import device
 from support import DEVICE, WORLD_H, WORLD_W, SlowEvent
 
 FUSED = K.make_backend(DEVICE).fused
@@ -226,6 +227,29 @@ def test_drop_outside():
     expected = _rows(store, torch.tensor([i not in (7, 8, 9) for i in range(100)], device=DEVICE))
     assert store.drop_outside() and store.num_active == 97
     assert torch.equal(_rows(store), expected)
+
+
+@pytest.mark.parametrize("queries", [0, 2])
+def test_drop_outside_soon(monkeypatch, queries):
+    """One call counts, a later one deletes, as soon as the count has arrived."""
+    events = []
+    monkeypatch.setattr(device, "record_event", lambda _: (_wait(), events.append(SlowEvent(queries)), events[-1])[2])
+    store = _store(1000)
+    for _ in range(4):
+        assert not store.drop_outside_soon()
+    store.pos[[3, 4]] = torch.tensor([[-1.0, 5.0], [5.0, SIZE]], device=DEVICE)
+    calls = 0
+    while not store.drop_outside_soon():
+        calls += 1
+        assert store.num_active == 1000
+    assert store.num_active == 998 and calls <= 2 * (queries + 1)
+    assert not any(event.waited for event in events)
+    assert not store.drop_outside_soon() and bool(store.inside(store.pos[:998]).all())
+
+
+def _wait():
+    if DEVICE.type != "cpu":
+        getattr(torch, DEVICE.type).synchronize()
 
 
 def test_append_and_free_slots():

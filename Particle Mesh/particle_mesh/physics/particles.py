@@ -76,6 +76,7 @@ class ParticleStore:
         self.num_active = 0             # slots in use, parked ones included
         self.escaped = torch.zeros(1, dtype=torch.int32, device=device)     # particles parked since the last compaction
         self._escaped_seen = AsyncCounter(self.escaped)
+        self._outside = None            # Readback of how many were outside the mesh: see drop_outside_soon
         self._id = object()
 
     def regrid(self, grid: GridSpec) -> None:
@@ -268,7 +269,19 @@ class ParticleStore:
 
     def drop_outside(self) -> bool:
         """Delete the particles outside the mesh (one sync): for steps that do not park their escapes."""
+        self._outside = None
         return self._compact(self.inside(self.pos[:self.num_active]))
+
+    def drop_outside_soon(self) -> bool:
+        """drop_outside() for a solver that does not mind if they are there for a few steps more. Call it once per step: it
+        only waits for the GPU when a count that has arrived meanwhile says that there are some."""
+        count = self._outside.poll() if self._outside is not None else 0
+        if count is None:
+            return False
+        if count:
+            return self.drop_outside()
+        self._outside = Readback((~self.inside(self.pos[:self.num_active])).sum())
+        return False
 
     def sort_new(self, start: int, end: int) -> None:
         """Put the positions of the particles start:end into the order of their tiles. Only for new ones, whose velocities

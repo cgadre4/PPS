@@ -289,15 +289,13 @@ def test_no_stage_of_a_kernel_build_waits(make_machine_engine, queue_work):
     assert not any(all(waited[stage::4]) for stage in range(4)), waited
 
 
-def test_nbody_lennard_jones_solve_does_not_wait(make_machine_engine, queue_work):
-    """The solve with its crowding, and the poll. Not the whole step: in N-body that counts the escapes, one sync."""
+@pytest.mark.parametrize("potential", ["gravity", "lennard_jones"])
+def test_an_nbody_step_does_not_wait(make_machine_engine, queue_work, potential):
+    """As long as no particle leaves the mesh. That is counted, too."""
     eng = make_machine_engine(5000, "nbody")
-    eng.set_potential("lennard_jones")
-
-    def solve():
-        eng.nbody_solver.solve(eng.pos[:5000], eng.masses[:5000], eng.potential, eng.force_params)
-        eng.crowding.poll()
-    assert not waits(solve, queue_work)
+    eng.set_potential(potential)
+    assert not waits(lambda: eng.step(1e-4), queue_work)
+    assert eng.num_active == 5000
 
 
 def test_the_check_notices_a_wait(queue_work):

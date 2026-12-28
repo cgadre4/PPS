@@ -559,7 +559,7 @@ GGUI's hand-off of the 4K image: `set_image` plus the draw took ~16 ms of CPU on
 | One Taichi kernel permuting position, velocity and mass at the sort | 3.7 ms against 3.9 for three `index_select`s at 100M: no real gain. |
 | torch sort keys below a few million particles | They save 0.35 ms at 1M, but only once in 50 steps: not worth a second code path. |
 | `use_charge` as a template argument of the particle pass | No measurable gain (1.02–1.03 ms against 1.03 at 16M). |
-| Sorting more often in violent scenes | Estimated ~1 ms on average at 100M, for more frequent hitches. |
+| Sorting more often in violent scenes | Estimated ~1 ms on average at 100M, for more frequent hitches. Measured later, with gas pressure, it was 4 ms: §14 sorts every 12 steps. |
 | Centring the deposit patch on its block's mean position | No reliable gain with a stale sort. |
 
 Known and left as they are: the springs' 1/N uses `live_count`, which lags a few steps behind escapes and erasing; a brush stroke across the edge of the mesh still masks its particles, and so waits for the GPU.
@@ -817,6 +817,25 @@ Not a target, but slower: with the laptop's settings and the torch kernels a who
 - **Contrast** of the 99th percentile of the picture against black, at the start, after 180 and after 600 steps (target ≥ 4.5:1, at most 1 % clipped): 10.9 / 10.3 / 9.5 at 1M, 15.2 / 14.9 / 13.9 at 16M, 16.8 / 16.4 / 17.5 at 100M, 9.2 / 9.2 / 9.3 with N-body. Clipped: at most 0.23 % without the panel.
 - **The action test:** its scenes found one crash, in the spread colours at some zooms, which is fixed. Six longer random walks after that, 26,000 actions with both solvers and also with the laptop's settings, found none.
 
+### Improved after the first review
+
+Pairs of runs that alternate, before and after; 3840×2160, whole `App.frame` in ms.
+
+| What | Before | After |
+|---|---|---|
+| A sort every 12 steps instead of 50, 100M with isothermal gas, steps 300 to 400 | 25.1 | 21.3 |
+| The same without gas; and at 1M and 16M | 17.4 / – / 10.4 | 17.3 / same / 10.5 |
+| First frame of the start scene at 100M | 198 to 210 | 42 to 52 |
+| First frame of an erase click at 100M, over the median | +5.4 | +3.3 |
+| Every frame while the erase brush is held, 100M | 19.4 | 15.8 |
+| A step at 1M during a stroke of 2M particles | 9.2 | 7.1 |
+| N-body, 8,000 / 25,000 particles | 5.96 / 6.99 | 5.61 / 5.86 |
+
+- **Gas** mixes the particles much faster than gravity alone, and the pass over particles that are out of order is what gets slow. The interval of 50 was chosen before there was gas. The torch kernels keep 50, since each of their sorts is waited for and nothing was measured on the Arc.
+- **The first frame** was slow for its orbit speeds (every tile of an unsorted scene misses the cache) and a sort that the CPU waited for. Start scenes are now made in the order of their tiles, and `orbit_kernel` gathers and turns in one pass.
+- **Erasing** takes the erased particles' share out of the density (`park_disk_kernel`) and then sets the nodes that only they can have touched to exactly 0 (`tidy_disk_kernel`), so that no rounding is left where nothing is.
+- **N-body** no longer waits for the number of its escapes in every step.
+
 ### What was tried and rejected
 
 | Idea | Why |
@@ -836,11 +855,9 @@ Not a target, but slower: with the laptop's settings and the torch kernels a who
 ### What is left
 
 - **N-body at 4K:** handing over the picture costs 2.2 ms. Starting at render x2 would avoid it, for a coarser picture; giving GGUI the image on the GPU is not possible (§12).
-- **Erasing at 100M** deposits all particles again (~6 ms for the first frame of a click). Subtracting the erased ones, as painting adds the new ones, would save most of it.
-- **The first step of a start scene** is not sorted yet: 166 ms at 100M, once.
 - **The slowest steps at 100M** are the first halves of sorts (keys and order, ~5 ms), which cannot be split further this way.
 - **Gas at 16M and more** is weaker than asked. A real fix are shorter time steps.
-- **Long strokes** set the speeds of their last 2M particles again in every step: up to 3 ms at 1M and 4 ms at 90M (`orbits.STROKE_LIMIT`).
+- **Long strokes** set the speeds of their last 2M particles again in every step: up to 0.8 ms at 1M (`orbits.STROKE_LIMIT`).
 - **Not tested:** the Intel Arc (only its settings and the torch kernels, on the 5090) and a visible window.
 
 ## 15. How it works, in detail
@@ -855,7 +872,7 @@ A pending resolution change → input (`InputController.process(session)` runs t
 
 The panel's resolution buttons only write a `ui.state.ResolutionRequest` into `Controls`. A mesh switch can block: an app that started at physics x2 or higher compiles the 8192 FFT kernel at its first switch to x1 (about 1 s from Taichi's disk cache, about 20 s the first time on a machine). So the next frame still shows the old mesh with the notice "Preparing the mesh...", and the frame after it starts by doing the switch (`App._change_resolution`), panel open or not. What came of it, or why it did not work, is a notice.
 
-The passes of a step and what differs between devices: AGENTS.md. The CPU does wait for the first sort of a scene (also after Restart) or on another mesh, when a brush stroke crosses the edge of the mesh, when a stroke or image no longer fits and parked particles have to make room, and for one-off work such as a kernel rebuild. `present` waits for the previous frame's copy, which is the pacing.
+The passes of a step and what differs between devices: AGENTS.md. The CPU does wait for the first sort on another mesh, for the compaction when a particle has left the mesh in N-body, when a brush stroke crosses the edge of the mesh, when a stroke or image no longer fits and parked particles have to make room, and for one-off work such as a kernel rebuild. `present` waits for the previous frame's copy, which is the pacing.
 
 - **`SimulationEngine`** is the single source of simulation state:
   - The particles are in `engine.particles`, a `ParticleStore`: preallocated `pos`/`vel` (`capacity() x 2`, float32) and `masses` (int8), of which the first `num_active` slots are in use. Every per-particle op must slice `[:num_active]`. `engine.pos` and the others forward to it.
@@ -876,7 +893,7 @@ The passes of a step and what differs between devices: AGENTS.md. The CPU does w
 - **View state:** `App.view`, a `ViewState`: what is shown and how. Input and panel write it, the renderers get it as an argument, and the engine does not know it.
 - **UI state:** `App.session`, a `Session`, has all of it: the engine, the camera, the `ViewState`, `Controls` (brush radius, spawn velocity/density, time scale, FPS cap, panel and help visibility, a requested resolution), the `Palettes` and the `Notices`. `InputController`, the panel and scripts work on it; `session.param(key)` and `set_param` reach every row of `params.PARAMS`, whatever holds it. A new thing to ask for is a row in `ui/commands.py`, with its key in `ui/keymap.py` and its place in a section of the panel. Choices between the rows of another table (palettes, potentials, gas models, charges, cell sizes) make their own rows. A command that is not `enabled` says why instead of doing nothing.
 - **Boundary: open, the only one** (the user's choice, December 2026: nothing may wrap around to the opposite edge):
-  - Particles that leave the physics mesh `[0, universe)` are gone: parked by the fused pass (above), or deleted at the end of the step (`ParticleStore.drop_outside`, one GPU→CPU sync) with the torch backend and in N-body. Spawns or image loads outside the mesh are dropped. How many of a painted disk are is known on the device only, so with the fused pass `ParticleStore.append_some` adds them as parked slots, which waits for nothing.
+  - Particles that leave the physics mesh `[0, universe)` are gone: parked by the fused pass (above), or deleted at the end of the step (`ParticleStore.drop_outside`, one GPU→CPU sync) with the torch backend. In N-body they are counted without a wait and deleted a step or two later (`drop_outside_soon`). Spawns or image loads outside the mesh are dropped. How many of a painted disk are is known on the device only, so with the fused pass `ParticleStore.append_some` adds them as parked slots, which waits for nothing.
   - The PM field is an **isolated** solve (zero-padded square FFT), so there are no periodic images; the pressure smoothing is a real-space Gaussian with zeros around the mesh, so it doesn't leak across an edge either. N-body uses plain displacements.
   - CIC clamps at the edge (edge-replicated halo in torch; Taichi clamps to `[0, W-1]`), which only affects the outer half cell. The force differences are one-sided at the edges.
   - The periodic torus (and before it, reflective walls) was removed: there is no `boundary_mode`, `toggle_boundary` or `kernels.wrap`. Don't reintroduce a wrapped FFT, wrapped CIC indices, minimum-image distances or an unpadded smoothing.
@@ -890,7 +907,7 @@ The passes of a step and what differs between devices: AGENTS.md. The CPU does w
   - `deposit` **overwrites** the target grid's mesh columns. `launch` (`taichi_launch.py`) starts every Taichi kernel and compiles it on one-element arrays before the first real call: Taichi 1.7.4 keeps the tensors of a kernel's first call alive for the whole process (1.1 GB at 8192²).
   - Validate changes to either with the same inputs through both backends (`test_kernels.py`, `test_particle_pass.py`).
 - **Stale density.** After a fused pass the buffer holds the deposit of the moved particles, so the next solve deposits nothing. The solver trusts it only while `_density_state` is unchanged: `ParticleStore.key()` (array identities, torch's in-place write counters, `num_active`) plus the buffer's own counter. Any torch write is noticed by itself. **Writes by Taichi kernels are not**: after a Taichi kernel that moves particles, either stamp the density it left (`stamp_density`) or call `torch.autograd.graph.increment_version(pos)`, as `park_disk` does.
-- **Sorting:** `ParticleStore.sort()` reorders particles by grid tile every `SORT_INTERVAL` PM steps (memory-coherent scatter/gather is 2-4× faster) and drops the parked ones. Keys are int16 tile indices (8×8 cells on 2048², 32×32 on 8192², where int32 keys argsorted ~2× slower); parked particles have a key of their own, `PARKED_KEY`, because the argsort is not stable. Sorting is deferred while spawned disks await orbit speeds, then done at the end of the step that sets them, so painting without a pause does not put it off.
+- **Sorting:** `ParticleStore.sort()` reorders particles by grid tile every `SORT_INTERVAL` PM steps (memory-coherent scatter/gather is 2-4× faster) and drops the parked ones. Keys are int16 tile indices (8×8 cells on 2048², 32×32 on 8192², where int32 keys argsorted ~2× slower); parked particles have a key of their own, `PARKED_KEY`, because the argsort is not stable. Sorting is deferred while spawned disks await orbit speeds, then done at the end of the step that sets them, so painting without a pause does not put it off. A start scene is sorted when it is made, each disk by itself (`sort_new`).
   - **Split sorts:** with fused kernels on CUDA one step calls `begin_sort()` (keys and order) and a later one `finish_sort()` (the reordering), so neither pays for both. At 100M that is 14 ms instead of 19 for the slowest steps of a settled scene. `finish_sort()` polls an event and returns False while the GPU is behind, which it normally is for one step in the overlapped loop; it waits only after `SORT_PATIENCE` tries. In between the old order stays in use: particles added meanwhile are appended to the new order, those parked meanwhile stay parked, and the rest of `escaped` carries over. Whatever else reorders the arrays, or writes rows by hand, has to `cancel_sort()`; `_take`, `regrid` and the `num_active` setter do.
 - **`masses` doubles as charge.**
   - It is 1 for every particle except in Coulomb mode. There `set_potential('coulomb')` randomises it to +/-1. The brush paints `Controls.brush_charge` ("+" by default, "-" or "mixed": `registry.CHARGES`), images get random signs (`SimulationEngine._new_masses`). Switching potential resets it.

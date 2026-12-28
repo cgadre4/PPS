@@ -102,7 +102,7 @@ At x1 the field solve is ~6 ms at any count; the particle pass is ~0.3 ms at 1M 
   - `OVERLAP_FRAMES`: show each frame one late while the GPU computes the next. `"auto"`: with CUDA and the fused kernels, where it saves 0.9-1.6 ms (§13).
   - `HOLD_UPLOAD_HEAP`: without Resizable BAR, GGUI puts every image into a small CPU-visible GPU heap, which costs ~9 ms of a 4K frame. `build_app` fills that heap before the window exists, all but `LEAVE_FREE` (5 MiB; 3 and 7 are both worse, §13). Other programs cannot use it meanwhile.
   - `FFT_KERNEL`: `"auto"` takes the fused Taichi column kernel for 8192² on CUDA. It compiles for ~20 s on a machine's first start, then loads in ~1 s.
-  - `SORT_INTERVAL`: steps between sorts by tile. `FIELD_INTERVAL`: steps that share one field (1). `UNDO_MEMORY_MB`: for undo and redo together, 17 bytes per particle and level.
+  - `SORT_INTERVAL`: steps between sorts by tile (12 with CUDA, 50 otherwise). `FIELD_INTERVAL`: steps that share one field (1). `UNDO_MEMORY_MB`: for undo and redo together, 17 bytes per particle and level.
   - `PHYSICS_CELL_MULTIPLIER` (1, 2, 4, 8) and `RENDER_CELL_MULTIPLIER` (1, 2, 4): start values; the panel changes them. Lennard-Jones needs σ ≳ 20 cells.
   - `SOLVER`: `"pm"` or `"nbody"`, only at the start. N-body is O(N²): at most 25,000 particles; it starts with 8,000 so that there is room to paint. `NBODY_KERNEL: "torch"` is the reference, 30-100× slower.
 
@@ -148,7 +148,7 @@ colour -> non-blocking copy to a host slot on a stream of its own; meanwhile the
 | CUDA + CUDA, other mesh | `TorchConvolution` | `advance_local_kernel` | parked | overlapped |
 | CPU + CPU | `TorchConvolution` | `advance_kernel` | parked | serial |
 | XPU, or `KERNEL_BACKEND: "torch"` | `TorchConvolution` | one pass per task | deleted every step | serial |
-| N-body, any device | – | – | deleted every step (a wait) | as with the mesh |
+| N-body, any device | – | – | counted every step, deleted a step or two later | as with the mesh |
 
 ### Physics in short
 
@@ -170,7 +170,7 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 
 ### Rules that are easy to break
 
-**Nothing in a frame waits for the GPU.** `.item()`, `bool(tensor)`, boolean masks, indexing with a 0-dim tensor and `torch.tensor(..., device=...)` all do; use scalars, `const_tensor`, `AsyncCounter`, `Readback`. Known exceptions: the first sort of a scene or on another mesh, a stroke across the edge of the mesh, making room when the arrays are full, a kernel built at once.
+**Nothing in a frame waits for the GPU.** `.item()`, `bool(tensor)`, boolean masks, indexing with a 0-dim tensor and `torch.tensor(..., device=...)` all do; use scalars, `const_tensor`, `AsyncCounter`, `Readback`. Known exceptions: the first sort on another mesh, particles that leave the mesh in N-body, a stroke across the edge of the mesh, making room when the arrays are full, a kernel built at once.
 
 **Never pass XPU tensors to Taichi kernels.** Taichi copies them to the host and back: 115 ms per step instead of 11.5 on the B390. Particle work goes through `engine.kernels`, frames and overlays through host buffers. The one exception is N-body (8 bytes per particle).
 

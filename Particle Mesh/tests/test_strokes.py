@@ -120,7 +120,8 @@ def _mark(engine, stroke):
 
 @BACKENDS
 def test_the_slots_survive_escapes(make_engine, solver, backend):
-    """While other particles leave the mesh, which deletes them at once in N-body and with the torch kernels."""
+    """While other particles leave the mesh, which deletes them at once with the torch kernels, and a step or two later in
+    N-body."""
     engine = make_engine(3000, solver, kernel_backend=backend)
     engine.precompute_kernel()
     engine.pos[:200, 0] = torch.arange(200, device=DEVICE) * 2.0 + 1.0
@@ -139,7 +140,7 @@ def test_the_slots_survive_escapes(make_engine, solver, backend):
     engine.settle()
     assert engine.num_active == pytest.approx(3000 - 150 + _marked(engine, stroke), abs=3)
     if not engine._parks:
-        assert sum(a > b for a, b in zip(left, left[1:], strict=False)) > 5
+        assert sum(a > b for a, b in zip(left, left[1:], strict=False)) > (3 if solver == "nbody" else 5)
 
 
 @pytest.mark.parametrize("split", [False, True])

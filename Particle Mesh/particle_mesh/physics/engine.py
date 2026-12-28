@@ -266,7 +266,10 @@ class SimulationEngine:
         """Drop the particles that have left the mesh now rather than at the next sort, so that num_active is exact and
         every row of pos[:num_active] is on the mesh. Waits for the GPU: for tests, tools and exact counts."""
         self._flush_pending_orbits()        # dropping particles would invalidate their index ranges
-        self.particles.drop_parked()
+        if self.solver_type == 'nbody':
+            self.particles.drop_outside()
+        else:
+            self.particles.drop_parked()
 
     @property
     def _parks(self):
@@ -617,9 +620,13 @@ class SimulationEngine:
         if self.potential.crowded:
             self.crowding.poll()
 
-        # Open boundary: particles that drifted off the mesh are gone. The fused PM pass has parked them already.
+        # Open boundary: particles that drifted off the mesh are gone. The fused PM pass has parked them already. In N-body
+        # they may pull for a few steps more, because the wait would take a fifth of a frame. The mesh would take those
+        # beside it for particles on its edge
         if self._parks:
             self.particles.tick()
+        elif self.solver_type == 'nbody':
+            self.particles.drop_outside_soon()
         elif self.particles.drop_outside():
             self._field_dirty = True
         return counts
