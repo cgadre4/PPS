@@ -1,0 +1,126 @@
+"""
+Ways to add matter besides the turning disk: the shapes of a stamp, a stamp that is thrown, and a nozzle. Nothing here knows
+the engine: these functions only make positions and velocities, for physics.strokes or SimulationEngine.spawn to add.
+Lengths are in world units, angles in radians, counterclockwise from the right.
+"""
+import math
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
+from typing import NamedTuple
+
+import torch
+
+TURN = 2.0 * math.pi
+# In radii: the inner edge of a ring, the half width of a line, and the standard deviation of a cloud
+RING_HOLE = 0.8
+LINE_WIDTH = 0.06
+CLOUD_SIGMA = 0.4
+
+Place = Callable[[int, tuple[float, float], float, float, torch.Generator | None, torch.device], torch.Tensor]
+
+
+class Shape(NamedTuple):
+    key: str
+    label: str
+    help: str
+    icon: str
+    place: Place        # count, centre, radius, angle, generator (None: the device's own), device -> (count, 2) positions
+
+
+def _random(columns, count, generator, device):
+    return torch.rand((columns, count), generator=generator, device=device).unbind(0)
+
+
+def _around(r, angle, centre):
+    return torch.stack((r * torch.cos(angle) + centre[0], r * torch.sin(angle) + centre[1]), dim=1)
+
+
+def _annulus(hole):
+    """Evenly over a disk without its middle, up to the part `hole` of its radius."""
+    def place(count, centre, radius, angle, generator, device):
+        u, turn = _random(2, count, generator, device)
+        return _around(torch.sqrt(hole ** 2 + (1.0 - hole ** 2) * u) * radius, turn * TURN, centre)
+    return place
+
+
+def _bar(half_width):
+    """Evenly over a rectangle that is so many radii wide on each side of its axis, and as long as fits into the circle."""
+    half_length = math.sqrt(1.0 - half_width ** 2)
+
+    def place(count, centre, radius, angle, generator, device):
+        along, across = _random(2, count, generator, device)
+        along, across = (2.0 * along - 1.0) * (half_length * radius), (2.0 * across - 1.0) * (half_width * radius)
+        c, s = math.cos(angle), math.sin(angle)
+        return torch.stack((along * c - across * s + centre[0], along * s + across * c + centre[1]), dim=1)
+    return place
+
+
+def _cloud(count, centre, radius, angle, generator, device):
+    """A Gaussian, cut at the radius."""
+    u, turn = _random(2, count, generator, device)
+    within = 1.0 - math.exp(-0.5 / CLOUD_SIGMA ** 2)
+    r = torch.sqrt(-2.0 * torch.log1p(-within * u)) * (CLOUD_SIGMA * radius)
+    return _around(r, turn * TURN, centre)
+
+
+# In the order in which they are shown
+SHAPES: Mapping[str, Shape] = MappingProxyType({shape.key: shape for shape in (
+    Shape("disk", "Disk", "Evenly filled", "disk", _annulus(0.0)),
+    Shape("ring", "Ring", "Hollow in the middle", "ring", _annulus(RING_HOLE)),
+    Shape("block", "Block", "A square that can be turned", "block", _bar(math.sqrt(0.5))),
+    Shape("line", "Line", "A thin bar that can be turned", "line", _bar(LINE_WIDTH)),
+    Shape("cloud", "Cloud", "Dense in the middle, thin at the rim", "cloud", _cloud),
+)})
+
+
+class Throw(NamedTuple):
+    """From a press to a release: the stamp gets the velocity of the drag, as if it had been thrown."""
+    start: tuple[float, float]
+    end: tuple[float, float]
+    radius: float                       # of the brush: the unit in which the drag is measured
+
+    def velocity(self, speed_scale: float) -> tuple[float, float]:
+        """A drag of one radius throws at the typical speed of the scene (Potential.speed_scale), a longer one faster."""
+        if self.radius <= 0.0:
+            return 0.0, 0.0
+        factor = speed_scale / self.radius
+        return (self.end[0] - self.start[0]) * factor, (self.end[1] - self.start[1]) * factor
+
+
+class Stream:
+    """
+    A nozzle that adds particles at a steady rate while it is held, with a spread in angle and speed. How it is cut into
+    frames does not show: particles leave one after the other, each has already flown for as long as it has been out when
+    the frame ends, and what is less than a whole particle is carried over to the next frame.
+    """
+
+    def __init__(self, rate: float, speed: float, angle: float, spread: float, radius: float):
+        """rate: particles per second. spread: the angle of the cone in radians; the speeds differ by the same part.
+        radius: half the width of the mouth, which lies across the direction."""
+        self.rate = rate
+        self.speed = speed
+        self.angle = angle
+        self.spread = spread
+        self.radius = radius
+        self._carry = 0.0               # part of a particle left over from the last frame
+        self._at: tuple[float, float] | None = None         # where the nozzle was then
+
+    def emit(self, x: float, y: float, seconds: float, generator: torch.Generator | None,
+             device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
+        """The (n, 2) positions and velocities of what has left the nozzle on its way to (x, y) in the last `seconds`."""
+        x0, y0 = self._at or (x, y)
+        self._at = x, y
+        due = self._carry + self.rate * max(seconds, 0.0)
+        count = int(due)
+        first, self._carry = 1.0 - self._carry, due - count         # when the first one left, in particles
+        if count == 0:
+            return torch.empty((0, 2), device=device), torch.empty((0, 2), device=device)
+        left = (torch.arange(count, device=device, dtype=torch.float32) + first) / self.rate        # seconds into the frame
+        turn, faster, across = _random(3, count, generator, device)
+        angle = self.angle + (turn - 0.5) * self.spread
+        speed = self.speed * (1.0 + (faster - 0.5) * self.spread)
+        vel = torch.stack((torch.cos(angle) * speed, torch.sin(angle) * speed), dim=1)
+        way, across = left / seconds, (2.0 * across - 1.0) * self.radius
+        mouth = torch.stack((x0 + (x - x0) * way - math.sin(self.angle) * across,
+                             y0 + (y - y0) * way + math.cos(self.angle) * across), dim=1)
+        return mouth + vel * (seconds - left)[:, None], vel
