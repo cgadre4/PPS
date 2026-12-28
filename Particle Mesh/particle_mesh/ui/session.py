@@ -9,14 +9,13 @@ from collections.abc import Callable
 
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.history import History
-from particle_mesh.physics.outcome import short
+from particle_mesh.physics.outcome import NO_FREE_PLACE, Outcome, short
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import EASE_SECONDS, SimulationCamera
 from particle_mesh.render.legend import Legend
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.settings import Settings
-from particle_mesh.ui.gestures import Gesture, GestureTracker
 from particle_mesh.ui.image_loader import ImageError, Images
 from particle_mesh.ui.notices import Notices
 from particle_mesh.ui.playback import Playback, next_speed
@@ -45,13 +44,15 @@ class Session:
         self.settings = settings
         self.images = images if images is not None else Images()
         self.notices = Notices(clock)
-        self.gesture = GestureTracker()         # the mouse drag that is going on
+        # Ends the mouse drag in the scene, and says whether there was one. ui.canvas_layer puts its own here
+        self.cancel_drag: Callable[[], bool] = lambda: False
         self.playback = Playback()
         self.history = History(engine, settings.undo_memory_mb * 2 ** 20)
         self._undo_works = settings.undo_memory_mb > 0
         self.fps = 0.0                          # frames per second, as measured by the app
         self.speed = 0.0                        # simulated seconds per second, likewise
         self.fps_caps = (*sorted({settings.fps_target, controls.fps_cap, *FPS_CAPS} - {0.0}), 0.0)     # 0: none
+        self._arriving = None                   # how many places of a crystal were free, on its way from the GPU
         self._extent = None                     # where the particles are, on its way from the GPU, for fit()
         self.quit = False                       # the app ends after this frame
         self._clock = clock
@@ -141,9 +142,24 @@ class Session:
     def end_drag(self) -> bool:
         """End a drag in the scene although its button is still down. Returns whether there was one. Call it before
         anything that replaces the particles: what the end of a stroke does to the engine belongs to those of before."""
-        if self.gesture.owner is Gesture.ERASE:
-            self.engine.end_erasing()
-        return self.gesture.cancel()
+        return self.cancel_drag()
+
+    def tell(self, outcome: Outcome) -> None:
+        """Say why less has come of a request than was asked for, if so."""
+        if outcome.reason:
+            self.notices.say(outcome.reason, "warning")
+
+    def watch(self, outcome: Outcome) -> None:
+        """Say so if it turns out, some frames later, that none of the places of a crystal was free."""
+        self._arriving = outcome.arriving
+
+    def look_for_answers(self) -> None:
+        """Call once per frame, for watch()."""
+        free = self._arriving.poll() if self._arriving is not None else None
+        if free is not None:
+            self._arriving = None
+            if free == 0:
+                self.notices.say(NO_FREE_PLACE, "warning")
 
     def record(self, edit: str) -> None:
         """Call before every change of the particles, with what it is about to do. If it cannot be undone, the user is
@@ -155,7 +171,7 @@ class Session:
                              f"{engine.snapshot_bytes / 1e9:.2g} GB", "warning")
 
     def undo(self) -> None:
-        self.end_drag()                 # or the button that is still down would go on painting
+        self.end_drag()                 # or the button that is still down would go on
         done = self.history.undo()
         if done is None:
             self.notices.say("Nothing to undo")

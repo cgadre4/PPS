@@ -128,7 +128,8 @@ Layers, lowest first; a module imports only from its own or lower ones (`test_la
 | `render/potential.py`, `arrows.py`, `legend.py`, `viewport.py`, `overlays.py`, `camera.py` | potential view, force arrows, legend bar, sampling the mesh, brush ring, camera |
 | `render/frame_presenter.py`, `ggui_present.py` | from device image to window; the only use of Taichi's private canvas API |
 | `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `status.py` | everything the user can see, set and ask for, without a window |
-| `ui/input.py`, `win32.py`, `router.py`, `canvas_layer.py`, `gestures.py`, `painter.py` | what keys and mouse report, the window hook, which layer gets it, what the mouse does in the scene, the brush |
+| `ui/input.py`, `win32.py`, `router.py`, `canvas_layer.py`, `gestures.py` | what keys and mouse report, the window hook, which layer gets it, what the mouse does in the scene |
+| `ui/tools.py` | what the left button does, as a table: paint, erase, move the view. A `ToolUse` lasts from press to release and is one undo |
 | `ui/panel.py`, `imgui_layer.py`, `image_loader.py`, `kit/` | the ImGui panel and its layer, images, our own widgets (not on the screen yet) |
 | `app.py` | `build_app()`, `App.frame()` and `run()`, `main()` |
 

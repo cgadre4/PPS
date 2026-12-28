@@ -70,7 +70,7 @@ def centre():
 def rig():
     """A window that a test holds the keys and buttons of, and the session and the camera behind it. frame() is one frame of
     input."""
-    from fakes import FakeClock, FakeEngine, H, Hands, W
+    from fakes import FakeClock, FakeEngine, H, Hands, ToolNotes, W
     from particle_mesh.render.camera import SimulationCamera
     camera = SimulationCamera(W, H, 8192, 8192)
     wheel = SimpleNamespace(notches=0.0)
@@ -82,7 +82,7 @@ def rig():
     clock = FakeClock()
     engine = FakeEngine()
     session = support.make_session(engine, camera=camera, clock=clock)
-    hands = Hands(session, wheel=take, clock=clock)
+    hands = Hands(session, notes=ToolNotes(), wheel=take, clock=clock)
 
     def frame(held=(), cursor=None, notches=0.0):
         wheel.notches += notches

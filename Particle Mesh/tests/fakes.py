@@ -2,6 +2,7 @@
 Stand-ins for the window, the engine, the clock and ImGui: what the tests of the user interface press, set and read. The
 `rig` fixture (conftest.py) puts them together.
 """
+import dataclasses
 import functools
 from types import SimpleNamespace
 
@@ -12,6 +13,7 @@ from particle_mesh.ui.canvas_layer import CanvasLayer
 from particle_mesh.ui.imgui_layer import ImGuiLayer
 from particle_mesh.ui.input import InputReader
 from particle_mesh.ui.router import Router
+from particle_mesh.ui.tools import TOOLS
 
 # The size of the rig's window, and two places in it
 W, H = 1000, 500
@@ -64,39 +66,59 @@ class FakeHook:
         return self.ctrl
 
 
+class ToolNotes:
+    """The tools of a table, but instead of working they note what they are told."""
+
+    def __init__(self, table=TOOLS):
+        self.calls = []             # (tool, "begin" | "move" | "end" | "cancel", spot) of the last frame
+        self.tools = {key: dataclasses.replace(tool, use=tool.use and functools.partial(self._use, key))
+                      for key, tool in table.items()}
+
+    def _use(self, key, session):
+        def note(what):
+            return lambda spot=None, seconds=0.0: self.calls.append((key, what, spot))
+        return SimpleNamespace(**{what: note(what) for what in ("begin", "move", "end", "cancel")})
+
+    def did(self):
+        """What happened in the last frame: which of the two brushes worked, and where; and all of it."""
+        at = {key: spot for key, what, spot in self.calls if what in ("begin", "move") and spot is not None}
+        spots = list(at.values())
+        return SimpleNamespace(spawn="paint" in at, erase="erase" in at, spot=spots[0] if spots else None,
+                               calls=[(key, what) for key, what, _ in self.calls])
+
+
 class Hands:
     """What the app puts between a window and a session: the reader, the router and its layers. frame() is one frame of
     input."""
 
-    def __init__(self, session, window=None, hook=None, **options):
-        """options: of the InputReader."""
-        self.session = session
-        self.window = window or FakeWindow()
+    def __init__(self, session, hook=None, notes=None, **options):
+        """notes: ToolNotes to use instead of the real tools. options: of the InputReader."""
+        self.session, self.notes = session, notes
+        self.window = FakeWindow()
         self.reader = InputReader(self.window, session.camera.width, session.camera.height, hook, **options)
-        self.canvas, self.panel = CanvasLayer(session), ImGuiLayer(session)
+        self.canvas, self.panel = CanvasLayer(session, notes.tools if notes else TOOLS), ImGuiLayer(session)
         self.router = Router((self.panel, self.canvas), functools.partial(keymap.run, session))
         self.panel.router = self.router
 
     def frame(self, held=None, cursor=None):
-        """held, cursor: as they are from now on."""
+        """held, cursor: as they are from now on. Returns what the tools did, if they take notes."""
         if held is not None:
             self.window.held = set(held)
         if cursor is not None:
             self.window.cursor = cursor
         frame = self.reader.read()
+        if self.notes:
+            self.notes.calls.clear()
         self.router.process(frame)
         self.panel_number = self.panel.number()
-        return self.canvas.frame(frame, self.router)
+        self.canvas.frame(frame, self.router)
+        return self.notes.did() if self.notes else None
 
 
 class FakeEngine:
     def __init__(self, solver="pm"):
         self.solver = SimpleNamespace(has_field=solver == "pm")
         self.num_active = self.live_count = 0
-        self.erased = 0             # strokes that have ended
-
-    def end_erasing(self):
-        self.erased += 1
 
 
 class FakeClock:

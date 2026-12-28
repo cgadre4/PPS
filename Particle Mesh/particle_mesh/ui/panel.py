@@ -14,7 +14,7 @@ from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.physics import registry
 from particle_mesh.render import color_modes
 from particle_mesh.render.palettes import PALETTES
-from particle_mesh.ui import commands, keymap, status
+from particle_mesh.ui import commands, keymap, status, tools
 from particle_mesh.ui.session import Session
 
 # ---------------------------------------------------------------------- widgets
@@ -185,6 +185,7 @@ class Brush(Section):
     title = "BRUSH"
 
     def draw(self, gui: ti.ui.Gui, session: Session) -> None:
+        choice(gui, session, [f"tool.{key}" for key in tools.TOOLS])
         for key in ("brush_radius", "spawn_velocity", "spawn_density", "spawn_rate"):
             param_slider(gui, session, key)
         note(gui, status.stamp(session))

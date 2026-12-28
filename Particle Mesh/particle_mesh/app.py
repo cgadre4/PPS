@@ -1,7 +1,7 @@
 """
 Composition root: builds the window, engine, renderer and UI, and runs the frame loop.
 
-Frame: another resolution, if asked for -> input, which runs the commands of keys -> camera -> brush spawn/erase ->
+Frame: another resolution, if asked for -> input, which runs the commands of keys -> camera -> the tool ->
 engine.step(dt), or engine.refresh(dt) while paused -> render -> ImGui panel -> overlays -> window.show() -> FPS throttle
 (run() only).
 dt = (1 / FPS_TARGET) * controls.time_scale, however many frames per second there are.
@@ -15,7 +15,7 @@ import taichi as ti
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.ggui_window import Window
-from particle_mesh.render.mesh_renderer import MeshRenderer, Ring
+from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.overlays import BrushOverlay
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.runtime import bootstrap
@@ -26,7 +26,6 @@ from particle_mesh.ui import keymap, win32
 from particle_mesh.ui.canvas_layer import CanvasLayer
 from particle_mesh.ui.imgui_layer import ImGuiLayer
 from particle_mesh.ui.input import InputReader
-from particle_mesh.ui.painter import Painter
 from particle_mesh.ui.panel import Panel, forget_windows
 from particle_mesh.ui.router import Router
 from particle_mesh.ui.session import Session
@@ -78,7 +77,6 @@ class App:
         self.canvas_layer, self.panel_layer = CanvasLayer(session), ImGuiLayer(session)
         self.router = Router((self.panel_layer, self.canvas_layer), functools.partial(keymap.run, session))
         self.panel_layer.router = self.router
-        self.painter = Painter(session)
         self.panel = panel
         self.brush = brush
         self.hook = None                # ui.win32.WindowHook, set by build_app
@@ -123,8 +121,8 @@ class App:
         # Keys, camera and this frame's brush action
         frame = self.reader.read()
         self.router.process(frame)
-        intent, panel_number = self.canvas_layer.frame(frame, self.router), self.panel_layer.number()
-        self.painter.frame(intent)
+        self.canvas_layer.frame(frame, self.router)
+        panel_number, ring = self.panel_layer.number(), self.canvas_layer.ring
 
         dt = self.frame_dt * controls.time_scale
         counts = None
@@ -138,7 +136,6 @@ class App:
 
         canvas.set_background_color(BACKGROUND)
         active_map = self.palettes.get(view.palette)
-        ring = Ring(intent.ring_norm, controls.radius, intent.erase)
         painted = engine.num_active > 0 and self.mesh_renderer.paints_ring
         if engine.num_active > 0:
             # Density or potential view and force arrows; possibly those of the previous frame (FramePresenter)
@@ -152,7 +149,7 @@ class App:
         panel_open = controls.ui_open
         if panel_open:
             self.panel.render(self.imgui, self.session, panel_number)
-        if not painted:
+        if ring is not None and not painted:
             self.brush.draw_ring(canvas, *ring[:2], self.camera.width, self.camera.height, erasing=ring.erasing)
         if not panel_open:
             self.brush.draw_arrow(canvas)

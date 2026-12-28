@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import taichi as ti
 
-from fakes import CTRL, LMB, MMB, PANEL, RMB, SCENE, SPACE, FakeEngine, FakeHook, FakeWindow, H, Hands, W
+from fakes import CTRL, LMB, MMB, PANEL, RMB, SCENE, SPACE, FakeEngine, FakeHook, FakeWindow, H, Hands, ToolNotes, W
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.ui.canvas_layer import KEY_ZOOM_RATE, WHEEL_ZOOM_STEP
 from particle_mesh.ui.gestures import Gesture
@@ -164,20 +164,20 @@ def test_tab_opens_a_text_field_only_while_the_panel_has_the_focus(rig):
 def test_the_right_ctrl_key_is_one_too():
     """GGUI only knows the left one."""
     session, hook = make_session(FakeEngine()), FakeHook()
-    hands = Hands(session, hook=hook)
+    hands = Hands(session, hook, ToolNotes())
     hook.ctrl = True
     hands.frame({LMB}, PANEL)
     hook.ctrl, hook.keys = False, [KeyPress("n")]
     hands.frame(())
     assert not session.playback.paused              # it was typed into the text field
     hook.ctrl = True
-    assert not hands.frame({LMB}, SCENE).spawn and session.gesture.owner is Gesture.ZOOM
+    assert not hands.frame({LMB}, SCENE).spawn and hands.canvas.gesture.owner is Gesture.ZOOM
 
 
 def test_a_hook_reports_every_key_once():
     """With one, no command key is read from GGUI as well."""
     session, hook = make_session(FakeEngine()), FakeHook()
-    hands = Hands(session, hook=hook)
+    hands = Hands(session, hook, ToolNotes())
     assert set(hands.reader.keys.keys) == set(HELD_KEYS)
     assert set(InputReader(FakeWindow(), W, H).keys.keys) == set(HELD_KEYS) | set(COMMAND_KEYS)
     hook.keys = [KeyPress("f"), KeyPress("f", repeat=True)]
@@ -210,7 +210,7 @@ def test_the_reader_counts_from_above():
 def test_a_window_that_loses_the_focus_lets_go(rig):
     """Space was held for a moment, but that was no tap."""
     session, hook = make_session(FakeEngine()), FakeHook()
-    hands = Hands(session, hook=hook)
+    hands = Hands(session, hook, ToolNotes())
     hook.keys = [KeyPress("space")]
     hands.frame({SPACE})
     assert hands.frame({LMB, SPACE}, SCENE).spawn is False
@@ -221,7 +221,7 @@ def test_a_window_that_loses_the_focus_lets_go(rig):
     hook.lost_focus = True
     assert not hands.frame({LMB, SPACE, ti.ui.UP}).spawn and hands.router.owner is None and not hands.router.free("up")
     hands.frame(())
-    assert session.gesture.owner is None and not session.playback.paused
+    assert hands.canvas.gesture.owner is None and not session.playback.paused
 
 
 @pytest.mark.parametrize("pan_keys", [{ti.ui.SPACE, ti.ui.LMB}, {ti.ui.MMB}])
@@ -262,11 +262,15 @@ def test_ctrl_rmb_resizes_brush_with_clamp(rig):
 
 def test_brush_ring_stays_put_while_resizing(rig):
     """During a Ctrl+RMB resize the ring is drawn where the drag started, not at the moving cursor."""
-    assert rig.frame(cursor=(0.4, 0.5)).ring_norm == pytest.approx((0.4, 0.5))                       # follows the cursor
-    assert rig.frame(held={ti.ui.CTRL, ti.ui.RMB}, cursor=(0.6, 0.5)).ring_norm == pytest.approx((0.6, 0.5))
-    assert rig.frame(held={ti.ui.CTRL, ti.ui.RMB}, cursor=(0.62, 0.6)).ring_norm == pytest.approx((0.6, 0.5))
-    assert rig.frame(held={ti.ui.CTRL, ti.ui.RMB}, cursor=(0.7, 0.8)).ring_norm == pytest.approx((0.6, 0.5))
-    assert rig.frame(cursor=(0.7, 0.8)).ring_norm == pytest.approx((0.7, 0.8))                       # released: follows again
+    def ring(held, cursor):
+        rig.frame(held=held, cursor=cursor)
+        assert rig.hands.canvas.ring.radius == rig.controls.radius
+        return rig.hands.canvas.ring.centre
+    assert ring((), (0.4, 0.5)) == pytest.approx((0.4, 0.5))                  # follows the cursor
+    assert ring({ti.ui.CTRL, ti.ui.RMB}, (0.6, 0.5)) == pytest.approx((0.6, 0.5))
+    assert ring({ti.ui.CTRL, ti.ui.RMB}, (0.62, 0.6)) == pytest.approx((0.6, 0.5))
+    assert ring({ti.ui.CTRL, ti.ui.RMB}, (0.7, 0.8)) == pytest.approx((0.6, 0.5))
+    assert ring((), (0.7, 0.8)) == pytest.approx((0.7, 0.8))                  # released: follows again
 
 
 def test_z_no_longer_steers_the_view(rig):
@@ -282,31 +286,23 @@ def test_spawn_and_erase_respect_panel(rig):
     intent = rig.frame(held={ti.ui.LMB}, cursor=(0.5, 0.5))
     assert intent.spawn and not intent.erase
     c = rig.controls
-    assert intent.spawn_count == max(1, int(math.pi * c.radius ** 2 * c.spawn_density))
-    assert intent.world_radius == pytest.approx(c.radius / rig.camera.zoom)
-    assert (intent.world_x, intent.world_y) == pytest.approx(rig.camera.screen_to_world(0.5 * W, 0.5 * H))
+    x, y = rig.camera.screen_to_world(0.5 * W, 0.5 * H)
+    assert intent.spot == (x, y, c.radius / rig.camera.zoom, (0.5 * W, 0.5 * H), c.radius)
     intent = rig.frame(held={ti.ui.RMB}, cursor=(0.5, 0.5))
     assert intent.erase and not intent.spawn
     rig.frame()
     assert not rig.frame(held={ti.ui.RMB, ti.ui.CTRL}, cursor=(0.5, 0.5)).erase      # Ctrl steers the brush size
 
 
-def test_a_stroke_knows_its_first_frame_and_its_end(rig):
-    """held: not the first frame of the press. The engine hears of the end of an erase stroke once."""
+def test_a_tool_knows_its_first_frame_and_its_end(rig):
     def frame(*buttons):
-        before = rig.engine.erased
-        intent = rig.frame(held=set(buttons), cursor=(0.5, 0.5))
-        return intent.spawn, intent.erase, intent.held, rig.engine.erased - before == 1
+        return rig.frame(held=set(buttons), cursor=(0.5, 0.5)).calls
     frame()
-    assert [frame(LMB) for _ in range(3)] == [(True, False, False, False), (True, False, True, False), (True, False, True, False)]
-    assert not frame()[3]
-    assert [frame(RMB) for _ in range(2)] == [(False, True, False, False), (False, True, True, False)]
-    assert frame()[3] and not frame()[3]
-    frame(RMB)
-    assert frame(LMB) == (True, False, False, True)         # one stroke right after the other
-    frame()
-    frame(RMB)
-    assert frame(RMB, ti.ui.ESCAPE) == (False, False, True, True) and not frame(RMB)[3] and not frame()[3]
+    assert [frame(LMB) for _ in range(3)] == [[("paint", "begin")], [("paint", "move")], [("paint", "move")]]
+    assert frame() == [("paint", "end")] and frame() == []
+    assert [frame(RMB) for _ in range(2)] == [[("erase", "begin")], [("erase", "move")]]
+    assert frame(LMB) == [("erase", "end"), ("paint", "begin")]         # one right after the other
+    assert frame(LMB, ti.ui.ESCAPE) == [("paint", "cancel")] and frame(LMB) == [] == frame()
 
 
 # ---- a gesture belongs to whoever got the press
@@ -450,22 +446,18 @@ def test_wheel_zooms_towards_the_cursor(rig):
     ref = SimulationCamera(W, H, 8192, 8192)
     under = ref.screen_to_world(0.7 * W, 0.3 * H)
     for _ in range(3):              # on the way there, too, the point under the cursor stays and the brush is where it is seen
-        intent = rig.frame(cursor=(0.7, 0.3), notches=2.0 if not rig.camera.gliding else 0.0)
+        spot = rig.frame(cursor=(0.7, 0.3), held={LMB}, notches=2.0 if not rig.camera.gliding else 0.0).spot
         assert rig.camera.gliding
         assert rig.camera.screen_to_world(0.7 * W, 0.3 * H) == pytest.approx(under)
-        assert (intent.world_x, intent.world_y) == pytest.approx(rig.camera.screen_to_world(0.7 * W, 0.3 * H))
-        assert intent.world_radius == rig.controls.radius / rig.camera.zoom
+        assert spot[:2] == pytest.approx(rig.camera.screen_to_world(0.7 * W, 0.3 * H))
+        assert spot.radius == rig.controls.radius / rig.camera.zoom
     rig.settle()
-    intent = rig.frame()
     ref.zoom_around_mouse(0.7 * W, 0.3 * H, WHEEL_ZOOM_STEP ** 2)
     assert rig.camera.zoom == pytest.approx(ref.zoom)
     assert (rig.camera.cam_x, rig.camera.cam_y) == pytest.approx((ref.cam_x, ref.cam_y))
-    # the world point under the cursor stays put, and the brush maps through the new zoom
-    assert (intent.world_x, intent.world_y) == pytest.approx(rig.camera.screen_to_world(0.7 * W, 0.3 * H))
     rig.frame(cursor=(0.7, 0.3), notches=-2.0)
     rig.settle()
     assert rig.camera.zoom == pytest.approx(SimulationCamera(W, H, 8192, 8192).zoom)
-    assert not intent.spawn and not intent.erase
 
 
 @pytest.mark.parametrize("fps", [60.0, 240.0])

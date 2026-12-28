@@ -1,13 +1,11 @@
 """
 Which key runs which command (ui.commands), and the list of all keys and mouse gestures that the help shows.
 Every command that has keys has one that GGUI reports by itself (ui.input.GGUI_KEYS): without the window hook of ui.win32
-the others do nothing. The digits are free on purpose: tools will use them.
+the others do nothing. Only the tools have none: their keys are digits, which GGUI does not know.
 """
-from collections.abc import Mapping
 from typing import NamedTuple
 
-from particle_mesh.ui import commands
-from particle_mesh.ui.commands import COMMANDS
+from particle_mesh.ui import commands, tools
 from particle_mesh.ui.kit.events import KeyPress
 from particle_mesh.ui.session import Session
 
@@ -19,8 +17,8 @@ class Chord(NamedTuple):
     shift: bool = False
 
 
-# Sorted as the help lists them
-KEYMAP: tuple[tuple[Chord, str], ...] = (
+# Besides the keys of the tools. Sorted as the help lists them
+_KEYS: tuple[tuple[Chord, str], ...] = (
     (Chord("space"), "play_pause"),                     # when it is let go: ui.gestures.Tap
     (Chord("n"), "single_step"), (Chord("period"), "single_step"),
     (Chord("minus"), "slower"), (Chord("j"), "slower"),
@@ -42,11 +40,18 @@ KEYMAP: tuple[tuple[Chord, str], ...] = (
     (Chord("escape"), "cancel"),
     (Chord("q", ctrl=True), "quit"),
 )
-_COMMAND_OF: Mapping[Chord, str] = dict(KEYMAP)
+
+
+def build() -> tuple[tuple[Chord, str], ...]:
+    """The table. For tests that change the one of the tools."""
+    return (*((Chord(tool.digit), f"tool.{key}") for key, tool in tools.TOOLS.items()), *_KEYS)
+
+
+KEYMAP: tuple[tuple[Chord, str], ...] = build()
 
 # What the mouse and keys that are held down do. They are no commands: ui.canvas_layer has them
 GESTURES: tuple[tuple[str, str], ...] = (
-    ("Left button", "Paint"),
+    ("Left button", "Use the tool"),
     ("Right button", "Erase"),
     ("Middle drag, Space + left drag", "Pan"),
     ("Wheel, Ctrl + left drag, Up/Down", "Zoom"),
@@ -58,7 +63,7 @@ _SHOWN = {"plus": "+", "minus": "-", "period": ".", "escape": "Esc"}
 
 def command_for(press: KeyPress) -> str | None:
     """The id of the command that a key press runs, if any. Keys that repeat because they are held down run nothing."""
-    return None if press.repeat else _COMMAND_OF.get(Chord(press.key, press.ctrl, press.shift))
+    return None if press.repeat else dict(KEYMAP).get(Chord(press.key, press.ctrl, press.shift))
 
 
 def run(session: Session, press: KeyPress) -> None:
@@ -81,4 +86,4 @@ def shortcut(command_id: str) -> str:
 
 def help_lines() -> list[tuple[str, str]]:
     """(keys, what they do) for everything: the mouse first, then the commands in the order of KEYMAP."""
-    return [*GESTURES, *((shortcut(id_), COMMANDS[id_].label) for id_ in dict.fromkeys(id_ for _, id_ in KEYMAP))]
+    return [*GESTURES, *((shortcut(id_), commands.COMMANDS[id_].label) for id_ in dict.fromkeys(id_ for _, id_ in KEYMAP))]

@@ -12,7 +12,6 @@ from particle_mesh.physics import particles as P
 from particle_mesh.physics.orbits import turn_with
 from particle_mesh.physics.outcome import Outcome
 from particle_mesh.physics.strokes import NBODY_SHARE, Stroke
-from particle_mesh.ui.painter import Painter
 from support import DEVICE, WORLD_H, WORLD_W, SlowEvent, make_session
 
 DT = 1.0 / 120.0
@@ -29,11 +28,11 @@ def paint(make_engine):
     session. Without steps, as while paused."""
     def paint(held, fps, dx=0.0, **settings):
         session = make_session(make_engine(0, **settings))
-        hands, painter = Hands(session, clock=FakeClock(1.0 / fps)), Painter(session)
+        hands = Hands(session, clock=FakeClock(1.0 / fps))
         frames = round(held * fps) + 1
         for i in range(frames + 1):
             cursor = 0.5 + dx * min(i, frames - 1) / max(1, frames - 1), 0.5
-            painter.frame(hands.frame({ti.ui.LMB} if i < frames else (), cursor))
+            hands.frame({ti.ui.LMB} if i < frames else (), cursor)
         session.disk = max(1, int(math.pi * session.controls.radius ** 2 * session.controls.spawn_density))
         return session
     return paint

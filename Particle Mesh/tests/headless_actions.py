@@ -424,7 +424,8 @@ def commands_in_the_panel():
                 expect(command.active(SESSION) == before, f"{id_} did not go back")
             if id_.startswith(("color.", "palette.", "render.")):
                 look(f"with {id_}")
-    first = ["potential.gravity", "color.auto", "palette.ember", "render.x1", *["physics.x1", "gas.none"] * PM]
+    first = ["tool.paint", "potential.gravity", "color.auto", "palette.ember", "render.x1",
+             *["physics.x1", "gas.none"] * PM]
     step("back to the start", SWITCHING, press=click(*first))
     if SESSION.playback.paused:
         step("go on", press=click("play_pause"))
@@ -582,6 +583,26 @@ def time_and_strokes():
         release()
         expect(ENG.num_active > before, f"spray rate {rate}: nothing was painted")
     step("spray rate default", sliders={"spawn_rate": "default"})
+
+
+def tools_in_hand():
+    """What the left button does with each of them, and what the others go on doing."""
+    paint("tool: something to erase", 1)
+    step("tool: erase", press=click("tool.erase"))
+    before = ENG.live_count
+    drag("tool: erase with the left button", {LMB}, SCENE, (0.6, 0.6))
+    step("tool: count what is left", 6)
+    expect(ENG.live_count < before, "the eraser in the left hand erased nothing")
+    step("tool: move view", press=click("tool.move"))
+    before, corner = ENG.num_active, CAM.cam_x
+    drag("tool: move the view", {LMB}, SCENE, (0.7, 0.5))
+    expect(CAM.cam_x != corner and ENG.num_active <= before, "the view did not move, or something was painted")
+    erase("tool: erase with the right button")
+    step("tool: paint again", press=click("tool.paint"))
+    before = ENG.num_active
+    paint("tool: paint again", 1)
+    expect(ENG.num_active > before, "the brush painted nothing")
+    reset_view()
 
 
 def panel_window():
@@ -820,7 +841,7 @@ def random_walk():
 
 step("the first frames", 3)
 for part in (commands_by_key, commands_in_the_panel, sliders_at_their_ends, other_widgets, brush_and_zoom, wheel_and_views,
-             time_and_strokes, panel_window, edits, resolutions, worst_case, full_and_empty, random_walk, leave):
+             time_and_strokes, tools_in_hand, panel_window, edits, resolutions, worst_case, full_and_empty, random_walk, leave):
     started = time.perf_counter()
     part()
     STATS["seconds_of"][part.__name__] = round(time.perf_counter() - started, 1)

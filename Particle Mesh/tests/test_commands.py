@@ -12,7 +12,7 @@ from particle_mesh.params import PARAMS
 from particle_mesh.physics import registry
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
-from particle_mesh.ui import commands, keymap, panel
+from particle_mesh.ui import commands, keymap, panel, tools
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.input import GGUI_KEYS
 from particle_mesh.ui.keymap import GESTURES, KEYMAP, Chord
@@ -35,6 +35,10 @@ BOTH = pytest.mark.parametrize("session", ["pm", "nbody"], indirect=True)
 
 # ---- the tables
 
+# Commands whose keys GGUI does not know. Without the window hook they have their widgets
+HOOK_ONLY = {f"tool.{key}" for key in tools.TOOLS}
+
+
 def test_every_command_is_complete():
     for id_, command in COMMANDS.items():
         assert command.id == id_ and command.label and command.group and command.help and command.refusal, id_
@@ -49,13 +53,13 @@ def test_every_key_means_one_thing():
     assert {id_ for _, id_ in KEYMAP} <= set(COMMANDS)
     names = {*KEY_NAMES.values(), "?"}
     assert all(chord.key in names for chord in chords)
-    assert not any(chord.key.isdigit() for chord in chords)         # kept for tools
+    assert all(id_.startswith("tool.") for chord, id_ in KEYMAP if chord.key.isdigit())
 
 
 def test_every_command_has_a_key_that_ggui_reports():
     """Without the window hook the others do nothing."""
     reachable = {id_ for chord, id_ in KEYMAP if chord.key in GGUI_KEYS.values()}
-    assert reachable == {id_ for _, id_ in KEYMAP}
+    assert reachable == {id_ for _, id_ in KEYMAP} - HOOK_ONLY
 
 
 def test_keys_that_are_held_run_a_command_once():

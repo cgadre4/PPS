@@ -71,7 +71,7 @@ def test_the_panel_lists_the_keys_on_demand(make_engine):
     assert not any("Esc" in line for line in render(FakeImGui({})).texts)
     render(FakeImGui({}, press={"Keys"}))
     texts = render(FakeImGui({})).texts
-    assert "Esc: Cancel" in texts and "Left button: Paint" in texts
+    assert "Esc: Cancel" in texts and "Left button: Use the tool" in texts and "1: Tool: paint" in texts
     render(FakeImGui({}, press={"Keys"}))
     assert not session.controls.help_open
 

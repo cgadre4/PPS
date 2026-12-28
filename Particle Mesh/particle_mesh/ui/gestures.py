@@ -8,14 +8,16 @@ from collections.abc import Sequence
 
 from particle_mesh.ui.kit.events import KeyPress
 
+# The buttons of a GestureTracker
+LEFT, RIGHT, MIDDLE = 0, 1, 2
+
 
 class Gesture(enum.Enum):
     """What a mouse button that is held down in the scene does."""
     PAN = enum.auto()
     ZOOM = enum.auto()
-    BRUSH_SIZE = enum.auto()
-    SPAWN = enum.auto()
-    ERASE = enum.auto()
+    SIZE = enum.auto()          # of the brush
+    TOOL = enum.auto()          # whatever the tool does
 
 
 class GestureTracker:
@@ -23,22 +25,23 @@ class GestureTracker:
 
     def __init__(self):
         self.owner = None                       # the running Gesture, or None
-        self._button = None                     # which of (lmb, rmb, mmb) started it, as an index
+        self.button = None                      # which one started it: LEFT, RIGHT, MIDDLE or None
         self._before = (False, False, False)    # the buttons in the previous frame
 
-    def update(self, lmb: bool, rmb: bool, mmb: bool, ctrl: bool, space: bool) -> bool:
-        """One frame of input. Returns True on the frame a gesture starts. ctrl and space only count on that frame. A
-        button pressed while another gesture runs starts nothing, not even once that one has ended."""
+    def update(self, lmb: bool, rmb: bool, mmb: bool, ctrl: bool, space: bool, pans: bool = False) -> bool:
+        """One frame of input. Returns True on the frame a gesture starts. ctrl, space and pans only count on that frame.
+        A button pressed while another gesture runs starts nothing, not even once that one has ended. pans: the left button
+        moves the view by itself."""
         now, before = (lmb, rmb, mmb), self._before
         self._before = now
         if self.owner is not None:
-            if now[self._button]:
+            if now[self.button]:
                 return False
-            self.owner = self._button = None
+            self.owner = self.button = None
         for button, (down, was_down) in enumerate(zip(now, before, strict=True)):
             if down and not was_down:
-                self._button = button
-                self.owner = self._gesture(button, ctrl, space)
+                self.button = button
+                self.owner = self._gesture(button, ctrl, space, pans)
                 return True
         return False
 
@@ -47,17 +50,17 @@ class GestureTracker:
         was one."""
         if self.owner is None:
             return False
-        self.owner = self._button = None
+        self.owner = self.button = None
         return True
 
     @staticmethod
-    def _gesture(button, ctrl, space):
-        left, middle = button == 0, button == 2
-        if middle or (left and space):
+    def _gesture(button, ctrl, space, pans):
+        left = button == LEFT
+        if button == MIDDLE or (left and space):
             return Gesture.PAN
         if ctrl:
-            return Gesture.ZOOM if left else Gesture.BRUSH_SIZE
-        return Gesture.SPAWN if left else Gesture.ERASE
+            return Gesture.ZOOM if left else Gesture.SIZE
+        return Gesture.PAN if left and pans else Gesture.TOOL
 
 
 class Tap:

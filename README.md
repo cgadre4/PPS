@@ -40,11 +40,14 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 
 | Keys and mouse | What they do |
 |---|---|
-| Left button | **Paint**. Click: one disk of particles. Hold or drag: spray more (Spray rate, disks per second) |
-| Right button | **Erase**. All particles under the brush |
+| Left button | **Use the tool**, which is Paint at the start |
+| Right button | **Erase**. All particles under the brush, whatever the tool is |
 | Middle drag, Space + left drag | **Pan** |
 | Wheel, Ctrl + left drag, Up/Down | **Zoom**. The wheel zooms towards the cursor. Out until the whole world is in view |
 | Ctrl + right drag | **Brush size** |
+| 1 | **Tool: paint**. Click: one disk of particles. Hold or drag: spray more (Spray rate, disks per second) |
+| 2 | **Tool: erase**. For the left button, too |
+| 4 | **Tool: move view**. The left button pans |
 | Space | **Pause**. Stop the time, or let it go on. You can paint and erase meanwhile |
 | N, . | **One step**. Pause, and go on by a single step |
 | -, J | **Slower**. Smaller time steps |

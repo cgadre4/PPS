@@ -8,7 +8,6 @@ from PIL import Image
 from fakes import FakeClock, Hands
 from particle_mesh.runtime.device import Readback
 from particle_mesh.ui.image_loader import ImageError, Images, load_image_particles
-from particle_mesh.ui.painter import Painter
 from support import DEVICE, WORLD_H, WORLD_W, dense_disk, make_session
 
 DT = 1e-3
@@ -22,10 +21,10 @@ def app(make_engine):
     the notice."""
     def make(n=1000, solver="pm", **settings):
         session = make_session(make_engine(n, solver, **settings))
-        hands, painter = Hands(session, clock=FakeClock(1.0 / 120.0)), Painter(session)
+        hands = Hands(session, clock=FakeClock(1.0 / 120.0))
 
         def frame(*held):
-            painter.frame(hands.frame(held))
+            hands.frame(held)
             session.engine.step(DT)
             return session.notices.current.text if session.notices.current else None
         return session, frame

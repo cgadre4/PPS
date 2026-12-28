@@ -1,7 +1,7 @@
 """
 Everything the user can ask for that is not a number on a slider, as one table. A key (ui.keymap) and a widget of the
 panel (ui.panel) both just run a command, so they always do the same. A new command is a new row, plus its key and its
-place in the panel. Choices between the rows of another table (potentials, gas models, cell sizes) make their own rows.
+place in the panel. Choices between the rows of another table (tools, potentials, cell sizes) make their own rows.
 """
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -12,6 +12,7 @@ from particle_mesh.physics import registry
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import EASE_SECONDS
 from particle_mesh.render.palettes import PALETTES
+from particle_mesh.ui import tools
 from particle_mesh.ui.session import Session
 
 # Zoom factor of the zoom_in and zoom_out commands
@@ -114,8 +115,19 @@ def _ask_for(kind, multiplier):
     return lambda session: setattr(session.controls.resolution, kind, multiplier)
 
 
+def _use_tool(tool):
+    def choose(session):
+        session.controls.tool = tool.key
+        if not session.controls.ui_open:        # nothing else shows which one it is
+            session.notices.say(tool.label)
+    return choose
+
+
 def _choices():
-    """A row for every row of the tables of palettes, potentials, gas models, charges and cell sizes."""
+    """A row for every row of the tables of tools, palettes, potentials, gas models, charges and cell sizes."""
+    for key, tool in tools.TOOLS.items():
+        yield Command(f"tool.{key}", f"Tool: {tool.label.lower()}", "Tools", tool.help, run=_use_tool(tool),
+                      active=lambda s, key=key: s.controls.tool == key, enabled=tool.enabled, refusal=tool.refusal)
     for index, palette in enumerate(PALETTES):
         yield Command(f"palette.{palette.name.lower()}", f"Colours: {palette.name}", "View",
                       "The colours from a few particles to many", run=lambda s, i=index: setattr(s.view, "palette", i),

@@ -27,6 +27,7 @@ class Controls:
     spawn_rate: float       # disks per second that a brush sprays
     time_scale: float       # simulated time per frame, relative to 1 / FPS_TARGET s
     fps_cap: float          # frames per second at most; 0: as many as possible
+    tool: str = "paint"     # what the left button does in the scene: a key of ui.tools.TOOLS
     brush_charge: str = "+"  # what the brush paints under a potential that uses charges: one of registry.CHARGES
     ui_open: bool = True    # panel visible
     help_open: bool = False     # the list of keys is shown (in the panel)
