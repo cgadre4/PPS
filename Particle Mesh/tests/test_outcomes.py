@@ -7,6 +7,7 @@ import torch
 from fakes import FakeClock, Hands
 from particle_mesh.physics import engine as engine_module
 from particle_mesh.runtime.device import Readback
+from particle_mesh.ui.session import FIRST_STEPS
 from support import DEVICE, SlowEvent, dense_disk, depths, make_session
 
 DT = 1e-3
@@ -34,6 +35,13 @@ def app(make_engine):
 def test_what_works_needs_no_words(app, solver):
     session, frame = app(solver=solver)
     assert frame(LMB) is None and frame() is None and frame(RMB) is None
+
+
+def test_the_hint_for_beginners_goes_once_they_have_begun(app):
+    session, frame = app()
+    session.notices.say(FIRST_STEPS, seconds=99.0)
+    assert frame() == frame(ti.ui.MMB) == FIRST_STEPS               # to pan is not to use a tool
+    assert frame() == FIRST_STEPS and frame(RMB) is None
 
 
 def test_no_room_left(app):

@@ -13,7 +13,7 @@ from particle_mesh.ui.adapters import ParamValue
 from particle_mesh.ui.kit import tokens
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.router import Input, Router
-from particle_mesh.ui.session import Session
+from particle_mesh.ui.session import FIRST_STEPS, Session
 from particle_mesh.ui.tools import ERASER, TOOLS, Spot, Tool
 
 # Drag sensitivity: zoom / brush radius scale by exp(DRAG_RATE * vertical drag in window heights)
@@ -194,5 +194,6 @@ class CanvasLayer:
         if self._use is not None:
             self._use.move(spot, seconds)
         elif spot is not None:
+            self.session.notices.withdraw(FIRST_STEPS)
             self._use = self._tool.use(self.session)
             self._use.begin(spot)

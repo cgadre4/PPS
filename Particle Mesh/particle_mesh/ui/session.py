@@ -29,7 +29,7 @@ LOSS_SECONDS = 6.0              # the same for quitting in one step, which would
 CANCELLED = "Picture cancelled"
 CLEARED = "Cleared. T brings the start scene back"
 HOW_TO_RETURN = "Press M to show the panels"
-HOW_TO_GET_HELP = "F1 shows what all keys and the mouse do"
+FIRST_STEPS = "Drag to paint, right-drag to erase, wheel to zoom, F1 for all keys"      # until they have used a tool
 NO_PARTICLES = "There are no particles to show"
 # Frame rate caps on offer besides FPS_TARGET, the configured one and none
 FPS_CAPS = (240.0,)

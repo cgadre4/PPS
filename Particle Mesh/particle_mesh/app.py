@@ -7,6 +7,7 @@ cards over the picture -> window.show() -> FPS throttle (run() only).
 dt = (1 / FPS_TARGET) * controls.time_scale, however many frames per second there are.
 """
 import functools
+import sys
 import time
 from collections.abc import Callable
 
@@ -23,13 +24,15 @@ from particle_mesh.render.ui_tiles import UiTiles
 from particle_mesh.runtime import bootstrap
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.runtime.upload_heap import hold_upload_heap
-from particle_mesh.settings import Settings, load_settings
+from particle_mesh.settings import ConfigError, Settings, load_settings
 from particle_mesh.ui import keymap, win32
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.canvas_layer import CanvasLayer
 from particle_mesh.ui.input import InputReader
 from particle_mesh.ui.router import Router
-from particle_mesh.ui.session import HOW_TO_GET_HELP, Session
+from particle_mesh.ui.screens.layout import fitting_scale
+from particle_mesh.ui.session import FIRST_STEPS, Session
+from particle_mesh.ui.start_screen import show_start
 from particle_mesh.ui.state import Controls, ResolutionRequest
 from particle_mesh.view_state import ViewState
 
@@ -210,6 +213,9 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     window = (window_factory or Window)(WINDOW_TITLE, (settings.width, settings.height), vsync=False, pos=(0, 0))
     # Wheel, keys and text from the Windows message loop; None elsewhere or if the window isn't found
     hook = win32.attach(WINDOW_TITLE)
+    size, shader = (settings.width, settings.height), uses_shader(settings.ui_compositor, window)
+    if warm_up:
+        show_start(window, *size, fitting_scale(*size), shader, get_torch_device())
 
     engine = engine_factory(settings)
     bootstrap.print_status(engine)
@@ -221,7 +227,7 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     view = ViewState.from_settings(settings)
     camera = SimulationCamera(settings.width, settings.height, engine.universe_w, engine.universe_h)
     mesh_renderer = MeshRenderer(engine.kernels, settings, overlap=overlaps_frames(settings.overlap_frames, engine),
-                                 shader=uses_shader(settings.ui_compositor, window),
+                                 shader=shader,
                                  indexed=hands_over_numbers(settings.indexed_image, engine.device),
                                  glass=has_glass(settings.glass, engine))
     if warm_up:
@@ -229,7 +235,7 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, settings)
     app = App(window, session, InputReader(window, settings.width, settings.height, hook))
     session.reset_view(seconds=0.0)         # only the app knows what its cards leave free
-    session.notices.say(HOW_TO_GET_HELP, seconds=8.0)
+    session.notices.say(FIRST_STEPS, seconds=12.0)
     app.hook = hook
     session.pictures.loader.owner = hook.hwnd if hook is not None else None
     app.upload_heap = upload_heap
@@ -238,8 +244,11 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
 
 def main(settings: Settings | None = None, window_factory: WindowFactory | None = None, warm_up: bool = True) -> App:
     """Run the app until its window closes. settings: default, this machine's (load_settings). warm_up: see build_app.
-    Returns the App."""
-    settings = settings or load_settings()
+    Returns the App. A mistake in the configuration ends the program with a message."""
+    try:
+        settings = settings or load_settings()
+    except ConfigError as error:
+        sys.exit(str(error))                # to stderr, with exit code 1
     bootstrap.configure_torch_env()
     bootstrap.init_taichi(settings.taichi_backend)
     app = build_app(settings, window_factory, warm_up=warm_up)

@@ -2,13 +2,18 @@
 import ast
 import dataclasses
 
+import numpy as np
 import pytest
 import torch
 
+from particle_mesh import app as A
 from particle_mesh.app import build_app
 from particle_mesh.geometry import GridSpec, ViewSpec
+from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.settings import ConfigError
 from support import TEST_SETTINGS, make_engine
 from test_layering import MODULES
+from test_presenter import PublicCanvas
 
 SMALL = dataclasses.replace(TEST_SETTINGS, width=640, height=360, grid_w=512, grid_h=512, max_particles=5000,
                             nbody_max_particles=300, initial_particles=2000, nbody_initial_particles=2000,
@@ -16,13 +21,16 @@ SMALL = dataclasses.replace(TEST_SETTINGS, width=640, height=360, grid_w=512, gr
 
 
 class FakeWindow:
-    """Enough of a window to build an app around, but not to draw a frame. (GGUI allows one window per process.)"""
+    """Enough of a window to build an app around. (GGUI allows one window per process.)"""
 
     def __init__(self, title, res, **kwargs):
-        self.res = res
+        self.res, self.canvas, self.shown = res, PublicCanvas(), 0
 
     def get_canvas(self):
-        return None
+        return self.canvas
+
+    def show(self):
+        self.shown += 1
 
 
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
@@ -50,6 +58,38 @@ def test_the_app_starts_with_the_configured_cell_sizes():
     assert app.mesh_renderer.picture == ViewSpec(640, 360, 4) and app.mesh_renderer._presenter.view_w == 160
     assert app.window.res == (640, 360) and app.controls.fps_cap == 0.0
     app.engine.step(1e-3, app.mesh_renderer.window(app.camera))
+
+
+@pytest.mark.parametrize("warm_up", [True, False])
+def test_the_window_says_what_it_waits_for(warm_up):
+    """Before anything is compiled."""
+    windows, seen = [], []
+
+    def window(*args, **kwargs):
+        windows.append(FakeWindow(*args, **kwargs))
+        return windows[0]
+
+    def engine(settings):
+        seen.extend((windows[0].shown, *windows[0].canvas.images))
+        return SimulationEngine(settings)
+    build_app(SMALL, window_factory=window, engine_factory=engine, warm_up=warm_up)
+    if not warm_up:
+        assert seen == [0]
+        return
+    shown, image = seen
+    lit = np.argwhere(image.max(axis=2) > 120)                          # of the texts on the card
+    assert shown == 1 and image.shape == (640, 360, 3) and len(lit) > 100
+    assert abs(lit.min(axis=0) + lit.max(axis=0) - (640, 360)).max() < 24 and not image[:100].any()
+
+
+def test_a_mistake_in_the_configuration_needs_no_traceback(monkeypatch):
+    def load():
+        raise ConfigError(["display.WIDTH: 3 is not a width"])
+    monkeypatch.setattr(A, "load_settings", load)
+    with pytest.raises(SystemExit) as caught:
+        A.main()
+    # Python prints such a text to stderr and exits with code 1
+    assert caught.value.code == "config.json has 1 problem:\n  display.WIDTH: 3 is not a width"
 
 
 # Two meshes over worlds of different sizes, and other start counts: whatever they shared would show

@@ -17,7 +17,7 @@ from particle_mesh.ui.kit.ui import TURNS, Ui
 from particle_mesh.ui.screens import bottom, inspector, minimal, rail, top
 from particle_mesh.ui.screens.layout import GAP, Places, fitting_scale
 from particle_mesh.ui.screens.parts import Parts
-from particle_mesh.ui.session import HOW_TO_GET_HELP, Session
+from particle_mesh.ui.session import FIRST_STEPS, Session
 from particle_mesh.ui.tools import TOOLS, Tool
 
 AWAY = -1.0                     # no place of the screen
@@ -185,7 +185,7 @@ class AppUi:
             (self.ui.open_overlay if controls.help_open else self.ui.close_overlay)()
         self._help = controls.help_open = overlay.open
         if self._help:
-            self.session.notices.withdraw(HOW_TO_GET_HELP)
+            self.session.notices.withdraw(FIRST_STEPS)
 
     def _measure(self, time):
         """The curve of the frame times. The middle of its height is their mean."""

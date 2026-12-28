@@ -898,6 +898,10 @@ Targets were 0.15 for the cards, 0.25 with glass and 0.6 for the drag. **Both we
 - **A change of the force** misses it with the mesh solver: one frame is 17 to 27 ms longer. 9 to 13 ms of that are the CPU's part of the new kernel, made by the same code as in `master`, about 5 are waited for when the picture is shown, and the rest is the interface. With N-body the first change to Coulomb, which gives out charges, is 11 to 15 ms over, the others 5 to 8.
 - **Menu, messages and overlay** are at their full strength 125 to 170 ms after the click (target 150), of which 120 are the fade.
 
+### The first seconds (2026-12-28)
+
+The window says what it is waiting for: one frame with a card, 2.4 s after the start, then `engine.warm_up`. The first frame of the scene follows after 5.1 s (5.0 to 5.1 without the card), and about 20 s later (an estimate) where no kernels have been compiled yet. **The window does not react in between.** Taichi compiles on the thread that calls it, a second one is not safe, and Windows may put "not responding" into the title if it is clicked meanwhile.
+
 ### Pictures that become particles (2026-12-28)
 
 Choosing a file, reading it and making the points are jobs of one thread (`ui/image_loader.py`); before, the program stood still meanwhile. The points go to the device through one pinned buffer, at most a million per frame (8 MB, copied in under a millisecond). A picture is one level of the undo history, recorded when its first piece arrives. Undo or Esc before that only takes it back. An edit while it arrives adds the rest first, because otherwise the history would hold half a picture.

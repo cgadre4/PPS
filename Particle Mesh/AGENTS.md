@@ -139,6 +139,7 @@ Layers, lowest first; a module imports only from its own or lower ones (`test_la
 | `ui/tools.py` | what the left button does, as a table: paint, erase, put a picture there, move the view. A `ToolUse` lasts from press to release and is one undo |
 | `ui/app_ui.py`, `screens/` | the cards on the screen as a layer of the router: what each holds, and where it is for every size of the window. They read the tables through `ui/adapters.py` and hold no settings |
 | `ui/kit/` | our own widgets, painted with Pillow and NumPy: it knows nothing of the app |
+| `ui/start_screen.py` | the frame that stands while the kernels are compiled |
 | `ui/image_loader.py`, `pictures.py` | pictures that become particles: the thread that asks for a file, reads it and makes the points; and the picture in hand, whose points go into the scene in pieces, one per frame |
 | `app.py` | `build_app()`, `App.frame()` and `run()`, `main()` |
 

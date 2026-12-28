@@ -23,7 +23,7 @@ from particle_mesh.ui.kit.widgets.text import Text
 EDGE = 8                        # how close to the edge of the window a popover may come
 MENU_ROW, MENU_ROWS, MENU_LINE, MENU_TITLE = 32, 12, 9, 24
 TIP_WIDTH = 280
-TOASTS, TOAST_WIDTH = 3, 420
+TOASTS, TOAST_WIDTH = 3, 480
 
 
 class Layer:
