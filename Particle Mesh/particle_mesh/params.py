@@ -1,12 +1,14 @@
 """
 Everything the user can set on a slider, as one table: what it is called, its range and scale, and which attribute of
 which object holds it. The settings, the engine and the panel are driven by it: a new parameter is a new row, plus the
-code that uses its value. Standard library only.
+code that uses its value.
 """
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
+
+from particle_mesh.number_text import format_number, parse_number
 
 
 @dataclass(frozen=True)
@@ -48,9 +50,19 @@ class ParamSpec:
         """The value as the user reads it, with its unit: "0.64", "1.5 units", "8.19 k units"."""
         if self.top_text and value >= self.high:
             return self.top_text
-        value = float(f"{value:.{self.digits}g}")       # rounded first: 999.9 is 1 k, not 1e+03
-        factor, prefix = next(((f, p) for f, p in ((1e6, "M"), (1e3, "k")) if abs(value) >= f), (1.0, ""))
-        return " ".join(part for part in (f"{value / factor:.{self.digits}g}", prefix, self.unit) if part)
+        number = format_number(value, self.digits)
+        return f"{number} {self.unit}" if self.unit else number
+
+    def parse(self, text: str) -> float | None:
+        """The number that the user has typed, which may lie outside the range. None: it is not one."""
+        if self.top_text and text.strip().lower() == self.top_text:
+            return self.high
+        return parse_number(text, self.unit)
+
+    @property
+    def zero(self) -> float | None:
+        """Where zero lies along the slider, 0 to 1. None: not between its ends."""
+        return self.to_unit(0.0) if self.low < 0.0 < self.high else None
 
     def with_range(self, low: float, high: float, default: float) -> "ParamSpec":
         return replace(self, low=low, high=high, default=default)
@@ -65,14 +77,14 @@ PARAMS: Mapping[str, ParamSpec] = _table(
     # ---- the force laws
     ParamSpec("gravity", "engine", "G", "Gravity", 0.01, 100.0, 0.64, scale="log",
               help="Strength of the attraction between all particles"),
-    ParamSpec("spring_k", "engine", "spring_k", "Spring constant", 0.001, 10.0, 0.1, scale="log",
-              help="Strength of the springs between all pairs of particles"),
-    ParamSpec("epsilon", "engine", "epsilon", "Epsilon", 1.0, 5000.0, 1000.0, scale="log",
-              help="Lennard-Jones: how strongly neighbours hold on to each other"),
-    ParamSpec("sigma", "engine", "sigma", "Sigma", 5.0, 200.0, 40.0, "units",
-              help="Lennard-Jones: the size of a particle. The mesh needs about 20 cells to resolve it"),
-    ParamSpec("coulomb", "engine", "coulomb", "Coulomb constant", 0.01, 1000.0, 0.5, scale="log",
-              help="Strength of the forces between charges"),
+    ParamSpec("spring_k", "engine", "spring_k", "Stiffness", 0.001, 10.0, 0.1, scale="log",
+              help="The spring constant: strength of the springs between all pairs of particles"),
+    ParamSpec("epsilon", "engine", "epsilon", "Bond strength", 1.0, 5000.0, 1000.0, scale="log",
+              help="Epsilon of Lennard-Jones: how strongly neighbours hold on to each other"),
+    ParamSpec("sigma", "engine", "sigma", "Atom size", 5.0, 200.0, 40.0, "units",
+              help="Sigma of Lennard-Jones: the size of a particle. The mesh needs about 20 cells to resolve it"),
+    ParamSpec("coulomb", "engine", "coulomb", "Charge strength", 0.01, 1000.0, 0.5, scale="log",
+              help="The Coulomb constant: strength of the forces between charges"),
     ParamSpec("gravity_range", "engine", "gravity_range", "Force range", 1.0, 8192.0, 8192.0, "units", "log",
               top_text="off", help="Forces fade out over this distance. Off: they reach everywhere"),
     ParamSpec("softening_length", "engine", "softening_length", "Softening", 0.1, 10.0, 1.5, "units",
@@ -92,8 +104,8 @@ PARAMS: Mapping[str, ParamSpec] = _table(
     # ---- the brush
     ParamSpec("brush_radius", "controls", "radius", "Brush radius", 20.0, 1000.0, 150.0, "px", "log",
               help="On the screen, whatever the zoom"),
-    ParamSpec("spawn_velocity", "controls", "spawn_vel", "Spawn velocity", -2.0, 2.0, 1.0, "x orbit",
-              help="At 1, a painted disk turns and holds its size. Negative: it turns the other way"),
+    ParamSpec("spawn_velocity", "controls", "spawn_vel", "Spin", -2.0, 2.0, 1.0, "x orbit",
+              help="Speed of painted particles. At 1, a disk turns and holds its size. Negative: it turns the other way"),
     ParamSpec("spawn_density", "controls", "spawn_density", "Density", 0.001, 2.0, 1.0, "per px^2", "log",
               help="Particles that the brush paints per screen pixel"),
     ParamSpec("spawn_rate", "controls", "spawn_rate", "Spray rate", 0.5, 20.0, 2.0, "disks/s", "log",

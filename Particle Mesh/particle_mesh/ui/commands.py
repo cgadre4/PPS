@@ -179,8 +179,9 @@ def build() -> Mapping[str, Command]:
         Command("slower", "Slower", "Time", "Smaller time steps", lambda s: s.change_speed(faster=False)),
         Command("faster", "Faster", "Time", "Larger time steps", lambda s: s.change_speed(faster=True)),
         Command("undo", "Undo", "Edit", "Back to before the last edit: painting, erasing, clearing, an image, another force or "
-                "scene", Session.undo),
-        Command("redo", "Redo", "Edit", "Undo the undo", Session.redo),
+                "scene", Session.undo, enabled=lambda s: s.history.can_undo, refusal="Nothing to undo"),
+        Command("redo", "Redo", "Edit", "Undo the undo", Session.redo, enabled=lambda s: s.history.can_redo,
+                refusal="Nothing to redo"),
         Command("clear", "Clear", "Edit", "Remove all particles", Session.clear),
         Command("restart", "Restart", "Edit", "The start scene again. The force and all settings stay", Session.restart),
         Command("view_density", "Density", "View", "Show how many particles there are", _show_density,

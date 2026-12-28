@@ -10,7 +10,7 @@ from particle_mesh.kernels.interface import SUMS
 from particle_mesh.kernels.torch_impl import splat_view
 from particle_mesh.render import color_modes
 from particle_mesh.render.density import DensityPicture, Picture
-from particle_mesh.render.legend import EDGE_COLOR, Legend, LegendBar, number
+from particle_mesh.render.legend import EDGE_COLOR, Legend, LegendBar
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.render.potential import PotentialPicture
@@ -22,9 +22,8 @@ COLORS = Palettes(DEVICE).get(0)
 
 
 def test_numbers_are_short():
-    assert [number(v) for v in (0.0, 1.0, 293.4, 12345.0, 0.012345, -2.5, 1.5e9, 99.96)] == [
-        "0", "1", "293", "12,300", "0.0123", "-2.5", "1.5e+09", "100"]
-    assert Legend("Density", "particles per pixel", 1.0, 293.0, "log").text == "Density: 1 to 293 particles per pixel"
+    assert Legend("Density", "particles per pixel", 1.0, 293.4, "log").text == "Density: 1 to 293 particles per pixel"
+    assert Legend("Speed", "units/s", -0.012345, 12345.0).text == "Speed: -0.0123 to 12.3 k units/s"
 
 
 @pytest.mark.parametrize("screen,cell,length,thickness", [((3840, 2160), 1, 560, 28), ((3840, 2160), 4, 140, 7),

@@ -8,7 +8,7 @@ from fakes import Hands
 from particle_mesh.physics.history import MAX_LEVELS, History
 from particle_mesh.ui import commands
 from particle_mesh.ui.image_loader import Images
-from support import WORLD_H, WORLD_W, make_session
+from support import WORLD_H, WORLD_W, depths, make_session
 
 DT = 1e-3
 CENTRE = WORLD_W / 2, WORLD_H / 2
@@ -63,8 +63,8 @@ def test_undo_and_redo_are_exact(make_engine, solver, edit):
         present = state(engine)
         undone = past.undo()
         assert undone == (edit, pytest.approx(3 * DT), True) and same(state(engine), before)
-        assert past.depths == (0, 1)
-        assert past.redo().label == edit and same(state(engine), present) and past.depths == (1, 0)
+        assert depths(past) == (0, 1)
+        assert past.redo().label == edit and same(state(engine), present) and depths(past) == (1, 0)
     engine.step(DT)
     assert engine.num_active == 0 or bool(torch.isfinite(engine.pos[:engine.num_active]).all())
 
@@ -161,9 +161,9 @@ def test_a_new_edit_ends_redo(make_engine):
     past = history(engine)
     past.record("a")
     past.undo()
-    assert past.depths == (0, 1)
+    assert depths(past) == (0, 1)
     past.record("b")
-    assert past.depths == (1, 0) and past.redo() is None
+    assert depths(past) == (1, 0) and past.redo() is None
     assert past.undo().label == "b" and past.undo() is None
 
 
@@ -173,13 +173,13 @@ def test_the_budget(make_engine):
     past = history(engine, 3.5)
     for label in "abcde":
         assert past.record(label)
-    assert past.depths == (3, 0)
+    assert depths(past) == (3, 0)
     # The first undo needs room for the present, which costs the oldest one; the next only move from list to list
-    assert [past.undo().label for _ in range(2)] == ["e", "d"] and past.undo() is None and past.depths == (0, 2)
+    assert [past.undo().label for _ in range(2)] == ["e", "d"] and past.undo() is None and depths(past) == (0, 2)
     past = history(engine)
     for label in range(30):
         past.record(str(label))
-    assert past.depths == (MAX_LEVELS, 0)
+    assert depths(past) == (MAX_LEVELS, 0)
 
 
 def test_undo_without_room_for_the_way_back(make_engine):
@@ -188,7 +188,7 @@ def test_undo_without_room_for_the_way_back(make_engine):
     before = state(engine)
     past.record("clear")
     EDITS["paint"](engine)
-    assert past.undo() == ("clear", 0.0, False) and same(state(engine), before) and past.depths == (0, 0)
+    assert past.undo() == ("clear", 0.0, False) and same(state(engine), before) and depths(past) == (0, 0)
     # An empty scene is no trouble
     past.record("clear")
     engine.clear()
@@ -201,7 +201,7 @@ def test_too_many_particles(make_engine, monkeypatch):
     past.record("a")
     EDITS["paint"](engine)
     EDITS["paint"](engine)
-    assert not past.record("b") and past.depths == (0, 0)
+    assert not past.record("b") and depths(past) == (0, 0)
 
     # The device is full although the budget is not: earlier levels make room, once
     past, snapshot, full = history(engine), engine.snapshot, [False, True, False]
@@ -211,7 +211,7 @@ def test_too_many_particles(make_engine, monkeypatch):
             raise torch.OutOfMemoryError("full")
         return snapshot()
     monkeypatch.setattr(engine, "snapshot", failing)
-    assert past.record("a") and past.record("b") and past.depths == (1, 0)
+    assert past.record("a") and past.record("b") and depths(past) == (1, 0)
     full[:] = [True]
     assert past.undo() == ("b", 0.0, False)
 
@@ -225,16 +225,16 @@ def test_the_session_says_what_it_did(make_engine):
     def says(command):
         commands.run(session, command)
         return session.notices.current.text
-    assert says("undo") == "Nothing to undo" and says("redo") == "Nothing to redo"
+    assert says("undo") == "Undo: nothing to undo" and says("redo") == "Redo: nothing to redo"
     engine.sim_time = 12.41
     assert says("clear") == "Cleared" and engine.num_active == 0
     assert says("clear") == "There are no particles"            # and that is no edit
     assert says("undo") == "Undone: clear (back to 12.4 s). Ctrl+Y brings it back" and engine.num_active == 1000
     assert says("redo") == "Redone: clear" and says("restart") == "Started again" and engine.num_active == 1000
     commands.run(session, "potential.gravity")                  # the present one
-    assert history_.depths == (2, 0)
+    assert depths(history_) == (2, 0)
     commands.run(session, "potential.coulomb")
-    assert history_.depths == (3, 0)
+    assert depths(history_) == (3, 0)
     commands.run(session, "undo")
     assert engine.potential_type == "gravity"
     engine.set_param("gravity", 2.0)
@@ -247,7 +247,7 @@ def test_undo_is_off_is_said_once(make_engine):
     session = make_session(make_engine(1000))
     session.history.budget = 10
     session.record("erase")
-    assert session.notices.current.text == "Undo is off: 0.001 M particles need 1.7e-05 GB"
+    assert session.notices.current.text == "Undo is off: 1 k particles need 17 kB"
     session.notices.say("something else")
     session.record("erase")
     assert session.notices.current.text == "something else"
@@ -258,7 +258,7 @@ def test_an_image_can_be_undone(make_engine):
     session = make_session(make_engine(100), images=Images(scan=lambda: [], load=lambda *a: points.pop(0)))
     session.spawn_image("a.png")
     session.spawn_image("dark.png")                 # not an edit
-    assert session.engine.num_active == 150 and session.history.depths == (1, 0)
+    assert session.engine.num_active == 150 and depths(session.history) == (1, 0)
     session.undo()
     assert session.engine.num_active == 100
 
@@ -283,10 +283,10 @@ def test_a_drag_is_one_edit(brush, button):
         brush(button)
     brush(button, cursor=(0.05, 0.5))               # across the panel and back
     session = brush(button)
-    assert session.history.depths == (1, 0)
+    assert depths(session.history) == (1, 0)
     brush()
     brush(button)
-    assert session.history.depths == (2, 0)
+    assert depths(session.history) == (2, 0)
     session.undo()
     session.undo()
     assert same(state(session.engine), before)
@@ -296,7 +296,7 @@ def test_a_brush_beside_the_mesh_is_no_edit(brush):
     session = brush()
     session.camera.cam_x = 1e6
     brush(ti.ui.LMB)
-    assert session.history.depths == (0, 0)
+    assert depths(session.history) == (0, 0)
 
 
 def test_undo_ends_the_stroke(brush):

@@ -34,8 +34,8 @@ This folder lives inside the `PPS` repo (`../`), which also holds `Ep1/` (unrela
 |---|---|---|
 | a potential | a row of `physics/registry.POTENTIALS`, and the same law in `kernels/taichi_impl.nbody_accel_kernel` (`taichi_kind`; `test_nbody.py` compares them) | command, button, both solvers, the action test. Nothing else may test for a potential's name: ask `engine.potential` |
 | a gas model | a row of `physics/registry.GAS_MODELS` | command, button |
-| a parameter (slider) | a row of `params.PARAMS`, its `[min, max, default]` under `sliders` in `config.json`, the attribute on its owner (`engine`, `controls` or `view`), and `param_slider(gui, session, key)` in a section of the panel. One of a force law is also a field of `ForceParams`, and part of `ForceParams.unit` and `strength` if it only scales the force (any other makes another field kernel when it changes) | range check, start value, `session.param` and `set_param`, log scale, text |
-| a command | a row in `ui/commands.build()`, its key in `ui/keymap._KEYS`, its place in a section of `ui/panel.py` | the help, the notice when it is not possible, the action test |
+| a parameter (slider) | a row of `params.PARAMS`, its `[min, max, default]` under `sliders` in `config.json`, the attribute on its owner (`engine`, `controls` or `view`), and `param_slider(gui, session, key)` in a section of the panel. One of a force law is also a field of `ForceParams`, and part of `ForceParams.unit` and `strength` if it only scales the force (any other makes another field kernel when it changes) | range check, start value, `session.param` and `set_param`, log scale, text. If its name or range depends on the force: a row of `ui/adapters.VARIANTS` |
+| a command | a row in `ui/commands.build()`, its key in `ui/keymap._KEYS`, its place in a section of `ui/panel.py` | the help, the notice when it is not possible, the action test. Its icon: `ui/adapters.ICONS` |
 | a colour mode | a row of `render/color_modes.MODES`; new sums over the cells also go into `kernels/interface.SUMS` and both backends | command, button, key V, legend, warm-up |
 | a palette | a row of `render/palettes.PALETTES` (knots in OKLCH) | command, button |
 | a start scene | a row of `physics/scenes.START_SCENES`, and its name in `settings.py` | command, menu row |
@@ -73,7 +73,7 @@ uv run python main.py              # from this folder; the same as python -m par
 | kernels: torch against Taichi, sorting, parking | `test_kernels`, `test_particle_pass`, `test_particle_store`, `test_taichi_launch`, `test_step_paths` |
 | brush, crystals, scenes, gas, what is said when something fails | `test_strokes`, `test_crystal`, `test_scenes`, `test_gas`, `test_outcomes` |
 | picture: tone, dots, exposure, colours, legend, potential, arrows | `test_tone`, `test_footprint`, `test_exposure`, `test_color_modes`, `test_legend`, `test_palettes`, `test_potential_view`, `test_render*`, `test_presenter`, `test_overlays` |
-| input, camera, commands, panel, undo, pause | `test_router`, `test_controls`, `test_tool_table`, `test_menus`, `test_camera`, `test_commands`, `test_panel`, `test_resolution_controls`, `test_history`, `test_playback`, `test_win32`, `test_engine_commands`, `test_view_state` |
+| input, camera, commands, panel, undo, pause | `test_router`, `test_controls`, `test_tool_table`, `test_menus`, `test_adapters`, `test_camera`, `test_commands`, `test_panel`, `test_resolution_controls`, `test_history`, `test_playback`, `test_win32`, `test_engine_commands`, `test_view_state` |
 | structure: layers, imports, settings, tables, meshes | `test_layering`, `test_imports`, `test_injection`, `test_settings`, `test_params`, `test_registry`, `test_geometry`, `test_multipliers` |
 | speed: nothing waits for the GPU or compiles late, the upload heap | `test_no_waits`, `test_warm_up`, `test_upload_heap`, `test_device` |
 
@@ -115,11 +115,11 @@ At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1
 
 ### Package (`particle_mesh/`)
 
-Layers, lowest first; a module imports only from its own or lower ones (`test_layering.py`): geometry → params → settings → view_state → runtime → kernels → physics → render → ui → app.
+Layers, lowest first; a module imports only from its own or lower ones (`test_layering.py`): geometry → number_text → params → settings → view_state → runtime → kernels → physics → render → ui → app.
 
 | Module | Role |
 |---|---|
-| `geometry.py`, `params.py`, `settings.py`, `view_state.py` | `GridSpec` and `ViewSpec`; the parameter table; `Settings`; `ViewState` (what is shown and how) and `ViewWindow` (the part of the world on screen) |
+| `geometry.py`, `number_text.py`, `params.py`, `settings.py`, `view_state.py` | `GridSpec` and `ViewSpec`; numbers as text, the only formatter; the parameter table; `Settings`; `ViewState` (what is shown and how) and `ViewWindow` (the part of the world on screen) |
 | `runtime/` | `bootstrap` (the only `ti.init`), `device` (`AsyncCounter`, `Readback`: device values without a wait), `upload_heap` |
 | `kernels/` | the `ParticleKernels` protocol and its two backends, the FFT convolution, grid operations, `launch` for every Taichi kernel |
 | `physics/engine.py`, `particles.py` | `SimulationEngine`: parameters, edits, `step`; `ParticleStore`: the arrays, sorting, parking |
@@ -133,7 +133,7 @@ Layers, lowest first; a module imports only from its own or lower ones (`test_la
 | `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `readouts.py`, `menus.py` | everything the user can see, set and ask for, without a window |
 | `ui/input.py`, `win32.py`, `router.py`, `canvas_layer.py`, `gestures.py` | what keys and mouse report, the window hook, which layer gets it, what the mouse does in the scene |
 | `ui/tools.py` | what the left button does, as a table: paint, erase, move the view. A `ToolUse` lasts from press to release and is one undo |
-| `ui/panel.py`, `imgui_layer.py`, `image_loader.py`, `kit/` | the ImGui panel and its layer, images, our own widgets (not on the screen yet) |
+| `ui/panel.py`, `imgui_layer.py`, `image_loader.py`, `kit/` | the ImGui panel and its layer, images, our own widgets (not on the screen yet; they reach the tables through `ui/adapters.py`) |
 | `app.py` | `build_app()`, `App.frame()` and `run()`, `main()` |
 
 Only `particle_mesh.kernels` imports the `taichi_*` modules. Importing never initialises Taichi: call `configure_torch_env()` and `init_taichi()` before you make an engine, and keep Taichi fields out of module scope.

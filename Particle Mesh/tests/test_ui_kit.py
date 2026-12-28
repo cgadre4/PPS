@@ -16,10 +16,11 @@ import pytest
 PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PM_DIR)
 
+from particle_mesh.number_text import format_number, parse_number
 from particle_mesh.ui.kit import fonts, icons, painter, popovers
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.layout import Column, Rect, Row
-from particle_mesh.ui.kit.model import SimpleAction, SimpleValue, format_number, parse_number
+from particle_mesh.ui.kit.model import SimpleAction, SimpleValue
 from particle_mesh.ui.kit.painter import Painter, premultiplied
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.surface import Surface
@@ -58,6 +59,7 @@ def test_no_line_is_longer_than_120_characters():
 
 
 def test_imports_only_numpy_pillow_and_itself():
+    """And the module for numbers, which needs nothing but the standard library."""
     allowed = {"numpy", "PIL"} | set(sys.stdlib_module_names)
     files = glob.glob(os.path.join(KIT_DIR, "**", "*.py"), recursive=True)
     assert len(files) > 5
@@ -66,7 +68,8 @@ def test_imports_only_numpy_pillow_and_itself():
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
                 [node.module or ""] if isinstance(node, ast.ImportFrom) else []
             for name in names:
-                assert name.split(".")[0] in allowed or name.startswith("particle_mesh.ui.kit"), f"{path}: {name}"
+                assert name.split(".")[0] in allowed or name == "particle_mesh.number_text" \
+                    or name.startswith("particle_mesh.ui.kit"), f"{path}: {name}"
 
 
 # ---- drawing
@@ -549,7 +552,7 @@ def test_numbers_as_typed_and_as_shown():
     for text, unit, number in (("5 km", "km", 5), ("5kkm", "km", 5000), ("3 M", "km", 3e6), ("0.5 1/s", "1/s", .5)):
         assert parse_number(text, unit) == number, text         # units that begin like a suffix, or with a digit
     for number, text in {.64: "0.64", 8192: "8.19 k", 1.5e6: "1.5 M", 0: "0", -3000: "-3 k", 999.6: "1 k",
-                         12: "12", 100e6: "100 M"}.items():
+                         12: "12", 100e6: "100 M", 1.5e9: "1.5 G", .012345: "0.0123", 99.96: "100"}.items():
         assert format_number(number) == text
 
 

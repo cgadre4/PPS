@@ -17,6 +17,7 @@ from particle_mesh.physics.scenes import START_SCENES
 from particle_mesh.render import color_modes
 from particle_mesh.render.palettes import PALETTES
 from particle_mesh.ui import commands, keymap, menus, readouts, tools
+from particle_mesh.ui.adapters import ParamValue
 from particle_mesh.ui.session import Session
 
 # ---------------------------------------------------------------------- widgets
@@ -48,10 +49,11 @@ def log_slider(gui: ti.ui.Gui, label: str, value: float, low: float, high: float
 
 
 def param_slider(gui: ti.ui.Gui, session: Session, key: str) -> None:
-    """The slider of a parameter (params.PARAMS), labelled "<label>###<key>": ImGui identifies it by what follows ###, so
+    """The slider of a parameter (ui.adapters), labelled "<label>###<key>": ImGui identifies it by what follows ###, so
     the label may change. On a logarithmic scale the label contains the value, because ImGui shows only its exponent.
     The value is only written if the user moved it."""
-    spec, value = session.settings.param(key), session.param(key)
+    row = ParamValue(session, key)
+    spec, value = row.spec, row.get()
     if spec.scale == "log":
         new = log_slider(gui, f"{spec.label}: {spec.text(value)}###{key}", value, spec.low, spec.high)
     else:

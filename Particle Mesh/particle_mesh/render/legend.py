@@ -8,6 +8,7 @@ from typing import NamedTuple
 import torch
 
 from particle_mesh.geometry import ViewSpec
+from particle_mesh.number_text import format_number
 from particle_mesh.render.colormap import ALPHA
 
 # In pixels of a screen of 1080 lines
@@ -27,7 +28,7 @@ class Legend(NamedTuple):
 
     @property
     def text(self) -> str:
-        return f"{self.quantity}: {number(self.low)} to {number(self.high)} {self.unit}"
+        return f"{self.quantity}: {format_number(self.low)} to {format_number(self.high)} {self.unit}"
 
 
 class ColorScale(NamedTuple):
@@ -36,14 +37,6 @@ class ColorScale(NamedTuple):
     colors: Callable[[int], torch.Tensor]       # how many -> that many packed colours, evenly from low to high
     key: Hashable                               # as long as it is the same, so are the colours of a palette
     color_map: torch.Tensor
-
-
-def number(value: float) -> str:
-    """A number with three digits that count: "0.0123", "293", "12,300"."""
-    rounded = float(f"{value:.3g}")
-    if rounded != 0.0 and not 1e-4 <= abs(rounded) < 1e7:
-        return f"{rounded:.3g}"
-    return f"{rounded:,.0f}" if abs(rounded) >= 100.0 else f"{rounded:g}"
 
 
 class LegendBar:

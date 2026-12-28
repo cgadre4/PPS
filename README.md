@@ -75,7 +75,7 @@ strength, time scale, drag, gas, spawning from an image, resolution and frame ra
 
 What the brush paints depends on the force:
 
-- **Gravity, springs:** a disk that turns and holds its size (Spawn velocity 1).
+- **Gravity, springs:** a disk that turns and holds its size (Spin 1).
 - **Coulomb:** positive charges, which push each other apart. The panel's Paint buttons switch to negative or mixed ones.
 - **Lennard-Jones:** a piece of crystal, about 40 particles with the default brush, wherever there is room. A held brush
   fills every place once.
@@ -92,8 +92,8 @@ stay where they are.
 - **Physics x1, x2, x4, x8** makes the cells of the physics mesh that many times as large. On the desktop that is
   8192 x 8192 cells at x1, 4096 x 4096 at x2, and so on, over the same world. It costs accuracy at short range: between
   particles less than about two cells apart, the force is too weak and points slightly wrong. Larger cells push that
-  distance out, so clumps come out softer; forces over longer distances stay the same. Lennard-Jones needs a sigma of
-  about 20 cells. The default sigma of 40 gives that up to x2 on the desktop, and only 10 cells at x1 on the laptop.
+  distance out, so clumps come out softer; forces over longer distances stay the same. Lennard-Jones needs an atom
+  size of about 20 cells. The default of 40 gives that up to x2 on the desktop, and only 10 cells at x1 on the laptop.
 - **Render x1, x2, x4** makes the cells of the picture that many screen pixels wide. It changes only what you see: the
   picture gets coarser. It is about as bright, a little brighter where there are few particles, and single ones look
   bigger. It works with the exact solver, too.

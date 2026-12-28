@@ -52,6 +52,16 @@ def test_panel_zoom_slider_and_buttons(make_engine):
     assert cam.zoom == pytest.approx(cam.min_zoom)
 
 
+def test_the_panel_calls_the_spin_heat_where_nothing_turns(make_engine):
+    session, render = _panel(make_engine)
+    session.set_param("spawn_velocity", -1.0)
+    session.set_potential("lennard_jones")
+    assert render(FakeImGui({})).shown["spawn_velocity"] == ("Heat", 0.0, 2.0)
+    assert session.param("spawn_velocity") == -1.0
+    render(FakeImGui({"spawn_velocity": 0.5}))
+    assert session.param("spawn_velocity") == 0.5
+
+
 def test_panel_in_lennard_jones_mode(make_engine):
     """It says when a dense scene weakens the force."""
     session, render = _panel(make_engine)

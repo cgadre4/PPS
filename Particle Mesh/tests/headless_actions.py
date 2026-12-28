@@ -62,6 +62,7 @@ from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.kernels.interface import PARKED
 from particle_mesh.physics import registry
 from particle_mesh.ui import commands
+from particle_mesh.ui.adapters import ParamValue
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.image_loader import Images
 from particle_mesh.ui.input import GGUI_KEYS
@@ -456,7 +457,8 @@ def sliders_at_their_ends():
         for key in (*potential.params, *shared):
             for end in ("min", "max"):
                 step(f"{kind}: {key} {end}", sliders={key: end})
-                wanted = SETTINGS.params[key].low if end == "min" else SETTINGS.params[key].high
+                spec = ParamValue(SESSION, key).spec        # its range may depend on the force
+                wanted = spec.low if end == "min" else spec.high
                 expect(SESSION.param(key) == wanted, f"{kind}: {key} is {SESSION.param(key)} at its {end}")
                 wait_rebuild(f"{kind}: {key} {end} (rebuilt)")
                 paint(f"{kind}: {key} {end} + spawn")

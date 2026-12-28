@@ -8,7 +8,7 @@ from PIL import Image
 from fakes import FakeClock, Hands
 from particle_mesh.runtime.device import Readback
 from particle_mesh.ui.image_loader import ImageError, Images, load_image_particles
-from support import DEVICE, WORLD_H, WORLD_W, dense_disk, make_session
+from support import DEVICE, WORLD_H, WORLD_W, dense_disk, depths, make_session
 
 DT = 1e-3
 LMB, RMB = ti.ui.LMB, ti.ui.RMB
@@ -54,18 +54,18 @@ def test_what_does_not_fit_is_nothing_to_undo(app):
     frame(RMB)
     frame()
     left = session.engine.num_active
-    assert left < 2000 and session.history.depths == (1, 0)
+    assert left < 2000 and depths(session.history) == (1, 0)
     frame(LMB)
     frame()
     session.engine.load_particles_from_array(np.full((2000, 2), 1000.0, dtype=np.float32))
-    assert session.engine.num_active == 2000 and session.history.depths == (2, 0)
+    assert session.engine.num_active == 2000 and depths(session.history) == (2, 0)
     for _ in range(3):
         assert frame(LMB, LMB).startswith("Full: ")
         frame()
         assert _spawn(session, np.full((5, 2), 1000.0, dtype=np.float32)).startswith("galaxy.png: Full: ")
-    assert session.history.depths == (2, 0)
+    assert depths(session.history) == (2, 0)
     session.undo()
-    assert session.history.depths == (1, 1) and session.engine.num_active == left
+    assert depths(session.history) == (1, 1) and session.engine.num_active == left
 
 
 @BOTH
@@ -75,13 +75,13 @@ def test_beside_the_mesh(app, solver):
     assert frame(LMB) == "Outside the mesh"
     session.notices.say("")
     frame()
-    assert frame(RMB) == "Outside the mesh" and session.history.depths == (0, 0)
+    assert frame(RMB) == "Outside the mesh" and depths(session.history) == (0, 0)
 
 
 @BOTH
 def test_nothing_to_erase(app, solver):
     session, frame = app(n=0, solver=solver)
-    assert frame(RMB) == "There are no particles" and session.history.depths == (0, 0)
+    assert frame(RMB) == "There are no particles" and depths(session.history) == (0, 0)
 
 
 @BOTH
@@ -95,7 +95,7 @@ def test_no_free_place_for_a_crystal(app, solver):
     frame(LMB)
     for _ in range(10):
         text = frame()
-    assert text == "No free room here: particles are closer than sigma. Clear first or lower sigma"
+    assert text == "No free room here: particles are closer than one atom size. Clear first, or lower the atom size"
     engine.clear()
     session.notices.say("")
     frame(LMB)
@@ -125,7 +125,7 @@ def test_an_image_that_does_not_fit_is_thinned_out(app):
     y, x = np.mgrid[0:100, 0:100].reshape(2, -1)
     points = np.stack((x * 10.0, y * 10.0), axis=1).astype(np.float32)
     assert _spawn(session, points[:500]) == "galaxy.png: 500 particles"
-    assert _spawn(session, points) == "galaxy.png: 500 of 10,000 points, thinned out to fit"
+    assert _spawn(session, points) == "galaxy.png: 500 of 10 k points, thinned out to fit"
     pos = session.engine.pos[500:1000]
     assert float(pos[:, 1].min()) < 100.0 and float(pos[:, 1].max()) > 900.0
     assert len(torch.unique(pos, dim=0)) == 500
@@ -147,7 +147,7 @@ def test_a_broken_image(app, tmp_path):
         assert text.startswith(f"{name} cannot be read: ") and reason in text
         with pytest.raises(ImageError):
             load_image_particles(str(tmp_path / name), 0.0, 0.0, 1.0, 1.0, 400, 300, WORLD_W, WORLD_H)
-    assert session.engine.num_active == 1000 and session.history.depths == (0, 0)
+    assert session.engine.num_active == 1000 and depths(session.history) == (0, 0)
 
 
 def test_only_the_part_on_the_mesh_is_loaded(tmp_path):

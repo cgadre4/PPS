@@ -1,0 +1,120 @@
+"""
+The parameters (params.PARAMS) and the commands (ui.commands) as the widgets of the UI kit want them. Neither holds a value:
+they ask the session every time.
+"""
+import dataclasses
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
+
+from particle_mesh.params import ParamSpec
+from particle_mesh.physics.scenes import START_SCENES
+from particle_mesh.ui import commands, keymap
+from particle_mesh.ui.session import Session
+from particle_mesh.ui.tools import TOOLS
+
+
+def _heat(session):
+    """Where nothing turns, the particles of the brush start with random speeds, for which only the size matters."""
+    if session.engine.potential.orbits:
+        return None
+    spec = session.settings.param("spawn_velocity")
+    return dataclasses.replace(spec, label="Heat", low=0.0, high=max(abs(spec.low), abs(spec.high)), default=abs(spec.default),
+                               unit="", help="How fast painted particles move, each in a direction of its own. At 0 they rest")
+
+
+# What a parameter is called, and what its range is, where that depends on the simulation. None: as in the table. If the
+# range begins at 0, the sign of the stored number says nothing, and only its size is shown
+VARIANTS: Mapping[str, Callable[[Session], ParamSpec | None]] = MappingProxyType({"spawn_velocity": _heat})
+
+
+class ParamValue:
+    """A kit.model.Value: one row of params.PARAMS."""
+
+    def __init__(self, session: Session, key: str):
+        self.key = key
+        self._session = session
+        self._variant = VARIANTS.get(key, lambda session: None)
+
+    @property
+    def spec(self) -> ParamSpec:
+        return self._variant(self._session) or self._session.settings.param(self.key)
+
+    @property
+    def label(self) -> str:
+        return self.spec.label
+
+    @property
+    def help(self) -> str:
+        return self.spec.help
+
+    @property
+    def default(self) -> float:
+        return self.spec.default
+
+    @property
+    def zero(self) -> float | None:
+        return self.spec.zero
+
+    def get(self) -> float:
+        value = self._session.param(self.key)
+        return abs(value) if self.spec.low == 0.0 else value
+
+    def set(self, value: float) -> None:
+        self._session.set_param(self.key, self.spec.clamp(value))
+
+    def to_unit(self, value: float) -> float:
+        return self.spec.to_unit(value)
+
+    def from_unit(self, t: float) -> float:
+        return self.spec.from_unit(t)
+
+    def text(self, value: float) -> str:
+        return self.spec.text(value)
+
+    def parse(self, text: str) -> float | None:
+        return self.spec.parse(text)
+
+
+# The icons of commands (ui.kit.icons). Those that are not here have none
+ICONS: Mapping[str, str] = MappingProxyType({
+    "play_pause": "pause", "single_step": "step", "undo": "undo", "redo": "redo", "clear": "trash", "restart": "restart",
+    "view_density": "density", "view_potential": "potential", "arrows": "arrows", "color_by_next": "eye",
+    "palette_previous": "palette", "palette_next": "palette", "fit": "fit", "zoom_in": "plus", "zoom_out": "minus",
+    "image.browse": "image", "toggle_panel": "panel", "help": "help", "cancel": "close", "quit": "quit",
+    "potential.gravity": "gravity", "potential.lennard_jones": "lj", "potential.harmonic": "spring",
+    "potential.coulomb": "coulomb",
+    **{f"tool.{key}": tool.icon for key, tool in TOOLS.items()},
+    **{f"scene.{key}": scene.icon for key, scene in START_SCENES.items()},
+})
+
+
+class CommandAction:
+    """A kit.model.Action: one row of commands.COMMANDS."""
+
+    def __init__(self, session: Session, id: str):
+        self.id = id
+        self.icon = ICONS.get(id)
+        self._session = session
+        self._command = commands.COMMANDS[id]
+
+    @property
+    def label(self) -> str:
+        return self._command.label
+
+    @property
+    def help(self) -> str:
+        """What it does. If it cannot be run now, first why not."""
+        return self._command.help if self.enabled() else f"{self._command.refusal}. {self._command.help}"
+
+    @property
+    def shortcut(self) -> str:
+        return keymap.shortcut(self.id)
+
+    def run(self) -> None:
+        commands.run(self._session, self.id)
+
+    def enabled(self) -> bool:
+        return self._command.enabled(self._session)
+
+    def active(self) -> bool:
+        return self._command.active is not None and self._command.active(self._session)

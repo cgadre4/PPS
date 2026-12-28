@@ -8,10 +8,11 @@ import torch
 from particle_mesh.kernels import Push, make_backend
 from particle_mesh.kernels.convolution import make_convolution
 from particle_mesh.kernels.interface import SUMS
+from particle_mesh.number_text import format_number
 from particle_mesh.physics import registry, spawner
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.orbits import CHUNK, Disk, Orbits, turn_with
-from particle_mesh.physics.outcome import NOTHING_THERE, OUTSIDE, Outcome, full, short
+from particle_mesh.physics.outcome import NOTHING_THERE, OUTSIDE, Outcome, full
 from particle_mesh.physics.particles import ParticleStore, SavedParticles
 from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
@@ -549,7 +550,7 @@ class SimulationEngine:
             pos = pos[torch.randperm(wanted, device=self.device)[:room]]
         self._add(pos, torch.zeros_like(pos), self._new_masses(room))
         return Outcome(wanted, room, "" if room == wanted else
-                       f"{short(room)} of {short(wanted)} points, thinned out to fit")
+                       f"{format_number(room)} of {format_number(wanted)} points, thinned out to fit")
 
     def clear(self) -> None:
         """Remove all particles, and start the time again."""

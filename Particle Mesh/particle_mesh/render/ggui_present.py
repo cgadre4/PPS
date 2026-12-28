@@ -10,7 +10,6 @@ from taichi.ui.utils import get_field_info
 # GGUI vertex layout (taichi.ui.staging_buffer): position 3, normal 3, texcoord 2, colour 4, all float32
 VERTEX_STRIDE = 12
 VERTEX_POSITION = slice(0, 2)       # x, y of a 2D vertex
-VERTEX_RGBA = slice(8, 12)
 
 Color = tuple[float, float, float]
 

@@ -83,6 +83,12 @@ def make_session(engine, settings=TEST_SETTINGS, camera=None, renderer=None, pal
                    settings, **{"images": Images(browse=lambda: ("C:/x/picked.png", "picked.png"), scan=lambda: []), **options})
 
 
+def depths(history):
+    """How many levels there are to undo and to redo."""
+    assert (history.can_undo, history.can_redo) == (bool(history._undo), bool(history._redo))
+    return len(history._undo), len(history._redo)
+
+
 def dense_disk(eng, x, y, radius, count):
     """Add count particles at rest in a disk, whatever the potential: the brush paints crystals for Lennard-Jones."""
     eng.load_particles_from_array(spawner.disk(count, x, y, radius, False, eng.device).cpu().numpy())

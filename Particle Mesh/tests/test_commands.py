@@ -104,7 +104,7 @@ def test_every_command_does_or_says_something(session):
             session.move_camera(0.0)
         assert was_on or _state(session) != before, id_
         assert command.active is None or type(command.active(session)) is bool, id_
-        session.notices._newest = None
+        session.notices._kept.clear()
 
 
 @pytest.mark.parametrize("session", ["nbody"], indirect=True)

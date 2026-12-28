@@ -61,9 +61,12 @@ class History:
         return self._restore(self._redo, self._undo)
 
     @property
-    def depths(self) -> tuple[int, int]:
-        """How many levels there are to undo and to redo."""
-        return len(self._undo), len(self._redo)
+    def can_undo(self) -> bool:
+        return bool(self._undo)
+
+    @property
+    def can_redo(self) -> bool:
+        return bool(self._redo)
 
     def _restore(self, source, back):
         if not source:

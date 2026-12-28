@@ -3,13 +3,11 @@ What the widgets show and change. The simulator adapts its own tables to these t
 Action for a command; the kit never imports them. SimpleValue and SimpleAction are for the gallery and the tests.
 """
 import math
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-_SUFFIXES = {"": 1.0, "k": 1e3, "M": 1e6, "G": 1e9}
-_NUMBER = re.compile(r"\s*([+-]?(?:\d+[.,]?\d*|[.,]\d+)(?:[eE][+-]?\d+)?)\s*([kKMG]?)(.*)", re.DOTALL)
+from particle_mesh.number_text import format_number, parse_number
 
 
 class Value(Protocol):
@@ -49,24 +47,6 @@ class Action(Protocol):
     def enabled(self) -> bool: ...
 
     def active(self) -> bool: ...
-
-
-def parse_number(text: str, unit: str = "") -> float | None:
-    """The number in "1.5k", "1,5", "+2e3" or "200 px" (with that unit), or None. A comma is a decimal point."""
-    match = _NUMBER.fullmatch(text.strip().removesuffix(unit))      # first, or the k of "5 km" would be a thousand
-    if match is None or match[3].strip():
-        return None
-    suffix = "k" if match[2] == "K" else match[2]
-    number = float(match[1].replace(",", ".")) * _SUFFIXES[suffix]
-    return number if math.isfinite(number) else None
-
-
-def format_number(value: float, digits: int = 3) -> str:
-    """0.64, 12, 8.19 k, 1.5 M: `digits` significant digits, thousands and millions written short."""
-    for suffix, size in (("M", 1e6), ("k", 1e3)):
-        if abs(value) >= size * (1 - .5 * 10 ** -digits):
-            return f"{float(f'{value / size:.{digits}g}'):g} {suffix}"
-    return f"{value:.{digits}g}"
 
 
 @dataclass

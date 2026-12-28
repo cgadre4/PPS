@@ -52,7 +52,7 @@ def test_find_window_by_title_in_this_process(hwnd):
 @windows_only
 def test_hook_counts_notches_both_ways(hwnd):
     hook = WH.attach(TITLE)
-    assert hook is not None and hook.attached
+    assert hook is not None
     _wheel(hwnd, 120)
     _wheel(hwnd, 240)
     assert hook.take_wheel() == 3.0
@@ -62,7 +62,7 @@ def test_hook_counts_notches_both_ways(hwnd):
     assert hook.take_wheel() == -0.5
     hook.detach()
     _wheel(hwnd, 120)
-    assert hook.take_wheel() == 0.0 and not hook.attached
+    assert hook.take_wheel() == 0.0
 
 
 @windows_only
@@ -88,9 +88,9 @@ def test_hook_detaches_when_the_window_is_destroyed():
     user32.CreateWindowExW.restype = wintypes.HWND
     h = user32.CreateWindowExW(0, "STATIC", TITLE + " 2", 0, 0, 0, 8, 8, None, None, None, None)
     hook = WH.attach(TITLE + " 2")
-    assert hook.attached
+    assert hook._attached
     user32.DestroyWindow(wintypes.HWND(h))
-    assert not hook.attached                        # WM_NCDESTROY removed the subclass
+    assert not hook._attached                       # WM_NCDESTROY removed the subclass
 
 
 def _press(hwnd, code, repeat=False):

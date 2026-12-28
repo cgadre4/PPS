@@ -141,6 +141,7 @@ class FakeImGui:
         self.values = values
         self.press = set(press)
         self.sliders = []
+        self.shown = {}             # name of a slider -> (its label, low, high)
         self.texts = []
 
     def begin(self, *a):
@@ -161,4 +162,5 @@ class FakeImGui:
     def slider_float(self, label, value, lo, hi):
         name = label.split("###")[-1]
         self.sliders.append(name)
+        self.shown[name] = label.split("###")[0], lo, hi
         return self.values.get(name, value)

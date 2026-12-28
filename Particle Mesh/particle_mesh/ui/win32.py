@@ -113,10 +113,6 @@ class WindowHook:
             self._attached = False
             self._remove(self.hwnd, self._proc, _SUBCLASS_ID)
 
-    @property
-    def attached(self) -> bool:
-        return self._attached
-
     def take_wheel(self) -> float:
         """Wheel notches, positive = away from the user; fractional for high-resolution wheels and touchpads."""
         notches, self._notches = self._notches, 0.0

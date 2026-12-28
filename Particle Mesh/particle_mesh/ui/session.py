@@ -7,9 +7,10 @@ import os
 import time
 from collections.abc import Callable
 
+from particle_mesh.number_text import format_number
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.history import History
-from particle_mesh.physics.outcome import NO_FREE_PLACE, Outcome, short
+from particle_mesh.physics.outcome import NO_FREE_PLACE, Outcome
 from particle_mesh.physics.scenes import START_SCENES
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import EASE_SECONDS, SimulationCamera
@@ -168,8 +169,8 @@ class Session:
         worked, self._undo_works = self._undo_works, self.history.record(edit)
         if worked and not self._undo_works:
             engine = self.engine
-            self.notices.say(f"Undo is off: {engine.num_active / 1e6:.3g} M particles need "
-                             f"{engine.snapshot_bytes / 1e9:.2g} GB", "warning")
+            self.notices.say(f"Undo is off: {format_number(engine.num_active)} particles need "
+                             f"{format_number(engine.snapshot_bytes, 2)}B", "warning")
 
     def undo(self) -> None:
         self.end_drag()                 # or the button that is still down would go on
@@ -255,7 +256,7 @@ class Session:
         if outcome.reason:
             self.notices.say(f"{name}: {outcome.reason}", "warning")
         else:
-            self.notices.say(f"{name}: {short(outcome.done)} particles")
+            self.notices.say(f"{name}: {format_number(outcome.done)} particles")
 
     @property
     def help_visible(self) -> bool:
