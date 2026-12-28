@@ -923,6 +923,8 @@ A shorter `sys.setswitchinterval` (0.3 instead of 5 ms) made points better (1 of
 
 All cards at 4K take 60 to 100 ms to make, paint and cut into tiles. They are made beside those on the screen, about 3 ms in a frame, and take their place 43 to 70 frames later. Of the 160 frames after each of 16 changes, 0 to 7 take 3 ms more than the median. In most changes the worst is the first or second one, +2 to +10 ms, in which the cards are made (once a later one, +14). It was +15 to +28 before a text was measured without painting it as well. Handing over half as many pixels per frame took twice as long and was hardly smoother.
 
+While the pointer crosses the cards, the colours that light up and go out over 0.08 s take 0.4 to 1.3 ms per frame of the CPU, while the GPU steps: the median of a frame is the same with and without them (8.9 to 9.3 ms at 1M, 4K), and so are the slow ones (2 against 0 of 3,000 over 3 ms).
+
 Python looks through all objects for garbage now and then, and those of torch and Taichi make that 80 ms. It came once in 16 changes. `App.run` therefore declares what is there at the start permanent (`gc.freeze`), and it did not come again.
 
 ### What was tried and rejected

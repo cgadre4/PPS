@@ -46,6 +46,15 @@ def test_the_point_under_the_cursor_stays_on_the_way(factor):
     assert zooms == sorted(zooms, reverse=factor < 1) and cam.zoom == pytest.approx(factor)
 
 
+def test_without_motion_it_is_there_at_once():
+    cam = SimulationCamera(1000, 600, 8192.0, 8192.0)
+    cam.glides = False
+    cam.zoom_around_mouse(100.0, 100.0, 2.0, seconds=1.0)
+    assert not cam.gliding and cam.zoom == 2.0
+    cam.go_to(1000.0, 1000.0, 4.0)
+    assert not cam.gliding and cam.zoom == 4.0
+
+
 def test_wheel_notches_add_up_while_it_glides():
     cam = camera()
     for _ in range(5):

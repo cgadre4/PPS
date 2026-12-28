@@ -203,6 +203,7 @@ class Settings:
     its values have been checked: SettingsError if they cannot be."""
     width: int = option(2880, "display", "WIDTH", low=320, cast=_of_monitor(0), words=("auto",))
     height: int = option(1800, "display", "HEIGHT", low=200, cast=_of_monitor(1), words=("auto",))
+    motion: bool = option(True, "display", "MOTION")                # fades and glides; without, everything changes at once
     ui_scale: float = option(1.0, "display", "UI_SCALE", low=UI_SCALES[0], high=UI_SCALES[1])     # beside what fits the window
     fps_target: float = option(120.0, "display", "FPS_TARGET", low=1)               # a frame simulates 1 / FPS_TARGET s
     fps_cap: float | None = option(None, "display", "FPS_CAP", low=0, optional=float)   # 0: none; None: FPS_TARGET

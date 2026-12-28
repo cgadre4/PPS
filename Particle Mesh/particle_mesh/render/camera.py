@@ -28,6 +28,7 @@ class SimulationCamera:
         # Always far enough to see all of the world
         self.min_zoom = min(MAX_ZOOM, SMALLEST_WORLD * fills_one, 0.95 * fills_both)
         self.max_zoom = MAX_ZOOM
+        self.glides = True          # False: it is at every goal at once
         self._goal = None           # (cam_x, cam_y, zoom) that it is gliding to, if it does
         self._start = None          # where from
         self._seconds = self._elapsed = 0.0
@@ -113,7 +114,7 @@ class SimulationCamera:
     def _move(self, x, y, zoom, seconds):
         """Put the lower left corner of the view at (x, y), now or in so many seconds."""
         goal = self._on_world(x, y, zoom)
-        if seconds <= 0.0:
+        if seconds <= 0.0 or not self.glides:
             (self.cam_x, self.cam_y, self.zoom), self._goal = goal, None
         else:
             self._goal, self._start = goal, (self.cam_x, self.cam_y, self.zoom)

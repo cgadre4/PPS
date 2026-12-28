@@ -19,6 +19,7 @@ from particle_mesh.render.legend import LegendRamp
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.render.ui_tiles import Ring, UiTiles
 from particle_mesh.ui.app_ui import AppUi
+from particle_mesh.ui.kit.events import PointerState
 from particle_mesh.view_state import ViewState
 from support import DEVICE, make_session
 
@@ -106,7 +107,8 @@ class Scene:
         self.draw_with_an_interface()
 
     def draw_with_the_cards(self):
-        """The real ones, over glass: a slider moves, sections and cards come and go, and there is something to tell."""
+        """The real ones, over glass: a slider moves, sections and cards come and go, there is something to tell, and a
+        button is lighting up."""
         if not hasattr(self, "app_ui"):
             session = make_session(self.eng, camera=self.camera, renderer=self.renderer, palettes=self.palettes)
             self.app_ui, self.now = AppUi(session), 0.0
@@ -116,6 +118,10 @@ class Scene:
         controls.ui_open = not controls.ui_open
         notices.say("There is something to tell")
         self.now += 1.0
+        self.app_ui.pointer(PointerState(*self.app_ui.ui.find("toggle_panel").centre(), time=self.now), True)
+        self.app_ui.draw(self.interface, self.now)
+        self.now += 0.02
+        self.app_ui.pointer(PointerState(0.0, 0.0, time=self.now), True)
         self.app_ui.draw(self.interface, self.now)
         self.draw()
 

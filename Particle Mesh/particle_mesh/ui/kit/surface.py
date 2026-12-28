@@ -17,7 +17,7 @@ import numpy as np
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import Dirty
 from particle_mesh.ui.kit.painter import Box, Painter, intersect, round_rect_mask, shadow_mask
-from particle_mesh.ui.kit.panel import Panel
+from particle_mesh.ui.kit.panel import Panel, within
 
 BAND = 8                    # rows: a large change is cut at multiples of this, as high as a tile of render/ui_tiles.py
 SLICE = 150_000             # pixels that are laid at a time: 0.6 ms at most
@@ -40,11 +40,6 @@ def slices(box: Box) -> list[Box]:
     rows = max(SLICE // (x1 - x0) // BAND, 4) * BAND
     cuts = [y0, *range((y0 // BAND + 1) * BAND + rows, y1, rows), y1]
     return [(x0, a, x1, b) for a, b in itertools.pairwise(cuts)]
-
-
-def _within(box: Box, origin: Box) -> tuple[slice, slice]:
-    """Index of `box` in an array whose first pixel is the corner of `origin`."""
-    return (slice(box[1] - origin[1], box[3] - origin[1]), slice(box[0] - origin[0], box[2] - origin[0]))
 
 
 class Surface:
@@ -137,16 +132,16 @@ class Surface:
         for p in panels:
             outer = self._outer(p.box)
             if part := intersect(outer, region):
-                view = shadow[_within(part, region)]
-                np.maximum(view, shadow_mask(*p.size, p.radius * self.scale, m)[_within(part, outer)], out=view)
+                view = shadow[within(part, region)]
+                np.maximum(view, shadow_mask(*p.size, p.radius * self.scale, m)[within(part, outer)], out=view)
         for p in panels:
             for q in panels:                    # the cards are translucent: no shadow of another one may lie under them
                 part = intersect(p.box, self._outer(q.box)) if q is not p else None
                 if part and (part := intersect(part, region)):
-                    view = shadow[_within(part, region)]
-                    coverage = round_rect_mask(*p.size, p.radius * self.scale)[_within(part, p.box)]
+                    view = shadow[within(part, region)]
+                    coverage = round_rect_mask(*p.size, p.radius * self.scale)[within(part, p.box)]
                     view[...] = view * (255 - coverage.astype(np.uint16)) // 255
-        packed = self._packed[_within(region, self.area)]
+        packed = self._packed[within(region, self.area)]
         np.left_shift(shadow, 24, out=packed, dtype=np.uint32, casting="unsafe")
         for p in panels:
             if part := intersect(p.box, region):

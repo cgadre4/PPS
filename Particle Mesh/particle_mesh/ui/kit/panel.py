@@ -10,6 +10,7 @@ gives the same pixels as painting everything.
 import math
 import time
 from collections.abc import Callable, Hashable, Sequence
+from typing import NamedTuple
 
 import numpy as np
 
@@ -22,6 +23,19 @@ from particle_mesh.ui.kit.widgets.base import Ctx, Widget
 from particle_mesh.ui.kit.widgets.text import NumberField
 
 _NOWHERE: Box = (0, 0, 0, 0)
+
+
+class _Fade(NamedTuple):
+    """A part of the viewport that goes from one picture to another."""
+    box: Box
+    before: np.ndarray
+    after: np.ndarray
+    since: float
+
+
+def within(box: Box, origin: Box) -> tuple[slice, slice]:
+    """Index of `box` in an array whose first pixel is the corner of `origin`."""
+    return slice(box[1] - origin[1], box[3] - origin[1]), slice(box[0] - origin[0], box[2] - origin[0])
 
 
 class Panel:
@@ -51,6 +65,8 @@ class Panel:
         self._clean: np.ndarray | None = None   # the card without its widgets
         self._view: Viewport | None = None      # what the widgets are painted into
         self._new = True                        # the widgets are others than those in the viewport
+        self._fades: list[_Fade] = []
+        self._time: float | None = None         # of the last frame, if things may move: see animate()
         self._bar: ScrollBar | None = None      # only if it scrolls
         self.folded: set[str] = set() if folded is None else folded     # the sections that are
         self.place(rect)
@@ -195,6 +211,7 @@ class Panel:
             self._view = Viewport(self.size, height, scale, self.radius * scale, self.color)
             self._view.offset = min(view.offset, self._view.limit) if view else 0
             self._new = False
+            self._fades.clear()
             for widget in self.widgets:
                 widget.shown = None
         if scrolls:
@@ -268,7 +285,7 @@ class Panel:
                 c.stroke(ring, T.ACCENT, radius, 2)
             widget.cut = c.cut
         if clip == bounds:                      # else the rest of it still shows what it was
-            widget.shown = widget.look()
+            widget.shown, widget.shown_rest = widget.look(), widget.rest()
 
     def redraw(self, widget: Widget) -> None:
         """Repaints what of one widget has changed."""
@@ -278,23 +295,59 @@ class Panel:
             x0, y0, x1, y1 = self.box
             self._show((x1 - round(ScrollBar.ZONE * self.scale), y0, x1, y1))
             return
+        fades = self._time is not None and widget.shown is not None and widget.rest() == widget.shown_rest
         for place in widget.changed():
-            self._repaint(place)
-        widget.shown = widget.look()
+            self._repaint(place, fades)
+        widget.shown, widget.shown_rest = widget.look(), widget.rest()
 
-    def _repaint(self, place: Rect) -> None:
-        """The flat card inside `place` and a little around it, then all widgets that reach into that."""
+    def _repaint(self, place: Rect, fades: bool) -> None:
+        """The flat card inside `place` and a little around it, then all widgets that reach into that. fades: `place`
+        gets its new look little by little."""
         bounds = self._bounds(place)
         if bounds is None:
             return
         x0, y0, x1, y1 = bounds
-        self._view.content[y0:y1, x0:x1] = self._view.flat
+        content = self._view.content
+        inside = intersect(bounds, tuple(round(v * self.scale) for v in (place.x, place.y, place.right, place.bottom)))
+        before = content[within(inside, _NOWHERE)].copy() if fades and inside else None
+        content[y0:y1, x0:x1] = self._view.flat
         near = place.inset(-2 * T.REACH - 2)                    # what is further away cannot reach into the bounds
         for widget in self.widgets:
             if widget.rect.overlaps(near) and (widget.shown is not None or widget is self.editor):
                 self._draw(widget, bounds)
+        for fade in self._fades:                                # others go on towards what is there now
+            if part := intersect(fade.box, bounds):
+                fade.after[within(part, fade.box)] = content[within(part, _NOWHERE)]
+                if not fades:
+                    fade.before[within(part, fade.box)] = content[within(part, _NOWHERE)]
+        if before is not None:
+            self._fades = [fade for fade in self._fades if fade.box != inside]
+            self._fades.append(_Fade(inside, before, content[within(inside, _NOWHERE)].copy(), self._time))
+            content[within(inside, _NOWHERE)] = before
+        self._show_content(bounds)
+
+    def _show_content(self, part: Box) -> None:
+        """Brings the image up to date with a part of the viewport."""
         left, top = self.box[0], self.box[1] - self._view.offset
-        self._show((left + x0, top + y0, left + x1, top + y1))
+        self._show((left + part[0], top + part[1], left + part[2], top + part[3]))
+
+    def animate(self, time: float, moves: bool) -> None:
+        """Once per frame while it is visible, before anything is asked of the image: moves its fades on. moves: False:
+        there are none, everything changes at once."""
+        self._time = time if moves else None
+        if self.stale or not self._fades:
+            return
+        fades, self._fades = self._fades, []
+        for fade in fades:
+            left = 1.0 - (time - fade.since) / T.Motion.HOVER if moves else 0.0
+            if left > 0.0:
+                weight = round(256 * min(left, 1.0) ** 2)
+                mixed = fade.before * np.uint16(weight) + fade.after * np.uint16(256 - weight)
+                self._view.content[within(fade.box, _NOWHERE)] = mixed >> 8
+                self._fades.append(fade)
+            else:
+                self._view.content[within(fade.box, _NOWHERE)] = fade.after
+            self._show_content(fade.box)
 
     def refresh(self) -> None:
         """Repaints the widgets that would look different now."""

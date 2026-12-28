@@ -105,6 +105,7 @@ At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1
   - `WIDTH`, `HEIGHT`: a number, or `"auto"`: that of the main monitor (`monitor.py`), and the base value where that is not known. `Settings` holds the number.
   - `UI_SCALE` (0.75 to 2): times the size that suits the height of the window, but no larger than everything fits (`ui/screens/layout.fitting_scale`). What the user sets while the app runs is in `controls.ui_scale` and is not written to the file.
   - `FPS_TARGET`: a frame simulates 1/FPS_TARGET s at time scale 1, whatever the real rate. `FPS_CAP`: 0 is none, `null` the same as the target.
+  - `MOTION`: menus, messages and the help fade in within 0.12 s, and the colours of what the pointer is on change within 0.08 s (`ui/kit/tokens.Motion`); the camera glides. `false`: all of it at once.
   - `OVERLAP_FRAMES`: show each frame one late while the GPU computes the next. `"auto"`: with CUDA and the fused kernels, where it saves 0.9-1.6 ms (§13).
   - `INDEXED_IMAGE`: give the window 16-bit numbers and their colours instead of RGBA (`ggui_window`, §14). `"auto"`: with CUDA, where it saves 0.7-1.5 ms.
   - `UI_COMPOSITOR`: what puts the cards over the picture. `"auto"`: our window's shader, or torch (`render/compose.py`) where there is none, with another version of Taichi. `"torch"`: always torch.

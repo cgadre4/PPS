@@ -31,8 +31,10 @@ def ui_scale(height: int, factor: float = 1.0) -> float:
 
 
 class Ui:
-    def __init__(self, width: int, height: int, scale: float | None = None):
-        """width, height: of the window in pixels. scale: default ui_scale(height)."""
+    def __init__(self, width: int, height: int, scale: float | None = None, moves: bool = True):
+        """width, height: of the window in pixels. scale: default ui_scale(height). moves: False: no fades, everything
+        changes at once."""
+        self.moves = moves
         self.panels: list[Panel] = []           # bottom to top; change the list as you like
         self._start(width, height, scale)
 
@@ -41,7 +43,7 @@ class Ui:
         self.scale = ui_scale(height) if scale is None else scale
         self._cards = Surface("cards", width, height, self.scale)
         self._cards.panels = self.panels
-        self.floating = Floating(width, height, self.scale)
+        self.floating = Floating(width, height, self.scale, self.moves)
         self._pointer = PointerState(-1, -1)
         self._owner: str | None = None          # of the buttons that are down: "ui" or "canvas"
         self._grabbed: Widget | None = None     # the widget the left button went down on
@@ -155,8 +157,10 @@ class Ui:
         self._started = True
         self._turn = (self._turn + 1) % TURNS
         for i, panel in enumerate(self.panels):
-            if panel.visible and (not resting or i % TURNS == self._turn):
-                panel.refresh()
+            if panel.visible:
+                panel.animate(time, self.moves)
+                if not resting or i % TURNS == self._turn:
+                    panel.refresh()
         # What the new widgets took to make counts too, but something is painted in every frame
         budget = max(budget - (perf_counter() - began), budget / 4)
         self.complete = settled = self._cards.settle(budget)

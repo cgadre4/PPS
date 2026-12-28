@@ -3,6 +3,7 @@
     "WIDTH": 2880,
     "HEIGHT": 1800,
     "UI_SCALE": 1.0,
+    "MOTION": true,
     "FPS_TARGET": 120.0,
     "FPS_CAP": null,
     "POINT_SIZE": "auto",

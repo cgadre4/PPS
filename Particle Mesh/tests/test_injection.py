@@ -53,6 +53,12 @@ def test_the_app_is_as_big_as_its_settings(solver):
     assert (renderer._presenter.view_w, renderer._presenter.view_h) == (640, 360)
 
 
+@pytest.mark.parametrize("motion", [True, False])
+def test_the_app_moves_things_only_if_it_may(motion):
+    app = build_app(dataclasses.replace(SMALL, motion=motion), window_factory=FakeWindow)
+    assert app.camera.glides == app.app_ui.ui.moves == motion
+
+
 def test_the_app_starts_with_the_configured_cell_sizes():
     app = build_app(dataclasses.replace(SMALL, physics_multiplier=2, render_multiplier=4, fps_cap=0.0),
                     window_factory=FakeWindow)

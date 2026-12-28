@@ -17,12 +17,13 @@ IDLE, IDLE_ROOM = .001, 1e5     # seconds and pixels per frame for an overlay th
 
 
 class Floating:
-    def __init__(self, width: int, height: int, scale: float):
-        """width, height: of the window in pixels."""
+    def __init__(self, width: int, height: int, scale: float, moves: bool = True):
+        """width, height: of the window in pixels. moves: False: no fades."""
         self.scale = scale
         self.window = Rect(0, 0, width / scale, height / scale)
-        self.toasts, self.menu, self.tooltip = (Layer(name, width, height) for name in ("toasts", "menu", "tooltip"))
-        self.overlay = Layer("overlay", width, height, kept=True)
+        self.toasts, self.menu, self.tooltip = (Layer(name, width, height, moves=moves)
+                                                for name in ("toasts", "menu", "tooltip"))
+        self.overlay = Layer("overlay", width, height, kept=True, moves=moves)
         self.layers = self.toasts, self.menu, self.tooltip, self.overlay        # from the lowest to the topmost
         self.toast_place = self.window.w / 2, self.window.h - 96.0       # (middle, lower edge) of the newest message
         self.messages: list[Toast] = []

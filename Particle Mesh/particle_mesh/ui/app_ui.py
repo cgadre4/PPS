@@ -35,7 +35,7 @@ class AppUi:
         then paints it a little at a time, until it is `complete`, and begin() makes it the one that counts."""
         self.session, self.tools, self._before = session, tools, before
         size, self.scale = (session.camera.width, session.camera.height), session.controls.ui_scale
-        self.ui = Ui(*size, fitting_scale(*size, self.scale))
+        self.ui = Ui(*size, fitting_scale(*size, self.scale), session.settings.motion)
         self._ramp, self._shown = (before._ramp, before._shown) if before else (LegendRamp(), bottom.ShownLegend())
         self._legend_due = self._curve_due = -math.inf      # when to look again
         self._frames: deque[float] = deque(before._frames if before else (), maxlen=FRAMES)     # seconds that the last ones took

@@ -44,6 +44,9 @@ class Choice(Widget):
     def state(self) -> Hashable:
         return tuple([self._look_of(i) for i in range(len(self.options))])
 
+    def rest(self) -> Hashable:
+        return self.pressed, self.focused, [(option.active(), option.enabled()) for option in self.options]
+
     def changed(self) -> list[Rect]:
         """Only the options concerned: a row of tiles is large, and the cursor crosses it often."""
         if self.shown is None or self.look()[2:4] != self.shown[2:4]:      # focus, enabled: all of it

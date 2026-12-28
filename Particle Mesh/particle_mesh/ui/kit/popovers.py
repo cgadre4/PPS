@@ -29,10 +29,10 @@ TOASTS, TOAST_WIDTH = 3, 480
 class Layer:
     """One floating image. Once it is painted it fades in, and out when it is hidden. A fade only changes `opacity`."""
 
-    def __init__(self, name: str, width: int, height: int, kept: bool = False):
+    def __init__(self, name: str, width: int, height: int, kept: bool = False, moves: bool = True):
         """width, height: of the screen in pixels. Nothing is reported outside of it. kept: what is on it stays while it
-        is hidden, so that it opens at once."""
-        self.name, self.width, self.height, self.kept = name, width, height, kept
+        is hidden, so that it opens at once. moves: False: no fades."""
+        self.name, self.width, self.height, self.kept, self.moves = name, width, height, kept, moves
         self.open = False
         self.opacity = 0.0
         self.panels: list[Panel] = []
@@ -82,16 +82,22 @@ class Layer:
         passed = max(0.0, time - self._time) if self._time is not None else 0.0
         self._time = time
         if self.open and self._told:
-            self.opacity = min(1.0, self.opacity + passed / T.Motion.FADE)
+            self.opacity = 1.0 - self._less(1.0 - self.opacity, passed)
         elif not self.open:
-            self.opacity = max(0.0, self.opacity - passed / T.Motion.FADE)
+            self.opacity = self._less(self.opacity, passed)
         if self._surface is None or not (self.open or self.kept):
             return True
         if self.open or not self._painted:
             for panel in self.panels:
+                panel.animate(time, self.moves)
                 panel.refresh()
         self._painted = self._surface.settle(budget)
         return self._painted
+
+    def _less(self, distance: float, passed: float) -> float:
+        """What is left of the way of a fade after so many seconds. It starts fast and ends slowly, and may turn round
+        anywhere."""
+        return max(0.0, math.sqrt(distance) - passed / T.Motion.FADE) ** 2 if self.moves else 0.0
 
     def take(self, room: float = math.inf) -> list[Dirty]:
         """What changed: all of the image if it is a new one, and an empty one when it is gone. room: as in

@@ -251,6 +251,7 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     palettes = Palettes(engine.device)      # on the sim device; view.palette is the active one
     view = ViewState.from_settings(settings)
     camera = SimulationCamera(settings.width, settings.height, engine.universe_w, engine.universe_h)
+    camera.glides = settings.motion
     mesh_renderer = MeshRenderer(engine.kernels, settings, overlap=overlaps_frames(settings.overlap_frames, engine),
                                  shader=shader,
                                  indexed=hands_over_numbers(settings.indexed_image, engine.device),

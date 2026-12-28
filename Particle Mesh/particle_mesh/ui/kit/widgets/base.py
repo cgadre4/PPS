@@ -119,6 +119,7 @@ class Widget:
         self.hover = self.pressed = self.focused = False
         self.cut: list[str] = []                # the texts that did not fit when it was painted
         self.shown: Hashable = None             # look() when it was painted
+        self.shown_rest: Hashable = None        # rest() then
         self._tip, self._enabled = tip, enabled
 
     def enabled(self) -> bool:
@@ -131,6 +132,10 @@ class Widget:
     def look(self) -> Hashable:
         """Everything its appearance depends on."""
         return self.hover, self.pressed, self.focused, self.enabled(), self.state()
+
+    def rest(self) -> Hashable:
+        """The same without what depends on where the pointer is. If only that has changed, the change is a fade."""
+        return self.pressed, self.focused, self.enabled(), self.state()
 
     def changed(self) -> list[Rect]:
         """The parts that look different from what was painted last (`shown`)."""

@@ -32,8 +32,8 @@ CANVAS = (500, 60)
 class Desk:
     """A small screen with an inspector at the right and a bar at the bottom, and the hands that use it."""
 
-    def __init__(self, width=640, height=480, scale=1.0, room=300):
-        self.ui = Ui(width, height, scale)
+    def __init__(self, width=640, height=480, scale=1.0, room=300, moves=True):
+        self.ui = Ui(width, height, scale, moves)
         self.time = 100.0
         self.at, self.held, self.shift = (0.0, 0.0), (), False
         self.strength = SimpleValue("Strength", .64, .01, 100, log=True, help="How hard particles pull on each other.")
@@ -691,6 +691,7 @@ def test_the_changes_rebuild_the_picture_when_cards_cross_and_come_and_go():
 def test_nothing_changes_when_nothing_happens():
     d = Desk()
     d.move(*d.ui.find("strength").centre())
+    d.frame(dt=.1)                              # it lights up
     d.ui.take_dirty()
     for _ in range(3):
         d.frame()
@@ -823,6 +824,8 @@ def test_a_layer_fades_in_and_ends_with_an_empty_image():
         images += [p for p in d.ui.take_dirty() if p.layer == "toasts"]
         seen.append(d.ui.opacity["toasts"])
     assert seen[0] == 0 and seen == sorted(seen) and len({*seen}) in (6, 7, 8) and seen[-1] == 1
+    steps = np.diff(seen[:8])
+    assert steps[0] == max(steps) and steps[-1] == min(steps), "it does not end slowly"
     assert len(images) == 1 and images[0].pixels.max() == 255
     d.frame(dt=5)
     assert 0 <= d.ui.opacity["toasts"] < 1
@@ -831,6 +834,69 @@ def test_a_layer_fades_in_and_ends_with_an_empty_image():
     assert gone.pixels.size == 0
     d.frame()
     assert d.ui.take_dirty() == []
+
+
+def test_a_fade_can_turn_round():
+    d = Desk()
+    d.ui.open_menu(Rect(10, 10, 100, 30), [d.action("one")])
+    d.frame()
+    d.ui.take_dirty()
+    d.frame(dt=.05)
+    before = d.ui.opacity["menu"]
+    assert .4 < before < .9
+    d.ui.floating.menu.hide()
+    d.frame(dt=.001)
+    assert before - .05 < d.ui.opacity["menu"] < before
+
+
+def _face(d, key):
+    """What the screen shows where a widget is."""
+    x, y, w, h = map(round, d.ui.find(key).on_screen())
+    return d.ui._cards.pixels[y:y + h, x:x + w].astype(int)
+
+
+def test_what_the_pointer_is_on_lights_up_little_by_little():
+    d = Desk()
+    button = d.ui.find("clear")
+    dark = _face(d, "clear")
+    d.move(*button.centre())
+    faces = [_face(d, "clear")]
+    for _ in range(6):
+        d.frame()
+        faces.append(_face(d, "clear"))
+    lit = faces[-1]
+    far = [np.abs(face - lit).sum() for face in faces]
+    assert np.abs(dark - lit).sum() > far[0] > 0 and far == sorted(far, reverse=True) and len({*far}) == 5, far
+    button.panel.stale = True
+    d.frame(dt=1)
+    assert np.array_equal(_face(d, "clear"), lit), "it ended with other colours than it is painted with"
+    # On its way back it turns round where it is
+    d.move(5, 470)
+    d.frame()
+    halfway = _face(d, "clear")
+    d.at = button.centre()
+    d.frame(dt=.0001)
+    assert np.abs(_face(d, "clear") - halfway).max() <= 2 and not np.array_equal(halfway, lit)
+    d.hold()                                    # a press shows at once
+    pressed = _face(d, "clear")
+    d.frame(dt=1)
+    assert np.array_equal(_face(d, "clear"), pressed) and not np.array_equal(pressed, lit)
+
+
+def test_without_motion_everything_changes_at_once():
+    d = Desk(moves=False)
+    d.move(*d.ui.find("clear").centre())
+    lit = _face(d, "clear")
+    d.frame(dt=1)
+    assert np.array_equal(_face(d, "clear"), lit)
+    d.ui.open_menu(Rect(10, 10, 100, 30), [d.action("one")])
+    d.frame()
+    d.ui.take_dirty()
+    d.frame(dt=.001)
+    assert d.ui.opacity["menu"] == 1
+    d.ui.floating.menu.hide()
+    d.frame(dt=.001)
+    assert d.ui.opacity["menu"] == 0
 
 
 def test_a_message_from_before_the_first_frame_lasts_as_long():
