@@ -187,15 +187,16 @@ class MeshRenderer:
             point = footprint.point_size(engine.live_count)
             if engine.potential.crowded and engine.live_count <= FEW_ATOMS:         # atoms that fill some of their place
                 size = max(size, ATOM * engine.sigma)
-        window, sums, counted, crowd_cell = self.window(camera), None, False, 1
+        window, sums, counted, crowd_cell = self.window(camera), None, False, 0
         mode = color_modes.in_use(view.color_by, engine.potential, engine.solver.has_field)
         if mode.sums:
-            if mode.crowd:          # as if they were spread over a window, like those of the start scenes
-                area = self.settings.width * self.settings.height
-                crowd_cell = color_modes.crowd_cell(mode, window, engine.live_count, area)
+            # As if they were spread over a window, like those of the start scenes
+            area, dot = self.settings.width * self.settings.height, footprint.dot(camera.zoom, point, size)[0]
+            crowd_cell = color_modes.crowd_cell(mode, window, engine.live_count, area, dot, self.picture.cell)
             stride = color_modes.stride(engine.num_active)
-            sums = self.kernels.splat_sums(engine.particles, color_modes.crowd_window(window, crowd_cell), mode.sums, stride)
-            counted = stride == 1 and not mode.crowd        # the last of the sums is what counts would be
+            seen = color_modes.crowd_window(window, crowd_cell) if crowd_cell else window
+            sums = self.kernels.splat_sums(engine.particles, seen, mode.sums, stride)
+            counted = stride == 1 and not crowd_cell        # the last of the sums is what counts would be
         if counted:
             counts = None           # or they would be blurred twice, as counts and among the sums
         elif counts is None:

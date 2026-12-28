@@ -33,6 +33,10 @@ GREY = 0.3
 INSTEAD = next(palette for palette in PALETTES if palette.name == "Dusk")
 # The upper end is this much brighter than the lower one: dark yellow does not look like more than bright violet
 EMPHASIS = 1.5
+# A place turns white by at most this part, however many particles there are: a dense core would lose its hue otherwise
+WHITEST = 0.55
+# The part of SIGNED_HUES that is grey
+GREY_PART = 0.2
 # The brightness of the legend's bar
 BAR_LEVEL = 120
 # A flow has its full hue from this part of the scale's end on
@@ -60,6 +64,8 @@ class ColorMode:
     unknown: int = HUES // 2    # the row of cells whose particles were all left out
     emphasis: float = 0.0       # how much brighter the last row is than the first, relative to it
     crowd: int = 0              # take the means over about this many particles, not over those of a single cell
+    near: int = 0               # take them over about three times this many screen pixels each way, unless dots are larger
+    share: float = 0.98         # the scale ends where the amount of this share of the lit cells does
     uses_charge: bool = False   # only for potentials that do
 
 
@@ -68,9 +74,12 @@ def _constant(ramp):
     return lambda color_map: to_linear(const_tensor(tuple(map(tuple, ramp.tolist())), color_map.device, torch.float32) / 255.0)
 
 
-def _resized(ramp):
-    """HUES of the colours of a ramp."""
-    return ramp[np.linspace(0, len(ramp) - 1, HUES).round().astype(int)]
+def _signed(ramp):
+    """HUES colours of a ramp with two hues and a grey middle. The grey is one row, not a fifth of them, and the hues get
+    full sooner than linearly: where charges of both signs are mixed, most places are near the middle."""
+    at = np.linspace(-1.0, 1.0, HUES)
+    at = np.sign(at) * (GREY_PART + (1.0 - GREY_PART) * np.abs(at) ** 0.7)
+    return ramp[((at + 1.0) * (len(ramp) - 1) / 2.0).round().astype(int)]
 
 
 def _palette_hues(color_map):
@@ -133,9 +142,10 @@ MODES: Mapping[str, ColorMode] = _table(
     ColorMode("spread", "Spread", "How different the velocities at one place are: the temperature of the crowd", "spread",
               amount=_spread, row=lambda means, top: _spread(means).mul_((HUES - 1) / top), hues=_palette_hues,
               unit="units per second", emphasis=EMPHASIS, crowd=12),
-    ColorMode("charge", "Charge", "Orange: positive, blue: negative, grey: as many of both", "charge",
-              row=lambda means, top: (means[0] + 1.0).mul_((HUES - 1) / 2.0), hues=_constant(_resized(SIGNED_HUES.ramp)),
-              ends=lambda top: (-1.0, 1.0), unit="charge per particle", uses_charge=True),
+    ColorMode("charge", "Charge", "Orange: more positive than negative, blue: the reverse, grey: as many of both", "charge",
+              amount=lambda means: means[0].abs(), row=lambda means, top: (means[0] / top + 1.0).mul_((HUES - 1) / 2.0),
+              hues=_constant(_signed(SIGNED_HUES.ramp)), ends=lambda top: (-top, top), unit="charge per particle",
+              near=6, share=0.95, uses_charge=True),
 )
 
 
@@ -156,9 +166,17 @@ def stride(count: int) -> int:
     return max(1, -(-count // MAX_SAMPLES))
 
 
-def crowd_cell(mode: ColorMode, window: ViewWindow, count: int, area: float) -> int:
-    """The side of a cell, in cells of the window, in which there are about mode.crowd of `count` particles that are strewn
-    over `area` world units squared; at most that of the whole window."""
+def crowd_cell(mode: ColorMode, window: ViewWindow, count: int, area: float, dot: float = 0.0, cell: int = 1) -> int:
+    """
+    The side of the cells for the means of a mode, in cells of the window (`cell` screen pixels wide); 0: those of the
+    window themselves. With mode.crowd about that many of `count` particles are in one, if they are strewn over `area` world
+    units squared; at most the whole window. With mode.near it is that many screen pixels, unless the dots of the particles
+    (dot: a standard deviation in screen pixels) are large enough to be neighbourhoods of their own.
+    """
+    if mode.near:
+        return max(1, round(mode.near / cell)) if 3.0 * dot < mode.near else 0
+    if not mode.crowd:
+        return 0
     size = round(math.sqrt(mode.crowd * area / max(count, 1)) * window.scale)
     return min(max(1, size), max(window.width, window.height))
 
@@ -172,8 +190,8 @@ def crowd_window(window: ViewWindow, size: int) -> ViewWindow:
 def shades(mode: ColorMode, color_map: torch.Tensor) -> torch.Tensor:
     """
     (rows * LEVELS,) packed colours: every hue of the mode with every luminance, those of the level times the emphasis. A
-    hue is darkened as it is, and lightened, once its strongest component is at its maximum, by adding white. So the
-    luminance is exact and nothing is cut off.
+    hue is darkened as it is, and lightened, once its strongest component is at its maximum, by adding white: more and more
+    slowly, up to WHITEST. So the luminance is exact up to there, brighter places stay brighter and nothing is cut off.
     """
     hue = mode.hues(color_map)
     hue = hue / hue.amax(dim=1, keepdim=True)
@@ -182,7 +200,9 @@ def shades(mode: ColorMode, color_map: torch.Tensor) -> torch.Tensor:
     gain = torch.linspace(1.0, 1.0 + mode.emphasis, len(hue), device=hue.device)[:, None]
     wanted = 1.0 - (1.0 - wanted) ** gain               # times the gain where it is dark, and never above white
     dark = hue[:, None] * (wanted / own)[..., None]
-    light = 1.0 - (1.0 - hue[:, None]) * ((1.0 - wanted) / (1.0 - own).clamp(min=1e-6))[..., None]
+    white = ((wanted - own) / (1.0 - own).clamp(min=1e-6)).clamp(min=0.0)
+    white = white / (1.0 + white * (1.0 / WHITEST - 1.0))
+    light = 1.0 - (1.0 - hue[:, None]) * (1.0 - white)[..., None]
     return pack(to_srgb(torch.where((wanted <= own)[..., None], dark, light)) * 255.0).view(-1)
 
 

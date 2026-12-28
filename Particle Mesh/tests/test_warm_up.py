@@ -1,4 +1,5 @@
 """No first use of anything stalls a frame: warm_up() has compiled every kernel that the app can launch."""
+import dataclasses
 import importlib
 import itertools
 import pkgutil
@@ -137,8 +138,10 @@ def test_no_view_has_operations_of_its_own(make_machine_engine):
         eng.set_potential(potential)
         eng.set_pressure_model(gas)
         eng.step(1e-3)
-        for view, zoom in ((ViewState(show_potential=True), 1.0), (ViewState(show_potential=True), camera.min_zoom),
-                           (ViewState(), 1.0)):
+        for view, zoom, point in ((ViewState(show_potential=True), 1.0, "auto"),
+                                  (ViewState(show_potential=True), camera.min_zoom, "auto"), (ViewState(), 1.0, "auto"),
+                                  (ViewState(), 1.0, 0), (ViewState(color_by="spread"), 1.0, 0)):
+            renderer.settings = dataclasses.replace(settings, point_size=point)         # 0: as with many particles
             camera.zoom_around_mouse(settings.width / 2, settings.height / 2, zoom / camera.zoom)
             with Operations() as used:
                 for _ in range(6):                      # in one of them the ranges are measured again

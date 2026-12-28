@@ -18,13 +18,10 @@ from particle_mesh.render.follow import Follower, quantile_above, thinned
 from particle_mesh.render.legend import ColorScale, Legend
 from particle_mesh.view_state import ViewState
 
-# The share of the lit cells that do not exceed the end of the scale of a colour mode
-SCALE_QUANTILE = 0.98
-
 
 class Picture(NamedTuple):
     """The particles in every render cell, and what these cells are. DensityPicture.draw uses up the tensors."""
-    counts: torch.Tensor | None     # how many there are, integers. None: the last of the sums says so
+    counts: torch.Tensor | None     # how many there are, integers. None: the last of the sums says so (only if not crowd_cell)
     scale: float                    # render cells per world unit
     cell: int = 1                   # how many screen pixels wide a render cell is
     point: float = 0.0              # the smallest dot of a particle, a standard deviation in screen pixels; 0: one cell will do
@@ -33,7 +30,7 @@ class Picture(NamedTuple):
     scene: int = 0                  # another number: other particles than in the last frame (engine.scene_version)
     mode: ColorMode = color_modes.MODES["density"]      # what the colours stand for
     sums: torch.Tensor | None = None    # what the mode needs for that (kernels.splat_sums)
-    crowd_cell: int = 1             # for a mode with a `crowd`: how much larger the cells of the sums are (crowd_window)
+    crowd_cell: int = 0             # how much larger the cells of the sums are (color_modes.crowd_cell). 0: the same cells
 
 
 class DensityPicture:
@@ -67,7 +64,7 @@ class DensityPicture:
         least = tone.floor(share, typical, scale * cell)
         excess = 1.0                        # how much higher the numbers are that get coloured than the density
         if scale > 1.0 or point > 0.0:
-            if hue and not mode.crowd:
+            if hue and not crowd_cell:
                 sums, excess = footprint.spread(sums, scale, point, cell, least, size)
             if counts is not None:
                 u, excess = footprint.spread(counts, scale, point, cell, least, size)
@@ -95,11 +92,14 @@ class DensityPicture:
     def warm_up(color_map: torch.Tensor, view: ViewState) -> None:
         """Run each operation once on a tiny picture: torch loads the code of an operation when it is first used."""
         for mode in color_modes.MODES.values():
-            for scale, point in ((1.0, 0.0), (0.5, 0.0), (1.0, 1.0)):
+            apart = 2 if mode.crowd or mode.near else 0         # then the sums have cells of their own
+            for scale, point, crowd_cell in ((1.0, 0.0, 0), (0.5, 0.0, apart), (1.0, 1.0, apart)):
                 counts = torch.zeros((8, 8), dtype=torch.int32, device=color_map.device)
-                sums = torch.zeros((SUMS[mode.sums], 8, 8), device=color_map.device) if mode.sums else None
+                sums = None
+                if mode.sums:       # with these numbers every mode has something to measure
+                    sums = torch.arange(1.0, SUMS[mode.sums] + 1.0, device=color_map.device)[:, None, None].repeat(1, 8, 8)
                 density = DensityPicture()
-                density.draw(Picture(counts, scale, point=point, mode=mode, sums=sums), color_map, view)
+                density.draw(Picture(counts, scale, point=point, mode=mode, sums=sums, crowd_cell=crowd_cell), color_map, view)
                 if density.scale is not None:
                     density.scale.colors(8)
 
@@ -139,17 +139,17 @@ class _HueScale:
         return self._shades[rows.mul_(color_modes.LEVELS).add_(color_modes.BAR_LEVEL)]
 
     def color(self, image, sums, crowd_cell, automatic, wait):
-        """Give a grey image the hues for these sums, whose cells are crowd_cell times as large. As long as the scale is
+        """Give a grey image the hues for these sums (Picture.crowd_cell: how large their cells are). As long as the scale is
         not known, that is that of `unknown`."""
         mode, part = self.mode, thinned
-        if mode.crowd:
+        if crowd_cell:
             sums, part = torch.nn.functional.avg_pool2d(sums[None], 3, stride=1, padding=1)[0], lambda means: means
         means = sums[:-1].div_(sums[-1])                # NaN where there are no particles
         top = 1.0
         if mode.amount is not None:
             def measure():
                 amounts = mode.amount(part(means)).nan_to_num_(0.0)
-                return quantile_above(amounts, 0.0, SCALE_QUANTILE), lambda top: [math.log2(top)] if top > 0.0 else None
+                return quantile_above(amounts, 0.0, mode.share), lambda top: [math.log2(top)] if top > 0.0 else None
             known = self.end.follow(measure, automatic, wait)
             if known is None:
                 return Indexed((image & 0xFF).add_(mode.unknown * color_modes.LEVELS), self._shades)
@@ -157,7 +157,7 @@ class _HueScale:
             self.scale = self._scale_to(top)
         last = len(self._shades) // color_modes.LEVELS - 1
         rows = mode.row(means, top).nan_to_num_(mode.unknown).clamp_(0, last)
-        if mode.crowd:
+        if crowd_cell:
             rows = _enlarged(rows, crowd_cell, *image.shape)
         return Indexed((image & 0xFF).add_(rows.round_().int(), alpha=color_modes.LEVELS), self._shades)
 

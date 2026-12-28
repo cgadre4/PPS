@@ -132,16 +132,25 @@ class Scene:
         self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0 if self.zoom_in else 2)
         self.zoom_in = not self.zoom_in
         for mode in MODES.values():
-            if mode.uses_charge:
-                continue
-            self.view.color_by = mode.key
-            for _ in range(EVERY + 1):
-                self.renderer._density_image(self.step(), self.eng, self.camera, self.palettes.get(0), self.view)
+            if not mode.uses_charge:
+                self.measure(mode.key)
+
+    def measure(self, mode):
+        self.view.color_by = mode
+        for _ in range(EVERY + 1):
+            self.renderer._density_image(self.step(), self.eng, self.camera, self.palettes.get(0), self.view)
 
     def draw_charges(self):
         if self.eng.potential_type != "coulomb":
             self.eng.set_potential("coulomb")
         self.draw()
+
+    def draw_a_crowd_of_charges(self):
+        """With means over neighbourhoods, as in a scene of many. Also the frame in which their scale is measured."""
+        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0)
+        if self.eng.potential_type != "coulomb":
+            self.eng.set_potential("coulomb")
+        self.measure("charge")
 
     def fit_and_draw_the_edge(self):
         self.eng.particles.extent()
@@ -265,7 +274,8 @@ class Scene:
                                     "zoom_the_potential", "measure_the_potential",
                                     "measure_the_exposure", "draw_a_new_scene",
                                     "drag_the_exposure", "drag_the_exposure_zoomed_out",
-                                    "measure_every_color_mode", "draw_charges", "paint", "paint_charges", "erase",
+                                    "measure_every_color_mode", "draw_charges", "draw_a_crowd_of_charges",
+                                    "paint", "paint_charges", "erase",
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",

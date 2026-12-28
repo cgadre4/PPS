@@ -17,6 +17,7 @@ from particle_mesh.render.palettes import PALETTES, Palettes
 from particle_mesh.ui import commands
 from particle_mesh.view_state import ViewState, ViewWindow
 from support import DEVICE, TEST_SETTINGS, make_session
+from test_tone import unpack
 
 WINDOW = ViewWindow(100.0, 50.0, 0.5, 160, 90)          # 320 x 180 world units
 KERNELS = K.make_backend(DEVICE)
@@ -43,15 +44,14 @@ def crowd(n=20_000, seed=1):
 
 def draw(mode, store, window=WINDOW, palette=0):
     """The picture of these particles, as (width, height, 3) sRGB in 0..1."""
-    picture, sums, cell = DensityPicture(), None, 1
+    picture, sums, cell = DensityPicture(), None, 0
     counts = KERNELS.splat_view(store.pos, store.num_active, window).clone()
     if mode.sums:
-        if mode.crowd:
-            cell = color_modes.crowd_cell(mode, window, store.num_active, 320.0 * 180.0)
-        sums = KERNELS.splat_sums(store, color_modes.crowd_window(window, cell), mode.sums)
+        cell = color_modes.crowd_cell(mode, window, store.num_active, 320.0 * 180.0)
+        sums = KERNELS.splat_sums(store, color_modes.crowd_window(window, cell) if cell else window, mode.sums)
     image = picture.draw(Picture(counts, window.scale, mode=mode, sums=sums, crowd_cell=cell), COLORS.get(palette),
                          ViewState()).image()
-    return torch.stack([(image >> shift) & 0xFF for shift in (0, 8, 16)], dim=-1) / 255.0
+    return unpack(image)
 
 
 # ---- the sums
@@ -138,13 +138,72 @@ def test_calm_and_agitated_places_stay_where_they_are_at_any_zoom(zoom):
 @pytest.mark.parametrize("mode", HUES, ids=lambda mode: mode.key)
 @pytest.mark.parametrize("palette", range(len(PALETTES)), ids=[palette.name for palette in PALETTES])
 def test_the_brightness_is_that_of_the_density(mode, palette):
-    """Every hue, at every brightness, times the emphasis of the mode; and black stays black."""
-    shades = color_modes.shades(mode, COLORS.get(palette)).view(-1, color_modes.LEVELS)
-    light = to_linear(torch.stack([(shades >> shift) & 0xFF for shift in (0, 8, 16)], dim=-1) / 255.0)
-    y = light @ LUMINANCE
+    """Every hue, at every brightness, times the emphasis of the mode, as far as it goes without white; and black stays
+    black. Beyond that more is still brighter, but never more than WHITEST of the way to white."""
+    y = to_linear(unpack(color_modes.shades(mode, COLORS.get(palette)).view(-1, color_modes.LEVELS))) @ LUMINANCE
     gain = torch.linspace(1.0, 1.0 + mode.emphasis, len(y), device=DEVICE)[:, None]
     wanted = 1.0 - (1.0 - to_linear(torch.arange(256, device=DEVICE) / 255.0)) ** gain
-    assert float((y - wanted).abs().max()) < 0.01 and float(y[:, 0].max()) == 0.0
+    hue = mode.hues(COLORS.get(palette))
+    own = ((hue / hue.amax(dim=1, keepdim=True)) @ LUMINANCE)[:, None]
+    assert float(torch.where(wanted <= own, (y - wanted).abs(), 0.0).max()) < 0.01 and float(y[:, 0].max()) == 0.0
+    assert float(y.diff(dim=1).min()) > -0.006                          # as far as 8 bits can tell
+    torch.testing.assert_close(y[:, -1:], own + color_modes.WHITEST * (1.0 - own), atol=0.01, rtol=0.0)
+
+
+def saturation(image, block=16):
+    """Of the mean colours of the lit blocks of an sRGB picture, in linear light."""
+    means = torch.nn.functional.avg_pool2d(to_linear(image).permute(2, 0, 1)[None], block)[0]
+    means = means[:, means.amax(dim=0) > 0.01]
+    return 1.0 - means.amin(dim=0) / means.amax(dim=0)
+
+
+@pytest.mark.parametrize("key", ["speed", "direction", "charge"])
+@pytest.mark.parametrize("scale, core", [(0.5, 0.0), (0.5, 0.7), (2.0, 0.0)], ids=["even", "with a core", "from near by"])
+def test_a_million_particles_have_a_hue(key, scale, core):
+    """Also in a dense core, which used to be white, and with as many charges of both signs, which used to be grey. A disk
+    that turns."""
+    torch.manual_seed(4)
+    n, middle = 60_000, torch.tensor([260.0, 140.0], device=DEVICE)         # of the 320 x 180 world units in the window
+    offset = (torch.rand((n, 2), device=DEVICE) - 0.5) * torch.tensor([400.0, 260.0], device=DEVICE)
+    dense = int(core * n)
+    offset[:dense] = torch.randn((dense, 2), device=DEVICE) * 12.0
+    velocity = torch.stack((-offset[:, 1], offset[:, 0]), dim=1) + torch.randn((n, 2), device=DEVICE) * 5.0
+    charge = torch.where(torch.rand(n, device=DEVICE) < 0.5, 1.0, -1.0)
+    window = ViewWindow(100.0, 50.0, scale, round(320 * scale), round(180 * scale))
+    image = draw(MODES[key], particles(offset + middle, velocity, charge), window)
+    assert float(saturation(image).median()) >= 0.3
+
+
+def test_the_scale_of_the_charge_follows_what_there_is():
+    """Each sign on a side of its own: it ends at 1. As many of both everywhere: at what is left over by chance, and the
+    legend says so."""
+    ends = []
+    for apart in (True, False):
+        torch.manual_seed(5)
+        charge = torch.tensor([1.0, -1.0], device=DEVICE).repeat_interleave(20_000)
+        pos = torch.rand((40_000, 2), device=DEVICE) * torch.tensor([160.0, 180.0], device=DEVICE) + 50.0
+        pos[:, 0] += torch.where(charge > 0.0, 50.0, 210.0)
+        if not apart:
+            charge = charge[torch.randperm(40_000, device=DEVICE)]
+        store = particles(pos, torch.zeros_like(pos), charge)
+        mode, picture = MODES["charge"], DensityPicture()
+        cell = color_modes.crowd_cell(mode, WINDOW, 40_000, 320.0 * 180.0)
+        sums = KERNELS.splat_sums(store, color_modes.crowd_window(WINDOW, cell), "charge")
+        counts = KERNELS.splat_view(store.pos, store.num_active, WINDOW)
+        picture.draw(Picture(counts, WINDOW.scale, mode=mode, sums=sums, crowd_cell=cell), COLORS.get(0), ViewState())
+        legend = picture.scale.legend
+        assert legend.low == -legend.high
+        ends.append(legend.high)
+    assert ends[0] == pytest.approx(1.0, abs=0.01) and ends[1] < 0.3
+
+
+def test_large_dots_keep_the_sign_of_their_particle():
+    """From near by, or in a scene of few, a dot is the neighbourhood of its own."""
+    charge, spread = MODES["charge"], MODES["spread"]
+    assert [color_modes.crowd_cell(charge, WINDOW, 10 ** 6, 1e6, dot, cell)
+            for dot, cell in ((0.7, 1), (1.99, 1), (2.0, 1), (0.7, 2), (0.0, 4), (16.0, 4))] == [6, 6, 0, 3, 2, 0]
+    assert color_modes.crowd_cell(spread, WINDOW, 10 ** 9, 1e6, 16.0) == 1
+    assert color_modes.crowd_cell(MODES["speed"], WINDOW, 10 ** 6, 1e6) == 0
 
 
 @pytest.mark.parametrize("mode", HUES, ids=lambda mode: mode.key)
