@@ -27,10 +27,6 @@ class Choice(Widget):
         """Where option i is, in the panel."""
         raise NotImplementedError
 
-    def option_centre(self, i: int) -> tuple[float, float]:
-        """In screen pixels, for tests."""
-        return self.panel.to_screen(*self.option_rect(i).centre)
-
     def option_at(self, x: float, y: float) -> int:
         """-1 between the options."""
         return next((i for i in range(len(self.options)) if self.option_rect(i).contains(x, y)), -1)

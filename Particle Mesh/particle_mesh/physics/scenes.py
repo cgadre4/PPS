@@ -69,8 +69,8 @@ class StartScene(NamedTuple):
 
 
 START_SCENES: Mapping[str, StartScene] = MappingProxyType({scene.key: scene for scene in (
-    StartScene("two_disks", "Two galaxies", "Two turning disks that fall past each other", "disk", two_disks),
-    StartScene("rectangle", "Even sheet", "Particles everywhere on the screen, almost at rest", "density", rectangle),
+    StartScene("two_disks", "Two galaxies", "Two turning disks that fall past each other", "galaxies", two_disks),
+    StartScene("rectangle", "Even sheet", "Particles everywhere on the screen, almost at rest", "sheet", rectangle),
 )})
 
 

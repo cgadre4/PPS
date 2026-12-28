@@ -79,6 +79,7 @@ class GestureTracker:
             return Gesture.ZOOM if left else Gesture.SIZE
         return Gesture.PAN if left and pans else Gesture.TOOL
 
+
 class CanvasLayer:
     def __init__(self, session: Session, tools: Mapping[str, Tool] = TOOLS):
         self.session = session

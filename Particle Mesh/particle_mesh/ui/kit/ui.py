@@ -20,8 +20,6 @@ from particle_mesh.ui.kit.widgets.base import Widget
 
 # Keys that put a character into the text of the same frame
 _PRINTING = {*"abcdefghijklmnopqrstuvwxyz0123456789", "space", "plus", "minus", "period"}
-
-
 TURNS = 4                       # frames until every card has been asked whether it has changed, while the user rests
 
 
@@ -36,9 +34,6 @@ class Ui:
         changes at once."""
         self.moves = moves
         self.panels: list[Panel] = []           # bottom to top; change the list as you like
-        self._start(width, height, scale)
-
-    def _start(self, width: int, height: int, scale: float | None) -> None:
         self.width, self.height = width, height
         self.scale = ui_scale(height) if scale is None else scale
         self._cards = Surface("cards", width, height, self.scale)
@@ -57,21 +52,6 @@ class Ui:
         self._started = self._handed_out = False
         self.complete = False                   # the last refresh() and take_dirty() left nothing for the next ones
         self._hidden = False                    # in_stages() was called, and not all has been painted once
-
-    def resize(self, width: int, height: int, scale: float | None = None) -> None:
-        """Another window size: popovers close, panels are painted again where they are. Give them new places
-        (Panel.place). A mouse button that is down stays with whom it belongs to."""
-        self._set_focus(None)
-        self._let_go()
-        self._heat(None)
-        for panel in self.panels:
-            panel.close_editor()
-            panel.stale = True
-        pointer, owner, layers = self._pointer, self._owner, self.floating.layers
-        self._start(width, height, scale)
-        self._pointer, self._owner = pointer, owner
-        for new, old in zip(self.floating.layers, layers, strict=True):
-            new.replaces(old)
 
     @property
     def window(self) -> Rect:
@@ -107,8 +87,8 @@ class Ui:
         self.floating.withdraw(text)
 
     def place_toasts(self, middle: float, bottom: float) -> None:
-        """Where the lower edge of the newest message goes, in logical pixels; those that are shown move there. After a
-        resize it is the default again: the middle of the window, 96 above its lower edge."""
+        """Where the lower edge of the newest message goes, in logical pixels; those that are shown move there.
+        Default: the middle of the window, 96 above its lower edge."""
         self.floating.place_toasts(middle, bottom)
 
     def open_menu(self, anchor: Rect, actions: Sequence[Action]) -> None:
@@ -167,9 +147,9 @@ class Ui:
         self.floating.refresh(time, self._owner is not None, budget if settled else 0.0)
 
     def take_dirty(self, room: float = math.inf) -> list[Dirty]:
-        """The rectangles that changed since the last call, from the lowest layer to the topmost. The first one after
-        the start or a resize is all of "cards". After that `room` is about how many pixels of them it is at most: the
-        rest follows, from the top down."""
+        """The rectangles that changed since the last call, from the lowest layer to the topmost. The first one
+        of all is the whole of "cards". After that `room` is about how many pixels of them it is at most: the rest
+        follows, from the top down."""
         room = room if self._handed_out else math.inf
         self._handed_out = True
         if self._hidden and not self.complete:

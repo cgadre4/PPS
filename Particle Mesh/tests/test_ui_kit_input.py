@@ -112,6 +112,11 @@ class Desk:
         return self.ui.keys([KeyPress(k, **modifiers) for k in keys], text)
 
 
+def option_centre(choices, i):
+    """In screen pixels."""
+    return choices.panel.to_screen(*choices.option_rect(i).centre)
+
+
 # ---- who gets a press
 
 
@@ -167,13 +172,13 @@ def test_a_button_released_elsewhere_does_nothing():
 def test_choices_and_switches():
     d = Desk()
     kind = d.ui.find("kind")
-    d.move(*kind.option_centre(1))
+    d.move(*option_centre(kind, 1))
     d.hold()
     assert d.force == 0
     d.let_go()
     assert d.force == 1
-    d.hold(at=kind.option_centre(0))
-    d.move(*kind.option_centre(1))
+    d.hold(at=option_centre(kind, 0))
+    d.move(*option_centre(kind, 1))
     d.let_go()                                                  # down and up over different ones
     assert d.force == 1
     d.click("auto")
@@ -200,12 +205,12 @@ def test_a_press_ends_when_its_card_is_hidden():
     d.let_go()
     assert d.ran == []
     kind = d.ui.find("kind")
-    d.hold(at=kind.option_centre(1))
+    d.hold(at=option_centre(kind, 1))
     d.inspector.visible = False
     d.frame()
     d.inspector.visible = True
     d.let_go()
-    d.move(*kind.option_centre(0))
+    d.move(*option_centre(kind, 0))
     assert d.force == 0 and kind.state()[0][1]                  # it lights up again: nothing is held
 
 
@@ -901,15 +906,14 @@ def test_without_motion_everything_changes_at_once():
 
 def test_a_message_from_before_the_first_frame_lasts_as_long():
     """The clock of the caller starts anywhere."""
-    ui = Ui(640, 480, 1.0)
-    for start in (5000.0, 6000.0):
+    for start in (0.0, 5000.0):
+        ui = Ui(640, 480, 1.0)
         ui.toast("No GPU found")
         ui.refresh(start)
         ui.refresh(start + 3.9)
         assert ui.floating.toasts.open
         ui.refresh(start + 4.1)
         assert not ui.floating.toasts.open
-        ui.resize(1280, 960)
 
 
 def test_empty_menus_and_overlays_do_not_open():
@@ -984,9 +988,9 @@ def test_a_note_that_appears_ends_neither_a_drag_nor_a_press_nor_a_number():
     assert d.strength.get() == .01 and not d.ui.find("strength").pressed
 
     d.frame(dt=1)
-    d.hold(at=d.ui.find("kind").option_centre(1))
+    d.hold(at=option_centre(d.ui.find("kind"), 1))
     note()
-    d.at = d.ui.find("kind").option_centre(1)
+    d.at = option_centre(d.ui.find("kind"), 1)
     d.let_go()
     assert d.force == 1
 
@@ -1030,7 +1034,7 @@ def test_a_new_layout_is_painted_in_stages_behind_the_old_one(monkeypatch):
     d.ui.refresh(d.time)
     d.ui.take_dirty()
     old = plane.copy()
-    d.move(*kind.option_centre(1))
+    d.move(*option_centre(kind, 1))
     d.hold()
     d.held = ()
     d.ui.pointer(PointerState(*d.at, time=d.time))
@@ -1131,46 +1135,6 @@ def test_the_overlay_is_painted_before_it_is_wanted():
 
 
 # ---- the window
-
-
-def test_resizing_paints_everything_again():
-    d = Desk()
-    open_field(d)
-    d.ui.toast("Hello")
-    d.ui.resize(1280, 960, 2.0)
-    d.ui.refresh(d.time)
-    first = d.ui.take_dirty()
-    assert first[0].pixels.shape == (960, 1280, 4) and d.inspector.editor is None
-    fresh = Desk(1280, 960, 2.0)
-    assert np.array_equal(first[0].pixels, fresh.ui._cards.pixels)
-
-
-def test_resizing_tells_that_the_popovers_are_gone():
-    d = Desk()
-    d.ui.toast("Hello")
-    d.ui.open_menu(Rect(300, 300, 40, 20), menu_of(d))
-    d.frame()
-    d.frame(dt=1)
-    assert {p.layer for p in d.ui.take_dirty()} >= {"toasts", "menu"}
-    d.ui.resize(800, 600, 1.0)
-    d.frame()
-    assert [(p.layer, p.pixels.size > 0) for p in d.ui.take_dirty()] == \
-        [("cards", True), ("toasts", False), ("menu", False)]
-
-
-def test_resizing_with_the_mouse_on_something():
-    d = Desk()
-    d.hold(at=d.ui.find("clear").centre())
-    clear = d.ui.find("clear")
-    d.ui.resize(640, 480, 1.0)
-    assert not clear.hover and not clear.pressed
-    assert d.frame()                                            # the UI's until the button is up
-    d.let_go()
-    assert d.ran == []
-    assert not d.hold(at=CANVAS)
-    d.ui.resize(640, 480, 1.0)
-    assert not d.move(*d.on_track("strength", .9))              # and this one stays with the canvas
-    assert d.strength.get() == .64
 
 
 def test_scale_follows_the_height():

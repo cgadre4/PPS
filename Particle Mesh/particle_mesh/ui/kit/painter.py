@@ -150,16 +150,6 @@ class Painter:
             out += inks.take(part)
             below[...] = out
 
-    def blit(self, x: int, y: int, pixels: np.ndarray) -> None:
-        """Lays a premultiplied RGBA8 image over the picture, its top left pixel at (x, y)."""
-        box = self._visible(x, y, pixels.shape[1], pixels.shape[0])
-        if box is None:
-            return
-        x0, y0, x1, y1 = box
-        ink = pixels[y0 - y:y1 - y, x0 - x:x1 - x].astype(np.uint16)
-        below = self.surface[y0:y1, x0:x1]
-        below[...] = np.minimum(ink + (below * (255 - ink[..., 3:4]) + 127) // 255, 255)
-
     def fill(self, x: int, y: int, w: int, h: int, color: Color, r: float = 0) -> None:
         if w > 0 and h > 0 and self._visible(x, y, w, h):
             self.mask(x, y, round_rect_mask(w, h, r), color)

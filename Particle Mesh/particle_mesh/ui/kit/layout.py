@@ -35,7 +35,7 @@ class Rect(NamedTuple):
         return Rect(self.x + dx, self.y + dy, self.w - 2 * dx, self.h - 2 * dy)
 
     def split_left(self, w: float, gap: float = 0) -> tuple["Rect", "Rect"]:
-        """(the left w pixels, what remains after the gap). The other three work the same from their side."""
+        """(the left w pixels, what remains after the gap). The other two work the same from their side."""
         return Rect(self.x, self.y, w, self.h), Rect(self.x + w + gap, self.y, self.w - w - gap, self.h)
 
     def split_right(self, w: float, gap: float = 0) -> tuple["Rect", "Rect"]:
@@ -43,9 +43,6 @@ class Rect(NamedTuple):
 
     def split_top(self, h: float, gap: float = 0) -> tuple["Rect", "Rect"]:
         return Rect(self.x, self.y, self.w, h), Rect(self.x, self.y + h + gap, self.w, self.h - h - gap)
-
-    def split_bottom(self, h: float, gap: float = 0) -> tuple["Rect", "Rect"]:
-        return Rect(self.x, self.bottom - h, self.w, h), Rect(self.x, self.y, self.w, self.h - h - gap)
 
     def fitted(self, room: "Rect") -> "Rect":
         """Moved as little as needed to lie inside `room`; at its top left corner if it is larger than that."""

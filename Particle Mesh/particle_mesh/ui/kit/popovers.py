@@ -73,10 +73,6 @@ class Layer:
     def hide(self) -> None:
         self.open = False
 
-    def replaces(self, old: "Layer") -> None:
-        """Takes the place of a layer made for another window size: what that one has on the screen has to go."""
-        self._there = old._there
-
     def refresh(self, time: float, budget: float = math.inf) -> bool:
         """Paints for so many seconds at most and moves the fade on. False: there is more to paint."""
         passed = max(0.0, time - self._time) if self._time is not None else 0.0

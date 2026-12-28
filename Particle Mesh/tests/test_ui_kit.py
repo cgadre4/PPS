@@ -97,7 +97,7 @@ def test_an_outline_equals_its_full_mask():
     assert np.array_equal(a, b) and a.any()
 
 
-def test_nested_clips_and_blit():
+def test_nested_clips():
     image = blank()
     p = Painter(image, clip=(0, 0, 40, 60))
     with p.clipped((10, 10, 80, 30)):
@@ -106,9 +106,6 @@ def test_nested_clips_and_blit():
         assert p.clip == (10, 10, 40, 30)
     ys, xs = np.nonzero(image[..., 3])
     assert (xs.min(), xs.max(), ys.min(), ys.max()) == (10, 39, 20, 29)
-    copy = blank()
-    Painter(copy).blit(-5, 3, image)
-    assert np.array_equal(copy[3:, :-5], image[:-3, 5:])
 
 
 def test_blending_rounds_as_the_plain_formula():
@@ -244,7 +241,6 @@ def test_rectangle_helpers():
     assert r.split_left(30, 10) == ((10, 20, 30, 50), (50, 20, 60, 50))
     assert r.split_right(30, 10) == ((80, 20, 30, 50), (10, 20, 60, 50))
     assert r.split_top(10) == ((10, 20, 100, 10), (10, 30, 100, 40))
-    assert r.split_bottom(10) == ((10, 60, 100, 10), (10, 20, 100, 40))
     assert Rect(-5, 90, 20, 20).fitted(Rect(0, 0, 100, 100)) == (0, 80, 20, 20)
 
 

@@ -59,7 +59,7 @@ TYPE: dict[str, tuple[float, str]] = {
 }
 
 # 4 px grid
-XS, SM, MD, LG, XL = 4, 8, 12, 16, 24
+SM, MD, LG, XL = 8, 12, 16, 24
 R_CARD, R_CTRL, R_SEG, R_TIP = 14, 8, 6, 10
 ROW = 44                                    # a slider with its label
 CTRL_H = 32
