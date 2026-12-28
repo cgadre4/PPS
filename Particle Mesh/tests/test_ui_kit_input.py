@@ -21,7 +21,7 @@ from particle_mesh.ui.kit.model import DIVIDER, SimpleAction, SimpleValue
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.popovers import tooltip_panel
 from particle_mesh.ui.kit.ui import Ui, ui_scale
-from particle_mesh.ui.kit.widgets.buttons import Button, IconButton, SectionHeader, Toggle
+from particle_mesh.ui.kit.widgets.buttons import Area, Button, IconButton, SectionHeader, Toggle
 from particle_mesh.ui.kit.widgets.choices import Segmented
 from particle_mesh.ui.kit.widgets.sliders import Dial, InlineSlider, Slider
 from particle_mesh.ui.kit.widgets.text import Text
@@ -886,6 +886,22 @@ def test_what_the_pointer_is_on_lights_up_little_by_little():
     pressed = _face(d, "clear")
     d.frame(dt=1)
     assert np.array_equal(_face(d, "clear"), pressed) and not np.array_equal(pressed, lit)
+
+
+def test_a_number_that_changes_with_the_light_under_it_does_not_fade():
+    """Both came in one frame, and for a moment the old number could be read through the new one."""
+    d, number = Desk(), ["10.8 M"]
+    d.ui.panels.append(card := Panel("status", Rect(300, 20, 200, 60), [
+        Area("all", Rect(5, 5, 190, 50), d.action("all")), Text("count", Rect(16, 20, 100, 20), lambda: number[0])]))
+    d.frame()
+    number[0] = "10.1 M"
+    d.move(*d.ui.find("all").centre())
+    shown = _face(d, "count")
+    d.frame(dt=1)
+    assert np.array_equal(_face(d, "count"), shown)
+    card.stale = True
+    d.frame(dt=1)
+    assert np.array_equal(_face(d, "count"), shown), "it is painted anew with other colours"
 
 
 def test_without_motion_everything_changes_at_once():

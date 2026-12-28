@@ -297,7 +297,10 @@ class Panel:
             x0, y0, x1, y1 = self.box
             self._show((x1 - round(ScrollBar.ZONE * self.scale), y0, x1, y1))
             return
-        fades = self._time is not None and widget.shown is not None and widget.rest() == widget.shown_rest
+        # A number that lies on it and is another one now would go into the same fade: both could be read at once
+        fades = self._time is not None and widget.shown is not None and widget.rest() == widget.shown_rest and not any(
+            other.shown is not None and other.rect.overlaps(widget.rect) and other.rest() != other.shown_rest
+            for other in self.widgets)
         for place in widget.changed():
             self._repaint(place, fades)
         widget.shown, widget.shown_rest = widget.look(), widget.rest()
