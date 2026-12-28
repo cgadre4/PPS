@@ -7,6 +7,7 @@ import torch
 from fakes import FakeImGui
 from particle_mesh.geometry import ViewSpec
 from particle_mesh.kernels.interface import SUMS
+from particle_mesh.kernels.torch_impl import splat_view
 from particle_mesh.render import color_modes
 from particle_mesh.render.density import DensityPicture
 from particle_mesh.render.legend import EDGE_COLOR, Legend, LegendBar, number
@@ -140,3 +141,20 @@ def test_the_panel_says_what_the_colours_stand_for(make_engine):
     assert session.legend.quantity == "Potential"
     renderer.reset()
     assert session.legend is None
+
+
+@pytest.mark.parametrize("zoom", [1.0, 0.3, 3.0])
+def test_the_numbers_are_densities_also_with_dots(zoom):
+    """Dots are brighter than the density of a single particle, so that one can see them. The legend knows: it says what it
+    says without them, with cells of any size."""
+    torch.manual_seed(1)
+    size = int(1024 / zoom)
+    pos = torch.rand((int(3.0 * size * size), 2), device=DEVICE) * size         # 3 particles per world unit squared
+    for multiplier in (1, 4):
+        scale, cells = zoom / multiplier, 1024 // multiplier
+        counts = splat_view(pos, len(pos), 0.0, 0.0, scale, cells, cells)
+        picture = DensityPicture()
+        picture.draw(counts, scale, COLORS, ViewState(), point=2.0 / multiplier, cell=multiplier)
+        # The brightest dots stand for some more than the mean. They used to stand for 28 times as many and more
+        assert 3.0 < picture.scale.legend.high < 6.0
+        assert picture.scale.legend.low < 1.0

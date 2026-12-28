@@ -25,6 +25,8 @@ from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewState, ViewWindow
 
 EDGE_WIDTH = 2          # screen pixels of the outline of the mesh, on a screen of 2160 lines
+# Of particles that repel each other: the standard deviation of a dot relative to sigma, in scenes of at most so many
+ATOM, FEW_ATOMS = 0.15, 100_000
 
 
 class Ring(NamedTuple):
@@ -183,6 +185,8 @@ class MeshRenderer:
         point = self.settings.point_size
         if point == "auto":
             point = footprint.point_size(engine.live_count)
+            if engine.potential.crowded and engine.live_count <= FEW_ATOMS:         # atoms that fill some of their place
+                point = max(point, ATOM * engine.sigma * camera.zoom)
         window, sums, counted, crowd_cell = self.window(camera), None, False, 1
         mode = color_modes.in_use(view.color_by, engine.potential, engine.solver.has_field)
         if mode.sums:
@@ -196,7 +200,8 @@ class MeshRenderer:
             counts = self.kernels.splat_view(engine.pos, engine.num_active, window)
         return self._density.draw(counts, window.scale, color_map, view, engine.scene_version,
                                   point / self.picture.cell,        # dots are as large with any render cells
-                                  mode, sums, crowd_cell)
+                                  mode, sums, crowd_cell, self.picture.cell,
+                                  engine.live_count / (self.picture.screen_w * self.picture.screen_h))
 
     def _potential_image(self, engine, camera, color_map, view):
         """The potential as a landscape, black beyond the mesh. The solver keeps phi per unit strength; rescaling the
@@ -206,7 +211,7 @@ class MeshRenderer:
         phi.mul_(solver.phi_unit * solver.strength)
         x, y = cells_on_mesh(self.window(camera), engine.universe_w, engine.universe_h)
         # Coloured through the transposed view, so the packed image comes out in GGUI's [x, y] layout
-        inside = self._potential.draw(phi[y, x].t(), color_map, engine.potential.uses_charge, view.auto_exposure,
+        inside = self._potential.draw(phi[y, x].t(), color_map, engine.potential.signed, view.auto_exposure,
                                       engine.scene_version, self.picture.cell)
         if inside.index.shape == (self.picture.width, self.picture.height):
             return inside

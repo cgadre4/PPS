@@ -92,3 +92,22 @@ def test_tables_have_a_longest():
     longest = T.count_light(PALETTES.get(0), T.within_table(T.tone(1e6), share), share)
     assert 0.9 * T.MAX_ENTRIES < len(longest) <= T.MAX_ENTRIES and luminance(longest[-1]) > 0.9     # the ramp fits in it
     assert len(T.count_table(PALETTES.get(0), T.tone(300.0), 1.0)) == 302
+
+
+def test_a_coarse_picture_of_many_has_no_flat_floor():
+    """Zoomed out or with large cells nearly every cell of a large scene holds a particle or two. If all of these were half
+    as bright as a single one in a fine picture, thin and empty areas would be the same flat red."""
+    colors, curve, share = PALETTES.get(0), T.tone(40.0), 1.0 / 16.0
+    few, many = (luminance(T.count_light(colors, curve, share, T.floor(share, typical))) for typical in (0.001, 2.0))
+    assert T.floor(share, 0.001) == T.FLOOR and T.floor(1.0, 0.5) == T.FLOOR and T.floor(share, 0.0) == T.FLOOR
+    assert few[1] == few[3] and few[1] > 3 * many[1]                    # flat; and not
+    assert many[4] > 3.5 * many[1] and torch.allclose(few[16:], many[16:], atol=1e-3)     # what is dense stays as it is
+    # Rounded: a scene that loses a few particles needs no other table
+    assert T.floor(share, 2.0) == T.floor(share, 2.01) == pytest.approx(T.FLOOR * share / 2.0, rel=0.03)
+
+
+def test_the_ramp_is_darker_in_the_middle_of_dense_scenes():
+    """By what the picture is like, not by the exposure slider. The slider for the contrast adds to it."""
+    assert [T.tone(top).contrast for top in (4.0, 30.0, 300.0, 1e5)] == pytest.approx([1.0, 1.0, 1.6, 1.6])
+    assert T.tone(300.0, 2.0).contrast == T.tone(300.0, -2.0).contrast == pytest.approx(1.6)
+    assert T.tone(95.0, 0.0, 2.0).contrast == pytest.approx(2.6, abs=0.01)

@@ -45,6 +45,7 @@ class Potential:
     thermal_speed: Callable[[ForceParams, int], float]  # rms speed of newly painted particles, at spawn velocity 1
     speed_scale: Callable[[ForceParams, int], float]    # a typical speed of a scene of this many particles
     uses_charge: bool = False       # the masses are charges of +1 and -1
+    signed: bool = False            # the potential of a scene lies on both sides of zero, and its sign means something
     crowded: bool = False           # divide the force by potentials.Crowding
     deconvolve: bool = True         # undo the smoothing of deposit and gather (PotentialsManager.deconvolve)
     orbits: bool = False            # painted disks turn at the circular speed, times the spawn velocity
@@ -97,7 +98,7 @@ POTENTIALS: Mapping[str, Potential] = _table(
         strength=lambda p, n: p.epsilon,
         # Its sampled kernel has a huge, steep core, and the boosted high frequencies would ring that out past sigma: on
         # a 2048^2 mesh with cells of 4 the attractive tail turned repulsive, and the force at 2 sigma was ~10x too strong
-        taichi_kind=3, params=("epsilon", "sigma"), crowded=True, deconvolve=False,
+        taichi_kind=3, params=("epsilon", "sigma"), crowded=True, signed=True, deconvolve=False,
         thermal_speed=lambda p, n: 0.3 * math.sqrt(p.epsilon),
         speed_scale=lambda p, n: math.sqrt(p.epsilon)),
     Potential(
@@ -111,7 +112,7 @@ POTENTIALS: Mapping[str, Potential] = _table(
         "coulomb", "Coulomb", "Electric charges: equal ones repel, opposite ones attract each other",
         attraction=lambda p, d: _inverse_distance(-p.coulomb, p, d),    # the solvers multiply by the target's charge
         strength=lambda p, n: p.coulomb,
-        taichi_kind=1, params=("coulomb",), uses_charge=True,
+        taichi_kind=1, params=("coulomb",), uses_charge=True, signed=True,
         thermal_speed=lambda p, n: 0.1 * math.sqrt(p.coulomb * n),
         speed_scale=lambda p, n: math.sqrt(p.coulomb * n)),
 )

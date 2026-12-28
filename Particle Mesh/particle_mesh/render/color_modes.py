@@ -16,7 +16,7 @@ import torch
 
 from particle_mesh.physics.registry import Potential
 from particle_mesh.render.colormap import MAX_COLORS, pack, to_linear, to_srgb
-from particle_mesh.render.palettes import CYCLIC, SIGNED_HUES
+from particle_mesh.render.palettes import CYCLIC, PALETTES, SIGNED_HUES
 from particle_mesh.runtime.device import const_tensor
 from particle_mesh.view_state import ViewWindow
 
@@ -28,6 +28,9 @@ ANGLES, FRESHNESS = 128, 16     # those of the directions: hues, and steps from 
 MAX_SAMPLES = 25_000_000
 # The part of the palette that stands for the slowest to the fastest: its ends have hardly any hue
 PALETTE_PART = 0.12, 0.75
+# A palette is grey if the components of its colours differ by less than this part on average. Dusk lends it its hues
+GREY = 0.3
+INSTEAD = next(palette for palette in PALETTES if palette.name == "Dusk")
 # The upper end is this much brighter than the lower one: dark yellow does not look like more than bright violet
 EMPHASIS = 1.5
 # The brightness of the legend's bar
@@ -71,7 +74,16 @@ def _resized(ramp):
 
 
 def _palette_hues(color_map):
-    """The palette without its nearly black and nearly white ends."""
+    """The palette without its nearly black and nearly white ends. A grey one cannot tell anything by its hues, so those of
+    another are taken."""
+    hues = _hues_of(color_map)
+    most = hues.amax(dim=1)
+    grey = (1.0 - hues.amin(dim=1) / most).mean() < GREY                # stays on the device: nothing waits for it
+    instead = const_tensor(tuple(map(tuple, INSTEAD.ramp.tolist())), color_map.device, torch.float32)
+    return torch.where(grey, _hues_of(instead), hues)
+
+
+def _hues_of(color_map):
     low, high = PALETTE_PART
     at = torch.linspace(low * (len(color_map) - 1), high * (len(color_map) - 1), HUES, device=color_map.device)
     lower = at.long().clamp_(max=len(color_map) - 2)

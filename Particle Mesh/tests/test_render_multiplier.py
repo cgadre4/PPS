@@ -60,22 +60,26 @@ def _at_pixels(camera, pixels):
 
 @pytest.fixture
 def no_scene():
-    """Stands for an engine whose scene is always the same. It has so many particles that they get no dots."""
+    """Stands for an engine whose scene is always the same."""
     return SimpleNamespace(scene_version=0, num_active=10 ** 6, live_count=10 ** 6, potential=POTENTIALS["gravity"],
                            solver=SimpleNamespace(has_field=True))
 
 
+@pytest.mark.parametrize("dots", [False, True])
 @pytest.mark.parametrize("automatic", [False, True])
 @pytest.mark.parametrize("per_pixel, tolerance", [(1, 0.10), (4, 0.10), (16, 0.10), (0.5, 0.20)])
-def test_a_patch_keeps_its_brightness(no_scene, per_pixel, tolerance, automatic):
+def test_a_patch_keeps_its_brightness(no_scene, per_pixel, tolerance, automatic, dots):
     """With the same exposure, and with the one that each picture gets by itself. Where most pixels are empty, large cells
-    are a little brighter: single particles must not vanish in them (tone.FLOOR)."""
+    are a little brighter: single particles must not vanish in them (tone.FLOOR). So they are with dots in their own
+    exposure, because chance reaches less far up in them (up to 21 %)."""
+    if dots and automatic:
+        tolerance = 0.25
     camera, size = _camera(), 512
     generator = torch.Generator().manual_seed(1)
     positions = _at_pixels(camera, 1000.0 + torch.rand((int(per_pixel * size * size), 2), generator=generator) * size)
     means = []
     for multiplier in RENDER_MULTIPLIERS:
-        renderer = _renderer(multiplier)
+        renderer = _renderer(multiplier, point_size="auto" if dots else 0)
         if not automatic:
             _fixed_exposure(renderer, 50.0)
         light = _image(renderer, no_scene, positions, camera)
@@ -86,9 +90,10 @@ def test_a_patch_keeps_its_brightness(no_scene, per_pixel, tolerance, automatic)
 
 @EACH
 def test_a_lone_particle_stays_visible(no_scene, multiplier):
-    """In the darkest exposure that a picture gets by itself."""
+    """In the darkest exposure that a picture gets by itself. In a scene of few particles: many of them fill the cells."""
     camera = _camera()
-    renderer = _renderer(multiplier)
+    no_scene.live_count = 10
+    renderer = _renderer(multiplier, point_size=0)
     _fixed_exposure(renderer, 1000.0)
     light = _image(renderer, no_scene, _at_pixels(camera, torch.tensor([[1234.5, 777.5]])), camera)
     assert light.nonzero().tolist() == [[1234 // multiplier, 777 // multiplier]]

@@ -1,7 +1,8 @@
 """
 The potential as a landscape seen from above: linear colours over the range that is on the screen, and contour lines. Where
-forces pull, it is bright. For charges it is dark at zero, orange above and blue below; if all that is on the screen lies
-on one side of zero, it is dark where it is closest to it.
+forces pull, it is bright. For charges and atoms (registry.Potential.signed) it is dark at zero, orange above and blue
+below: atoms repel each other where it is orange. If all that is on the screen lies on one side of zero, it is dark where it
+is closest to it.
 """
 import time
 from collections.abc import Callable
@@ -49,8 +50,8 @@ class PotentialPicture:
     def draw(self, phi: torch.Tensor, color_map: torch.Tensor, signed: bool = False, automatic: bool = True,
              scene: int = 0, cell: int = 1) -> Indexed:
         """
-        The picture of the potential, of the same shape. signed: it is that of charges, whose zero means
-        something. automatic: follow the range of the picture, otherwise it stays. scene: another number means that this
+        The picture of the potential, of the same shape. signed: its zero means something.
+        automatic: follow the range of the picture, otherwise it stays. scene: another number means that this
         has nothing to do with the last picture. cell: screen pixels per render cell, for the width of the lines.
         """
         if (scene, signed) != self._scene:
@@ -67,7 +68,7 @@ class PotentialPicture:
         table = self._table_for(color_map, signed)
         if ends is None:
             return Indexed(torch.full(phi.shape, BLACK, dtype=torch.int32, device=phi.device), table)     # the same everywhere
-        # 0 to 1 along the colours: upwards for charges, down into the wells for everything else
+        # 0 to 1 along the colours: upwards if it is signed, down into the wells for everything else
         first, last = _signed_ends(*ends) if signed else ends[::-1]
         at = (phi - first).div_(last - first)
         lines = _lines(at * CONTOURS, cell)

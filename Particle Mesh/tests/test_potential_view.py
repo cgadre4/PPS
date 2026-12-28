@@ -133,3 +133,21 @@ def test_beyond_the_mesh_it_is_black(make_engine):
     camera.cam_x = -100.0
     image = renderer._potential_image(engine, camera, COLORS, ViewState()).image() & 0xFFFFFF
     assert int(image[:100].max()) == 0 and int(image[100:].min()) > 0
+
+
+@pytest.mark.parametrize("potential, signed", [("gravity", False), ("harmonic", False), ("coulomb", True),
+                                               ("lennard_jones", True)])
+def test_which_potentials_have_a_zero_that_means_something(make_engine, monkeypatch, potential, signed):
+    """That of atoms is a little below zero nearly everywhere and far above it where they are. In the colours of wells
+    almost all of it was white."""
+    engine = make_engine(2000)
+    engine.set_potential(potential)
+    engine.step(1e-4)
+    renderer, camera = _renderer(engine)
+    seen = []
+    draw = renderer._potential.draw
+    monkeypatch.setattr(renderer._potential, "draw", lambda *args: seen.append(args[2]) or draw(*args))
+    light = brightness(renderer._potential_image(engine, camera, COLORS, ViewState()).image())
+    assert seen == [signed]
+    if potential == "lennard_jones":
+        assert float((light > 0.8).float().mean()) < 0.2

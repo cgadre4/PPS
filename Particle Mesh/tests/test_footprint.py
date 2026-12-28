@@ -58,10 +58,10 @@ def test_a_lone_particle_can_be_seen(palette, multiplier, zoom):
 
 def test_dots_shrink_with_the_number_of_particles():
     assert point_size(0) == point_size(1) == point_size(FEW) == MAX_POINT
-    assert [point_size(n) for n in (200_000, 500_000, 700_000, 720_000, 10 ** 8)] == [1.4, 0.6, 0.3, 0.0, 0.0]
+    assert [point_size(n) for n in (500_000, 10 ** 6, 1_550_000, 1_600_000, 10 ** 8)] == [1.3, 0.7, 0.3, 0.0, 0.0]
 
 
-@pytest.mark.parametrize("count", [50_000, 99_500, 200_000, 420_000, 705_000, 1_200_000])
+@pytest.mark.parametrize("count", [50_000, 222_900, 400_000, 1_000_000, 1_580_000])
 def test_a_few_more_particles_do_not_show(count):
     """No sudden switch from dots to pixels while one paints."""
     positions = strewn(int(count * 1.01), SIZE)
@@ -72,12 +72,13 @@ def test_a_few_more_particles_do_not_show(count):
 def test_the_footprint_keeps_the_light_together():
     counts = torch.zeros((101, 91), dtype=torch.int32, device=DEVICE)
     counts[60, 40] = 3
-    u = spread(counts.clone(), 4.0, 0.0)
+    u, excess = spread(counts.clone(), 4.0, 0.0)
+    assert excess == pytest.approx(1.0)
     assert int(u.argmax()) == 60 * 91 + 40
     assert torch.allclose(u, u.flip(0).roll(20, 0), atol=1e-5)      # round
     assert float(u.sum()) == pytest.approx(3 * 16.0, rel=0.05)      # each covers a world unit squared
-    assert float(spread(counts.clone(), 1.0, 2.0).max()) == pytest.approx(3 * 1.3, rel=0.01)
-    wide = spread(counts.clone(), 100.0, 0.0)                       # not as wide as the world unit any more
+    assert float(spread(counts.clone(), 1.0, 2.0)[0].max()) == pytest.approx(3 * 1.3, rel=0.01)
+    wide = spread(counts.clone(), 100.0, 0.0)[0]                       # not as wide as the world unit any more
     assert float(wide.max()) >= 3.0
 
 
@@ -85,7 +86,7 @@ def test_the_footprint_keeps_the_light_together():
 def test_pictures_spread_together_are_what_they_are_alone(scale):
     torch.manual_seed(2)
     several = torch.rand((3, 70, 50), device=DEVICE)
-    torch.testing.assert_close(spread(several, scale, 2.0), torch.stack([spread(one, scale, 2.0) for one in several]))
+    torch.testing.assert_close(spread(several, scale, 2.0)[0], torch.stack([spread(one, scale, 2.0)[0] for one in several]))
 
 
 def test_a_scene_of_many_is_drawn_without_dots(make_engine, monkeypatch):
@@ -95,9 +96,9 @@ def test_a_scene_of_many_is_drawn_without_dots(make_engine, monkeypatch):
     camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, eng.universe_w, eng.universe_h)
     colors, view = Palettes(DEVICE).get(0), ViewState(auto_exposure=False)
     counts = eng.kernels.splat_view(eng.pos, 1000, renderer.window(camera))
-    many = SimpleNamespace(num_active=10 ** 6, live_count=10 ** 6, scene_version=0, potential=eng.potential, solver=eng.solver)
+    many = SimpleNamespace(num_active=10 ** 7, live_count=10 ** 7, scene_version=0, potential=eng.potential, solver=eng.solver)
     calls = []
-    monkeypatch.setattr(footprint, "spread", lambda counts, *_: calls.append(1) or counts.float())
+    monkeypatch.setattr(footprint, "spread", lambda counts, *_: calls.append(1) or (counts.float(), 1.0))
     renderer._density_image(counts.clone(), many, camera, colors, view)
     assert not calls
     renderer._density_image(counts.clone(), eng, camera, colors, view)
@@ -110,7 +111,7 @@ def test_erased_particles_have_no_say_in_the_size_of_a_dot(make_engine, monkeypa
     renderer = MeshRenderer(eng.kernels, TEST_SETTINGS)
     camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, eng.universe_w, eng.universe_h)
     points = []
-    monkeypatch.setattr(footprint, "spread", lambda counts, scale, point: points.append(point) or counts.float())
+    monkeypatch.setattr(footprint, "spread", lambda counts, scale, point, *_: points.append(point) or (counts.float(), 1.0))
     eng.remove_particles(eng.universe_w / 2 + 300.0, eng.universe_h / 2, eng.universe_w / 2)
     left = int((eng.pos[:eng.num_active, 0] > 0.0).sum())
     while eng.live_count > left:
@@ -131,3 +132,20 @@ def test_both_solvers_draw_a_particle_in_the_same_place(make_engine):
         counts = eng.kernels.splat_view(eng.pos, 500, renderer.window(camera))
         images.append(renderer._density_image(counts, eng, camera, PALETTES.get(0), ViewState(color_by="density")).image())
     assert torch.equal(*images) and int((brightness(images[0]) > 0.1).sum()) > 500
+
+
+@pytest.mark.parametrize("zoom", [0.5, 1.0, 3.0])
+def test_atoms_fill_their_place(make_engine, monkeypatch, zoom):
+    """With Lennard-Jones a dot is as large as the atom, but for scenes of so many that they would only be a blur."""
+    eng = make_engine(100)
+    eng.set_potential("lennard_jones")
+    renderer = MeshRenderer(eng.kernels, TEST_SETTINGS)
+    camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, eng.universe_w, eng.universe_h)
+    camera.zoom_around_mouse(100.0, 100.0, zoom)
+    points = []
+    monkeypatch.setattr(footprint, "spread", lambda counts, scale, point, *_: points.append(point) or (counts.float(), 1.0))
+    for many in (False, True):
+        if many:
+            monkeypatch.setattr("particle_mesh.render.mesh_renderer.FEW_ATOMS", 50)
+        renderer._density_image(None, eng, camera, PALETTES.get(0), ViewState(auto_exposure=False))
+    assert points == [pytest.approx(max(MAX_POINT, 0.15 * 40.0 * zoom)), MAX_POINT]

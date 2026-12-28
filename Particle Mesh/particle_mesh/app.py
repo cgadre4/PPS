@@ -29,7 +29,7 @@ from particle_mesh.ui.state import Controls, ResolutionRequest
 from particle_mesh.view_state import ViewState
 
 WINDOW_TITLE = "PyTorch + Taichi Flexible Physical Sandbox"
-BACKGROUND = (0.02, 0.02, 0.03)
+BACKGROUND = (0.0, 0.0, 0.0)         # as an empty place in a picture
 
 WindowFactory = Callable[..., ti.ui.Window]     # called like ti.ui.Window
 

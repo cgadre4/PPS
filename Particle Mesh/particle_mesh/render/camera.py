@@ -7,7 +7,7 @@ import math
 from particle_mesh.view_state import ViewWindow
 
 # Zoom-in limit: one world unit spans this many screen pixels
-MAX_ZOOM = 10000.0
+MAX_ZOOM = 1000.0
 # Zoom-out limit: the world is this much of the view along the axis that it filled first
 SMALLEST_WORLD = 0.5
 EASE_SECONDS = 0.12         # a wheel notch, a button

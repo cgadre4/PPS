@@ -22,6 +22,9 @@ MIN_TOP = 4.0
 LOWEST, HIGHEST = 0.35, 0.65
 # A cell that shows more than one world unit squared is never darker than this part of a single particle's light
 FLOOR = 0.5
+# With a top of more than this the ramp gets darker in its middle, by up to a power of 1 + DEEPER: a picture whose places
+# all have many particles would be pale and flat otherwise
+DEEP, DEEPER = 30.0, 0.6
 # Tables are at most this long. Beyond it the top of the ramp stands for fewer particles
 MAX_ENTRIES = 1 << 20
 
@@ -46,7 +49,9 @@ class Tone(NamedTuple):
 
 def tone(top: float, exposure: float = 0.0, contrast: float = 1.0) -> Tone:
     """top: the density to show at the end of the ramp, before the exposure (in stops: +1 twice as bright)."""
-    top = max(MIN_TOP, top) * 2.0 ** -exposure
+    measured = max(MIN_TOP, top)
+    top = measured * 2.0 ** -exposure
+    contrast *= 1.0 + DEEPER * min(max(math.log10(measured / DEEP), 0.0), 1.0)
     # A curve that ends below 1.5 would show single particles only. The rest of the exposure brightens the light itself
     return Tone(max(top, 1.5), contrast, max(1.0, 1.5 / top))
 
@@ -59,6 +64,16 @@ def _light(ramp, curve, u):
     part = (place - lower)[..., None]
     light = ramp[lower] * (1.0 - part) + ramp[lower + 1] * part
     return light.mul_(u.clamp(max=1.0)[..., None]).mul_(curve.gain)
+
+
+def floor(share: float, typical: float) -> float:
+    """
+    What is to stand for FLOOR: less in a picture whose cells hold several particles nearly everywhere. A floor that
+    all of them reach would paint thin and empty areas in the same flat colour. share: as in count_light. typical: the
+    density of the whole scene (particles per world unit squared). Rounded, because a table goes with it.
+    """
+    part = min(1.0, share / typical) if typical > 0.0 else 1.0
+    return FLOOR * 2.0 ** (round(14.0 * math.log2(part)) / 14.0)
 
 
 def within_table(curve: Tone, share: float) -> Tone:
@@ -103,9 +118,9 @@ def color_counts(counts: torch.Tensor, table: torch.Tensor) -> Indexed:
     return Indexed(counts.clamp_(max=len(table) - 1), table)
 
 
-def count_table(color_map: torch.Tensor, curve: Tone, share: float) -> torch.Tensor:
+def count_table(color_map: torch.Tensor, curve: Tone, share: float, floor: float = FLOOR) -> torch.Tensor:
     """count_light as packed colours, for color_counts."""
-    return pack(to_srgb(count_light(color_map, curve, share)) * 255.0)
+    return pack(to_srgb(count_light(color_map, curve, share, floor)) * 255.0)
 
 
 def _density_scale(top):

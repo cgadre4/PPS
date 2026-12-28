@@ -236,3 +236,14 @@ def test_a_potential_without_a_field_or_charges_is_drawn_in_every_mode(make_engi
         view = dataclasses.replace(ViewState(), color_by=key)
         image = renderer._density_image(counts.clone(), engine, camera, COLORS.get(0), view).image()
         assert torch.equal((image & 0xFFFFFF) != 0, counts > 0), key
+
+
+def test_a_grey_palette_borrows_hues():
+    """Silver showed nothing of the speed."""
+    names = COLORS.names
+    for name in names:
+        hues = MODES["speed"].hues(COLORS.get(names.index(name)))
+        apart = ((hues.amax(dim=1) - hues.amin(dim=1)) / hues.amax(dim=1)).max()
+        assert apart > 0.5, name
+    silver, dusk = (MODES["speed"].hues(COLORS.get(names.index(name))) for name in ("Silver", "Dusk"))
+    assert torch.equal(silver, dusk)
