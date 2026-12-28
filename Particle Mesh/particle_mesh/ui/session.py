@@ -204,6 +204,22 @@ class Session:
             self.set_param("time_scale", speed)
         self.notices.say(f"Time scale {self.param('time_scale'):.3g}x")
 
+    def set_fps_cap(self, cap: float) -> None:
+        """The most frames per second: one of fps_caps, else ValueError."""
+        if cap not in self.fps_caps:
+            raise ValueError(f"FPS cap {cap!r}: use one of {self.fps_caps}")
+        self.controls.fps_cap = cap
+
+    def browse_image(self) -> None:
+        """Let the user pick a picture, which is offered from now on."""
+        name = self.images.browse()
+        if name:
+            self.notices.say(f"{name} can be spawned now")
+
+    def rescan_images(self) -> None:
+        self.images.rescan()
+        self.notices.say(f"Images found: {len(self.images.files)}")
+
     def spawn_image(self, path: str) -> None:
         """Add the particles that a picture stands for, as large as the window shows it."""
         camera, engine, name = self.camera, self.engine, os.path.basename(path)

@@ -36,9 +36,9 @@ class DirectNBodySolver:
         """Compile the kernel for every potential, with and without screening."""
         if self.use_taichi:
             pos, masses = torch.zeros((1, 2), device=self.device), torch.ones(1, dtype=torch.int8, device=self.device)
-            for kind in sorted({potential.taichi_kind for potential in POTENTIALS.values()}):
+            for potential in POTENTIALS.values():
                 for inv_range in (0.0, 1.0):
-                    nbody_accel(pos, masses, kind, 1.0, 1.0, 1.0, inv_range)
+                    nbody_accel(pos, masses, potential.taichi_kind, potential.uses_charge, 1.0, 1.0, 1.0, inv_range)
 
     def solve(self, pos: torch.Tensor, masses: torch.Tensor, potential: Potential,
               params: ForceParams) -> tuple[torch.Tensor, torch.Tensor]:
@@ -59,8 +59,8 @@ class DirectNBodySolver:
 
     def _solve_taichi(self, pos, masses, potential, params):
         """One fused Taichi kernel (one thread per target, no N x N temporaries), launched via kernels.nbody_accel."""
-        return nbody_accel(pos, masses, potential.taichi_kind, potential.strength(params, len(pos)), params.sigma,
-                           params.softening_length ** 2, 1.0 / params.force_range)
+        return nbody_accel(pos, masses, potential.taichi_kind, potential.uses_charge, potential.strength(params, len(pos)),
+                           params.sigma, params.softening_length ** 2, 1.0 / params.force_range)
 
     def _solve_torch(self, pos, masses, potential, params):
         """

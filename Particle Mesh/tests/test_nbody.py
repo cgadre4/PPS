@@ -4,6 +4,7 @@ import math
 import pytest
 import torch
 
+from particle_mesh.kernels import nbody_accel
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.registry import POTENTIALS
 from support import DEVICE, TEST_SETTINGS, force_params
@@ -25,6 +26,13 @@ def test_taichi_kernel_matches_torch(potential, force_range):
         assert a.device == b.device
         scale = float(a.abs().max()) + 1e-6
         assert float((a - b).abs().max()) <= 1e-4 * scale + 1e-4
+
+
+def test_the_kernels_refuse_what_they_do_not_know():
+    """Instead of taking it for the last one that they have."""
+    pos, masses = torch.zeros((2, 2), device=DEVICE), torch.ones(2, dtype=torch.int8, device=DEVICE)
+    with pytest.raises(Exception, match="no such force law"):
+        nbody_accel(pos, masses, len(POTENTIALS), False, 1.0, 1.0, 1.0, 0.0)
 
 
 def test_engine_uses_fused_kernel_by_default(make_engine):

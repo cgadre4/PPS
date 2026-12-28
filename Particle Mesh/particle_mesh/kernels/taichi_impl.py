@@ -16,6 +16,7 @@ import taichi as ti
 from particle_mesh.kernels.interface import ALIVE_MIN, LATTICE_MARGIN, LJ_CORE, PARKED, PARKED_KEY, ROW_HEIGHT, SUMS
 
 ndarray = ti.types.ndarray
+GRAVITY, COULOMB, HARMONIC, LENNARD_JONES = range(4)        # `kind` of nbody_accel_kernel: Potential.taichi_kind
 SPEED, VELOCITY, SPREAD, CHARGE = range(len(SUMS))         # `what` of splat_sums_kernel: the places in SUMS
 
 # Block-local deposit, for CUDA and particles sorted by tiles of at most MAX_LOCAL_TILE cells: BLOCK consecutive
@@ -376,13 +377,14 @@ def sort_keys_kernel(pos: ndarray(), keys: ndarray(), n: ti.i32, inv_tile: ti.f3
 def nbody_accel_kernel(
     pos: ti.types.ndarray(), mass: ti.types.ndarray(), acc: ti.types.ndarray(), num_active: ti.i32,
     strength: ti.f32, sigma: ti.f32, soft2: ti.f32, inv_range: ti.f32,
-    kind: ti.template(), screened: ti.template()
+    kind: ti.template(), charged: ti.template(), screened: ti.template()
 ):
     """
     Exact pairwise accelerations, one thread per target particle, same force laws as physics.registry.POTENTIALS
-    (kind: 0 gravity, 1 Coulomb, 2 harmonic, 3 Lennard-Jones; strength: Potential.strength). Fused: no N x N temporaries at all.
+    (kind: Potential.taichi_kind; charged: Potential.uses_charge; strength: Potential.strength). Fused: no N x N temporaries
+    at all.
     The self term needs no special case: its displacement is exactly 0 and every force is finite there.
-    kind and screened (inv_range > 0) are compile-time constants: one specialised kernel per
+    kind, charged and screened (inv_range > 0) are compile-time constants: one specialised kernel per
     combination, with no per-pair branches, no exp when unscreened (the default), one rsqrt and no divisions.
     """
     for i in range(num_active):
@@ -401,13 +403,14 @@ def nbody_accel_kernel(
                 screen = ti.exp(-(r2 * inv_r) * inv_range)
             mj = ti.cast(mass[j], ti.f32)
             f = 0.0
-            if ti.static(kind == 0):
+            if ti.static(kind == GRAVITY):
                 f = strength * mj * screen * inv_r * inv_r
-            elif ti.static(kind == 1):
+            elif ti.static(kind == COULOMB):
                 f = -strength * mj * screen * inv_r * inv_r
-            elif ti.static(kind == 2):
+            elif ti.static(kind == HARMONIC):
                 f = strength * mj * screen
             else:
+                ti.static_assert(kind == LENNARD_JONES, "no such force law: see Potential.taichi_kind")
                 inv_rf = ti.min(inv_r, max_inv_rf)          # the force stays constant inside the core
                 s = sigma * inv_rf
                 s6 = s * s * s * s * s * s
@@ -416,7 +419,7 @@ def nbody_accel_kernel(
                 f = -force_mag * inv_r * mj * screen
             ax += f * dx
             ay += f * dy
-        if ti.static(kind == 1):
+        if ti.static(charged):
             q = ti.cast(mass[i], ti.f32)
             ax *= q
             ay *= q
@@ -466,4 +469,5 @@ def splat_sums_kernel(
                     ti.atomic_add(sums[2, i, j], vx * vx + vy * vy)
                     ti.atomic_add(sums[3, i, j], 1.0)
                 else:
+                    ti.static_assert(what == VELOCITY, "no such sums: see interface.SUMS")
                     ti.atomic_add(sums[2, i, j], 1.0)

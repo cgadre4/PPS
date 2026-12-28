@@ -102,10 +102,12 @@ class Images:
         """Look into the folder again: once at the start and on demand, not in every frame."""
         self.files = self._scan()
 
-    def browse(self) -> None:
+    def browse(self) -> str | None:
+        """Open the dialog. Returns the name of the picture, or None if the user did not take one."""
         path, name = self._browse()
         if path:
             self.picked = path, name
+        return name if path else None
 
     @property
     def offered(self) -> list[tuple[str, str]]:

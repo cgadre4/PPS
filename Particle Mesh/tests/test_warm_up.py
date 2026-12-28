@@ -10,6 +10,7 @@ from torch.utils._python_dispatch import TorchDispatchMode
 from particle_mesh import kernels as K
 from particle_mesh.kernels import taichi_launch
 from particle_mesh.kernels.interface import SUMS
+from particle_mesh.physics.registry import POTENTIALS
 from particle_mesh.render import footprint
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.mesh_renderer import MeshRenderer
@@ -35,7 +36,8 @@ PM_KERNELS = {
     "splat_sums_kernel": [(what,) for what in range(len(SUMS))],
     "column_conv": [()],                # on the 8192 mesh only
 }
-NBODY_KERNELS = {"nbody_accel_kernel": list(itertools.product(range(4), (True, False))), "mark_occupied_kernel": [()],
+NBODY_KERNELS = {"nbody_accel_kernel": [(row.taichi_kind, row.uses_charge, screened) for row in POTENTIALS.values()
+                                        for screened in (True, False)], "mark_occupied_kernel": [()],
                  "splat_view_kernel": [()], "splat_sums_kernel": PM_KERNELS["splat_sums_kernel"]}
 NOT_ON_CUDA = {"advance_kernel"}
 

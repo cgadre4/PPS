@@ -432,7 +432,7 @@ class SimulationEngine:
         particle gets in the next step (physics.orbits); for the others of Potential.thermal_speed. charge: one of
         registry.CHARGES, for a potential that uses them.
         With a crowded potential the disk becomes a piece of crystal, which has as many particles as there is room for,
-        whatever count is. For a brush that is held down see physics.strokes.
+        whatever count is. For scripts and tests: the brush of the app is a physics.strokes.Stroke.
         """
         count = int(count)
         if charge not in registry.CHARGES:
@@ -601,7 +601,7 @@ class SimulationEngine:
         counts = None
         if self.solver_type == 'nbody':
             self._step_nbody(dt, damping, uniform)
-        elif self.solver_type == 'pm':
+        else:
             counts = self._step_pm(dt, damping, uniform, window)
         self.step_count += 1
         if self.potential.crowded:

@@ -63,6 +63,7 @@ from particle_mesh.kernels.interface import PARKED
 from particle_mesh.physics import registry
 from particle_mesh.ui import commands
 from particle_mesh.ui.commands import COMMANDS
+from particle_mesh.ui.image_loader import Images
 from particle_mesh.ui.input import GGUI_KEYS
 from particle_mesh.ui.keymap import KEYMAP
 from particle_mesh.ui.session import QUIT_SECONDS
@@ -151,6 +152,7 @@ class ScriptedWheel:
 APP = build_app(SETTINGS, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible, read_back=False))
 GUI = APP.imgui = ScriptedGui(APP.imgui)
 ENG, CAM, WIN, SESSION, VIEW = APP.engine, APP.camera, APP.window, APP.session, APP.view
+SESSION.images = Images(browse=lambda: (None, None))        # nobody is there to answer the file dialog
 WHEEL = ScriptedWheel()
 APP.controller.wheel = WHEEL.take
 
@@ -462,7 +464,6 @@ def sliders_at_their_ends():
 
 def other_widgets():
     """Those that are no commands: images and caps. The script does not throttle, so the caps are only set."""
-    step("rescan images", press={"Rescan Images"})
     for name in sorted(SESSION.images.files):
         step(f"spawn image {name}", 2, press={f"Spawn {name}"})
     for cap in SESSION.fps_caps:

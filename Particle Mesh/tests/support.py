@@ -46,7 +46,7 @@ def make_engine(n=0, solver='pm', settings=TEST_SETTINGS, device=None, **overrid
 
 def make_session(engine, settings=TEST_SETTINGS, camera=None, renderer=None, palettes=None, **options):
     """A ui.session.Session around an engine (or something like one), without a window. renderer: default, one that has a
-    picture and nothing else. options: of the Session."""
+    picture and nothing else. options: of the Session; without images, its folder is empty and the file dialog a stand-in."""
     from particle_mesh.render.camera import SimulationCamera
     from particle_mesh.ui.image_loader import Images
     from particle_mesh.ui.session import Session
@@ -56,7 +56,7 @@ def make_session(engine, settings=TEST_SETTINGS, camera=None, renderer=None, pal
                                            legend=None)
     palettes = palettes or SimpleNamespace(names=["one", "two", "three"], cycle=lambda index, step=1: (index + step) % 3)
     return Session(engine, camera, Controls.from_settings(settings), ViewState.from_settings(settings), palettes, renderer,
-                   settings, **{"images": Images(scan=lambda: []), **options})
+                   settings, **{"images": Images(browse=lambda: ("C:/x/picked.png", "picked.png"), scan=lambda: []), **options})
 
 
 def dense_disk(eng, x, y, radius, count):

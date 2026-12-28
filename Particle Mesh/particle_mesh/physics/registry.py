@@ -117,6 +117,8 @@ POTENTIALS: Mapping[str, Potential] = _table(
 )
 
 
+# What every one of them has besides its own `params`
+COMMON_PARAMS = ("gravity_range", "softening_length", "friction")
 # What the brush paints under a potential that uses charges: all positive, all negative, or each at random
 CHARGES = ("+", "-", "mixed")
 

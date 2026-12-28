@@ -134,7 +134,8 @@ def gather_integrate(buffers: Buffers, stencil: CICStencil, pos: torch.Tensor, v
         accel_x, accel_y, gas_stencil = pressure
         v.add_(_gather(buffers.padded_pair("accel", accel_x, accel_y), gas_stencil).t(), alpha=dt)
     if uniform_accel[0] != 0.0 or uniform_accel[1] != 0.0:
-        v.add_(_const((uniform_accel[0] * dt, uniform_accel[1] * dt), v.device, v.dtype))
+        for axis, accel in enumerate(uniform_accel):        # as numbers: a small tensor would have to be uploaded
+            v[:, axis].add_(accel * dt)
     v.mul_(damping)
     p.add_(v, alpha=dt)
 

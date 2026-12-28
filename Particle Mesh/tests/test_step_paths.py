@@ -8,6 +8,7 @@ from particle_mesh import kernels as K
 from particle_mesh.kernels.grid_ops import neg_gradient
 from particle_mesh.physics import engine as E
 from particle_mesh.physics import particles
+from particle_mesh.runtime import device
 from support import CS, DEVICE, WORLD_H, WORLD_W, SlowEvent
 
 
@@ -437,10 +438,22 @@ def test_erased_particles_are_gone_at_once(make_engine):
     assert eng.num_active == eng.live_count == 20000 - inside
 
 
+def test_a_field_that_is_dragged_leaves_nothing_behind(make_engine):
+    """device.const_tensor keeps whatever it is asked for, so it is not for what a slider can change."""
+    eng = make_engine(100, kernel_backend="torch")
+    eng.precompute_kernel()
+    eng.uniform_gravity_mag = 1.0
+    eng.step(1e-3)
+    kept = len(device._CONSTS)
+    for angle in range(20):
+        eng.uniform_gravity_angle = 10.0 * angle
+        eng.step(1e-3)
+    assert len(device._CONSTS) == kept
+
+
 def test_live_count_and_settle(make_engine):
     """Particles that leave are gone from the physics at once, from live_count within a few steps, and from the arrays at
     the next sort, clean-up or settle()."""
-    import time
     eng = make_engine(100)
     eng.G = 1e-6
     eng.precompute_kernel()
@@ -450,7 +463,7 @@ def test_live_count_and_settle(make_engine):
     assert float(_fresh_density(eng).sum()) == pytest.approx(90, abs=1e-3)
     for _ in range(E.PARKED_CLEANUP_INTERVAL - 1):              # up to just before the clean-up
         eng.step(1e-4)
-        time.sleep(1e-3)
+        torch.zeros(1, device=eng.device).item()                # waits for the GPU, so the count can arrive
     assert eng.live_count == 90
     assert eng.num_active == (100 if eng.kernels.fused else 90)
     eng.settle()

@@ -34,7 +34,7 @@ This folder lives inside the `PPS` repo (`../`), which also holds `Ep1/` (unrela
 |---|---|---|
 | a potential | a row of `physics/registry.POTENTIALS`, and the same law in `kernels/taichi_impl.nbody_accel_kernel` (`taichi_kind`; `test_nbody.py` compares them) | command, button, both solvers, the action test. Nothing else may test for a potential's name: ask `engine.potential` |
 | a gas model | a row of `physics/registry.GAS_MODELS` | command, button |
-| a parameter (slider) | a row of `params.PARAMS`, its `[min, max, default]` under `sliders` in `config.json`, the attribute on its owner (`engine`, `controls` or `view`), and `_param(gui, key)` in a section of the panel. One of a force law is also a field of `ForceParams`, and part of `ForceParams.unit` and `strength` if it only scales the force; `shapes_kernel=True` if it needs another field kernel | range check, start value, `session.param` and `set_param`, log scale, text |
+| a parameter (slider) | a row of `params.PARAMS`, its `[min, max, default]` under `sliders` in `config.json`, the attribute on its owner (`engine`, `controls` or `view`), and `param_slider(gui, session, key)` in a section of the panel. One of a force law is also a field of `ForceParams`, and part of `ForceParams.unit` and `strength` if it only scales the force (any other makes another field kernel when it changes) | range check, start value, `session.param` and `set_param`, log scale, text |
 | a command | a row in `ui/commands.build()`, its key in `ui/keymap.KEYMAP`, its place in a section of `ui/panel.py` | the help, the notice when it is not possible, the action test |
 | a colour mode | a row of `render/color_modes.MODES`; new sums over the cells also go into `kernels/interface.SUMS` and both backends | command, button, key V, legend, warm-up |
 | a palette | a row of `render/palettes.PALETTES` (knots in OKLCH) | command, button |
@@ -124,7 +124,7 @@ Layers, lowest first; a module imports only from its own or lower ones (`test_la
 | `render/density.py`, `tone.py`, `footprint.py`, `color_modes.py`, `exposure.py`, `follow.py`, `palettes.py`, `colormap.py` | from counts to colours: the curve, dots, hues, exposure |
 | `render/potential.py`, `arrows.py`, `legend.py`, `viewport.py`, `overlays.py`, `camera.py` | potential view, force arrows, legend bar, sampling the mesh, brush ring, camera |
 | `render/frame_presenter.py`, `ggui_present.py` | from device image to window; the only use of Taichi's private canvas API |
-| `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py` | everything the user can see, set and ask for, without a window |
+| `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `status.py` | everything the user can see, set and ask for, without a window |
 | `ui/input.py`, `gestures.py`, `painter.py`, `win32.py`, `panel.py`, `image_loader.py` | keys and mouse, who owns a drag, the brush, the window hook, the ImGui panel, images |
 | `app.py` | `build_app()`, `App.frame()` and `run()`, `main()` |
 

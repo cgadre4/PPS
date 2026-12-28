@@ -193,6 +193,13 @@ def test_the_cap_limits_the_frame_rate_but_not_the_time_step(start, monkeypatch,
     assert clock.slept == pytest.approx([] if wait is None else [wait - 1e-3] * 2)      # the first one sets the schedule
 
 
+def test_only_the_caps_on_offer_can_be_set(start):
+    app, _ = start()
+    with pytest.raises(ValueError, match="FPS cap"):
+        app.session.set_fps_cap(75.0)
+    assert app.controls.fps_cap == 120.0
+
+
 @pytest.mark.parametrize("settings,offered,active", [
     ({}, ["120", "240", "off"], 120.0), ({"fps_cap": 0.0}, ["120", "240", "off"], 0.0),
     ({"fps_cap": 90.0, "fps_target": 60.0}, ["60", "90", "240", "off"], 90.0)])

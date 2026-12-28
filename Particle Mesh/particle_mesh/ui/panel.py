@@ -1,6 +1,6 @@
 """
-The ImGui control panel. It holds no logic: every widget reads the session (ui.session) and the tables, and either sets a
-parameter (params.PARAMS) or runs a command (ui.commands).
+The ImGui control panel. It holds no logic: every widget reads the session (ui.session), the tables and the sentences of
+ui.status, and either sets a parameter (params.PARAMS), runs a command (ui.commands) or calls a method of the session.
 """
 import ctypes
 import math
@@ -12,10 +12,9 @@ import taichi as ti
 
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.physics import registry
-from particle_mesh.physics.spawner import crystal_count
 from particle_mesh.render import color_modes
 from particle_mesh.render.palettes import PALETTES
-from particle_mesh.ui import commands, keymap
+from particle_mesh.ui import commands, keymap, status
 from particle_mesh.ui.session import Session
 
 # ---------------------------------------------------------------------- widgets
@@ -67,6 +66,12 @@ def button(gui: ti.ui.Gui, session: Session, command_id: str) -> None:
         commands.run(session, command_id)
 
 
+def note(gui: ti.ui.Gui, text: str) -> None:
+    """A line of ui.status, if it has something to say."""
+    if text:
+        gui.text(text)
+
+
 def choice(gui: ti.ui.Gui, session: Session, command_ids: Iterable[str]) -> None:
     """A row for each of these commands that can be run now. The active ones are ticked: ImGui has no buttons here that
     can look pressed."""
@@ -96,7 +101,7 @@ class Run(Section):
     title = "RUN"
 
     def draw(self, gui: ti.ui.Gui, session: Session) -> None:
-        engine, controls, target = session.engine, session.controls, session.settings.fps_target
+        engine, target = session.engine, session.settings.fps_target
         gui.text(f"Solver: {engine.solver_type.upper()}")
         gui.text(f"Particles: {engine.live_count:,} of {engine.capacity():,}")
         choice(gui, session, ["play_pause"])
@@ -106,11 +111,11 @@ class Run(Section):
         gui.text(f"Time: {engine.sim_time:.2f} s, {session.speed:.2g}x real time")
         for command in ("undo", "redo", "clear", "restart", "quit"):
             button(gui, session, command)
-        gui.text(f"FPS: {session.fps:.1f} ({f'at most {controls.fps_cap:g}' if controls.fps_cap else 'no cap'})")
+        gui.text(status.frame_rate(session))
         for cap in session.fps_caps:
-            active = controls.fps_cap == cap
-            if gui.checkbox(f"FPS cap: {cap:g}" if cap else "FPS cap: off", active) != active:
-                controls.fps_cap = cap
+            active = session.controls.fps_cap == cap
+            if gui.checkbox(f"FPS cap: {status.cap_name(cap)}", active) != active:
+                session.set_fps_cap(cap)
         gui.text(f"Every frame is 1/{target:g} s: time runs faster above {target:g} FPS")
 
 
@@ -148,12 +153,10 @@ class Force(Section):
     title = "FORCE"
 
     def draw(self, gui: ti.ui.Gui, session: Session) -> None:
-        engine = session.engine
         choice(gui, session, [f"potential.{key}" for key in registry.POTENTIALS])
-        for key in (*engine.potential.params, "gravity_range", "softening_length", "friction"):
+        for key in (*session.engine.potential.params, *registry.COMMON_PARAMS):
             param_slider(gui, session, key)
-        if engine.potential.crowded and engine.crowding.value >= 2:
-            gui.text(f"Dense scene: force divided by {engine.crowding.value}")
+        note(gui, status.crowding(session))
 
 
 class Gas(Section):
@@ -163,14 +166,11 @@ class Gas(Section):
         return session.engine.solver.has_gas
 
     def draw(self, gui: ti.ui.Gui, session: Session) -> None:
-        engine = session.engine
         choice(gui, session, [f"gas.{key}" for key in registry.GAS_MODELS])
         param_slider(gui, session, "sound_speed")
-        if registry.GAS_MODELS[engine.pressure_model].uses_gamma:
+        if registry.GAS_MODELS[session.engine.pressure_model].uses_gamma:
             param_slider(gui, session, "polytropic_gamma")
-        used, wanted = engine.solver.sound_speed
-        if engine.pressure.active and used < wanted:
-            gui.text(f"Limited by the time step: {used:.0f} of {wanted:.0f} units/s")
+        note(gui, status.sound_speed(session))
 
 
 class UniformField(Section):
@@ -185,12 +185,9 @@ class Brush(Section):
     title = "BRUSH"
 
     def draw(self, gui: ti.ui.Gui, session: Session) -> None:
-        engine = session.engine
         for key in ("brush_radius", "spawn_velocity", "spawn_density", "spawn_rate"):
             param_slider(gui, session, key)
-        if engine.potential.crowded:
-            places = crystal_count(session.controls.radius / session.camera.zoom, engine.crystal_spacing)
-            gui.text(f"A stamp is a crystal of about {places} (whatever the density)")
+        note(gui, status.stamp(session))
         choice(gui, session, ["charge.plus", "charge.minus", "charge.mixed", "spawn_mode"])
 
 
@@ -198,12 +195,9 @@ class Image(Section):
     title = "IMAGE"
 
     def draw(self, gui: ti.ui.Gui, session: Session) -> None:
-        images = session.images
-        if gui.button("Browse Image (Explorer)..."):
-            images.browse()
-        if gui.button("Rescan Images"):
-            images.rescan()
-        for path, name in images.offered:
+        for command in ("image.browse", "image.rescan"):
+            button(gui, session, command)
+        for path, name in session.images.offered:
             if gui.button(f"Spawn {name}"):
                 session.spawn_image(path)
 

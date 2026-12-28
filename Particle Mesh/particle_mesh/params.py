@@ -22,7 +22,6 @@ class ParamSpec:
     scale: str = "linear"           # "linear" | "log": how the values lie along the slider
     digits: int = 3                 # significant digits of text()
     help: str = ""
-    shapes_kernel: bool = False     # changing it needs another field kernel
     top_text: str = ""              # shown instead of the number at the top end
 
     def clamp(self, value: float) -> float:
@@ -70,13 +69,13 @@ PARAMS: Mapping[str, ParamSpec] = _table(
               help="Strength of the springs between all pairs of particles"),
     ParamSpec("epsilon", "engine", "epsilon", "Epsilon", 1.0, 5000.0, 1000.0, scale="log",
               help="Lennard-Jones: how strongly neighbours hold on to each other"),
-    ParamSpec("sigma", "engine", "sigma", "Sigma", 5.0, 200.0, 40.0, "units", shapes_kernel=True,
+    ParamSpec("sigma", "engine", "sigma", "Sigma", 5.0, 200.0, 40.0, "units",
               help="Lennard-Jones: the size of a particle. The mesh needs about 20 cells to resolve it"),
     ParamSpec("coulomb", "engine", "coulomb", "Coulomb constant", 0.01, 1000.0, 5.0, scale="log",
               help="Strength of the forces between charges"),
     ParamSpec("gravity_range", "engine", "gravity_range", "Force range", 1.0, 8192.0, 8192.0, "units", "log",
-              shapes_kernel=True, top_text="off", help="Forces fade out over this distance. Off: they reach everywhere"),
-    ParamSpec("softening_length", "engine", "softening_length", "Softening", 0.1, 10.0, 1.5, "units", shapes_kernel=True,
+              top_text="off", help="Forces fade out over this distance. Off: they reach everywhere"),
+    ParamSpec("softening_length", "engine", "softening_length", "Softening", 0.1, 10.0, 1.5, "units",
               help="Closer than this, forces fade out instead of growing without limit"),
     # ---- what else acts on the particles
     ParamSpec("friction", "engine", "friction", "Drag", 0.0, 5.0, 0.0, "1/s", help="Slows every particle down"),

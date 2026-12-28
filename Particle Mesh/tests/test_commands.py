@@ -3,6 +3,7 @@ import ast
 import copy
 import inspect
 import pathlib
+import re
 
 import pytest
 
@@ -182,13 +183,19 @@ def test_every_section_draws_and_everything_is_somewhere(session):
             assert gui.labels or gui.texts, section.title
 
 
+# What the panel may call on the parts of a session, because it changes nothing
+READING = {"engine.capacity"}
+
+
 def test_the_panel_holds_no_logic():
-    """It neither writes to the engine nor knows a potential by its name; and its sections stay small."""
+    """It sets nothing itself, not even through the images, and knows no potential by its name; its sections stay small."""
     tree = ast.parse(inspect.getsource(panel))
     for node in ast.walk(tree):
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AugAssign) else []
-        for target in targets:
-            assert not (isinstance(target, ast.Attribute) and "engine" in ast.unparse(target)), ast.unparse(node)
+        if isinstance(node, ast.Attribute | ast.Subscript) and isinstance(node.ctx, ast.Store):
+            assert ast.unparse(node) == "self.sections"
+        if isinstance(node, ast.Call):
+            called = ast.unparse(node.func)
+            assert not re.search(r"\b(engine|controls|view|camera|images|playback|history)\.\w+$", called) or called in READING
         if isinstance(node, ast.Constant):
             assert node.value not in registry.POTENTIALS and node.value not in registry.GAS_MODELS, node.value
         if isinstance(node, ast.ClassDef):

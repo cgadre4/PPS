@@ -148,7 +148,8 @@ class Readback:
 
 def const_tensor(values: tuple, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
     """Small constant tensor, created once per (values, device, dtype). Creating it per call costs a host->device
-    copy and an implicit queue sync on every step (AUDIT §8 F07)."""
+    copy and an implicit queue sync on every step (AUDIT §8 F07). Only for true constants: it keeps all of them, so what a
+    slider can change would pile up."""
     key = (values, str(device), dtype)
     t = _CONSTS.get(key)
     if t is None:
