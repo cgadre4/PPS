@@ -81,17 +81,17 @@ uv run python main.py              # from this folder; the same as python -m par
 - **Compare back to back**, alternating, against a copy of the other commit with that commit's own tools, never against numbers in a document: they vary by up to 1 ms from day to day, and more on the laptop when it is warm. At least 7 pairs for a difference below 3 %.
 - **Without a visible window** (`tools/_offscreen.py`): never call `window.show()`, it crashes. Read the image or the depth buffer every frame instead, or GGUI's work piles up until Level Zero runs out of resources. On a visible window don't read the image buffer outside `show()` (assertion abort).
 
-Milliseconds on the RTX 5090, 8192² mesh, 3840×2160, gravity, start rectangle, whole `App.frame` offscreen (`AUDIT.md` §14):
+Milliseconds on the RTX 5090, 8192² mesh, 3840×2160, gravity, start rectangle, whole `App.frame` offscreen (`AUDIT.md` §14; x1/x1 and x2/x2 with the faster column FFT and deposit):
 
 | Physics | Render | 1M | 100M |
 |---|---|---|---|
-| x1 | x1 | 9.0 | 15.4 |
+| x1 | x1 | 8.6 | 13.3 |
 | x1 | x2 | 8.5 | 15.0 |
 | x2 | x1 | 4.6 | 9.8 |
-| x2 | x2 | 4.2 | 9.0 |
+| x2 | x2 | 4.2 | ~8 |
 | x4 | x1 | 3.9 | 6.5 |
 
-At x1 the field solve is ~6 ms at any count; the particle pass is ~0.3 ms at 1M and most of the rest at 100M. With coarser meshes the hand-over of the 4K picture to GGUI is the limit. The Arc's numbers are in `AUDIT.md` §15 and older than the present picture.
+At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1M and most of the rest at 100M. With coarser meshes the hand-over of the 4K picture to GGUI is the limit. The Arc's numbers are in `AUDIT.md` §15 and older than the present picture.
 
 ## Configuration (`config.json`)
 
