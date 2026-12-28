@@ -85,11 +85,11 @@ Milliseconds on the RTX 5090, 8192² mesh, 3840×2160, gravity, start rectangle,
 
 | Physics | Render | 1M | 100M |
 |---|---|---|---|
-| x1 | x1 | 9.4 | 16.6 |
-| x1 | x2 | 8.4 | 15.2 |
-| x2 | x1 | 5.1 | 10.6 |
-| x2 | x2 | 4.1 | 9.0 |
-| x4 | x1 | 4.9 | 7.4 |
+| x1 | x1 | 9.0 | 15.4 |
+| x1 | x2 | 8.5 | 15.0 |
+| x2 | x1 | 4.6 | 9.8 |
+| x2 | x2 | 4.2 | 9.0 |
+| x4 | x1 | 3.9 | 6.5 |
 
 At x1 the field solve is ~6 ms at any count; the particle pass is ~0.3 ms at 1M and most of the rest at 100M. With coarser meshes the hand-over of the 4K picture to GGUI is the limit. The Arc's numbers are in `AUDIT.md` §15 and older than the present picture.
 
@@ -213,7 +213,8 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 ## Known issues
 
 - Nothing of the present picture, brush and gas has run on the Intel Arc. Its path (torch kernels, serial frames) is tested on the desktop only. Frame times were never measured in a visible window.
-- N-body frames take 2.2 ms more at 4K than when they were drawn as circles (6.0 instead of 3.8 ms at 8,000 particles), because the whole picture of 33 MB is handed over. Render x2 avoids it.
+- N-body frames take 0.4 ms more at 4K than when they were drawn as circles (4.2 instead of 3.8 ms at 8,000 particles), because a whole picture is handed over.
+- In thin scenes that are drawn as dots, the default 1M scene among them, the picture gets darker between zoom 1 and 2 (3.5 times for an even patch).
 - At 16M particles and more with gravity the gas is weaker than asked, because of the time step.
 - Below about two cells the mesh's force is too weak and its direction a few percent off.
 - The ends of `AUDIT.md` §12 to §14 list what else is known, and ideas for more speed.

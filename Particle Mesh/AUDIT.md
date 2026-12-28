@@ -883,6 +883,8 @@ What each change gave. Pairs of runs that alternate, before and after; 3840×216
 - **Gas at 16M and more** is weaker than asked. A real fix are shorter time steps.
 - **Long strokes** set the speeds of their last 2M particles again in every step: up to 0.8 ms at 1M (`orbits.STROKE_LIMIT`).
 - **One frame of about 18 ms** once per session, near frame 68, in `master` as well. Its cause is not known; the measurements begin after it.
+- **Speed colours at 1M** cost 1.02 ms [+0.89, +1.12] over density in the final check, not 0.47 as in the table above (target 0.7: **missed**), probably since a million particles are drawn as dots.
+- **Zooming into a scene drawn as dots** makes it darker: an even patch at 1M falls to 29 % of its brightness between zoom 1 and 2 (target: within 10 %). Single particles nearly disappear at render x2 and x4 in dense scenes (contrast 1.2 and 1.1 at 16M).
 - **Directions** have more colours than the window's table and are still handed over as 33 MB.
 - **Not tested:** the Intel Arc (only its settings and the torch kernels, on the 5090) and a visible window.
 
