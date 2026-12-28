@@ -87,6 +87,17 @@ def stamp(session: Session) -> str:
     return f"A stamp is a crystal of about {places} (whatever the density)"
 
 
+def brush_count(session: Session) -> str:
+    """How many particles a click adds, if there is room for them."""
+    engine, controls = session.engine, session.controls
+    if engine.potential.crowded:
+        count = crystal_count(controls.radius / session.camera.zoom, engine.crystal_spacing)
+    else:
+        count, limit = math.pi * controls.radius ** 2 * controls.spawn_density, disk_limit(engine)
+        count = max(1, int(count if limit is None else min(count, limit)))
+    return f"{format_number(count)} particle{'s' * (count != 1)}"
+
+
 def zoom(session: Session) -> str:
     """How large the world is on the screen."""
     return f"{session.camera.zoom * 100.0:.3g}%" if session.camera.zoom < 10.0 else f"{session.camera.zoom:.3g}x"

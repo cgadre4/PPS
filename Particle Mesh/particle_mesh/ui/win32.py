@@ -4,7 +4,7 @@ modifiers and repeats, typed text, and that the window has lost the focus. Taich
 letters, arrows, Esc, Tab, Return, Backspace, Space and the modifiers, as keys that are down or not.
 
 The window procedure of the GGUI (GLFW) window is subclassed (comctl32 SetWindowSubclass), and every message is still
-passed on to GLFW, and so to ImGui. The hook runs on the thread that pumps the window's messages (the main thread, inside
+passed on to GLFW. The hook runs on the thread that pumps the window's messages (the main thread, inside
 GGUI's event polling), so it only takes notes; ui.input reads them once per frame. Elsewhere, or if the window cannot be
 found, attach() returns None, and ui.input makes do with what GGUI reports.
 """

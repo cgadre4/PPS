@@ -67,7 +67,7 @@ def test_hook_counts_notches_both_ways(hwnd):
 
 @windows_only
 def test_hook_passes_every_message_on(hwnd):
-    """The subclass must chain to the original window procedure (GLFW, and through it ImGui, in the app)."""
+    """The subclass must chain to the original window procedure (GLFW's, in the app)."""
     from ctypes import wintypes
     user32 = ctypes.WinDLL("user32")
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]

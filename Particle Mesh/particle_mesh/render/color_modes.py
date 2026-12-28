@@ -1,6 +1,6 @@
 """
 What the colours of the particles can stand for, as a table. A new mode is a new row here (and, if it needs other sums of
-the particles, a row in kernels.interface.SUMS); it gets its command and its place in the panel by itself.
+the particles, a row in kernels.interface.SUMS); it gets its command and its place on the screen by itself.
 
 In every mode the brightness of a place says how many particles there are, as in the density picture. All but "density"
 take the hue from what those particles have in common: a mean over the particles of a render cell, whose sums

@@ -30,6 +30,7 @@ def test_a_new_row_is_all_it_takes(monkeypatch):
     assert ("9", "Glue") in keymap.help_groups()["Tools"] and commands.COMMANDS["tool.glue"].help == "Sticks"
     session, hook = make_session(FakeEngine()), FakeHook()
     hands = Hands(session, hook, ToolNotes(tools.TOOLS))
+    hands.frame((), PANEL)
 
     def frame(*held, key=None, cursor=SCENE):
         hook.keys = [KeyPress(key)] if key else []
@@ -74,6 +75,7 @@ def test_the_view_can_be_a_tool(rig):
 
 
 def test_the_ring_says_what_the_left_button_does(rig):
+    rig.frame()
     rig.frame(cursor=(0.7, 0.2))
     ring = rig.hands.canvas.ring
     assert ring.color == RING_COLORS["accent"] and ring.centre == pytest.approx((0.7 * W, 0.8 * H))          # from above

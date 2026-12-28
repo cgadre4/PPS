@@ -89,9 +89,9 @@ class Ui:
         self.floating.say(text, level, seconds)
 
     def place_toasts(self, middle: float, bottom: float) -> None:
-        """Where the lower edge of the newest message goes, in logical pixels. After a resize it is the default again:
-        the middle of the window, 96 above its lower edge."""
-        self.floating.toast_place = middle, bottom
+        """Where the lower edge of the newest message goes, in logical pixels; those that are shown move there. After a
+        resize it is the default again: the middle of the window, 96 above its lower edge."""
+        self.floating.place_toasts(middle, bottom)
 
     def open_menu(self, anchor: Rect, actions: Sequence[Action]) -> None:
         """anchor: what it belongs to, in logical pixels of the screen (rect_of). model.DIVIDER between two actions

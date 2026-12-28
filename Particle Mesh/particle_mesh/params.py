@@ -1,6 +1,6 @@
 """
 Everything the user can set on a slider, as one table: what it is called, its range and scale, and which attribute of
-which object holds it. The settings, the engine and the panel are driven by it: a new parameter is a new row, plus the
+which object holds it. The settings, the engine and the cards are driven by it: a new parameter is a new row, plus the
 code that uses its value.
 """
 import math

@@ -88,13 +88,12 @@ def clock():
 
 def test_three_messages_are_kept(clock):
     notices = Notices(clock)
-    assert notices.current is None and notices.take() == []
+    assert notices.current is None and notices.showing == ()
     for text in "abcd":
         notices.say(text)
     assert [notice.text for notice in notices.showing] == ["b", "c", "d"] and notices.current.text == "d"
-    assert [notice.text for notice in notices.take()] == ["b", "c", "d"] and notices.take() == []
     notices.say("e", "warning", 1.0)
-    assert [(notice.text, notice.level) for notice in notices.take()] == [("e", "warning")]
+    assert (notices.current.text, notices.current.level) == ("e", "warning")
     clock.now = 1.5
     assert [notice.text for notice in notices.showing] == ["c", "d"]
     clock.now = 4.0
@@ -105,26 +104,20 @@ def test_the_same_message_only_stays_longer(clock):
     notices = Notices(clock)
     notices.say("full")
     notices.say("other")
-    notices.take()
     clock.now = 3.0
     notices.say("full", seconds=2.0)
     assert [(notice.text, notice.until) for notice in notices.showing] == [("other", 4.0), ("full", 5.0)]
     notices.say("full", seconds=0.5)                    # never shorter
-    assert notices.current.until == 5.0 and notices.take() == []
-    clock.now = 6.0
-    notices.say("full")                                 # it had gone
-    assert [notice.text for notice in notices.take()] == ["full"]
+    assert notices.current.until == 5.0
 
 
 def test_a_message_every_frame_is_one(clock):
     """As while the brush is held over a full scene."""
     session = make_session(FakeEngine(), clock=clock)
-    taken = []
     for _ in range(100):
         clock.now += 0.1
         session.notices.say("Full")
-        taken += session.notices.take()
-    assert len(taken) == len(session.notices.showing) == 1
+        assert len(session.notices.showing) == 1
 
 
 # ---- the banner

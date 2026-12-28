@@ -1,9 +1,9 @@
 """
 Composition root: builds the window, engine, renderer and UI, and runs the frame loop.
 
-Frame: another resolution, if asked for -> input, which runs the commands of keys -> camera -> the tool ->
-engine.step(dt), or engine.refresh(dt) while paused -> render, with the cards -> ImGui panel -> window.show() -> FPS throttle
-(run() only).
+Frame: another resolution, if asked for -> input, which runs the commands of keys and buttons -> camera -> the tool ->
+engine.step(dt), or engine.refresh(dt) while paused -> the cards, which are painted while the GPU steps -> render, with the
+cards over the picture -> window.show() -> FPS throttle (run() only).
 dt = (1 / FPS_TARGET) * controls.time_scale, however many frames per second there are.
 """
 import functools
@@ -25,11 +25,9 @@ from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.runtime.upload_heap import hold_upload_heap
 from particle_mesh.settings import Settings, load_settings
 from particle_mesh.ui import keymap, win32
+from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.canvas_layer import CanvasLayer
-from particle_mesh.ui.cards import CardsLayer
-from particle_mesh.ui.imgui_layer import ImGuiLayer
 from particle_mesh.ui.input import InputReader
-from particle_mesh.ui.panel import Panel, forget_windows
 from particle_mesh.ui.router import Router
 from particle_mesh.ui.session import Session
 from particle_mesh.ui.state import Controls, ResolutionRequest
@@ -64,10 +62,9 @@ class FrameLimiter:
 
 
 class App:
-    def __init__(self, window: ti.ui.Window, session: Session, reader: InputReader, panel: Panel):
+    def __init__(self, window: ti.ui.Window, session: Session, reader: InputReader):
         self.window = window
         self.canvas = window.get_canvas()
-        self.imgui = window.get_gui()
         self.session = session
         # The parts of the session that every frame needs
         self.engine = session.engine
@@ -77,15 +74,12 @@ class App:
         self.view = session.view                # what is shown, and how
         self.mesh_renderer = session.renderer
         self.reader = reader
-        self.canvas_layer, self.panel_layer = CanvasLayer(session), ImGuiLayer(session)
-        self.cards = CardsLayer(session)
+        self.canvas_layer, self.app_ui = CanvasLayer(session), AppUi(session)
         # What the picture is shown with, where the cards go
-        size = self.cards.ui.width, self.cards.ui.height
-        self.interface = (UiTiles(*size, self.cards.ui.scale) if self.mesh_renderer.shader
-                          else UiPlane(*size, self.engine.device))
-        self.router = Router((self.panel_layer, self.cards, self.canvas_layer), functools.partial(keymap.run, session))
-        self.panel_layer.router = self.router
-        self.panel = panel
+        ui = self.app_ui.ui
+        self.interface = (UiTiles(ui.width, ui.height, ui.scale) if self.mesh_renderer.shader
+                          else UiPlane(ui.width, ui.height, self.engine.device))
+        self.router = Router((self.app_ui, self.canvas_layer), functools.partial(keymap.run, session))
         self.hook = None                # ui.win32.WindowHook, set by build_app
         self.upload_heap = None         # runtime.upload_heap.UploadHeapHold, set by build_app
         self.frame_dt = 1.0 / session.settings.fps_target       # simulated seconds per frame at time scale 1
@@ -94,7 +88,7 @@ class App:
         self._fps_since = time.time()
 
     def _change_resolution(self):
-        """Grant what the panel's resolution buttons asked for. The frame after the click only says that it is coming."""
+        """Grant what the buttons for the resolution asked for. The frame after the click only says that it is coming."""
         request = self.controls.resolution
         if not request.pending:
             return
@@ -129,7 +123,6 @@ class App:
         frame = self.reader.read()
         self.router.process(frame)
         self.canvas_layer.frame(frame, self.router)
-        panel_number = self.panel_layer.number()
 
         dt = self.frame_dt * controls.time_scale
         counts = None
@@ -143,18 +136,15 @@ class App:
 
         canvas.set_background_color(BACKGROUND)
         active_map = self.palettes.get(view.palette)
-        self.cards.draw(self.interface, frame.pointer.time)
+        self.app_ui.draw(self.interface, frame.pointer.time, self.canvas_layer.tag)
         self.interface.ring(self.canvas_layer.ring)
-        self.mesh_renderer.set_covered(self.cards.ui.covered())
+        self.mesh_renderer.set_covered(self.app_ui.ui.covered())
         if engine.num_active > 0:
             # Density or potential view and force arrows; possibly those of the previous frame (FramePresenter)
             self.mesh_renderer.render_particles(canvas, engine, self.camera, active_map, view, counts,
                                                 self.interface)
         else:
             self.mesh_renderer.render_empty(canvas, engine.device, self.interface)
-
-        if controls.ui_open:
-            self.panel.render(self.imgui, self.session, panel_number)
 
         if self.session.quit:
             self.window.running = False
@@ -237,9 +227,8 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     if warm_up:
         mesh_renderer.warm_up(engine, camera, palettes.get(view.palette), view)
     session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, settings)
-    session.reset_view(seconds=0.0)
-    reader = InputReader(window, settings.width, settings.height, hook)
-    app = App(window, session, reader, Panel())
+    app = App(window, session, InputReader(window, settings.width, settings.height, hook))
+    session.reset_view(seconds=0.0)         # only the app knows what its cards leave free
     app.hook = hook
     app.upload_heap = upload_heap
     return app
@@ -251,8 +240,6 @@ def main(settings: Settings | None = None, window_factory: WindowFactory | None 
     settings = settings or load_settings()
     bootstrap.configure_torch_env()
     bootstrap.init_taichi(settings.taichi_backend)
-    if window_factory is None:
-        forget_windows()
     app = build_app(settings, window_factory, warm_up=warm_up)
     app.run()
     return app

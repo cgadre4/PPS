@@ -282,21 +282,18 @@ class StubWindow:
     def get_canvas(self):
         return self.canvas
 
-    def get_gui(self):
-        return None
-
     def show(self):
         pass
 
 
 def make_app(eng, canvas, overlap):
-    """The real App, engine and renderer with stubbed input and panel."""
+    """The real App, engine and renderer with stubbed input."""
     frame = Input(PointerState(eng.settings.width / 2, eng.settings.height / 2), seconds=0.01)
-    stub = SimpleNamespace(read=lambda: frame, render=lambda *a: None)
+    reader = SimpleNamespace(read=lambda: frame)
     session = make_session(eng, eng.settings, palettes=Palettes(eng.device),
                            renderer=MR.MeshRenderer(eng.kernels, eng.settings, overlap=overlap))
-    app = A.App(StubWindow(canvas), session, stub, stub)
-    app.cards.ui.panels.clear()             # the picture alone
+    app = A.App(StubWindow(canvas), session, reader)
+    app.controls.ui_open, app.app_ui.ui.panels[:] = False, []           # the picture alone
     return app
 
 

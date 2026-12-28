@@ -3,12 +3,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from particle_mesh.number_text import format_number
 from particle_mesh.physics.scenes import START_SCENES
+from particle_mesh.physics.strokes import Stroke, disk_limit
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.image_loader import Images
 from particle_mesh.ui.kit.icons import ICONS
 from particle_mesh.ui.menus import MORE_MENU, SCENE_MENU
-from particle_mesh.ui.readouts import NOTES, READOUTS
+from particle_mesh.ui.readouts import NOTES, READOUTS, brush_count, stamp
 from support import TEST_SETTINGS, make_session
 
 
@@ -109,6 +111,23 @@ def test_a_readout(key, shown, text, hidden, monkeypatch):
     said = readout.text(_session(**shown))
     assert said and (text is None or said == text)
     assert hidden is None or readout.text(_session(**hidden)) == ""
+
+
+def test_the_brush_says_what_nbody_takes(make_engine):
+    """The slider for the density goes far beyond it."""
+    engine = make_engine(100, "nbody")
+    limit, session = disk_limit(engine), make_session(engine)
+    session.controls.radius, session.controls.spawn_density = 1000.0, 2.0
+    assert limit == engine.capacity() // 20 and Stroke(engine, 100.0, 10 ** 6).count_per_disk == limit
+    assert stamp(session) == f"N-body: a disk is at most {limit:,} particles"
+    assert brush_count(session) == f"{format_number(limit)} particles"
+    engine = make_engine(100)
+    session = make_session(engine)
+    session.controls.radius, session.controls.spawn_density = 1000.0, 2.0
+    assert disk_limit(engine) is None and Stroke(engine, 100.0, 10 ** 6).count_per_disk == 10 ** 6
+    assert stamp(session) == "" and brush_count(session) == "6.28 M particles"
+    session.controls.radius = 0.1
+    assert brush_count(session) == "1 particle"
 
 
 def test_the_table_of_readouts_is_complete():

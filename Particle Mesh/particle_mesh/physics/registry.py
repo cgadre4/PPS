@@ -1,6 +1,6 @@
 """
 The interactions that can be selected, as a table: the force law of each and everything the rest of the program wants to
-know about it. The solvers, the engine, the renderers and the panel ask the table and test for no names. A new potential
+know about it. The solvers, the engine, the renderers and the cards ask the table and test for no names. A new potential
 is a new row, plus a branch in taichi_impl.nbody_accel_kernel if none of the existing ones fits.
 """
 import math

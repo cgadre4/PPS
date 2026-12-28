@@ -111,6 +111,12 @@ class Floating:
         self.messages = [*others[1 - popovers.TOASTS:], Toast(text, level, (self._time or 0.0) + seconds)]
         self._show_messages()
 
+    def place_toasts(self, middle: float, bottom: float) -> None:
+        if (middle, bottom) != self.toast_place:
+            self.toast_place = middle, bottom
+            if self.toasts.open:
+                self._show_messages()
+
     def toast_at(self, x: float, y: float) -> int | None:
         """Which of the messages is under the cursor."""
         if self.toasts.open and not self.modal:

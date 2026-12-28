@@ -1,17 +1,19 @@
 """The table of potentials: one more row is all that a new one takes, and what the shipped ones start their particles with."""
 import dataclasses
-from types import MappingProxyType, SimpleNamespace
+from types import MappingProxyType
 
 import pytest
 import torch
 
+from fakes import NoPaint
 from particle_mesh import settings as SM
 from particle_mesh.params import PARAMS, ParamSpec
 from particle_mesh.physics import registry
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.registry import POTENTIALS, Potential
 from particle_mesh.ui import commands
-from particle_mesh.ui.panel import Panel
+from particle_mesh.ui.app_ui import AppUi
+from particle_mesh.ui.kit.widgets.base import Ctx
 from support import CS, DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, force_law, force_params, make_engine, make_session
 
 EACH = pytest.mark.parametrize("potential", POTENTIALS.values(), ids=list(POTENTIALS))
@@ -54,18 +56,17 @@ def dummy(monkeypatch):
 def test_a_new_row_is_found_by_everything(dummy):
     engine = make_engine(2, settings=dummy)
     assert engine.dummy == 5.0
-    # The panel offers it, selects it and shows its parameter
-    session = make_session(engine, dummy)
-    seen = []
-
-    def slider_float(label, value, low, high):
-        seen.append(label)
-        return 7.0 if label == "Dummy###dummy" else value
-    gui = SimpleNamespace(begin=lambda *a: None, end=lambda: None, text=seen.append, slider_float=slider_float,
-                          button=lambda label: False,
-                          checkbox=lambda label, value: value != (label == "Force: Tired springs"))
-    Panel().render(gui, session)
-    assert engine.potential is DUMMY and engine.dummy == 7.0 and "Dummy###dummy" in seen
+    # The settings offer it and show its parameter
+    settings = AppUi(make_session(engine, dummy)).inspector
+    settings.refresh()
+    kinds, = (widget for widget in settings.widgets if widget.key == "force.kind")
+    tired, = (option for option in kinds.options if option.label == "Tired springs")
+    kinds.draw(Ctx(NoPaint(), 1.0, 0, 0))               # although there is no icon for it
+    tired.run()
+    settings.refresh()
+    slider, = (widget for widget in settings.widgets if widget.key == "dummy")
+    slider.value.set(7.0)
+    assert engine.potential is DUMMY and engine.dummy == 7.0 and slider.value.label == "Dummy" and tired.active()
     # The PM solver and the torch N-body one obey its law
     sep = 20 * CS
     x, y = WORLD_W / 2 + CS / 2, WORLD_H / 2 + CS / 2

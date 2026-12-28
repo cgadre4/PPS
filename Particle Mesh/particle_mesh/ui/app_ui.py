@@ -12,9 +12,9 @@ from particle_mesh.render.ui_tiles import UiTiles
 from particle_mesh.ui import keymap
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.kit.model import Action, SimpleAction
-from particle_mesh.ui.kit.ui import Ui, ui_scale
+from particle_mesh.ui.kit.ui import Ui
 from particle_mesh.ui.screens import bottom, inspector, minimal, rail, top
-from particle_mesh.ui.screens.layout import GAP, Places
+from particle_mesh.ui.screens.layout import GAP, Places, fitting_scale
 from particle_mesh.ui.screens.parts import Parts
 from particle_mesh.ui.session import Session
 from particle_mesh.ui.tools import TOOLS, Tool
@@ -29,7 +29,8 @@ BUDGET, ROOM = 0.0025, 3e5
 class AppUi:
     def __init__(self, session: Session, tools: Mapping[str, Tool] = TOOLS):
         self.session, self.tools = session, tools
-        self.ui = Ui(session.camera.width, session.camera.height)
+        size = session.camera.width, session.camera.height
+        self.ui = Ui(*size, fitting_scale(*size))
         self._ramp, self._shown = LegendRamp(), bottom.ShownLegend()
         self._legend_due = self._curve_due = -math.inf      # when to look again
         self._frames: deque[float] = deque(maxlen=FRAMES)   # seconds that the last frames took
@@ -63,7 +64,7 @@ class AppUi:
     def resize(self, width: int, height: int, factor: float = 1.0) -> None:
         """Another size of the window in pixels. factor: how much larger than usual everything is."""
         opened, folded = self._parts.opened, self.inspector.folded
-        self.ui.resize(width, height, ui_scale(height, factor))
+        self.ui.resize(width, height, fitting_scale(width, height, factor))
         self._make()
         self._parts.opened, self.inspector.folded = opened, folded
 
@@ -101,13 +102,16 @@ class AppUi:
 
     # ---- once per frame
 
-    def draw(self, interface: UiTiles | UiPlane, time: float) -> None:
-        """After the router: brings the cards up to date and hands over what has changed. time: seconds."""
+    def draw(self, interface: UiTiles | UiPlane, time: float, tag: tuple[str, float, float] | None = None) -> None:
+        """After the router: brings the cards up to date and hands over what has changed. time: seconds. tag: words at the
+        pointer, and the pixel where their middle is to be."""
         self._parts.readings.refresh(time)
         self._measure(time)
         self._follow_legend(time)
         self._follow_help()
         self._follow()
+        if tag is not None:
+            self.ui.tag(*tag)
         self.ui.refresh(time, BUDGET)
         self._show_messages(time)
         for dirty in self.ui.take_dirty(ROOM):
@@ -168,10 +172,13 @@ class AppUi:
             self._curve = tuple(round(seconds / most, 2) for seconds in self._frames)
 
     def _show_messages(self, time):
-        """Where they go depends on the bar of the tool, which has its place by now."""
-        bar = self.options.bar.rect if self.session.controls.ui_open else None
-        window = self.ui.window
-        self.ui.place_toasts(*((bar.centre[0], bar.y - GAP) if bar else (window.centre[0], window.bottom - 2 * GAP)))
+        """Where they go depends on the bar of the tool, which has its place by now, and on the card over it."""
+        window, options = self.ui.window, self.options
+        if self.session.controls.ui_open:
+            lowest = options.card if options.card.visible else options.bar
+            self.ui.place_toasts(options.bar.rect.centre[0], lowest.rect.y - GAP)
+        else:
+            self.ui.place_toasts(window.centre[0], window.bottom - 2 * GAP)
         told = {notice.text: notice for notice in self.session.notices.showing}
         for text, notice in told.items():
             if notice.until > self._told.get(text, -math.inf):      # a new one, or it is to stay for longer

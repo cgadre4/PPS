@@ -24,9 +24,6 @@ class FakeWindow:
     def get_canvas(self):
         return None
 
-    def get_gui(self):
-        return None
-
 
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
 def test_the_app_is_as_big_as_its_settings(solver):

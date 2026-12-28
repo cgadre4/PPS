@@ -3,12 +3,12 @@ Runs app.main() for a few frames with an offscreen GGUI window (used by test_smo
 
     python tests/headless_main.py <pm|nbody>
 
-With this machine's settings. Input is stubbed: the cursor sits right of the UI panel. The run is a row of phases, all in
-one window because starting the app takes most of the time. Prints one JSON line after each, so that a crash names the
+With this machine's settings. Input is stubbed: the cursor rests over the scene. The run is a row of phases, all in one window
+because starting the app takes most of the time. Prints one JSON line after each, so that a crash names the
 phase it happened in:
   loop        LMB is held for two frames, which spawns a galaxy
   views       'f' (force arrows) and 'p' (potential view) are pressed once                          (pm)
-  resolution  the panel's choices of cells twice as large, in the physics mesh and in the picture  (pm)
+  resolution  a click each on the choices of cells twice as large, in the physics mesh and in the picture  (pm)
 """
 import dataclasses
 import json
@@ -22,7 +22,8 @@ os.chdir(PM_DIR)
 
 import taichi as ti
 
-from _offscreen import OffscreenWindow
+from _offscreen import SCENE, OffscreenWindow
+from fakes import place_of
 from particle_mesh import app as A
 from support import lit_fraction, machine_settings
 
@@ -32,36 +33,13 @@ class Phase(NamedTuple):
     frames: int
     held: set = frozenset()         # keys and buttons that are down...
     held_in: tuple = ()             # ...in these of its frames
-    clicks: tuple = ()              # labels in the panel, clicked in its first frame
+    clicks: tuple = ()              # commands, whose widgets are clicked one after the other
 
 
 SOLVER = sys.argv[1]
 PHASES = [Phase("loop", 8, {ti.ui.LMB}, (1, 2))]
 if SOLVER == "pm":
-    PHASES += [Phase("views", 5, {'f', 'p'}, (0,)), Phase("resolution", 5, clicks=("Physics x2", "Render x2"))]
-
-
-class ClickingGui:
-    """The real ImGui object, but what `clicks` names is clicked once."""
-
-    def __init__(self, gui):
-        self._gui, self.clicks = gui, set()
-
-    def __getattr__(self, name):
-        return getattr(self._gui, name)
-
-    def button(self, label):
-        self._gui.button(label)
-        return self._clicked(label)
-
-    def checkbox(self, label, value):
-        self._gui.checkbox(label, value)
-        return value != self._clicked(label)
-
-    def _clicked(self, label):
-        clicked = label in self.clicks
-        self.clicks.discard(label)
-        return clicked
+    PHASES += [Phase("views", 5, {'f', 'p'}, (0,)), Phase("resolution", 8, clicks=("physics.x2", "render.x2"))]
 
 
 class ScriptedWindow(OffscreenWindow):
@@ -69,21 +47,20 @@ class ScriptedWindow(OffscreenWindow):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.gui = ClickingGui(self._window.get_gui())
         self.phases = list(PHASES)
         self.begin()
 
-    def get_gui(self):
-        return self.gui
-
     def begin(self):
         self.first = self.frames
-        self.gui.clicks = set(self.phases[0].clicks)
         self.hold()
 
     def hold(self):
-        phase = self.phases[0]
-        self.held = phase.held if self.frames - self.first in phase.held_in else set()
+        phase, frame = self.phases[0], self.frames - self.first
+        self.held, self.cursor = phase.held if frame in phase.held_in else set(), SCENE
+        click, down = frame // 2, frame % 2 == 0
+        if click < len(phase.clicks):
+            self.held = {ti.ui.LMB} if down else set()
+            self.cursor = place_of(built[0].app_ui, phase.clicks[click])[1]
 
     def show(self):
         self.read_back = self.frames - self.first == self.phases[0].frames - 1      # only the last one of each phase

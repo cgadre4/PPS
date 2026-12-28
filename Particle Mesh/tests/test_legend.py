@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 import torch
 
-from fakes import FakeEngine, FakeImGui
 from particle_mesh.kernels.interface import SUMS
 from particle_mesh.kernels.torch_impl import splat_view
+from particle_mesh.number_text import format_number
 from particle_mesh.render import color_modes
 from particle_mesh.render.density import DensityPicture, Picture
 from particle_mesh.render.legend import EVERY, ColorScale, Legend, LegendRamp
@@ -16,8 +16,7 @@ from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.render.potential import PotentialPicture
 from particle_mesh.render.tone import MAX_ENTRIES
-from particle_mesh.render.ui_tiles import UiTiles
-from particle_mesh.ui.cards import CardsLayer, legend_ticks
+from particle_mesh.ui.screens.bottom import legend_ticks
 from particle_mesh.view_state import ViewState
 from support import DEVICE, TEST_SETTINGS, make_session
 
@@ -25,8 +24,7 @@ COLORS = Palettes(DEVICE).get(0)
 
 
 def test_numbers_are_short():
-    assert Legend("Density", "particles per pixel", 1.0, 293.4, "log").text == "Density: 1 to 293 particles per pixel"
-    assert Legend("Speed", "units/s", -0.012345, 12345.0).text == "Speed: -0.0123 to 12.3 k units/s"
+    assert [format_number(number) for number in (1.0, 293.4, -0.012345, 12345.0)] == ["1", "293", "-0.0123", "12.3 k"]
 
 
 def scale_of(value, key="key", color_map=None):
@@ -69,31 +67,8 @@ def test_the_ramp_is_read_again_when_it_is_another():
 def test_the_numbers_under_the_colours():
     assert legend_ticks(Legend("Density", "", 1.0, 100.0, "log")) == [(0.0, "1"), (0.5, "10"), (1.0, "100")]
     assert legend_ticks(Legend("Charge", "", -3.0, 3.0)) == [(0.0, "-3"), (0.5, "0"), (1.0, "3")]
-
-
-def test_the_card_of_the_legend():
-    scale = scale_of(0x112233)
-    renderer = SimpleNamespace(picture=TEST_SETTINGS.view, render_multiplier=1, frosted=False, scale=None, legend=None)
-    session = make_session(FakeEngine(), renderer=renderer)
-    cards, plane = CardsLayer(session), UiTiles(session.camera.width, session.camera.height, 1.0)
-
-    def shown(time):
-        for _ in range(2):
-            cards.draw(plane, time)
-            if DEVICE.type == "cuda":
-                torch.cuda.synchronize()
-        return cards.legend.visible and cards.legend.widgets[0].ticks()[-1][1]
-    assert shown(0.0) is False                                      # nothing is known yet
-    renderer.scale, renderer.legend = scale, scale.legend
-    assert shown(1.0) == "1"
-    rect = cards.ui.covered()[-1]
-    assert cards.hit(rect.x + rect.w / 2, rect.y + rect.h / 2) and rect.x > session.camera.width / 2
-    renderer.legend = scale.legend._replace(high=2.0)
-    assert shown(1.1) == "1" and shown(1.3) == "2"                  # not in every frame, one could not read it
-    renderer.legend = Legend("Speed", "units/s", 0.0, 9.0)
-    assert shown(1.31) == "9"                                       # something else: at once
-    renderer.scale = renderer.legend = None
-    assert shown(2.0) is False and not cards.hit(rect.x + rect.w / 2, rect.y + rect.h / 2)
+    around = legend_ticks(Legend("Direction", "", 0.0, 360.0, "directions"))
+    assert [text for _, text in around] == ["right", "up", "left", "down", "right"]
 
 
 def test_the_bar_ends_where_a_table_that_would_be_too_long_does():
@@ -191,20 +166,14 @@ def test_a_flat_potential_has_no_legend():
     assert picture.scale is None
 
 
-def test_the_panel_says_what_the_colours_stand_for(make_engine):
-    from particle_mesh.ui.panel import Panel
+def test_the_session_knows_what_the_colours_stand_for(make_engine):
     engine = make_engine(5000)
     renderer = MeshRenderer(engine.kernels, TEST_SETTINGS)
     session = make_session(engine, renderer=renderer)
     engine.precompute_kernel()
-
-    def texts():
-        gui = FakeImGui({})
-        Panel().render(gui, session)
-        return gui.texts
-    assert not any(" to " in line and "zoom 1" in line for line in texts())
+    assert session.legend is None
     renderer._image(engine, session.camera, COLORS, session.view)
-    assert session.legend.text in texts() and session.legend.text.endswith("per px at zoom 1")
+    assert (session.legend.quantity, session.legend.unit) == ("Density", "per px at zoom 1")
     session.view.show_potential = True
     engine.refresh(1e-3, need_field=True)
     renderer._image(engine, session.camera, COLORS, session.view)

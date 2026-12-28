@@ -19,7 +19,6 @@ class Notices:
     def __init__(self, clock: Callable[[], float] = time.perf_counter):
         self._clock = clock
         self._kept = []         # the newest last
-        self._new = []          # the texts of those that take() has not returned yet
 
     def say(self, text: str, level: str = "info", seconds: float = 4.0) -> None:
         """The same text again, while it is still to be seen, only stays longer."""
@@ -27,8 +26,6 @@ class Notices:
         if text in known:
             self._kept.remove(known[text])
             until = max(until, known[text].until)
-        else:
-            self._new.append(text)
         self._kept = [*self._kept, Notice(text, level, until)][-MOST:]
 
     @property
@@ -42,8 +39,3 @@ class Notices:
     def current(self) -> Notice | None:
         """The newest one, for whoever shows only one."""
         return self.showing[-1] if self.showing else None
-
-    def take(self) -> list[Notice]:
-        """Those that have come since the last call, and are still to be seen."""
-        new, self._new = self._new, []
-        return [notice for notice in self.showing if notice.text in new]

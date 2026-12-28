@@ -5,7 +5,6 @@ key is for one of them only. Pure logic: no window, no camera.
 from collections.abc import Callable, Sequence
 from typing import NamedTuple, Protocol
 
-from particle_mesh.ui.gestures import Tap
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 
 
@@ -18,6 +17,27 @@ class Input(NamedTuple):
     down: bool = False
     seconds: float = 0.0                # since the previous frame, at most input.MAX_KEY_DT
     lost_focus: bool = False            # the user went to another window since then
+
+
+class Tap:
+    """Tells a tap on a key from holding it for something else: Space pauses, but together with a drag it pans."""
+    SECONDS = 0.25          # held for longer, it was no tap
+
+    def __init__(self):
+        self._since = None          # when the press began that may still become a tap
+
+    def update(self, pressed: bool, held: bool, used: bool, now: float) -> bool:
+        """One frame of input. Returns True when a tap has ended. pressed: the key went down since the last frame; it may
+        already be up again. held: it is down. used: something else has happened that the key may have been meant for."""
+        if pressed:
+            self._since = now
+        if self._since is None or used:
+            self._since = None
+            return False
+        if held:
+            return False
+        since, self._since = self._since, None
+        return now - since < self.SECONDS
 
 
 class Layer(Protocol):

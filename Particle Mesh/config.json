@@ -12,8 +12,7 @@
     "HOLD_UPLOAD_HEAP": "auto",
     "arrow_length_scale": 1,
     "arrow_head_size": 0.35,
-    "arrow_head_angle": 0.5,
-    "ui_width": 0.15
+    "arrow_head_angle": 0.5
   },
   "simulation": {
     "MAX_PARTICLES": 4000000,

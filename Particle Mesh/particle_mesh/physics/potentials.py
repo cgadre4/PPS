@@ -28,7 +28,7 @@ class Crowding:
 
     @property
     def value(self) -> int:
-        """The held number, rounded, as of some recent poll(): what the panel shows."""
+        """The held number, rounded, as of some recent poll(): what the user is told."""
         return max(1, self._seen.value)
 
     def update(self, own: torch.Tensor, tile: float) -> torch.Tensor:

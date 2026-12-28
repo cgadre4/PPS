@@ -435,6 +435,11 @@ class SimulationEngine:
             self.pm_solver.solve_field(self.particles, self.potential, self.force_params)
             self.orbits.apply(self._turn)
 
+    @property
+    def is_full(self) -> bool:
+        """Whether there is no room for another particle, as far as it is known."""
+        return self.live_count >= self.capacity()
+
     def free_slots(self, wanted: int) -> int:
         """How many of `wanted` particles may be added. If not all, this first drops the ones that have left the mesh."""
         if self.num_active + wanted > self.capacity():

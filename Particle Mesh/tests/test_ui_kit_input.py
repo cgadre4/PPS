@@ -890,6 +890,53 @@ def test_the_shortcut_overlay_closes_with_escape_or_a_press_beside_it():
         d.let_go()
 
 
+def test_a_note_that_appears_ends_neither_a_drag_nor_a_press_nor_a_number():
+    """It is there because of the slider that is being dragged, or because of the simulation, at any time."""
+    d = Desk()
+    notes, build = [], d.inspector._build
+
+    def with_notes(panel):
+        widgets = build(panel)
+        for widget in widgets if notes else ():
+            widget.rect = widget.rect.moved(0, 24)
+        return [*[Text("note", Rect(16, 4, 236, 20), "Slow")] * len(notes), *widgets]
+    d.inspector._build, d.inspector._structure = with_notes, lambda: len(notes)
+
+    def note():
+        notes[:] = [] if notes else [1]
+        d.frame()
+        assert (d.inspector.get("note") is not None) == bool(notes)
+    d.hold(at=d.on_track("strength", .5))
+    note()
+    d.move(d.on_track("strength", 1)[0] + 50, d.at[1])
+    assert d.strength.get() == 100
+    note()
+    d.move(d.on_track("strength", 0)[0] - 50, d.at[1])
+    assert d.strength.get() == .01
+    d.let_go()
+    d.move(*CANVAS)
+    assert d.strength.get() == .01 and not d.ui.find("strength").pressed
+
+    d.frame(dt=1)
+    d.hold(at=d.ui.find("kind").option_centre(1))
+    note()
+    d.at = d.ui.find("kind").option_centre(1)
+    d.let_go()
+    assert d.force == 1
+
+    slider = d.ui.find("softening")
+    d.frame(dt=1)
+    d.hold(at=slider.panel.to_screen(*slider.number_box().centre))
+    d.let_go()
+    d.press("2", text="2")
+    note()
+    field, slider = d.inspector.editor, d.ui.find("softening")
+    assert field.rect == slider.field_box() and field in d.inspector.widgets
+    d.press("5", text="5")
+    d.press("enter")
+    assert d.softening.get() == 10 and not d.inspector.editor
+
+
 # ---- painting in stages
 
 

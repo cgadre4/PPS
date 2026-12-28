@@ -1,6 +1,6 @@
 """
-Everything the user can see, set and ask for, in one object. It knows neither a window nor ImGui: the keyboard
-(ui.input), the panel (ui.panel) and scripts all work on a Session, mostly through the table of commands (ui.commands).
+Everything the user can see, set and ask for, in one object. It knows neither a window nor a widget: the keys (ui.keymap),
+the cards (ui.app_ui) and scripts all work on a Session, mostly through the table of commands (ui.commands).
 """
 import math
 import os
@@ -64,6 +64,8 @@ class Session:
         self.quit = False                       # the app ends after this frame
         self._clock = clock
         self._quit_asked = -math.inf            # when Esc last found nothing to cancel
+        self._refusal = ""                      # why nothing, or not all, came of the last use of a tool
+        self._knows_the_key = False             # that brings the panels back
         self._owners = {"engine": engine, "controls": controls, "view": view}       # by ParamSpec.owner
 
     # ------------------------------------------------------------------ parameters
@@ -89,14 +91,12 @@ class Session:
         return self.renderer.legend
 
     def _aim(self):
-        """The camera, looking at the middle of what the panel leaves free."""
-        camera = self.camera
-        covered = self.settings.ui_width * camera.width if self.controls.ui_open else 0.0
-        camera.free_area = (covered, 0.0, float(camera.width), float(camera.height))
-        return camera
+        """The camera, looking at the middle of what the panels leave free."""
+        self.camera.free_area = self.free_area()
+        return self.camera
 
     def zoom_by(self, factor: float, seconds: float = 0.0) -> None:
-        """Zoom about the middle of the scene: for the panel, where the cursor points at no place in it."""
+        """Zoom about the middle of the scene: for the buttons, where the cursor points at no place in it."""
         camera = self._aim()
         camera.zoom_around_mouse(*camera.middle, factor, seconds)
 
@@ -151,8 +151,15 @@ class Session:
         anything that replaces the particles: what the end of a stroke does to the engine belongs to those of before."""
         return self.cancel_drag()
 
+    @property
+    def refused(self) -> bool:
+        """Whether the last use of a tool did not do all that was asked for, as long as the user is being told why."""
+        return bool(self._refusal) and any(notice.text == self._refusal for notice in self.notices.showing)
+
     def tell(self, outcome: Outcome) -> None:
         """Say why less has come of a request than was asked for, if so."""
+        if outcome.requested or outcome.reason:     # a brush that rests between two disks asks for nothing
+            self._refusal = outcome.reason
         if outcome.reason:
             self.notices.say(outcome.reason, "warning")
 
@@ -239,10 +246,6 @@ class Session:
         if name:
             self.notices.say(f"{name} can be spawned now")
 
-    def rescan_images(self) -> None:
-        self.images.rescan()
-        self.notices.say(f"Images found: {len(self.images.files)}")
-
     def spawn_image(self, path: str) -> None:
         """Add the particles that a picture stands for, as large as the window shows it."""
         camera, engine, name = self.camera, self.engine, os.path.basename(path)
@@ -263,18 +266,20 @@ class Session:
         else:
             self.notices.say(f"{name}: {format_number(outcome.done)} particles")
 
-    @property
-    def help_visible(self) -> bool:
-        """Whether the list of keys can be seen: it is in the panel."""
-        return self.controls.help_open and self.controls.ui_open
+    def toggle_panels(self) -> None:
+        """Hide the panels, or show them again. How to get them back is said once."""
+        self.controls.ui_open = not self.controls.ui_open
+        if not self.controls.ui_open and not self._knows_the_key:
+            self._knows_the_key = True
+            self.notices.say("Press M to show the panels")
 
     def cancel(self) -> None:
-        """End the drag that is going on, or close the help. If there is neither, ask whether to quit, and quit if that
+        """End the drag that is going on, or close what is open. If there is neither, ask whether to quit, and quit if that
         has just been asked: nothing is saved, so one Esc too many must not close the app."""
         if self.end_drag():
             self.notices.say("Cancelled")
-        elif self.help_visible:
-            self.controls.help_open = False
+        elif self.close_card():
+            pass
         elif self._clock() - self._quit_asked <= QUIT_SECONDS:
             self.quit = True
             return

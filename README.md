@@ -70,24 +70,29 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Esc | **Cancel or close**. End a drag, or close what is open; twice in a row: quit |
 | Ctrl+Q | **Quit**. Close the program |
 
-The card in the lower right corner says what the colours stand for, from the lowest to the highest value. Everything else is in
-the panel: what the colours show, palettes, exposure and contrast, forces and their
-strength, time scale, drag, gas, spawning from an image, resolution and frame rate cap.
+Around the scene are, at the top, the scene to start from (and pictures that become particles), undo, the time, and what is
+shown; on the left the tools; on the right the forces, gas, colours and resolution; and at the bottom the numbers of the
+simulation, the settings of the tool, and what the colours stand for. A click on the numbers shows all of them. The frame rate cap
+is behind the three dots.
+
+Drag a slider, or click its number to type one. A double click sets the default, and Shift makes a drag finer. Rest the
+pointer on anything to read what it does.
 
 What the brush paints depends on the force:
 
 - **Gravity, springs:** a disk that turns and holds its size (Spin 1).
-- **Coulomb:** positive charges, which push each other apart. The panel's Paint buttons switch to negative or mixed ones.
+- **Coulomb:** positive charges, which push each other apart. The brush can switch to negative or mixed ones (behind its
+  three dots).
 - **Lennard-Jones:** a piece of crystal, about 40 particles with the default brush, wherever there is room. A held brush
   fills every place once.
 
 **Gas** pushes back when it is compressed. Its sound speed is relative to how fast things move in the scene, so 0.5 does
 something visible with a hundred thousand particles and with a hundred million. A sound that is too fast for the time step is
-slowed down, and the panel says so.
+slowed down, and a line under it says so.
 
 ### Resolution
 
-Two multipliers trade detail for speed. The panel's RESOLUTION buttons change them while the app runs; the particles
+Two multipliers trade detail for speed. The section Resolution changes them while the app runs; the particles
 stay where they are.
 
 - **Physics x1, x2, x4, x8** makes the cells of the physics mesh that many times as large. On the desktop that is

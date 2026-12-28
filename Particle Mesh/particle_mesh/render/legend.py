@@ -8,7 +8,6 @@ from typing import NamedTuple
 import numpy as np
 import torch
 
-from particle_mesh.number_text import format_number
 from particle_mesh.runtime.device import Readback
 
 COLORS = 256                        # in the ramp
@@ -23,10 +22,6 @@ class Legend(NamedTuple):
     high: float
     # What is halfway along the colours: "linear", "log", or "directions", which go once around from the right
     scale: str = "linear"
-
-    @property
-    def text(self) -> str:
-        return f"{self.quantity}: {format_number(self.low)} to {format_number(self.high)} {self.unit}"
 
 
 class ColorScale(NamedTuple):

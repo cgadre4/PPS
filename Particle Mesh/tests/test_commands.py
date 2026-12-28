@@ -1,18 +1,13 @@
 """The tables of commands and keys: complete, without clashes, and every command works in both solvers."""
-import ast
 import copy
-import inspect
 import pathlib
-import re
 
 import pytest
 
-from fakes import FakeImGui
 from particle_mesh.params import PARAMS
-from particle_mesh.physics import registry
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
-from particle_mesh.ui import commands, keymap, panel, tools
+from particle_mesh.ui import commands, keymap, tools
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.input import GGUI_KEYS
 from particle_mesh.ui.keymap import GESTURES, KEYMAP, Chord
@@ -43,8 +38,7 @@ def test_every_command_is_complete():
     for id_, command in COMMANDS.items():
         assert command.id == id_ and command.label and command.group and command.help and command.refusal, id_
     labels = [command.label for command in COMMANDS.values()]
-    assert len(set(labels)) == len(labels)              # ImGui tells its widgets apart by them
-    assert not any("#" in label for label in labels)
+    assert len(set(labels)) == len(labels)              # what a message or a tooltip says has to be clear
 
 
 def test_every_key_means_one_thing():
@@ -146,67 +140,3 @@ def test_the_session_reaches_every_parameter(session):
         assert session.param(key) == spec.from_unit(0.3), key
         session.set_param(key, spec.high + 1.0)
         assert session.param(key) == spec.high, key
-
-
-# ---- the panel
-
-class RecordingGui(FakeImGui):
-    """Counts widgets, and notes every label that is used twice in a frame."""
-
-    def __init__(self):
-        super().__init__({})
-        self.labels = []
-
-    def button(self, label):
-        self.labels.append(label)
-        return False
-
-    def checkbox(self, label, value):
-        self.labels.append(label)
-        assert type(value) is bool
-        return value
-
-    def slider_float(self, label, value, lo, hi):
-        self.labels.append(label.split("###")[-1])
-        return super().slider_float(label, value, lo, hi)
-
-
-@BOTH
-def test_every_section_draws_and_everything_is_somewhere(session):
-    """In some state of the panel there is a widget for every parameter of the engine and every choice."""
-    engine, seen = session.engine, set()
-    for potential in registry.POTENTIALS:
-        for model in registry.GAS_MODELS:
-            engine.potential_type, engine.pressure_model = potential, model
-            gui = RecordingGui()
-            panel.Panel().render(gui, session)
-            assert len(set(gui.labels)) == len(gui.labels)
-            seen |= set(gui.labels)
-    if engine.solver.has_field:
-        assert set(PARAMS) <= seen
-        assert {command.label for command in COMMANDS.values()} - seen == {
-            "Show the panels", "Cancel or close", "Previous colours", "Next colours", "Next colour mode"}
-    for section in panel.SECTIONS:
-        gui = RecordingGui()
-        if section.visible(session):
-            section.draw(gui, session)
-            assert gui.labels or gui.texts, section.title
-
-
-# What the panel may call on the parts of a session, because it changes nothing
-READING = {"engine.capacity"}
-
-
-def test_the_panel_holds_no_logic():
-    """It sets nothing itself, not even through the images, and knows no potential by its name; its sections stay small."""
-    tree = ast.parse(inspect.getsource(panel))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute | ast.Subscript) and isinstance(node.ctx, ast.Store):
-            assert ast.unparse(node) == "self.sections"
-        if isinstance(node, ast.Call):
-            called = ast.unparse(node.func)
-            assert not re.search(r"\b(engine|controls|view|camera|images|playback|history)\.\w+$", called) or called in READING
-        if isinstance(node, ast.Constant):
-            assert node.value not in registry.POTENTIALS and node.value not in registry.GAS_MODELS, node.value
-        if isinstance(node, ast.ClassDef):
-            assert node.end_lineno - node.lineno < 40, node.name

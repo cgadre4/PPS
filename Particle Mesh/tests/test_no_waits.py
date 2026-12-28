@@ -18,8 +18,9 @@ from particle_mesh.render.follow import EVERY
 from particle_mesh.render.legend import LegendRamp
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.render.ui_tiles import Ring, UiTiles
+from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.view_state import ViewState
-from support import DEVICE
+from support import DEVICE, make_session
 
 # With the machine's settings: the field solve of the 8192 mesh is not the one of the smaller meshes
 pytestmark = [pytest.mark.machine,
@@ -103,6 +104,20 @@ class Scene:
             screen = np.zeros((self.camera.height, self.camera.width, 4), np.uint8)
             self.interface.put(SimpleNamespace(x=0, y=0, pixels=screen))
         self.draw_with_an_interface()
+
+    def draw_with_the_cards(self):
+        """The real ones, over glass: a slider moves, sections and cards come and go, and there is something to tell."""
+        if not hasattr(self, "app_ui"):
+            session = make_session(self.eng, camera=self.camera, renderer=self.renderer, palettes=self.palettes)
+            self.app_ui, self.now = AppUi(session), 0.0
+            self.interface = UiTiles(self.camera.width, self.camera.height, self.app_ui.ui.scale)
+        controls, notices = self.app_ui.session.controls, self.app_ui.session.notices
+        controls.radius += 1.0
+        controls.ui_open = not controls.ui_open
+        notices.say("There is something to tell")
+        self.now += 1.0
+        self.app_ui.draw(self.interface, self.now)
+        self.draw()
 
     def draw_with_an_interface(self):
         self.shade = 255 - getattr(self, "shade", 128)
@@ -310,7 +325,8 @@ class Scene:
         self.step()
 
 
-@pytest.mark.parametrize("action", ["step", "draw", "draw_with_tiles", "draw_with_torch", "zoom_and_draw", "zoom_deeper_and_draw",
+@pytest.mark.parametrize("action", ["step", "draw", "draw_with_tiles", "draw_with_torch", "draw_with_the_cards",
+                                    "zoom_and_draw", "zoom_deeper_and_draw",
                                     "fit_and_draw_the_edge", "draw_without_dots", "change_palette_and_draw",
                                     "zoom_with_arrows", "cover_the_arrows", "measure_the_forces",
                                     "zoom_the_potential", "measure_the_potential",

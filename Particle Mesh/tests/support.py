@@ -68,6 +68,12 @@ def make_engine(n=0, solver='pm', settings=TEST_SETTINGS, device=None, **overrid
     return eng
 
 
+# The commands that no card and no menu has, and why
+NO_WIDGET = {"cancel": "Esc", "slower": "the slider of the time scale", "faster": "the slider of the time scale",
+             "color_by_next": "a key for what the choice shows at once", "palette_previous": "likewise",
+             "palette_next": "likewise"}
+
+
 def make_session(engine, settings=TEST_SETTINGS, camera=None, renderer=None, palettes=None, **options):
     """A ui.session.Session around an engine (or something like one), without a window. renderer: default, one that has a
     picture and nothing else. options: of the Session; without images, its folder is empty and the file dialog a stand-in."""

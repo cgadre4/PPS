@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from fakes import NoPaint
 from particle_mesh.params import PARAMS
 from particle_mesh.physics import registry
 from particle_mesh.render.camera import SimulationCamera
@@ -14,20 +15,16 @@ from particle_mesh.ui.adapters import CommandAction, ParamValue
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.image_loader import Images
+from particle_mesh.ui.kit import fonts
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.widgets.base import Ctx
 from particle_mesh.ui.menus import MORE_MENU, SCENE_MENU
-from particle_mesh.ui.screens.bottom import legend_ticks
 from particle_mesh.ui.tools import TOOLS
-from support import TEST_SETTINGS, make_engine, make_session
+from support import NO_WIDGET, TEST_SETTINGS, make_engine, make_session
 
 SIZES = (3840, 2160), (2880, 1800), (2560, 1440), (1920, 1080), (1600, 900), (1280, 720)
 SOLVERS = "pm", "nbody"
-# The commands that no card and no menu has, and why
-NO_WIDGET = {"cancel": "Esc", "slower": "the slider of the time scale", "faster": "the slider of the time scale",
-             "color_by_next": "a key for what the choice shows at once", "palette_previous": "likewise",
-             "palette_next": "likewise"}
 # What belongs to the user interface alone: it opens something, and is in no table
 OWN = {"scene", "more", "status", "options.more"}
 LEGEND = Legend("Density", "per px at zoom 1", 1.0, 87.0, "log")
@@ -140,7 +137,7 @@ def test_every_row_of_the_tables_can_be_reached(interface):
             assert offered == wanted and len(set(offered)) == len(offered)
             seen |= set(offered)
     assert values == set(PARAMS)
-    assert set(COMMANDS) - seen - {"image.rescan"} == set(NO_WIDGET)
+    assert set(COMMANDS) - seen == set(NO_WIDGET)
     assert OWN <= seen
 
 
@@ -154,13 +151,6 @@ def test_what_the_solver_can_never_do_is_not_there(interface):
 
 
 # ---- where the cards are
-
-class NoPaint:
-    """A painter that paints nothing: only which texts are cut is of interest."""
-
-    def __getattr__(self, name):
-        return lambda *a, **k: 0.0
-
 
 def _cut(panel, scale):
     texts = []
@@ -189,6 +179,41 @@ def test_no_card_lies_on_another_and_no_text_is_cut(interface, monkeypatch, solv
                 assert not _cut(panel, ui.ui.scale), (panel.name, potential, tool)
             for a, b in itertools.combinations(panels, 2):
                 assert not a.rect.inset(-3).overlaps(b.rect.inset(-3)), (a.name, b.name, potential, tool)
+
+
+@pytest.fixture
+def without_segoe():
+    fonts.use_fallback(True)
+    yield
+    fonts.use_fallback(False)
+
+
+def test_the_numbers_fit_at_both_ends_also_in_another_font(interface, without_segoe):
+    for solver, kind in (("pm", "lennard_jones"), ("nbody", "coulomb")):
+        ui = interface(solver)
+        ui.session.engine.set_potential(kind)
+        ui._parts.opened = {"details", "options"}
+        sliders = [widget for panel in follow(ui) for widget in panel.widgets if hasattr(widget, "value")]
+        assert len(sliders) > 12
+        for end in (0.0, 1.0):
+            for slider in sliders:
+                slider.value.set(slider.value.from_unit(end))
+            assert not [_cut(panel, ui.ui.scale) for panel in follow(ui) if _cut(panel, ui.ui.scale)], (solver, end)
+
+
+def test_the_longest_inspector_scrolls_in_a_low_window(interface):
+    ui = interface(size=(1280, 720))
+    ui.session.engine.set_potential("lennard_jones")
+    draw(ui)
+    assert ui.inspector.scroll_limit > 0
+    ui.inspector.reveal(ui.ui.find("render.cells"))
+    place, card = ui.ui.find("render.cells").on_screen(), ui.inspector.rect
+    assert card.y <= place.y and place.bottom <= card.bottom
+
+
+def test_a_window_that_is_too_small_gets_smaller_cards(interface):
+    ui = interface(size=(640, 480))
+    assert ui.ui.scale == 0.5 and all(panel.rect.right <= 1280 for panel in follow(ui))
 
 
 def test_the_overlay_fits_every_window(interface):
@@ -343,15 +368,39 @@ def test_the_curve_shows_the_last_frames(interface):
     assert len(ui._curve) == 48 and max(ui._curve) == ui._curve[-1] > 2 * min(ui._curve)
 
 
-def test_the_ticks_of_a_legend():
-    def ticks(scale, low, high):
-        return legend_ticks(LEGEND._replace(scale=scale, low=low, high=high))
-    assert ticks("log", 1.0, 100.0) == [(0.0, "1"), (0.5, "10"), (1.0, "100")]
-    assert ticks("linear", -4.0, 4.0) == [(0.0, "-4"), (0.5, "0"), (1.0, "4")]
-    assert [text for _, text in ticks("directions", 0.0, 360.0)] == ["right", "up", "left", "down", "right"]
+def test_the_legend_follows_the_picture(interface):
+    ui = interface()
+    renderer = ui.session.renderer
+
+    def shown(seconds=0.0):
+        draw(ui, seconds=seconds)
+        return ui.legend.visible, ui._shown.legend and ui._shown.legend.high
+    assert shown() == (True, 87.0)
+    renderer.legend = LEGEND._replace(high=99.0)
+    assert shown(0.1) == (True, 87.0) and shown(0.2) == (True, 99.0)        # not in every frame, one could not read it
+    renderer.legend = Legend("Speed", "units/s", 0.0, 9.0)
+    assert shown() == (True, 9.0)                                           # something else: at once
+    renderer.legend = None
+    assert shown()[1] is None and "legend.bar" not in {widget.key for widget in ui.legend.widgets}
 
 
 def test_nothing_is_handed_over_when_nothing_changes(interface):
     ui = interface()
     draw(ui, 80)                                                # the overlay is painted by then
     assert draw(ui, 10, seconds=1e-4).layers == []
+
+
+def test_a_message_moves_up_when_a_card_opens_where_it_is(interface):
+    ui = interface(size=(1280, 720))
+    assert ui.options.has_more
+    ui.session.notices.say("There is something to tell", seconds=60.0)
+    draw(ui, 20)
+    message, = ui.ui.floating.toasts.panels
+    assert message.rect.bottom < ui.options.bar.rect.y
+    press(ui, "options.more")
+    draw(ui, 20)
+    message, = ui.ui.floating.toasts.panels
+    assert ui.options.card.visible and message.rect.bottom < ui.options.card.rect.y
+    press(ui, "options.more")
+    draw(ui, 20)
+    assert ui.ui.floating.toasts.panels[0].rect.bottom > ui.options.card.rect.y

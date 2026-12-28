@@ -192,7 +192,6 @@ class Settings:
     height: int = option(1800, "display", "HEIGHT", low=200)
     fps_target: float = option(120.0, "display", "FPS_TARGET", low=1)               # a frame simulates 1 / FPS_TARGET s
     fps_cap: float | None = option(None, "display", "FPS_CAP", low=0, optional=float)   # 0: none; None: FPS_TARGET
-    ui_width: float = option(0.15, "display", "ui_width", low=0, high=1)            # of the window's width
     arrow_length_scale: float = option(1.0, "display", "arrow_length_scale", low=0)
     arrow_head_size: float = option(0.35, "display", "arrow_head_size", low=0)      # of the shaft
     arrow_head_angle: float = option(0.5, "display", "arrow_head_angle")            # radians
@@ -307,7 +306,9 @@ _SECTIONS = {"display": {}, "simulation": {}, "sliders": {name: name for name in
 for _name, _option in _OPTIONS.items():
     _SECTIONS[_option.section][_option.key] = _name         # section -> key -> Settings field (or slider)
 # Keys of older versions, and what a local config that still has one is told to do
-_REMOVED = {("display", "FONT_SIZE"): "delete the line", ("simulation", "TORCH_COMPILE"): "delete the line",
+_REMOVED = {("display", "FONT_SIZE"): "delete the line",
+            ("display", "ui_width"): "delete the line: the panels lie over the picture",
+            ("simulation", "TORCH_COMPILE"): "delete the line",
             ("simulation", "RENDER_CELL_SIZE"): "use RENDER_CELL_MULTIPLIER",
             ("simulation", "MIN_LOG_DENSITY"): "a single particle is always visible now",
             ("simulation", "MAX_LOG_DENSITY"): "the exposure is automatic now; the slider exposure adds to it",

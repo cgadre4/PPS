@@ -169,7 +169,7 @@ def test_the_fps_cap_may_be_null(value, stored):
     ("simulation", "TAICHI_BACKEND", "metal", 'must be one of null, "cuda", "vulkan", "opengl", "cpu", not "metal"'),
     ("display", "OVERLAP_FRAMES", 1, 'must be one of "auto", true, false, not 1'),
     ("display", "HOLD_UPLOAD_HEAP", True, 'must be one of "auto", false, not true'),
-    ("display", "ui_width", 1.2, "must be at most 1, not 1.2"),
+    ("display", "ui_width", 0.15, "removed; delete the line: the panels lie over the picture"),
     ("display", "FONT_SIZE", 16, "removed; delete the line"),
     ("simulation", "TORCH_COMPILE", False, "removed; delete the line"),
     ("simulation", "SOLVR", "pm", "unknown key; did you mean SOLVER?"),

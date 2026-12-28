@@ -5,10 +5,10 @@ import numpy as np
 import pytest
 import taichi as ti
 
-from fakes import CTRL, LMB, MMB, OPENER, PANEL, RMB, SCENE, SPACE, FakeEngine, FakeHook, FakeWindow, H, Hands, ToolNotes, W
+from fakes import CTRL, LMB, MMB, PANEL, RMB, SCENE, SPACE, FakeEngine, FakeHook, FakeWindow, H, Hands, ToolNotes, W
+from particle_mesh.physics.outcome import Outcome
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.ui.canvas_layer import KEY_ZOOM_RATE, WHEEL_ZOOM_STEP
-from particle_mesh.ui.gestures import Gesture
+from particle_mesh.ui.canvas_layer import KEY_ZOOM_RATE, RING_COLORS, WHEEL_ZOOM_STEP, Gesture
 from particle_mesh.ui.input import COMMAND_KEYS, HELD_KEYS, MAX_KEY_DT, InputReader, KeyEdges
 from particle_mesh.ui.kit.events import KeyPress
 from support import TEST_SETTINGS, WORLD_H, WORLD_W, make_session
@@ -44,17 +44,15 @@ def test_pm_only_toggles_ignored_in_nbody(rig):
     assert not rig.view.show_potential and not rig.view.show_field
 
 
-def test_m_hides_the_panel_and_a_button_brings_it_back(rig):
-    rig.frame(held={'m'})
-    assert not rig.controls.ui_open
-    rig.frame(held=(), cursor=OPENER)
-    assert not rig.controls.ui_open and rig.hands.router.over(rig.hands.cards)
-    assert not rig.frame(held={LMB}, cursor=OPENER).spawn
-    assert not rig.controls.ui_open
-    rig.frame(held=())
-    assert rig.controls.ui_open and rig.hands.router.over(rig.hands.cards)
-    rig.frame()
-    assert rig.hands.router.over(rig.hands.panel)
+def test_m_hides_the_panels_and_says_once_how_to_get_them_back(rig):
+    hint, notices = "Press M to show the panels", rig.session.notices
+    for is_open in (False, True, False):
+        rig.frame(held={'m'})
+        rig.frame()
+        assert rig.controls.ui_open == is_open
+        assert [notice.text for notice in notices.showing] == ([hint] if rig.clock.t < 4.0 else [])
+        rig.clock.t += 5.0
+    assert rig.frame(held={LMB}, cursor=PANEL).spawn        # it is not in the way any more
 
 
 def test_the_second_escape_quits(rig):
@@ -93,20 +91,6 @@ def test_escape_first_cancels_whatever_there_is(rig):
     assert escape()
 
 
-def test_help_that_cannot_be_seen_does_not_count(rig):
-    """M hid the panel, and the list with it."""
-    def tap(key):
-        rig.frame(held={key})
-        rig.frame()
-        return rig.controls.ui_open, rig.controls.help_open
-    assert tap("h") == (True, True) and tap("m") == (False, True)
-    assert tap("h") == (True, True) and tap("h") == (True, False)
-    tap("h")
-    tap("m")
-    tap(ti.ui.ESCAPE)
-    assert rig.session.notices.current.text == "Press Esc again to quit"
-
-
 def test_ctrl_q_quits_and_q_does_not(rig):
     rig.frame(held={"q"})
     rig.frame()
@@ -115,54 +99,17 @@ def test_ctrl_q_quits_and_q_does_not(rig):
     assert rig.session.quit
 
 
-def test_what_is_typed_into_a_slider_runs_no_command(rig):
-    """ImGui opens a text field on Ctrl + click and sees the same keys as we do."""
-    def tap(key):
-        z = rig.camera.zoom
-        rig.frame(held={key})
-        rig.frame()
-        return rig.view.show_field or rig.session.quit or rig.camera.zoom != z or rig.session.notices.current is not None
-    rig.frame(held={ti.ui.CTRL})
-    rig.frame(held={ti.ui.CTRL, LMB}, cursor=PANEL)
+def test_what_a_panel_wants_runs_no_command(rig):
+    """While a number is being typed, for example."""
+    rig.hands.panel.wants_keys = True
+    rig.frame(held={"f", ti.ui.UP})
+    assert not rig.view.show_field and rig.camera.zoom == 1.0
+    rig.hands.panel.wants_keys = False
+    rig.frame(held={ti.ui.UP})
+    assert rig.camera.zoom == 1.0                   # held since then: it needs a press of its own
     rig.frame()
-    assert not any(map(tap, ("f", ti.ui.TAB, ti.ui.UP, ti.ui.RIGHT, ti.ui.RETURN)))
-    assert tap("f")                                 # Enter was the end of it
-    rig.view.show_field = False
-    rig.frame(held={ti.ui.CTRL, LMB}, cursor=PANEL)
-    rig.frame()
-    assert not tap(ti.ui.ESCAPE)                    # this one closed the text field
-    rig.frame(held={ti.ui.CTRL, LMB}, cursor=PANEL)
-    rig.frame()
-    rig.frame(held={LMB}, cursor=PANEL)             # so does a click anywhere
-    rig.frame()
-    assert tap("f")
-    rig.view.show_field = False
-    rig.frame(held={ti.ui.CTRL, LMB}, cursor=SCENE)     # a zoom drag, no text field
-    rig.frame()
-    assert tap("f")
-
-
-def test_tab_opens_a_text_field_only_while_the_panel_has_the_focus(rig):
-    """As in ImGui: after the panel appeared or was clicked, and not after a click on the scene."""
-    def typed():
-        for key in (ti.ui.TAB, "f"):
-            rig.frame(held={key})
-            rig.frame()
-        shown, rig.view.show_field = rig.view.show_field, False
-        rig.frame(held={ti.ui.RETURN})
-        rig.frame()
-        return not shown
-    assert typed() and typed()                      # it has it from the start
-    rig.frame(held={MMB}, cursor=SCENE)
-    rig.frame()
-    assert not typed()
-    rig.frame(held={LMB}, cursor=PANEL)
-    rig.frame()
-    assert typed()
-    for open_ in (False, True):
-        rig.frame(held={"m"}, cursor=SCENE)
-        rig.frame()
-        assert rig.controls.ui_open == open_ and typed() == open_
+    rig.frame(held={"f", ti.ui.UP})
+    assert rig.view.show_field and rig.camera.zoom > 1.0
 
 
 def test_the_right_ctrl_key_is_one_too():
@@ -171,10 +118,9 @@ def test_the_right_ctrl_key_is_one_too():
     hands = Hands(session, hook, ToolNotes())
     hook.ctrl = True
     hands.frame({LMB}, PANEL)
-    hook.ctrl, hook.keys = False, [KeyPress("n")]
+    state, active = hands.panel.seen
+    assert state.ctrl and state.left and active
     hands.frame(())
-    assert not session.playback.paused              # it was typed into the text field
-    hook.ctrl = True
     assert not hands.frame({LMB}, SCENE).spawn and hands.canvas.gesture.owner is Gesture.ZOOM
 
 
@@ -271,11 +217,59 @@ def test_brush_ring_stays_put_while_resizing(rig):
         assert rig.hands.canvas.ring.radius == rig.controls.radius
         x, y = rig.hands.canvas.ring.centre
         return x / W, 1.0 - y / H
+    rig.frame()
     assert ring((), (0.4, 0.5)) == pytest.approx((0.4, 0.5))                  # follows the cursor
     assert ring({ti.ui.CTRL, ti.ui.RMB}, (0.6, 0.5)) == pytest.approx((0.6, 0.5))
     assert ring({ti.ui.CTRL, ti.ui.RMB}, (0.62, 0.6)) == pytest.approx((0.6, 0.5))
     assert ring({ti.ui.CTRL, ti.ui.RMB}, (0.7, 0.8)) == pytest.approx((0.6, 0.5))
     assert ring((), (0.7, 0.8)) == pytest.approx((0.7, 0.8))                  # released: follows again
+
+
+def test_the_ring_is_there_only_where_the_brush_would_work(rig):
+    """Not before the mouse was moved, not over a panel, and not while the view moves."""
+    canvas = rig.hands.canvas
+
+    def there(*held, at=SCENE):
+        rig.frame(held=held, cursor=at)
+        return canvas.ring is not None
+    assert not there() and there(at=(0.4, 0.5)) and there()
+    assert not there(at=PANEL) and there(LMB, at=(0.6, 0.5)) and not there(LMB, at=PANEL) and there()
+    assert not there(MMB) and there() and not there(CTRL, LMB) and there()
+    assert there(CTRL, RMB) and there(CTRL, RMB, at=PANEL)          # it stays where the resize began
+
+
+def test_the_ring_warns_when_nothing_can_be_added(rig):
+    def color(*held):
+        rig.frame(held=held, cursor=(0.5, 0.4 + 0.1 * len(held)))
+        return next(name for name, value in RING_COLORS.items() if value == rig.hands.canvas.ring.color)
+    rig.frame()
+    assert color() == "accent"
+    rig.session.tell(Outcome(10, 0, "The brush is outside the mesh"))
+    rig.session.tell(Outcome(0, 0))                 # between two disks of a stroke
+    assert color() == "warning" and color(RMB) == "danger" and color() == "warning"
+    rig.clock.t += 5.0                              # nobody says so any more
+    assert color() == "accent"
+    rig.session.tell(Outcome(10, 0, "The brush is outside the mesh"))
+    rig.session.tell(Outcome(10, 10, ""))
+    assert color() == "accent"
+    rig.engine.is_full = True
+    assert color() == "warning"
+
+
+def test_a_resize_says_how_large_the_brush_is(rig):
+    """And what a click would add. Below the ring, where the pointer is not."""
+    canvas = rig.hands.canvas
+    rig.controls.radius, rig.controls.spawn_density = 100.0, 1.0
+    rig.frame()
+    rig.frame(cursor=(0.4, 0.5))
+    assert canvas.tag is None
+    rig.frame(held={CTRL, RMB})
+    assert canvas.tag == ("100 px, 31.4 k particles", 0.4 * W, pytest.approx(0.5 * H + 100.0 + 0.02 * H))
+    rig.frame()
+    assert canvas.tag is None
+    rig.controls.tool = "erase"
+    rig.frame(held={CTRL, RMB})
+    assert canvas.tag[0] == "100 px"
 
 
 def test_z_no_longer_steers_the_view(rig):
@@ -351,14 +345,6 @@ def test_view_drags_that_start_on_the_panel_do_nothing(rig, held):
         intent = rig.frame(held=held, cursor=cursor)
         assert not intent.spawn and not intent.erase
     assert (cam.cam_x, cam.cam_y, cam.zoom, rig.controls.radius) == before
-
-
-def test_a_press_on_the_button_dragged_away_does_nothing(rig):
-    rig.controls.ui_open = False
-    for x in (OPENER[0], 0.1, 0.5):
-        assert not rig.frame(held={LMB}, cursor=(x, OPENER[1])).spawn
-    rig.frame(held=())
-    assert not rig.controls.ui_open and rig.frame(held={LMB}).spawn
 
 
 def test_a_brush_drag_pauses_over_the_panel(rig):
@@ -493,7 +479,7 @@ def test_a_drag_that_is_held_still_does_not_stop_a_reset(rig, held):
 
 def test_wheel_over_the_panel_does_not_zoom(rig):
     z0 = rig.camera.zoom
-    rig.frame(cursor=(0.05, 0.5), notches=3.0)                     # over the panel: ImGui scrolls instead
+    rig.frame(cursor=(0.05, 0.5), notches=3.0)                     # over the panel, which may scroll
     rig.frame(cursor=(0.6, 0.5))                                   # the notches were consumed, not deferred
     assert rig.camera.zoom == z0
 
@@ -512,7 +498,7 @@ def test_r_resets_camera(rig):
     rig.frame(held={'r'})
     rig.settle()
     ref = SimulationCamera(W, H, 8192, 8192)
-    ref.free_area = (TEST_SETTINGS.ui_width * W, 0.0, W, H)         # beside the panel
+    ref.free_area = (0.15 * W, 0.0, W, H)                           # beside the panel
     ref.reset()
     assert (rig.camera.cam_x, rig.camera.cam_y, rig.camera.zoom) == (ref.cam_x, ref.cam_y, ref.zoom)
 

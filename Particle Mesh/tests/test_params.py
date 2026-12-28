@@ -21,7 +21,7 @@ def test_the_scale_of_every_parameter(spec):
     assert [spec.to_unit(value) for value in values] == pytest.approx([k / 20 for k in range(21)])
     assert (spec.clamp(spec.low - 1.0), spec.clamp(spec.high + 1.0), spec.clamp(spec.default)) == (
         spec.low, spec.high, spec.default)
-    assert spec.label and not {"#"} & set(spec.label)           # ImGui gives ## a meaning
+    assert spec.label
 
 
 def test_a_log_scale_has_equal_ratios():

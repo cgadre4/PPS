@@ -82,15 +82,24 @@ class Panel:
         return next((w for w in self.widgets if w.key == key), None)
 
     def rebuild(self) -> None:
-        """Makes the widgets again. One with the same key as before keeps the focus."""
+        """Makes the widgets again. One with the same key as before keeps the focus. The one that is being pressed
+        stays, and so does a number that is being typed: a note that appears must not end them."""
         focused = {w.key for w in self.widgets if w.focused}
+        pressed, field = {w.key: w for w in self.widgets if w.pressed}, self.editor
         for widget in self.widgets:
             widget.panel = None
         self.widgets, self.editor = [], None
         self._built_for = self._structure() if self._structure else None
-        self.add(*self._build(self))
+        made = list(self._build(self))
+        for i, widget in enumerate(made):
+            if type(held := pressed.get(widget.key)) is type(widget):
+                held.rect, made[i] = widget.rect, held
+        self.add(*made)
         for widget in self.widgets:
             widget.focused = widget.key in focused
+        if field and hasattr(slider := self.get(field.key.removesuffix(".edit")), "field_box"):
+            field.rect, self.editor = slider.field_box(), field
+            self.add(field)
 
     def is_open(self, section: str) -> bool:
         return section not in self.folded

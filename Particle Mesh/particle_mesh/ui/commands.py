@@ -1,7 +1,7 @@
 """
 Everything the user can ask for that is not a number on a slider, as one table. A key (ui.keymap) and a widget of the
-panel (ui.panel) both just run a command, so they always do the same. A new command is a new row, plus its key and its
-place in the panel. Choices between the rows of another table (tools, scenes, potentials) make their own rows.
+card (ui.screens) both just run a command, so they always do the same. A new command is a new row, plus its key and its
+place on a card or in a menu. Choices between the rows of another table (tools, scenes, potentials) make their own rows.
 """
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -101,13 +101,6 @@ def _reset_view(session):
     session.notices.say("View reset")
 
 
-def _toggle_help(session):
-    controls = session.controls
-    controls.help_open = not session.help_visible
-    if controls.help_open:
-        controls.ui_open = True         # that is where the list is
-
-
 def _quit(session):
     session.quit = True
 
@@ -121,7 +114,7 @@ def _use_tool(tool):
     def choose(session):
         session.controls.tool = tool.key
         if not session.controls.ui_open:        # nothing else shows which one it is
-            session.notices.say(tool.label)
+            session.notices.say(tool.label, seconds=2.2)
     return choose
 
 
@@ -210,12 +203,10 @@ def build() -> Mapping[str, Command]:
                 **_flip("engine", "uniform_spawn")),
         Command("image.browse", "Choose a picture...", "Image", "Offer a picture from any folder",
                 lambda s: s.browse_image()),
-        Command("image.rescan", "Rescan Images", "Image", "Look for new pictures in the working folder",
-                lambda s: s.rescan_images()),
         Command("toggle_panel", "Show the panels", "Program", "Hide them for a view of the scene alone",
-                **_flip("controls", "ui_open")),
-        Command("help", "Keys and mouse", "Program", "What every key and every button does", _toggle_help,
-                active=lambda s: s.help_visible),
+                Session.toggle_panels, active=lambda s: s.controls.ui_open),
+        Command("help", "Keys and mouse", "Program", "What every key and every button does",
+                **_flip("controls", "help_open")),
         Command("cancel", "Cancel or close", "Program", "End a drag, or close what is open; twice in a row: quit",
                 Session.cancel),
         Command("quit", "Quit", "Program", "Close the program", _quit),

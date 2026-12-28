@@ -1,6 +1,6 @@
 """
 What the left button does in the scene, as one table. A new tool is a new row: its command, its key, the help and its place
-in the panel follow from that. ui.canvas_layer calls a tool from press to release; nothing here knows a button.
+on the screen follow from that. ui.canvas_layer calls a tool from press to release; nothing here knows a button.
 """
 import math
 from collections.abc import Callable, Mapping
@@ -51,6 +51,7 @@ class Tool:
     choices: tuple[tuple[str, ...], ...] = ()       # groups of commands that belong to it, each a choice or a switch
     size: str | None = "brush_radius"               # the parameter that Ctrl + right drag changes. None: it has no size
     note: Callable[[Session], str] = lambda session: ""     # what to know about it now, in a sentence
+    adds: Callable[[Session], str] | None = None    # how many particles one use adds. None: it adds none
     ring: str | None = "accent"                     # the colour role of the ring around the pointer. None: there is none
     enabled: Callable[[Session], bool] = lambda session: True
     refusal: str = "Not possible now"
@@ -131,7 +132,8 @@ def _reaches(session, spot):
 TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
     Tool("paint", "Paint", "A click adds a disk of particles. Hold or drag to spray more", "spray", "1", PaintUse,
          params=("brush_radius", "spawn_velocity", "spawn_density", "spawn_rate"),
-         choices=(("spawn_mode",), ("charge.plus", "charge.minus", "charge.mixed")), note=readouts.stamp),
+         choices=(("spawn_mode",), ("charge.plus", "charge.minus", "charge.mixed")), note=readouts.stamp,
+         adds=readouts.brush_count),
     Tool("erase", "Erase", "Remove all particles under the brush. The right button does this with every tool", "erase", "2",
          EraseUse, params=("brush_radius",), ring="danger"),
     Tool("move", "Move view", "Drag the picture. With every other tool: middle drag, or Space and left drag", "hand", "4",

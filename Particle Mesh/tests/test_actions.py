@@ -1,5 +1,5 @@
 """Every user action and the extremes of every slider, through the real App.frame, in both solvers: no crash, no
-broken invariant, full panel coverage. Each scenario runs tests/headless_actions.py in a subprocess (GGUI allows
+broken invariant, every widget used. Each scenario runs tests/headless_actions.py in a subprocess (GGUI allows
 one window per process). The script also runs in a visible window: python tests/headless_actions.py pm --visible"""
 import json
 import os
@@ -9,8 +9,6 @@ import sys
 import pytest
 
 HARNESS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "headless_actions.py")
-# Opens a file dialog, so the script cannot press it (the image-spawn path behind it is covered by the folder scan)
-NOT_SCRIPTABLE = {"Choose a picture..."}
 
 pytestmark = pytest.mark.actions
 
@@ -26,6 +24,6 @@ def test_every_action_and_extreme(solver):
     assert r["ok"], "\n".join(r["failures"])
     assert proc.returncode == 0
     assert r["commands_never_run"] == []
-    assert set(r["buttons_never_pressed"]) <= NOT_SCRIPTABLE, r["buttons_never_pressed"]
+    assert r["widgets_never_pressed"] == []
     assert r["sliders_never_set"] == []
     assert r["min_zoom"] > 0 and r["max_zoom"] >= 1000.0

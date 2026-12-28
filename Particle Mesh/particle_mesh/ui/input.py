@@ -81,7 +81,7 @@ class InputReader:
         presses = (*presses, *[KeyPress("?")] * ("?" in text))
         self.window.get_events()        # GGUI keeps them until somebody takes them
         x, y = self.window.get_cursor_pos()
-        # GGUI knows only the left Ctrl key, ImGui both
+        # GGUI knows only the left Ctrl key
         ctrl = keys.held(ti.ui.CTRL) or (hook is not None and hook.ctrl_held())
         pointer = PointerState(x * self.width, (1.0 - y) * self.height, keys.held(ti.ui.LMB), keys.held(ti.ui.RMB),
                                keys.held(ti.ui.MMB), ctrl, keys.held(ti.ui.SHIFT), self.wheel(), now, keys.held(ti.ui.SPACE))

@@ -7,9 +7,9 @@ import torch
 
 from fakes import SCENE
 from particle_mesh.ui import commands
-from particle_mesh.ui.gestures import Tap
 from particle_mesh.ui.kit.events import KeyPress
 from particle_mesh.ui.playback import SPEEDS, Playback, next_speed
+from particle_mesh.ui.router import Tap
 from particle_mesh.view_state import ViewWindow
 from support import TEST_SETTINGS, WORLD_H, WORLD_W, make_session
 from test_presenter import PublicCanvas, make_app
@@ -95,18 +95,6 @@ def test_space_pauses_when_it_is_let_go(rig):  # noqa: F811
     rig.frame(held={LMB, SPACE})
     rig.frame(held={LMB})
     assert paused()
-
-
-def test_what_is_typed_into_a_slider_does_not_touch_the_time(rig):  # noqa: F811
-    rig.frame(held={ti.ui.CTRL}, cursor=(0.05, 0.5))
-    rig.frame(held={ti.ui.CTRL, LMB})
-    rig.frame()
-    for key in (SPACE, "j", "n", ti.ui.RETURN):
-        rig.frame(held={key})
-        rig.frame()
-    assert not rig.session.playback.paused and rig.session.param("time_scale") == 1.0
-    rig.frame(held={"j"})
-    assert rig.session.param("time_scale") == 0.5
 
 
 def test_the_keys_for_the_time():

@@ -1,5 +1,5 @@
 """
-User-controlled values shared by the input handler, the panel and the frame loop.
+User-controlled values shared by the commands, the cards and the frame loop.
 """
 from dataclasses import dataclass, field
 
@@ -8,7 +8,7 @@ from particle_mesh.settings import Settings
 
 @dataclass
 class ResolutionRequest:
-    """The cell sizes that the panel's buttons ask for. The app grants them, but only after a frame has said so, because
+    """The cell sizes that the user has asked for. The app grants them, but only after a frame has said so, because
     that can block for a while."""
     physics: int | None = None      # the wanted multiplier; None: leave it
     render: int | None = None
@@ -30,7 +30,7 @@ class Controls:
     tool: str = "paint"     # what the left button does in the scene: a key of ui.tools.TOOLS
     brush_charge: str = "+"  # what the brush paints under a potential that uses charges: one of registry.CHARGES
     ui_open: bool = True    # panel visible
-    help_open: bool = False     # the list of keys is shown (in the panel)
+    help_open: bool = False     # the list of keys is shown
     resolution: ResolutionRequest = field(default_factory=ResolutionRequest)
 
     @classmethod

@@ -7,8 +7,6 @@ import pytest
 from particle_mesh.render import ui_tiles
 from particle_mesh.render import window_shader as W
 from particle_mesh.render.ui_tiles import Ring, UiTiles
-from particle_mesh.ui.kit.ui import Ui
-from ui_sample import Sample, main_screen, shortcut_groups
 
 
 def dirty(pixels, x=0, y=0, of=None):
@@ -197,36 +195,3 @@ def test_the_header():
     tiles.show("menu", dirty(noise(1, 6, 3), 16, 40))                   # begins anew
     tiles.write_header(header, 1000)
     assert menu[W.LAYER_OPACITY] == 255
-
-
-@pytest.mark.parametrize("size", [(3840, 2160), (2880, 1800), (1920, 1080)])
-def test_a_real_screen_with_everything_over_it_does_not_grow(size):
-    """The cards leave room for three messages and the menu, for the overlay, and for another inspector."""
-    ui, state = Ui(*size), Sample()
-    ui.panels += main_screen(ui, state)
-    tiles = UiTiles(*size, ui.scale)
-
-    def refresh(time):
-        ui.refresh(time)
-        for part in ui.take_dirty():
-            if part.layer == "cards":
-                tiles.put(part)
-            else:
-                tiles.show(part.layer, part)
-    refresh(0.0)
-    start, cards = tiles.size, tiles.used
-    for text in ("Undone: erase. Ctrl+Y brings it back", "Colours: Ember", "Potential: only with the mesh solver"):
-        ui.toast(text)
-    ui.find("scene").action.run()
-    refresh(1.0)
-    refresh(1.5)
-    assert tiles.used > cards + 300 and set(tiles._layers) == {"toasts", "menu"}
-    state.picked["force"] = "molecular"
-    refresh(2.0)
-    assert np.array_equal(tiles.image()[:size[1], :size[0]], ui._cards._packed)
-    ui.load_overlay(shortcut_groups())
-    ui.open_overlay()
-    refresh(8.0)
-    refresh(8.5)
-    assert set(tiles._layers) == {"overlay"} and tiles.used > cards + 700
-    assert tiles.size == start
