@@ -56,14 +56,14 @@ def _sizes(app):
 @pytest.mark.parametrize("kernels", ["auto", "torch"])
 def test_a_click_is_announced_before_it_blocks(start, kernels):
     app, frame = start(kernel_backend=kernels)
-    assert "Physics mesh 2048 x 2048, cell 4 (x1)" in frame() and "Render 2880 x 1800 (x1)" in frame()
+    assert "Physics mesh: 2048 x 2048, cell 4 (x1)" in frame() and "Picture: 2880 x 1800 (x1)" in frame()
     assert NOTICE not in frame("Physics x4", "Render x2")           # the click: nothing happens yet
     assert _sizes(app) == (1, 1)
     assert NOTICE in frame() and _sizes(app) == (1, 1)              # the notice is on the screen...
     texts = frame()                                                 # ... while this frame does it, first of all
     assert _sizes(app) == (4, 2) and app.engine.grid == GRID.coarsened(4)
     assert app.mesh_renderer.picture == ViewSpec(2880, 1800, 2)
-    assert "Physics mesh 512 x 512, cell 16 (x4)" in texts and "Render 1440 x 900 (x2)" in texts and NOTICE not in texts
+    assert "Physics mesh: 512 x 512, cell 16 (x4)" in texts and "Picture: 1440 x 900 (x2)" in texts and NOTICE not in texts
     assert app.window.canvas.images[-1].shape[:2] == (1440, 900)
     frame()
     assert _sizes(app) == (4, 2) and app.engine.num_active == 5000
@@ -172,8 +172,8 @@ def test_another_cap_starts_a_new_schedule(monkeypatch):
     assert lengths == pytest.approx([0.01, 0.01, 1e-3, 1e-3, 1e-3, 1e-3, 0.005, 0.005])
 
 
-@pytest.mark.parametrize("button,wait", [(None, 1 / 120), ("FPS cap: 240", 1 / 240), ("FPS cap: off", None),
-                                         ("FPS cap: 120", 1 / 120)])
+@pytest.mark.parametrize("button,wait", [(None, 1 / 120), ("At most 240 FPS", 1 / 240), ("No limit", None),
+                                         ("At most 120 FPS", 1 / 120)])
 def test_the_cap_limits_the_frame_rate_but_not_the_time_step(start, monkeypatch, button, wait):
     app, frame = start()
     clock = Clock()
@@ -201,13 +201,14 @@ def test_only_the_caps_on_offer_can_be_set(start):
 
 
 @pytest.mark.parametrize("settings,offered,active", [
-    ({}, ["120", "240", "off"], 120.0), ({"fps_cap": 0.0}, ["120", "240", "off"], 0.0),
-    ({"fps_cap": 90.0, "fps_target": 60.0}, ["60", "90", "240", "off"], 90.0)])
+    ({}, ["At most 120 FPS", "At most 240 FPS", "No limit"], 120.0),
+    ({"fps_cap": 0.0}, ["At most 120 FPS", "At most 240 FPS", "No limit"], 0.0),
+    ({"fps_cap": 90.0, "fps_target": 60.0}, ["At most 60 FPS", "At most 90 FPS", "At most 240 FPS", "No limit"], 90.0)])
 def test_the_caps_on_offer(start, settings, offered, active):
     app, frame = start(**settings)
     assert app.controls.fps_cap == active
     buttons = []
     app.window.gui.checkbox = lambda label, value: buttons.append(label) or value
-    text = f"(at most {active:g})" if active else "(no cap)"
-    assert any(line.startswith("FPS: ") and line.endswith(text) for line in frame())
-    assert [label for label in buttons if label.startswith("FPS")] == [f"FPS cap: {cap}" for cap in offered]
+    app.session.fps = 100.0
+    assert f"Frame rate: 100.0 FPS ({f'at most {active:g}' if active else 'no limit'})" in frame()
+    assert [label for label in buttons if label.startswith(("At most", "No limit"))] == offered

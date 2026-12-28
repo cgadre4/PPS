@@ -8,11 +8,11 @@ from fakes import LMB, FakeImGui
 from particle_mesh.params import PARAMS
 from particle_mesh.physics import registry
 from particle_mesh.physics.strokes import Stroke, disk_limit
-from particle_mesh.ui import status
 from particle_mesh.ui.commands import ZOOM_STEP
 from particle_mesh.ui.gestures import PanelGuard
 from particle_mesh.ui.image_loader import Images
 from particle_mesh.ui.panel import Panel, forget_windows
+from particle_mesh.ui.readouts import stamp
 from support import TEST_SETTINGS, make_session
 
 
@@ -87,7 +87,7 @@ def test_images_are_offered_by_name(make_engine):
     images = Images(browse=lambda: ("C:/x/c.png", "c.png"), scan=lambda: list(files),
                     load=lambda path, *a: loaded.append(path) or [])
     session, render = _panel(make_engine, images=images)
-    render(FakeImGui({}, press={"Spawn b.png", "Browse Image (Explorer)..."}))
+    render(FakeImGui({}, press={"Spawn b.png", "Choose a picture..."}))
     files[:] = ["a.png", "c.png"]
     render(FakeImGui({}, press={"Spawn c.png", "Rescan Images"}))
     assert loaded == ["b.png", "C:/x/c.png"] and session.engine.num_active == 0
@@ -252,7 +252,7 @@ def test_the_brush_says_what_nbody_takes(make_engine):
     engine = make_engine(100, "nbody")
     limit = disk_limit(engine)
     assert limit == engine.capacity() // 20 and Stroke(engine, 100.0, 10 ** 6).count_per_disk == limit
-    assert status.stamp(make_session(engine)) == f"N-body: a disk is at most {limit:,} particles"
+    assert stamp(make_session(engine)) == f"N-body: a disk is at most {limit:,} particles"
     engine = make_engine(100)
     assert disk_limit(engine) is None and Stroke(engine, 100.0, 10 ** 6).count_per_disk == 10 ** 6
-    assert status.stamp(make_session(engine)) == ""
+    assert stamp(make_session(engine)) == ""

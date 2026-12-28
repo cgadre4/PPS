@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import NamedTuple, Protocol
 
 from particle_mesh.physics.strokes import Stroke
-from particle_mesh.ui import status
+from particle_mesh.ui import readouts
 from particle_mesh.ui.session import Session
 
 
@@ -131,7 +131,7 @@ def _reaches(session, spot):
 TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
     Tool("paint", "Paint", "A click adds a disk of particles. Hold or drag to spray more", "spray", "1", PaintUse,
          params=("brush_radius", "spawn_velocity", "spawn_density", "spawn_rate"),
-         choices=(("spawn_mode",), ("charge.plus", "charge.minus", "charge.mixed")), note=status.stamp),
+         choices=(("spawn_mode",), ("charge.plus", "charge.minus", "charge.mixed")), note=readouts.stamp),
     Tool("erase", "Erase", "Remove all particles under the brush. The right button does this with every tool", "erase", "2",
          EraseUse, params=("brush_radius",), ring="danger"),
     Tool("move", "Move view", "Drag the picture. With every other tool: middle drag, or Space and left drag", "hand", "4",

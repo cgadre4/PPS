@@ -98,6 +98,20 @@ def test_a_restart_brings_it_back(make_engine, solver, scene):
     assert not engine.orbits
 
 
+@BOTH
+def test_another_scene_is_the_start_scene_from_then_on(make_engine, solver):
+    engine = make_engine(5000, solver)
+    other = make_engine(5000, solver, start_scene="two_disks")
+    engine.restart("two_disks")
+    assert torch.equal(engine.pos[:5000], other.pos[:5000]) and engine.start_scene == "two_disks"
+    engine.step(DT)
+    engine.restart()
+    assert torch.equal(engine.pos[:5000], other.pos[:5000]) and len(engine.orbits.disks) == 2
+    with pytest.raises(ValueError, match="no start scene 'three'"):
+        engine.restart("three")
+    assert engine.num_active == 5000
+
+
 @pytest.mark.parametrize("scene", START_SCENES)
 def test_a_scene_starts_in_the_order_of_its_tiles(make_engine, scene):
     """Each disk by itself. Sorting them later takes longer than the first step does."""
@@ -140,7 +154,7 @@ def test_a_tiny_start(start, n, solver):
 def test_a_scene_stays_inside_its_area():
     pos, vel = torch.empty((2, 1000, 2), device=DEVICE)
     for scene in START_SCENES.values():
-        scene(pos, vel, StartArea(100.0, 50.0, 200.0, 100.0, None))
+        scene.fill(pos, vel, StartArea(100.0, 50.0, 200.0, 100.0, None))
         assert float(pos.min()) >= 0.0 and float(pos[:, 0].max()) <= 200.0 and float(pos[:, 1].max()) <= 100.0
 
 

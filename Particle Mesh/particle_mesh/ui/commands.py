@@ -1,7 +1,7 @@
 """
 Everything the user can ask for that is not a number on a slider, as one table. A key (ui.keymap) and a widget of the
 panel (ui.panel) both just run a command, so they always do the same. A new command is a new row, plus its key and its
-place in the panel. Choices between the rows of another table (tools, potentials, cell sizes) make their own rows.
+place in the panel. Choices between the rows of another table (tools, scenes, potentials) make their own rows.
 """
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -9,6 +9,7 @@ from types import MappingProxyType
 
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS
 from particle_mesh.physics import registry
+from particle_mesh.physics.scenes import START_SCENES
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import EASE_SECONDS
 from particle_mesh.render.palettes import PALETTES
@@ -124,10 +125,13 @@ def _use_tool(tool):
 
 
 def _choices():
-    """A row for every row of the tables of tools, palettes, potentials, gas models, charges and cell sizes."""
+    """A row for every row of the tables of tools, scenes, palettes, potentials, gas models, charges and cell sizes."""
     for key, tool in tools.TOOLS.items():
         yield Command(f"tool.{key}", f"Tool: {tool.label.lower()}", "Tools", tool.help, run=_use_tool(tool),
                       active=lambda s, key=key: s.controls.tool == key, enabled=tool.enabled, refusal=tool.refusal)
+    for key, scene in START_SCENES.items():
+        yield Command(f"scene.{key}", scene.label, "Scene", f"{scene.help}. The force and all settings stay",
+                      run=lambda s, key=key: s.restart(key), active=lambda s, key=key: s.engine.start_scene == key)
     for index, palette in enumerate(PALETTES):
         yield Command(f"palette.{palette.name.lower()}", f"Colours: {palette.name}", "View",
                       "The colours from a few particles to many", run=lambda s, i=index: setattr(s.view, "palette", i),
@@ -174,8 +178,8 @@ def build() -> Mapping[str, Command]:
         Command("single_step", "One step", "Time", "Pause, and go on by a single step", _single_step),
         Command("slower", "Slower", "Time", "Smaller time steps", lambda s: s.change_speed(faster=False)),
         Command("faster", "Faster", "Time", "Larger time steps", lambda s: s.change_speed(faster=True)),
-        Command("undo", "Undo", "Edit", "Back to before the last edit: painting, erasing, an image, another force, clearing",
-                Session.undo),
+        Command("undo", "Undo", "Edit", "Back to before the last edit: painting, erasing, clearing, an image, another force or "
+                "scene", Session.undo),
         Command("redo", "Redo", "Edit", "Undo the undo", Session.redo),
         Command("clear", "Clear", "Edit", "Remove all particles", Session.clear),
         Command("restart", "Restart", "Edit", "The start scene again. The force and all settings stay", Session.restart),
@@ -199,7 +203,7 @@ def build() -> Mapping[str, Command]:
         Command("zoom_out", "Zoom Out", "View", "Further away", lambda s: s.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),
         Command("spawn_mode", "Even disks", "Brush", "Paint disks that are as dense at the edge as in the middle",
                 **_flip("engine", "uniform_spawn")),
-        Command("image.browse", "Browse Image (Explorer)...", "Image", "Offer a picture from any folder",
+        Command("image.browse", "Choose a picture...", "Image", "Offer a picture from any folder",
                 lambda s: s.browse_image()),
         Command("image.rescan", "Rescan Images", "Image", "Look for new pictures in the working folder",
                 lambda s: s.rescan_images()),

@@ -425,7 +425,7 @@ def commands_in_the_panel():
             if id_.startswith(("color.", "palette.", "render.")):
                 look(f"with {id_}")
     first = ["tool.paint", "potential.gravity", "color.auto", "palette.ember", "render.x1",
-             *["physics.x1", "gas.none"] * PM]
+             *["physics.x1", "gas.none"] * PM, "scene.two_disks"]
     step("back to the start", SWITCHING, press=click(*first))
     if SESSION.playback.paused:
         step("go on", press=click("play_pause"))
@@ -486,7 +486,7 @@ def other_widgets():
     for name in sorted(SESSION.images.files):
         step(f"spawn image {name}", 2, press={f"Spawn {name}"})
     for cap in SESSION.fps_caps:
-        step(f"FPS cap {cap:g}", press={f"FPS cap: {cap:g}" if cap else "FPS cap: off"})
+        step(f"FPS cap {cap:g}", press={f"At most {cap:g} FPS" if cap else "No limit"})
         expect(APP.controls.fps_cap == cap, f"FPS cap {cap:g}: the cap is {APP.controls.fps_cap}")
 
 
@@ -833,6 +833,8 @@ def random_walk():
     release()
     if not APP.controls.ui_open:
         tap("show panel (M)", 'm')
+    if APP.panel_layer.typing.active:           # or it would take the first key of whatever comes next
+        tap("close the text field", ti.ui.RETURN)
     if APP.controls.help_open:
         tap("close the help", 'h')
 

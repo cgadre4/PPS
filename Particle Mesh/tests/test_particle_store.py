@@ -42,7 +42,7 @@ def test_the_start_scene_needs_no_second_copy(monkeypatch, scene, limit):
     accelerator.reset_peak_memory_stats()
     before = accelerator.memory_allocated()
     monkeypatch.setattr(scenes, "CHUNK", 50000)
-    scenes.START_SCENES[scene](store.pos, store.vel, scenes.StartArea(500.0, 300.0, 100.0, 40.0, None))
+    scenes.START_SCENES[scene].fill(store.pos, store.vel, scenes.StartArea(500.0, 300.0, 100.0, 40.0, None))
     assert accelerator.max_memory_allocated() - before < limit
     if scene == "rectangle":
         low, high = store.pos.min(dim=0).values.tolist(), store.pos.max(dim=0).values.tolist()

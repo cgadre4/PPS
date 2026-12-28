@@ -32,6 +32,7 @@ class Snapshot(NamedTuple):
     crowding: tuple
     disks: tuple                # those that still wait for their speeds: orbits.Disk
     sim_time: float
+    start_scene: str
 
     @property
     def nbytes(self) -> int:
@@ -94,6 +95,7 @@ class SimulationEngine:
 
         self.orbits = Orbits()                  # new particles that wait for the next field to get their orbit speeds
         self._start = random_state(self.device)         # for restart()
+        self.start_scene = settings.start_scene     # what restart() brings back: a key of scenes.START_SCENES
         self._make_start()
 
         # Re-sort particles by grid tile every N steps so CIC scatter/gather hit memory coherently (0 = off)
@@ -114,14 +116,14 @@ class SimulationEngine:
         self._make_mesh()
 
     def _make_start(self, generator=None):
-        """Fill the empty arrays with the start scene (scenes.START_SCENES)."""
+        """Fill the empty arrays with start_scene."""
         settings = self.settings
         n = settings.initial_particles
         if self.solver_type == 'nbody':
             n = min(settings.nbody_initial_particles, self.capacity())
         area = StartArea(self.universe_w / 2.0, self.universe_h / 2.0, settings.width, settings.height,
                          functools.partial(self._circling_speed, n) if self.potential.orbits else None, generator)
-        self.orbits.disks.extend(START_SCENES[settings.start_scene](self.pos[:n], self.vel[:n], area))
+        self.orbits.disks.extend(START_SCENES[self.start_scene].fill(self.pos[:n], self.vel[:n], area))
         self.masses[:n] = self._new_masses(n, generator=generator)
         self.particles.num_active = n
         if self.solver_type == 'pm':            # in order from the start, or the first step would have to wait for a sort
@@ -558,8 +560,13 @@ class SimulationEngine:
         self.sim_time = 0.0
         self._field_dirty = True
 
-    def restart(self) -> None:
-        """Back to the start scene, with exactly the same particles, but the present force law and parameters."""
+    def restart(self, scene: str | None = None) -> None:
+        """Back to the start scene, with exactly the same particles, but the present force law and parameters. scene:
+        another one, a key of scenes.START_SCENES, which is the start scene from now on."""
+        if scene is not None:
+            if scene not in START_SCENES:
+                raise ValueError(f"no start scene {scene!r}: use one of {list(START_SCENES)}")
+            self.start_scene = scene
         self.clear()
         generator = torch.Generator(self.device)
         generator.set_state(self._start)
@@ -574,7 +581,7 @@ class SimulationEngine:
     def snapshot(self) -> Snapshot:
         """A copy of everything that an edit can change, on the device. It does not wait for it, and changes nothing."""
         return Snapshot(self.particles.save(), self.potential_type, self.crowding.save(), tuple(self.orbits.disks),
-                        self.sim_time)
+                        self.sim_time, self.start_scene)
 
     def restore(self, snapshot: Snapshot) -> None:
         """Go back to a snapshot, exactly. The parameters and the mesh stay as they are."""
@@ -583,7 +590,7 @@ class SimulationEngine:
         self.orbits.disks.extend(snapshot.disks)
         self.crowding.restore(snapshot.crowding)
         self.scene_version += 1
-        self.sim_time = snapshot.sim_time
+        self.sim_time, self.start_scene = snapshot.sim_time, snapshot.start_scene
         self._field_dirty = True
         if snapshot.potential != self.potential_type:
             self.potential_type = snapshot.potential

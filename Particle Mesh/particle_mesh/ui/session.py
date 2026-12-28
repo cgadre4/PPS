@@ -10,6 +10,7 @@ from collections.abc import Callable
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.history import History
 from particle_mesh.physics.outcome import NO_FREE_PLACE, Outcome, short
+from particle_mesh.physics.scenes import START_SCENES
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import EASE_SECONDS, SimulationCamera
 from particle_mesh.render.legend import Legend
@@ -196,12 +197,12 @@ class Session:
         else:
             self.notices.say("There are no particles")
 
-    def restart(self) -> None:
-        """The start scene again, with the present force law and parameters."""
+    def restart(self, scene: str | None = None) -> None:
+        """The start scene again, with the present force law and parameters. scene: another one, a key of START_SCENES."""
         self.end_drag()
-        self.record("restart")
-        self.engine.restart()
-        self.notices.say("Started again")
+        self.record("restart" if scene is None else "scene")
+        self.engine.restart(scene)
+        self.notices.say("Started again" if scene is None else START_SCENES[scene].label)
 
     def set_potential(self, kind: str) -> None:
         """Another force law. An edit, because it gives every particle a new mass or charge."""

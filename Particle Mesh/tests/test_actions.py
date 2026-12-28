@@ -10,7 +10,7 @@ import pytest
 
 HARNESS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "headless_actions.py")
 # Opens a file dialog, so the script cannot press it (the image-spawn path behind it is covered by the folder scan)
-NOT_SCRIPTABLE = {"Browse Image (Explorer)..."}
+NOT_SCRIPTABLE = {"Choose a picture..."}
 
 pytestmark = pytest.mark.actions
 

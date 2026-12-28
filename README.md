@@ -52,7 +52,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | N, . | **One step**. Pause, and go on by a single step |
 | -, J | **Slower**. Smaller time steps |
 | +, K | **Faster**. Larger time steps |
-| Ctrl+Z, U | **Undo**. Back to before the last edit: painting, erasing, an image, another force, clear, restart |
+| Ctrl+Z, U | **Undo**. Back to before the last edit: painting, erasing, an image, another force or scene, clear, restart |
 | Ctrl+Y, Ctrl+Shift+Z, Y | **Redo**. Undo the undo |
 | C | **Clear**. Remove all particles |
 | T | **Restart**. The start scene again. The force and all settings stay |

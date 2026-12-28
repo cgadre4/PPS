@@ -1,0 +1,110 @@
+"""
+What the program tells the user all the time, as one table: how large the scene is, how fast it runs, and what holds a
+parameter back. How it is shown is up to whoever shows it.
+"""
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
+from typing import NamedTuple
+
+from particle_mesh.physics.spawner import crystal_count
+from particle_mesh.physics.strokes import disk_limit
+from particle_mesh.ui.session import Session
+
+# The measured speed is mentioned if it differs from the one that is set by more than this part
+NOTEWORTHY = 0.05
+
+
+class Readout(NamedTuple):
+    key: str
+    label: str
+    help: str
+    text: Callable[[Session], str]                  # "": there is nothing to say, leave the row out
+    level: Callable[[Session], str] = lambda session: "info"        # "info" | "warning"
+    group: str = "Now"                              # "Now" | "Limits", whose texts are whole sentences
+    every: float = 0.25                             # seconds between two readings
+
+
+# ---------------------------------------------------------------------- what the rows say
+
+def _particles(session):
+    engine = session.engine
+    return f"{engine.live_count:,} of {engine.capacity():,}"
+
+
+def _frame_rate(session):
+    cap = session.controls.fps_cap
+    return f"{session.fps:.1f} FPS ({f'at most {cap:g}' if cap else 'no limit'})" if session.fps else ""
+
+
+def _time_step(session):
+    scale = session.param("time_scale")
+    return f"1/{session.settings.fps_target:g} s" + (f" x {scale:.3g}" if scale != 1.0 else "")
+
+
+def _time_scale(session):
+    wanted, measured = session.param("time_scale"), session.speed
+    differs = measured > 0.0 and abs(measured - wanted) > NOTEWORTHY * wanted       # 0: paused, or not known yet
+    return f"{wanted:.3g}x" + (f", {measured:.2g}x at this frame rate" if differs else "")
+
+
+def _mesh(session):
+    engine, grid = session.engine, session.engine.grid
+    if not engine.solver.has_field:
+        return ""
+    return f"{grid.width} x {grid.height}, cell {grid.cell_size:g} (x{engine.physics_multiplier})"
+
+
+def _picture(session):
+    picture = session.renderer.picture
+    return f"{picture.width} x {picture.height} (x{picture.cell})"
+
+
+def _crowding(session):
+    engine = session.engine
+    divided = engine.potential.crowded and engine.crowding.value >= 2
+    return f"Dense scene: force divided by {engine.crowding.value}" if divided else ""
+
+
+def _sound_speed(session):
+    engine = session.engine
+    used, wanted = engine.solver.sound_speed
+    limited = engine.pressure.active and used < wanted
+    return f"Limited by the time step: {used:.0f} of {wanted:.0f} units/s" if limited else ""
+
+
+def stamp(session: Session) -> str:
+    """What the brush adds, if that is not what its density says."""
+    engine = session.engine
+    if not engine.potential.crowded:
+        limit = disk_limit(engine)
+        return f"N-body: a disk is at most {limit:,} particles" if limit is not None else ""
+    places = crystal_count(session.controls.radius / session.camera.zoom, engine.crystal_spacing)
+    return f"A stamp is a crystal of about {places} (whatever the density)"
+
+
+def _warning(session):
+    return "warning"
+
+
+READOUTS: tuple[Readout, ...] = (
+    Readout("particles", "Particles", "How many there are, and how many there is room for", _particles),
+    Readout("solver", "Solver", "Particle mesh: forces from a grid, for millions of particles. Exact forces: between all "
+            "pairs, for some thousands", lambda s: "Particle mesh" if s.engine.solver.has_field else "Exact forces"),
+    Readout("frame_rate", "Frame rate", "Frames per second, over the last half second", _frame_rate),
+    Readout("frame_time", "Frame", "How long a frame takes, waiting for the frame rate limit included",
+            lambda s: f"{1000.0 / s.fps:.1f} ms" if s.fps else ""),
+    Readout("time_step", "Time per frame", "Every frame simulates the same time, so time runs faster with more frames per "
+            "second", _time_step),
+    Readout("time_scale", "Time scale", "What is set, and what comes of it if that is something else", _time_scale),
+    Readout("sim_time", "Time", "Simulated since the start of the scene", lambda s: f"{s.engine.sim_time:.2f} s", every=0.1),
+    Readout("mesh", "Physics mesh", "Cells of the grid that the forces come from. More of them resolve finer structures",
+            _mesh),
+    Readout("picture", "Picture", "In pixels, before it is enlarged to the screen", _picture),
+    Readout("crowding", "Force", "Many particles share one place. With the full force they would fly apart", _crowding,
+            _warning, "Limits"),
+    Readout("sound_speed", "Gas", "A stiffer gas would need smaller time steps", _sound_speed, _warning, "Limits"),
+    Readout("stamp", "Brush", "What a click adds, if that is not what the density says", stamp, group="Limits"),
+)
+BY_KEY: Mapping[str, Readout] = MappingProxyType({readout.key: readout for readout in READOUTS})
+# Which of them are shown inside a section of the settings, as warnings
+NOTES: Mapping[str, tuple[str, ...]] = MappingProxyType({"force": ("crowding",), "gas": ("sound_speed",)})

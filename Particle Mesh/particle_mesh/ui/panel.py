@@ -1,6 +1,7 @@
 """
-The ImGui control panel. It holds no logic: every widget reads the session (ui.session), the tables and the sentences of
-ui.status, and either sets a parameter (params.PARAMS), runs a command (ui.commands) or calls a method of the session.
+The ImGui control panel. It holds no logic: every widget reads the session (ui.session) and the tables, among them the
+sentences of ui.readouts, and either sets a parameter (params.PARAMS), runs a command (ui.commands) or calls a method of the
+session.
 """
 import ctypes
 import math
@@ -12,9 +13,10 @@ import taichi as ti
 
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.physics import registry
+from particle_mesh.physics.scenes import START_SCENES
 from particle_mesh.render import color_modes
 from particle_mesh.render.palettes import PALETTES
-from particle_mesh.ui import commands, keymap, status, tools
+from particle_mesh.ui import commands, keymap, menus, readouts, tools
 from particle_mesh.ui.session import Session
 
 # ---------------------------------------------------------------------- widgets
@@ -66,10 +68,12 @@ def button(gui: ti.ui.Gui, session: Session, command_id: str) -> None:
         commands.run(session, command_id)
 
 
-def note(gui: ti.ui.Gui, text: str) -> None:
-    """A line of ui.status, if it has something to say."""
-    if text:
-        gui.text(text)
+def note(gui: ti.ui.Gui, session: Session, *keys: str) -> None:
+    """The lines of these readouts (ui.readouts) that have something to say."""
+    for key in keys:
+        text = readouts.BY_KEY[key].text(session)
+        if text:
+            gui.text(text)
 
 
 def choice(gui: ti.ui.Gui, session: Session, command_ids: Iterable[str]) -> None:
@@ -101,22 +105,20 @@ class Run(Section):
     title = "RUN"
 
     def draw(self, gui: ti.ui.Gui, session: Session) -> None:
-        engine, target = session.engine, session.settings.fps_target
-        gui.text(f"Solver: {engine.solver_type.upper()}")
-        gui.text(f"Particles: {engine.live_count:,} of {engine.capacity():,}")
+        for readout in readouts.READOUTS:
+            text = readout.text(session) if readout.group == "Now" else ""
+            if text:
+                gui.text(f"{readout.label}: {text}")
         choice(gui, session, ["play_pause"])
         for command in ("single_step", "slower", "faster"):
             button(gui, session, command)
         param_slider(gui, session, "time_scale")
-        gui.text(f"Time: {engine.sim_time:.2f} s, {session.speed:.2g}x real time")
         for command in ("undo", "redo", "clear", "restart", "quit"):
             button(gui, session, command)
-        gui.text(status.frame_rate(session))
-        for cap in session.fps_caps:
-            active = session.controls.fps_cap == cap
-            if gui.checkbox(f"FPS cap: {status.cap_name(cap)}", active) != active:
-                session.set_fps_cap(cap)
-        gui.text(f"Every frame is 1/{target:g} s: time runs faster above {target:g} FPS")
+        choice(gui, session, [f"scene.{key}" for key in START_SCENES])
+        for row in menus.frame_rates(session):
+            if gui.checkbox(row.label, row.active()) != row.active():
+                row.run()
 
 
 class Keys(Section):
@@ -156,7 +158,7 @@ class Force(Section):
         choice(gui, session, [f"potential.{key}" for key in registry.POTENTIALS])
         for key in (*session.engine.potential.params, *registry.COMMON_PARAMS):
             param_slider(gui, session, key)
-        note(gui, status.crowding(session))
+        note(gui, session, *readouts.NOTES["force"])
 
 
 class Gas(Section):
@@ -170,7 +172,7 @@ class Gas(Section):
         param_slider(gui, session, "sound_speed")
         if registry.GAS_MODELS[session.engine.pressure_model].uses_gamma:
             param_slider(gui, session, "polytropic_gamma")
-        note(gui, status.sound_speed(session))
+        note(gui, session, *readouts.NOTES["gas"])
 
 
 class UniformField(Section):
@@ -188,7 +190,7 @@ class Brush(Section):
         choice(gui, session, [f"tool.{key}" for key in tools.TOOLS])
         for key in ("brush_radius", "spawn_velocity", "spawn_density", "spawn_rate"):
             param_slider(gui, session, key)
-        note(gui, status.stamp(session))
+        note(gui, session, "stamp")
         choice(gui, session, ["charge.plus", "charge.minus", "charge.mixed", "spawn_mode"])
 
 
@@ -208,13 +210,9 @@ class Resolution(Section):
     title = "RESOLUTION"
 
     def draw(self, gui: ti.ui.Gui, session: Session) -> None:
-        engine, picture = session.engine, session.renderer.picture
-        meshed, grid = engine.solver.has_field, engine.grid
-        if meshed:
-            gui.text(f"Physics mesh {grid.width} x {grid.height}, cell {grid.cell_size:g} (x{engine.physics_multiplier})")
-        gui.text(f"Render {picture.width} x {picture.height} (x{picture.cell})")
+        engine = session.engine
         gui.text("Preparing the mesh..." if session.controls.resolution.pending else "")      # always a line: nothing jumps
-        if meshed:
+        if engine.solver.has_field:
             choice(gui, session, [f"physics.x{multiplier}" for multiplier in engine.base_grid.multipliers()])
         choice(gui, session, [f"render.x{multiplier}" for multiplier in RENDER_MULTIPLIERS])
 

@@ -60,8 +60,18 @@ def two_disks(pos: torch.Tensor, vel: torch.Tensor, area: StartArea) -> list[Dis
     return disks if area.circling_speed is not None else []
 
 
-# By the name in the config file (START_SCENE), whose choices settings.py repeats
-START_SCENES: Mapping[str, Scene] = MappingProxyType({"two_disks": two_disks, "rectangle": rectangle})
+class StartScene(NamedTuple):
+    key: str            # in the config file (START_SCENE), whose choices settings.py repeats
+    label: str
+    help: str
+    icon: str           # of ui.kit.icons
+    fill: Scene
+
+
+START_SCENES: Mapping[str, StartScene] = MappingProxyType({scene.key: scene for scene in (
+    StartScene("two_disks", "Two galaxies", "Two turning disks that fall past each other", "disk", two_disks),
+    StartScene("rectangle", "Even sheet", "Particles everywhere on the screen, almost at rest", "density", rectangle),
+)})
 
 
 def _almost_at_rest(vel, area):
