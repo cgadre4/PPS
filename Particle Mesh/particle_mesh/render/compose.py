@@ -1,0 +1,131 @@
+"""
+The user interface over the picture, put together with torch: what the shader of our window does (render/window_shader.py), for
+windows without it, and for the tests to compare it with. At 4K it takes the GPU about a millisecond more than the shader,
+and with overlapped frames the interface is one frame late, like the picture.
+"""
+from typing import NamedTuple
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from particle_mesh.render import window_shader as W
+from particle_mesh.render.ui_tiles import Dirty, Ring
+from particle_mesh.runtime.device import host_buffer
+
+
+class _Layer(NamedTuple):
+    image: torch.Tensor         # (w, h, 4) as in UiPlane.cards
+    x: int                      # its lower left corner in the picture
+    y: int
+
+
+class UiPlane:
+    """The same calls as ui_tiles.UiTiles, for images on the device."""
+
+    def __init__(self, width: int, height: int, device: torch.device):
+        self.width, self.height, self.device = width, height, device
+        self.cards = torch.zeros((width, height, 4), dtype=torch.uint8, device=device)      # as a picture: [x, y], y up
+        self._layers: dict[str, _Layer] = {}
+        self._opacity: dict[str, float] = {}
+        self.dimmed = 0.0
+        self.brush: Ring | None = None
+
+    def put(self, dirty: Dirty) -> None:
+        """A part of the cards."""
+        if dirty.pixels.size:
+            image, x, y = self._uploaded(dirty)
+            self.cards[x:x + image.shape[0], y:y + image.shape[1]] = image
+
+    def show(self, layer: str, dirty: Dirty) -> None:
+        """One of window_shader.LAYERS, all of it. An empty array: it is gone."""
+        if dirty.pixels.size:
+            self._layers[layer] = _Layer(*self._uploaded(dirty))
+            self._opacity.setdefault(layer, 1.0)
+        else:
+            self._layers.pop(layer, None)
+            self._opacity.pop(layer, None)
+
+    def place(self, layer: str, opacity: float) -> None:
+        if layer in self._layers:
+            self._opacity[layer] = opacity
+
+    def dim(self, amount: float) -> None:
+        self.dimmed = amount
+
+    def ring(self, ring: Ring | None) -> None:
+        self.brush = ring
+
+    def shown(self) -> list[tuple[_Layer, float]]:
+        """The layers and how visible they are, from the lowest up."""
+        return [(self._layers[name], self._opacity[name]) for name in W.LAYERS if name in self._layers]
+
+    def _uploaded(self, dirty):
+        """(the image as a part of a picture, x and y of its lower left corner). Does not wait for the device: torch keeps
+        the pinned memory until the copy is done."""
+        h, w = dirty.pixels.shape[:2]
+        host = host_buffer((h, w, 4), torch.uint8)
+        np.copyto(host.numpy(), dirty.pixels)
+        image = host.to(self.device, non_blocking=True).flip(0).transpose(0, 1)
+        return image, dirty.x, self.height - dirty.y - h
+
+
+def blend(picture: torch.Tensor, ui: UiPlane, glass: torch.Tensor | None = None) -> torch.Tensor:
+    """
+    The interface over a picture: (width, height) packed RGBA8 of the size of the screen. In this order, as in the shader:
+    picture, brush, cards, dim, layers. picture: packed RGBA8, [x, y], of the screen or of coarser cells. glass: the picture
+    that the cards show instead (render.glass). None: they are flat.
+    """
+    exact = torch.float16 if picture.device.type == "cuda" else torch.float32       # eight times as fine as the result
+    color = _pixels(picture)
+    if picture.shape != (ui.width, ui.height):
+        color = _larger(color, (ui.width, ui.height))
+    color = color.to(exact)
+    if ui.brush is not None:
+        _draw_ring(color, ui.brush, ui.height)
+    cards = ui.cards.to(exact)
+    if glass is not None:
+        size = tuple(side * W.GLASS for side in glass.shape)
+        behind = _larger(_pixels(glass), size)[:ui.width, :ui.height].to(exact)
+        color = torch.where(cards[..., 3:] > W.FROSTED * 255.0, behind, color)
+    _over(color, cards)
+    if ui.dimmed:
+        color.mul_(1.0 - round(255 * ui.dimmed) / 255.0)
+    for layer, opacity in ui.shown():
+        w, h = layer.image.shape[:2]
+        _over(color[layer.x:layer.x + w, layer.y:layer.y + h], layer.image.to(exact).mul_(round(255 * opacity) / 255.0))
+    color[..., 3] = 255.0
+    return color.add_(0.5).to(torch.uint8).view(torch.int32).view(ui.width, ui.height)
+
+
+def _pixels(packed):
+    """(..., 4) uint8."""
+    return packed.contiguous().view(torch.uint8).view(*packed.shape, 4)
+
+
+def _larger(image, size):
+    """The image in another size, with a gradient from one of its pixels to the next, as a texture is drawn."""
+    image = image.permute(2, 0, 1)[None].float()
+    return F.interpolate(image, size, mode="bilinear", align_corners=False)[0].permute(1, 2, 0).contiguous()
+
+
+def _over(color, image):
+    """image: premultiplied. In the place of what is there."""
+    color.mul_(1.0 - image[..., 3:] / 255.0).add_(image)
+
+
+def _draw_ring(color, ring, height):
+    """A light line on a darker, wider one."""
+    # The shader gets them in sixteenths of a pixel
+    *centre, radius = (round(16 * v) / 16 for v in (ring.centre[0], height - ring.centre[1], ring.radius))
+    outer = radius + W.HALO_WIDTH / 2 + 1.0
+    spans = [slice(max(int(at - outer), 0), max(min(int(at + outer) + 1, size), 0))
+             for at, size in zip(centre, color.shape[:2], strict=True)]
+    x, y = (torch.arange(span.start, max(span.stop, span.start), device=color.device) + 0.5 - at
+            for span, at in zip(spans, centre, strict=True))
+    away = (torch.hypot(x[:, None], y) - radius).abs_()
+    line, halo = ((width / 2 - away).clamp_(0.0, 1.0)[..., None].to(color.dtype) for width in (W.RING_WIDTH, W.HALO_WIDTH))
+    part = color[spans[0], spans[1]]
+    part.mul_(1.0 - W.HALO * halo).mul_(1.0 - line)
+    for channel, value in enumerate(ring.color):
+        part[..., channel].add_(line[..., 0] * value)

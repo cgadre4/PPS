@@ -63,7 +63,7 @@ uv run python main.py              # from this folder; the same as python -m par
 `uv run pytest` from this folder: ~47 s on the desktop, all headless. Run it before and after any change, and `uv run ruff check`, which has to stay clean (don't run `ruff format`: it would rewrite every file). Public functions have type hints (`test_layering.py`); nothing checks that they are right.
 
 - **Settings:** tests take settings, sizes and engines from `tests/support.py`: the **base** profile (2048² mesh) and the rectangle scene, whatever the machine. A window, a clock and an ImGui to script are in `tests/fakes.py`; the `rig` fixture is a whole user interface on them. Those marked `machine` use the machine's own. `PPS_PROFILE=xpu uv run pytest -m machine` (~14 s) repeats them with the laptop's settings.
-- **One subprocess per window:** GGUI allows one window per process. `test_smoke.py` (via `headless_main.py`) runs the whole app in phases, because starting it takes most of the time: a new one is a line in `PHASES`. `test_tools.py` runs both tools in `headless_tools.py`. These processes run while the other tests do (`support.Beside`), and their own tests come last.
+- **One subprocess per app:** GGUI allows one window at a time. The `headless_canvas` fixture and `test_compositor.py` make one per module and destroy it. `test_smoke.py` (via `headless_main.py`) runs the whole app in phases, because starting it takes most of the time: a new one is a line in `PHASES`. `test_tools.py` runs both tools in `headless_tools.py`. These processes run while the other tests do (`support.Beside`), and their own tests come last.
 - **`uv run pytest -m actions`** (~2 min, not part of the default run): `tests/headless_actions.py` drives the real panel, keys and mouse with both solvers: every command by key and by widget, every slider at both ends, a list of scenes, then 1,500 random actions. After every frame it checks particles, counts, camera and legend, and now and then the picture. It takes new rows of the tables by itself. Run it after changes to input, panel, camera, rendering or the step. `--seed N --walk N` for other walks, `--visible` for a real window, `--torch-kernels` with `PPS_PROFILE=xpu` for the laptop's path; `ACTIONS_TRACE=1` prints every step.
 - **Don't loosen a physics tolerance** to make a test pass.
 
@@ -72,7 +72,8 @@ uv run python main.py              # from this folder; the same as python -m par
 | physics against exact results, both solvers, all edges | `test_physics*`, `test_boundaries`, `test_nbody`, `test_convolution`, `test_deconvolution`, `test_field_kernels`, `test_potential_stability` |
 | kernels: torch against Taichi, sorting, parking | `test_kernels`, `test_particle_pass`, `test_particle_store`, `test_taichi_launch`, `test_step_paths` |
 | brush, crystals, scenes, gas, what is said when something fails | `test_strokes`, `test_crystal`, `test_scenes`, `test_gas`, `test_outcomes` |
-| picture: tone, dots, exposure, colours, legend, potential, arrows | `test_tone`, `test_footprint`, `test_exposure`, `test_color_modes`, `test_legend`, `test_palettes`, `test_potential_view`, `test_render*`, `test_presenter`, `test_overlays` |
+| picture: tone, dots, exposure, colours, legend, potential, arrows | `test_tone`, `test_footprint`, `test_exposure`, `test_color_modes`, `test_legend`, `test_palettes`, `test_potential_view`, `test_render*`, `test_presenter`, `test_indexed_image` |
+| the user interface in the picture | `test_ui_tiles`, `test_compositor` (the shader against torch) |
 | input, camera, commands, panel, undo, pause | `test_router`, `test_controls`, `test_tool_table`, `test_menus`, `test_adapters`, `test_camera`, `test_commands`, `test_panel`, `test_resolution_controls`, `test_history`, `test_playback`, `test_win32`, `test_engine_commands`, `test_view_state` |
 | structure: layers, imports, settings, tables, meshes | `test_layering`, `test_imports`, `test_injection`, `test_settings`, `test_params`, `test_registry`, `test_geometry`, `test_multipliers` |
 | speed: nothing waits for the GPU or compiles late, the upload heap | `test_no_waits`, `test_warm_up`, `test_upload_heap`, `test_device` |
@@ -104,6 +105,7 @@ At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1
   - `FPS_TARGET`: a frame simulates 1/FPS_TARGET s at time scale 1, whatever the real rate. `FPS_CAP`: 0 is none, `null` the same as the target.
   - `OVERLAP_FRAMES`: show each frame one late while the GPU computes the next. `"auto"`: with CUDA and the fused kernels, where it saves 0.9-1.6 ms (§13).
   - `INDEXED_IMAGE`: give the window 16-bit numbers and their colours instead of RGBA (`ggui_window`, §14). `"auto"`: with CUDA, where it saves 0.7-1.5 ms.
+  - `UI_COMPOSITOR`: what puts the cards over the picture. `"auto"`: our window's shader, or torch (`render/compose.py`) where there is none, with another version of Taichi. `"torch"`: always torch.
   - `HOLD_UPLOAD_HEAP`: without Resizable BAR, GGUI puts every image into a small CPU-visible GPU heap, which costs ~9 ms of a 4K frame. `build_app` fills that heap before the window exists, all but `LEAVE_FREE` (5 MiB; 3 and 7 are both worse, §13). Other programs cannot use it meanwhile.
   - `FFT_KERNEL`: `"auto"` takes the fused Taichi column kernel for 8192² on CUDA. It compiles for ~20 s on a machine's first start, then loads in ~1 s.
   - `SORT_INTERVAL`: steps between sorts by tile (12 with CUDA, 50 otherwise). `FIELD_INTERVAL`: steps that share one field (1). `UNDO_MEMORY_MB`: for undo and redo together, 17 bytes per particle and level.
@@ -127,13 +129,15 @@ Layers, lowest first; a module imports only from its own or lower ones (`test_la
 | `physics/strokes.py`, `spawner.py`, `orbits.py`, `scenes.py`, `history.py`, `outcome.py` | what the brush adds, where, and how fast it turns; start scenes; undo; what came of a request |
 | `render/mesh_renderer.py` | `MeshRenderer.render_particles`: the whole picture, for both solvers |
 | `render/density.py`, `tone.py`, `footprint.py`, `color_modes.py`, `exposure.py`, `follow.py`, `palettes.py`, `colormap.py` | from counts to colours: the curve, dots, hues, exposure |
-| `render/ggui_window.py` | the window with our shader for pictures of numbers, only for Taichi 1.7.4 |
-| `render/potential.py`, `arrows.py`, `legend.py`, `viewport.py`, `overlays.py`, `camera.py` | potential view, force arrows, legend bar, sampling the mesh, brush ring, camera |
+| `render/ggui_window.py`, `window_shader.py`, `spirv.py` | the window with our shader, only for Taichi 1.7.4: it looks up pictures of numbers and draws the user interface; how the image that it reads is laid out; the assembler |
+| `render/ui_tiles.py`, `compose.py` | the cards for the shader, as tiles; the same with torch, for other windows and as the reference of the tests |
+| `render/potential.py`, `arrows.py`, `legend.py`, `viewport.py`, `camera.py` | potential view, force arrows, legend bar, sampling the mesh, camera |
 | `render/frame_presenter.py`, `ggui_present.py` | from device image to window; the only use of Taichi's private canvas API |
 | `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `readouts.py`, `menus.py` | everything the user can see, set and ask for, without a window |
 | `ui/input.py`, `win32.py`, `router.py`, `canvas_layer.py`, `gestures.py` | what keys and mouse report, the window hook, which layer gets it, what the mouse does in the scene |
 | `ui/tools.py` | what the left button does, as a table: paint, erase, move the view. A `ToolUse` lasts from press to release and is one undo |
-| `ui/panel.py`, `imgui_layer.py`, `image_loader.py`, `kit/` | the ImGui panel and its layer, images, our own widgets (not on the screen yet; they reach the tables through `ui/adapters.py`) |
+| `ui/panel.py`, `imgui_layer.py`, `image_loader.py` | the ImGui panel and its layer, images |
+| `ui/cards.py`, `kit/` | our own widgets, and the cards made of them that are on the screen so far. They reach the tables through `ui/adapters.py` |
 | `app.py` | `build_app()`, `App.frame()` and `run()`, `main()` |
 
 Only `particle_mesh.kernels` imports the `taichi_*` modules. Importing never initialises Taichi: call `configure_torch_env()` and `init_taichi()` before you make an engine, and keep Taichi fields out of module scope.

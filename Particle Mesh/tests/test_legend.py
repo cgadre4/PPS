@@ -1,5 +1,6 @@
 """The legend: its numbers are those that the colours were made with, and its bar has the colours of the picture."""
 import math
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -138,7 +139,7 @@ def test_the_panel_says_what_the_colours_stand_for(make_engine):
     engine.refresh(1e-3, need_field=True)
     renderer._image(engine, session.camera, COLORS, session.view)
     assert session.legend.quantity == "Potential"
-    renderer.reset()
+    renderer.render_empty(SimpleNamespace(set_image=lambda image: None), engine.device)
     assert session.legend is None
 
 

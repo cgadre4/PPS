@@ -10,6 +10,7 @@ import taichi as ti
 
 from particle_mesh.ui import keymap
 from particle_mesh.ui.canvas_layer import CanvasLayer
+from particle_mesh.ui.cards import CardsLayer
 from particle_mesh.ui.imgui_layer import ImGuiLayer
 from particle_mesh.ui.input import InputReader
 from particle_mesh.ui.router import Router
@@ -19,6 +20,7 @@ from particle_mesh.ui.tools import TOOLS
 W, H = 1000, 500
 LMB, RMB, MMB, CTRL, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SPACE
 PANEL, SCENE = (0.1, 0.5), (0.5, 0.5)
+OPENER = 0.034, 0.93                    # the button that brings the panel back, while it is hidden
 
 
 class FakeWindow:
@@ -97,7 +99,8 @@ class Hands:
         self.window = FakeWindow()
         self.reader = InputReader(self.window, session.camera.width, session.camera.height, hook, **options)
         self.canvas, self.panel = CanvasLayer(session, notes.tools if notes else TOOLS), ImGuiLayer(session)
-        self.router = Router((self.panel, self.canvas), functools.partial(keymap.run, session))
+        self.cards = CardsLayer(session)
+        self.router = Router((self.panel, self.cards, self.canvas), functools.partial(keymap.run, session))
         self.panel.router = self.router
 
     def frame(self, held=None, cursor=None):
@@ -111,6 +114,7 @@ class Hands:
             self.notes.calls.clear()
         self.router.process(frame)
         self.panel_number = self.panel.number()
+        self.cards.ui.refresh(frame.pointer.time)
         self.canvas.frame(frame, self.router)
         return self.notes.did() if self.notes else None
 

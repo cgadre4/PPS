@@ -3,14 +3,10 @@ The ImGui panel (ui.panel) as a layer of the router.
 """
 from collections.abc import Sequence
 
-from particle_mesh.ui import commands
 from particle_mesh.ui.gestures import PanelGuard, TypingGuard
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.router import Router
 from particle_mesh.ui.session import Session
-
-# Clickable "show panel" arrow in the top-left corner, as parts of the window's width and height
-ARROW_WIDTH, ARROW_HEIGHT = 0.04, 0.05
 
 
 class ImGuiLayer:
@@ -31,16 +27,11 @@ class ImGuiLayer:
         return self.session.settings.ui_width * self.session.camera.width
 
     def hit(self, x: float, y: float) -> bool:
-        camera = self.session.camera
-        if self.session.controls.ui_open:
-            return x <= self._width
-        return x <= ARROW_WIDTH * camera.width and y <= ARROW_HEIGHT * camera.height
+        return self.session.controls.ui_open and x <= self._width
 
     def pointer(self, state: PointerState, active: bool) -> None:
         self._pressed = state.left and not self._state.left
         self._state, self._was_open = state, self.session.controls.ui_open
-        if self._pressed and not self._was_open:            # a click on the arrow
-            commands.run(self.session, "toggle_panel")
 
     def keys(self, presses: Sequence[KeyPress], text: str) -> Sequence[KeyPress]:
         return self.typing.filter(presses, self.router.pressed, self._state.ctrl, self.router.over(self), self._was_open)

@@ -52,12 +52,14 @@ def make_machine_engine():
     return functools.partial(support.make_engine, settings=support.machine_settings())
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def headless_canvas():
-    """One offscreen GGUI window sized to the render-cell viewport (never call window.show() on it), with our shader."""
+    """One offscreen GGUI window sized to the render-cell viewport (never call window.show() on it), with our shader. There
+    can only be one window at a time, so it goes with the module."""
     from particle_mesh.render.ggui_window import Window
     window = Window("tests", (support.VIEW.width, support.VIEW.height), show_window=False)
-    return window, window.get_canvas()
+    yield window, window.get_canvas()
+    window.destroy()
 
 
 @pytest.fixture

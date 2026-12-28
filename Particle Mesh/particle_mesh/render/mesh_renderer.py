@@ -13,12 +13,13 @@ from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render import color_modes, footprint
 from particle_mesh.render.arrows import ForceArrows, strokes
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.colormap import ALPHA, MAX_COLORS
+from particle_mesh.render.colormap import ALPHA, MAX_COLORS, Indexed
+from particle_mesh.render.compose import UiPlane, blend
 from particle_mesh.render.density import DensityPicture, Picture
 from particle_mesh.render.frame_presenter import FramePresenter
 from particle_mesh.render.legend import EDGE_COLOR, Legend, LegendBar
-from particle_mesh.render.overlays import ERASE_COLOR, RING_COLOR, RingPainter
 from particle_mesh.render.potential import BLACK, PotentialPicture
+from particle_mesh.render.ui_tiles import UiTiles
 from particle_mesh.render.viewport import EDGE, build_view_grid, cells_on_mesh, draw_mesh_edge, sample_view
 from particle_mesh.runtime.device import const_tensor
 from particle_mesh.settings import Settings
@@ -29,40 +30,28 @@ EDGE_WIDTH = 2          # screen pixels of the outline of the mesh, on a screen 
 ATOM, FEW_ATOMS = 0.15, 100_000
 
 
-class Ring(NamedTuple):
-    """The brush."""
-    centre: tuple[float, float]     # in 0 to 1
-    radius: float                   # screen pixels
-    erasing: bool
-
-
 class _Marks(NamedTuple):
     """What is drawn over a picture: packed colours, or in an Indexed one the numbers of these."""
     outline: int
     legend: int
-    ring: int
-    erasing: int
 
 
-def _packed(color):
-    return ALPHA + sum(round(part * 255.0) << 8 * i for i, part in enumerate(color))
-
-
-MARK_COLORS = _Marks(EDGE, EDGE_COLOR, _packed(RING_COLOR), _packed(ERASE_COLOR))
+MARK_COLORS = _Marks(EDGE, EDGE_COLOR)
 MARK_NUMBERS = _Marks(*range(MAX_COLORS, MAX_COLORS + len(_Marks._fields)))     # the bar of the legend has those after them
 BAR = MAX_COLORS + len(_Marks._fields)
 
 
 class MeshRenderer:
-    def __init__(self, kernels: ParticleKernels, settings: Settings, overlap: bool = False, indexed: bool = False):
+    def __init__(self, kernels: ParticleKernels, settings: Settings, overlap: bool = False, shader: bool = False,
+                 indexed: bool = False):
         """kernels: the particle backend (its splat_view draws the frames whose step did not). overlap: show each frame
-        one frame late, so that the GPU computes the next one meanwhile (see FramePresenter). indexed: the window takes
-        pictures of numbers (ggui_window)."""
+        one frame late, so that the GPU computes the next one meanwhile (see FramePresenter). shader: the window has our
+        shader (ggui_window), which draws the user interface. indexed: hand it the picture as numbers."""
         self.kernels = kernels
         self.settings = settings
         self.overlap = overlap
-        self.indexed = indexed
-        self._ring = RingPainter()
+        self.shader = shader
+        self.indexed = shader and indexed
         self._density = DensityPicture()
         self._potential = PotentialPicture()
         self.legend: Legend | None = None       # what the colours of the last picture stand for, if that is known
@@ -78,7 +67,8 @@ class MeshRenderer:
         self._numbers = self.indexed and picture.cell == 1 and picture.height % 2 == 0 and BAR + self._bar.length < 0xFFFF
         self._bar_numbers = None
         self._arrows = ForceArrows(picture, self.settings, avoid=self._bar.around)
-        self._presenter = FramePresenter(picture.width, picture.height, self.overlap, strokes(picture.screen_h))
+        self._presenter = FramePresenter(picture.width, picture.height, self.overlap, strokes(picture.screen_h),
+                                          self.shader)
 
     @property
     def render_multiplier(self) -> int:
@@ -104,7 +94,7 @@ class MeshRenderer:
         """Compute every kind of picture once, without drawing it: torch loads the code of each operation when it is first
         used, which would hold up the first frame that shows it."""
         self._density.warm_up(color_map, view)
-        self._presenter.warm_up(engine.device, self._numbers)
+        self._presenter.warm_up(engine.device)
         if not engine.solver.has_field:
             return
         self._potential_image(engine, camera, color_map, view)
@@ -128,39 +118,45 @@ class MeshRenderer:
 
     def render_particles(self, canvas: ti.ui.Canvas, engine: SimulationEngine, camera: SimulationCamera,
                          color_map: torch.Tensor, view: ViewState, counts: torch.Tensor | None = None,
-                         ring: Ring | None = None) -> None:
+                         ui: UiTiles | UiPlane | None = None) -> None:
         """
         Draws a whole frame: the particle density (or the potential view) and the optional force arrows. counts: the
         particles per render cell, if engine.step(dt, window) returned them (they are used up); otherwise they are
-        counted here. ring: the brush, where it is now, although the picture may be the one before; only if paints_ring.
+        counted here. ui: the user interface over it: UiTiles for our shader, UiPlane without.
         """
         image = self._image(engine, camera, color_map, view, counts)
         lines = None
         if view.show_field:
             lines = self._arrows.vertices(engine, self.window(camera), view.auto_exposure)
-        self._presenter.submit(image, lines)
-        self._presenter.present(canvas, ring and (lambda pixels: self._paint_ring(pixels, ring)))
+        self._show(canvas, image, lines, ui)
 
-    @property
-    def paints_ring(self) -> bool:
-        """Whether render_particles can draw the brush. In coarser pictures it would not be round."""
-        return self.picture.cell == 1
-
-    def _paint_ring(self, pixels, ring):
-        marks = MARK_NUMBERS if pixels.dtype == "uint16" else MARK_COLORS
-        color = marks.erasing if ring.erasing else marks.ring
-        return self._ring.paint(pixels, ring.centre, ring.radius, color & 0xFFFFFFFF)
-
-    def reset(self) -> None:
-        """Call for a frame without particles, so that the next one does not start with an old picture."""
+    def render_empty(self, canvas: ti.ui.Canvas, device: torch.device, ui: UiTiles | UiPlane | None = None) -> None:
+        """Draws a frame without particles. It has the kind of picture that the others have, or GGUI would need time for
+        another texture."""
         self.legend = None
-        self._presenter.reset()
+        size = self.picture.width, self.picture.height
+        if self._numbers:
+            image = Indexed(torch.zeros(size, dtype=torch.int32, device=device),
+                            const_tensor((ALPHA,), device, torch.int32))
+        else:
+            image = torch.full(size, ALPHA, dtype=torch.int32, device=device)
+        self._show(canvas, image, None, ui)
+
+    def _show(self, canvas, image, lines, ui):
+        self._submit(image, lines, ui)
+        self._presenter.present(canvas, ui if self.shader else None)
+
+    def _submit(self, image, lines, ui):
+        """Everything up to the window, which has to wait for the frame before."""
+        if isinstance(ui, UiPlane):
+            image, ui = blend(image, ui), None
+        self._presenter.submit(image, lines, ui=ui)
 
     # Pictures are (picture.width, picture.height) on the sim device: GGUI's [x, y] layout
 
     def _image(self, engine, camera, color_map, view, counts=None):
-        """All but the arrows and the ring: the particles or the potential, the edge of the mesh and the legend. In packed
-        RGBA8, or as numbers if the window takes them and the colours are not too many."""
+        """All but the arrows and the user interface: the particles or the potential, the edge of the mesh and the legend. In
+        packed RGBA8, or as numbers if the window takes them and the colours are not too many."""
         if view.show_potential:
             picture, scale = self._potential_image(engine, camera, color_map, view), self._potential.scale
         else:

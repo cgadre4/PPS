@@ -125,7 +125,7 @@ def test_no_view_has_operations_of_its_own(make_machine_engine):
     eng = make_machine_engine(3000)
     settings = eng.settings
     camera = SimulationCamera(settings.width, settings.height, eng.universe_w, eng.universe_h)
-    renderer = MeshRenderer(eng.kernels, settings, overlap=True, indexed=True)
+    renderer = MeshRenderer(eng.kernels, settings, overlap=True, shader=True, indexed=True)
     colors = Palettes(eng.device).get(0)
     footprint._weights.cache_clear()                    # from other tests
     with Operations() as warmed:

@@ -2,7 +2,7 @@
 Composition root: builds the window, engine, renderer and UI, and runs the frame loop.
 
 Frame: another resolution, if asked for -> input, which runs the commands of keys -> camera -> the tool ->
-engine.step(dt), or engine.refresh(dt) while paused -> render -> ImGui panel -> overlays -> window.show() -> FPS throttle
+engine.step(dt), or engine.refresh(dt) while paused -> render, with the cards -> ImGui panel -> window.show() -> FPS throttle
 (run() only).
 dt = (1 / FPS_TARGET) * controls.time_scale, however many frames per second there are.
 """
@@ -11,19 +11,22 @@ import time
 from collections.abc import Callable
 
 import taichi as ti
+import torch
 
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.compose import UiPlane
 from particle_mesh.render.ggui_window import Window
 from particle_mesh.render.mesh_renderer import MeshRenderer
-from particle_mesh.render.overlays import BrushOverlay
 from particle_mesh.render.palettes import Palettes
+from particle_mesh.render.ui_tiles import UiTiles
 from particle_mesh.runtime import bootstrap
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.runtime.upload_heap import hold_upload_heap
 from particle_mesh.settings import Settings, load_settings
 from particle_mesh.ui import keymap, win32
 from particle_mesh.ui.canvas_layer import CanvasLayer
+from particle_mesh.ui.cards import CardsLayer
 from particle_mesh.ui.imgui_layer import ImGuiLayer
 from particle_mesh.ui.input import InputReader
 from particle_mesh.ui.panel import Panel, forget_windows
@@ -61,7 +64,7 @@ class FrameLimiter:
 
 
 class App:
-    def __init__(self, window: ti.ui.Window, session: Session, reader: InputReader, panel: Panel, brush: BrushOverlay):
+    def __init__(self, window: ti.ui.Window, session: Session, reader: InputReader, panel: Panel):
         self.window = window
         self.canvas = window.get_canvas()
         self.imgui = window.get_gui()
@@ -75,10 +78,14 @@ class App:
         self.mesh_renderer = session.renderer
         self.reader = reader
         self.canvas_layer, self.panel_layer = CanvasLayer(session), ImGuiLayer(session)
-        self.router = Router((self.panel_layer, self.canvas_layer), functools.partial(keymap.run, session))
+        self.cards = CardsLayer(session)
+        # What the picture is shown with, where the cards go
+        size = self.cards.ui.width, self.cards.ui.height
+        self.interface = (UiTiles(*size, self.cards.ui.scale) if self.mesh_renderer.shader
+                          else UiPlane(*size, self.engine.device))
+        self.router = Router((self.panel_layer, self.cards, self.canvas_layer), functools.partial(keymap.run, session))
         self.panel_layer.router = self.router
         self.panel = panel
-        self.brush = brush
         self.hook = None                # ui.win32.WindowHook, set by build_app
         self.upload_heap = None         # runtime.upload_heap.UploadHeapHold, set by build_app
         self.frame_dt = 1.0 / session.settings.fps_target       # simulated seconds per frame at time scale 1
@@ -122,7 +129,7 @@ class App:
         frame = self.reader.read()
         self.router.process(frame)
         self.canvas_layer.frame(frame, self.router)
-        panel_number, ring = self.panel_layer.number(), self.canvas_layer.ring
+        panel_number = self.panel_layer.number()
 
         dt = self.frame_dt * controls.time_scale
         counts = None
@@ -136,23 +143,17 @@ class App:
 
         canvas.set_background_color(BACKGROUND)
         active_map = self.palettes.get(view.palette)
-        painted = engine.num_active > 0 and self.mesh_renderer.paints_ring
+        self.cards.draw(self.interface, frame.pointer.time)
+        self.interface.ring(self.canvas_layer.ring)
         if engine.num_active > 0:
             # Density or potential view and force arrows; possibly those of the previous frame (FramePresenter)
             self.mesh_renderer.render_particles(canvas, engine, self.camera, active_map, view, counts,
-                                                ring if painted else None)
+                                                self.interface)
         else:
-            self.mesh_renderer.reset()
+            self.mesh_renderer.render_empty(canvas, engine.device, self.interface)
 
-        # The panel comes first: GGUI draws it on top of everything whatever the order, and the ring's upload can wait
-        # for the GPU to finish the last picture. While the panel is hidden there is an arrow that brings it back
-        panel_open = controls.ui_open
-        if panel_open:
+        if controls.ui_open:
             self.panel.render(self.imgui, self.session, panel_number)
-        if ring is not None and not painted:
-            self.brush.draw_ring(canvas, *ring[:2], self.camera.width, self.camera.height, erasing=ring.erasing)
-        if not panel_open:
-            self.brush.draw_arrow(canvas)
 
         if self.session.quit:
             self.window.running = False
@@ -184,11 +185,16 @@ def overlaps_frames(choice: bool | str, engine: SimulationEngine) -> bool:
     return choice
 
 
-def takes_indexed(choice: bool | str, window: ti.ui.Window) -> bool:
-    """Whether to give this window pictures of numbers instead of colours (display.INDEXED_IMAGE). "auto": where it was
+def uses_shader(choice: str, window: ti.ui.Window) -> bool:
+    """Whether the window's shader puts the user interface over the picture (display.UI_COMPOSITOR), and not torch. "auto" and
+    "shader": where the window has ours."""
+    return choice != "torch" and getattr(window, "has_shader", False)
+
+
+def hands_over_numbers(choice: bool | str, device: torch.device) -> bool:
+    """Whether to give our shader pictures of numbers instead of colours (display.INDEXED_IMAGE). "auto": where it was
     measured to pay off (AUDIT §14), on CUDA."""
-    wanted = get_torch_device().type == "cuda" if choice == "auto" else choice
-    return wanted and getattr(window, "takes_indexed", False)
+    return device.type == "cuda" if choice == "auto" else choice
 
 
 def build_app(settings: Settings, window_factory: WindowFactory | None = None,
@@ -196,19 +202,17 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     """
     Wires the app together: everything it makes gets its sizes and start values from `settings`. Requires
     bootstrap.init_taichi() first (the engine reads the active arch).
-    window_factory: a window that takes pictures of numbers by default (ggui_window). engine_factory(settings) makes the
+    window_factory: by default a window with our shader (ggui_window). engine_factory(settings) makes the
     engine. warm_up: prepare everything a frame can need, so that no first use of anything stalls; False starts sooner, for
     tests.
     """
-    window_factory = window_factory or (ti.ui.Window if settings.indexed_image is False else Window)
     # Before the window, whose first uploads would otherwise go into that heap. Released by App.close, or at exit
     upload_heap = hold_upload_heap(settings.hold_upload_heap, get_torch_device())
     if upload_heap is not None:
         print(f"Upload heap: holding {upload_heap.held_bytes >> 20} MiB (display.HOLD_UPLOAD_HEAP)")
-    window = window_factory(WINDOW_TITLE, (settings.width, settings.height), vsync=False, pos=(0, 0))
+    window = (window_factory or Window)(WINDOW_TITLE, (settings.width, settings.height), vsync=False, pos=(0, 0))
     # Wheel, keys and text from the Windows message loop; None elsewhere or if the window isn't found
     hook = win32.attach(WINDOW_TITLE)
-    brush = BrushOverlay()
 
     engine = engine_factory(settings)
     bootstrap.print_status(engine)
@@ -220,13 +224,14 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     view = ViewState.from_settings(settings)
     camera = SimulationCamera(settings.width, settings.height, engine.universe_w, engine.universe_h)
     mesh_renderer = MeshRenderer(engine.kernels, settings, overlap=overlaps_frames(settings.overlap_frames, engine),
-                                 indexed=takes_indexed(settings.indexed_image, window))
+                                 shader=uses_shader(settings.ui_compositor, window),
+                                 indexed=hands_over_numbers(settings.indexed_image, engine.device))
     if warm_up:
         mesh_renderer.warm_up(engine, camera, palettes.get(view.palette), view)
     session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, settings)
     session.reset_view(seconds=0.0)
     reader = InputReader(window, settings.width, settings.height, hook)
-    app = App(window, session, reader, Panel(), brush)
+    app = App(window, session, reader, Panel())
     app.hook = hook
     app.upload_heap = upload_heap
     return app

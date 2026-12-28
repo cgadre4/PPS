@@ -7,8 +7,9 @@ import math
 from collections.abc import Mapping, Sequence
 
 from particle_mesh.render.camera import EASE_SECONDS
-from particle_mesh.render.mesh_renderer import Ring
+from particle_mesh.render.ui_tiles import Ring
 from particle_mesh.ui.gestures import RIGHT, Gesture, GestureTracker
+from particle_mesh.ui.kit import tokens
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.router import Input, Router
 from particle_mesh.ui.session import Session
@@ -20,6 +21,7 @@ DRAG_RATE = 5.0
 KEY_ZOOM_RATE = 120.0 * math.log(1.02)
 # Zoom factor per wheel notch, towards the cursor
 WHEEL_ZOOM_STEP = 1.2
+RING_COLORS = {"accent": tokens.ACCENT[:3], "danger": tokens.DANGER[:3]}      # ui.tools.Tool.ring
 
 
 class CanvasLayer:
@@ -27,7 +29,7 @@ class CanvasLayer:
         self.session = session
         self.tools = tools
         self.gesture = GestureTracker()
-        self.ring: Ring | None = None                           # where the brush is in this frame, for the picture
+        self.ring: Ring | None = None                           # the brush in this frame
         self._state = self._before = PointerState(0.0, 0.0)     # in this frame, and in the one before
         self._started = False                                   # a drag begins in this frame
         self._anchor = (0.0, 0.0)                               # where the last one began
@@ -101,9 +103,8 @@ class CanvasLayer:
             spot = Spot(*camera.screen_to_world(x, y), size / camera.zoom, (state.x, state.y), size)
             self._go_on(spot if router.over(self) else None, frame.seconds)
         # The ring stays where a resize began, so that its size can be judged against the scene instead of chasing the cursor
-        ring_x, ring_y = self._anchor if gesture is Gesture.SIZE else (state.x, state.y)
-        self.ring = None if tool.ring is None else Ring((ring_x / camera.width, 1.0 - ring_y / camera.height), size,
-                                                        tool.ring == "danger")
+        centre = self._anchor if gesture is Gesture.SIZE else (state.x, state.y)
+        self.ring = None if tool.ring is None else Ring(centre, size, RING_COLORS[tool.ring])
 
     def _go_on(self, spot, seconds):
         """The tool at work. It begins as soon as the pointer is over the scene, and rests while it is not."""

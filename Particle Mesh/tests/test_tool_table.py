@@ -4,7 +4,9 @@ import pytest
 
 from fakes import CTRL, LMB, MMB, PANEL, RMB, SCENE, FakeEngine, FakeHook, H, Hands, ToolNotes, W
 from particle_mesh.params import PARAMS
+from particle_mesh.render.ui_tiles import Ring
 from particle_mesh.ui import commands, keymap, tools
+from particle_mesh.ui.canvas_layer import RING_COLORS
 from particle_mesh.ui.kit.events import KeyPress
 from particle_mesh.ui.kit.icons import ICONS
 from particle_mesh.ui.tools import ERASER, TOOLS, Tool
@@ -33,7 +35,7 @@ def test_a_new_row_is_all_it_takes(monkeypatch):
         hook.keys = [KeyPress(key)] if key else []
         return hands.frame(held, cursor).calls
     assert frame(LMB) == [("paint", "begin")] and frame(LMB, key="9") == [("paint", "move")]    # a drag keeps its tool
-    assert frame() == [("paint", "end")] and session.controls.tool == "glue" and hands.canvas.ring.erasing
+    assert frame() == [("paint", "end")] and session.controls.tool == "glue" and hands.canvas.ring.color == RING_COLORS["danger"]
     assert [frame(LMB), frame(LMB), frame()] == [[("glue", "begin")], [("glue", "move")], [("glue", "end")]]
     assert frame(LMB) and frame(LMB, key="escape") == [("glue", "cancel")]
     frame()
@@ -63,7 +65,7 @@ def test_the_view_can_be_a_tool(rig):
     rig.frame(held={CTRL, RMB}, cursor=(0.5, 0.7))
     assert rig.controls.radius == radius and canvas.ring is None
     rig.frame()
-    assert rig.frame(held={RMB}).erase and canvas.ring.erasing and canvas.ring.radius == radius
+    assert rig.frame(held={RMB}).erase and canvas.ring == Ring(canvas.ring.centre, radius, RING_COLORS["danger"])
     zoom = camera.zoom
     rig.frame()
     rig.frame(held={CTRL, LMB}, cursor=SCENE)
@@ -74,11 +76,11 @@ def test_the_view_can_be_a_tool(rig):
 def test_the_ring_says_what_the_left_button_does(rig):
     rig.frame(cursor=(0.7, 0.2))
     ring = rig.hands.canvas.ring
-    assert not ring.erasing and (ring.centre[0] * W, ring.centre[1] * H) == pytest.approx((0.7 * W, 0.2 * H))
+    assert ring.color == RING_COLORS["accent"] and ring.centre == pytest.approx((0.7 * W, 0.8 * H))          # from above
     commands.run(rig.session, "tool.erase")
     assert rig.session.notices.current is None              # the panel shows it
     rig.frame()
-    assert rig.hands.canvas.ring.erasing and rig.frame(held={LMB}).erase
+    assert rig.hands.canvas.ring.color == RING_COLORS["danger"] and rig.frame(held={LMB}).erase
 
 
 def test_without_the_panel_a_tool_says_its_name(rig):

@@ -1,7 +1,9 @@
 """Nothing a frame does may wait for the GPU: with overlapped presentation (render.frame_presenter) a single wait costs
 the whole overlap. Work is queued on the GPU, then the call has to return while that work still runs."""
 import dataclasses
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import torch
 
@@ -11,8 +13,10 @@ from particle_mesh.physics.strokes import Stroke
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.color_modes import MODES
+from particle_mesh.render.compose import UiPlane
 from particle_mesh.render.follow import EVERY
 from particle_mesh.render.palettes import Palettes
+from particle_mesh.render.ui_tiles import Ring
 from particle_mesh.view_state import ViewState
 from support import DEVICE
 
@@ -66,12 +70,13 @@ class Scene:
         self.eng = eng
         eng.precompute_kernel()
         self.camera = SimulationCamera(eng.settings.width, eng.settings.height, eng.universe_w, eng.universe_h)
-        self.renderer = MR.MeshRenderer(eng.kernels, eng.settings, overlap=True, indexed=True)
+        self.renderer = MR.MeshRenderer(eng.kernels, eng.settings, overlap=True, shader=True, indexed=True)
         self.palettes = Palettes(eng.device)
         self.palette = 0
         self.view = ViewState.from_settings(eng.settings)
         self.centre = eng.universe_w / 2, eng.universe_h / 2
         self.zoom_in = False
+        self.interface = None
 
     def step(self):
         return self.eng.step(1e-3, self.renderer.window(self.camera))
@@ -80,7 +85,19 @@ class Scene:
         """Everything of a density frame up to GGUI's hand-off, which has to wait for the frame before."""
         colors = self.palettes.get(self.palette)
         image = self.renderer._image(self.eng, self.camera, colors, self.view, self.step())
-        self.renderer._presenter.submit(image)
+        self.renderer._submit(image, None, self.interface)
+
+    def draw_with_torch(self):
+        """The interface too: a card that has changed, a layer, the brush."""
+        if self.renderer.shader:
+            self.renderer = MR.MeshRenderer(self.eng.kernels, self.eng.settings, overlap=True)
+            self.interface = UiPlane(self.camera.width, self.camera.height, self.eng.device)
+        part = SimpleNamespace(x=100, y=100, pixels=np.full((300, 200, 4), 128, np.uint8))
+        self.interface.put(part)
+        self.interface.show("menu", part)
+        self.interface.dim(0.5)
+        self.interface.ring(Ring((500.0, 600.0), 200.0, (122, 184, 255)))
+        self.draw()
 
     def zoom(self):
         self.zoom_in = not self.zoom_in
@@ -269,8 +286,9 @@ class Scene:
         self.step()
 
 
-@pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "zoom_deeper_and_draw", "fit_and_draw_the_edge",
-                                    "draw_without_dots", "change_palette_and_draw", "zoom_with_arrows", "measure_the_forces",
+@pytest.mark.parametrize("action", ["step", "draw", "draw_with_torch", "zoom_and_draw", "zoom_deeper_and_draw",
+                                    "fit_and_draw_the_edge", "draw_without_dots", "change_palette_and_draw",
+                                    "zoom_with_arrows", "measure_the_forces",
                                     "zoom_the_potential", "measure_the_potential",
                                     "measure_the_exposure", "draw_a_new_scene",
                                     "drag_the_exposure", "drag_the_exposure_zoomed_out",

@@ -100,6 +100,16 @@ class Ui:
         """The keyboard shortcuts, in titled groups. Any key or click closes it."""
         self.floating.open_overlay(groups)
 
+    def covers(self, x: float, y: float) -> bool:
+        """Whether something of the UI is at this place, in screen pixels, or has the mouse for itself."""
+        x, y = x / self.scale, y / self.scale
+        return (self.floating.modal is not None or self.floating.toast_at(x, y) is not None
+                or self._panel_at(x, y) is not None)
+
+    def covered(self) -> list[Rect]:
+        """Where the cards are, in screen pixels."""
+        return [Rect(*(v * self.scale for v in panel.rect)) for panel in self.panels if panel.visible]
+
     def refresh(self, time: float) -> None:
         """Once per frame: changes from outside, tooltips, toasts, fades."""
         self._cards.settle()

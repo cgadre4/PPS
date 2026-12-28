@@ -64,7 +64,7 @@ def test_a_click_is_announced_before_it_blocks(start, kernels):
     assert _sizes(app) == (4, 2) and app.engine.grid == GRID.coarsened(4)
     assert app.mesh_renderer.picture == ViewSpec(2880, 1800, 2)
     assert "Physics mesh: 512 x 512, cell 16 (x4)" in texts and "Picture: 1440 x 900 (x2)" in texts and NOTICE not in texts
-    assert app.window.canvas.images[-1].shape[:2] == (1440, 900)
+    assert app.window.canvas.images[-1].shape[:2] == (2880, 1800)       # the cards do not get coarser
     frame()
     assert _sizes(app) == (4, 2) and app.engine.num_active == 5000
 

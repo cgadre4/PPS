@@ -79,10 +79,6 @@ def test_overlap_shows_the_previous_frame(make_engine, monkeypatch):
     canvas, device = RecordingCanvas(monkeypatch), make_engine().device
     p = FramePresenter(W, H, overlap=True)
     assert [shown(p, canvas, device, k) for k in range(5)] == [0, 0, 1, 2, 3]
-    # After a reset, no frame from before it is ever shown, whichever slot is next
-    for start in (10, 20, 31):
-        p.reset()
-        assert [shown(p, canvas, device, k) for k in range(start, start + 3)] == [start, start, start + 1]
 
 
 @pytest.mark.parametrize("overlap", [False, True])
@@ -123,7 +119,6 @@ def test_a_frame_is_kept_until_its_copy_is_done(make_engine, monkeypatch):
     waited = []
     event = SimpleNamespace(synchronize=lambda: waited.append(p._slots[1]._sources))
     p.submit(frame(2, device))
-    p.reset()
     p.submit(frame(3, device))                      # slot 0
     p._slots[1].event = event
     p.submit(frame(4, device))
@@ -295,12 +290,12 @@ class StubWindow:
 
 
 def make_app(eng, canvas, overlap):
-    """The real App, engine and renderer with stubbed input, panel and overlays."""
+    """The real App, engine and renderer with stubbed input and panel."""
     frame = Input(PointerState(eng.settings.width / 2, eng.settings.height / 2), seconds=0.01)
-    stub = SimpleNamespace(read=lambda: frame, draw_ring=lambda *a, **k: None, render=lambda *a: None)
+    stub = SimpleNamespace(read=lambda: frame, render=lambda *a: None)
     session = make_session(eng, eng.settings, palettes=Palettes(eng.device),
                            renderer=MR.MeshRenderer(eng.kernels, eng.settings, overlap=overlap))
-    return A.App(StubWindow(canvas), session, stub, stub, stub)
+    return A.App(StubWindow(canvas), session, stub, stub)
 
 
 @pytest.mark.parametrize("overlap", [False, True])
@@ -319,7 +314,7 @@ def check_frames(eng, monkeypatch, overlap):
     canvas = PublicCanvas()
     app = make_app(eng, canvas, overlap)
     app.view.auto_exposure = False          # the reference is one more picture for it to follow
-    app.mesh_renderer._paint_ring = lambda *_: None         # the reference has no ring
+    app.controls.tool = "move"              # it has no ring, as the reference
     reference, separate_splats = [], []
     splat = eng.kernels.splat_view
     if eng.kernels.fused:
@@ -338,21 +333,23 @@ def check_frames(eng, monkeypatch, overlap):
         assert np.array_equal(image, reference[k])
 
 
-def test_app_forgets_queued_frames_when_the_universe_empties(make_engine):
+def test_an_empty_universe_is_black(make_engine):
     eng = make_engine(5000)
     canvas = PublicCanvas()
     app = make_app(eng, canvas, overlap=True)
     app.frame()
     app.frame()
     eng.num_active = 0
-    app.frame()                                     # nothing to draw
-    assert len(canvas.images) == 2
+    app.controls.tool = "move"                      # without a ring
+    for _ in range(2):                              # the first one still shows the frame before
+        app.frame()
+    assert not canvas.images[-1].any() and app.session.legend is None
     wx, wy = app.camera.screen_to_world(100.0, 100.0)
     eng.pos[:10] = torch.tensor([wx, wy])
     eng.vel[:10] = 0.0
     eng.num_active = 10
-    app.mesh_renderer._paint_ring = lambda *_: None
-    app.frame()
+    for _ in range(2):
+        app.frame()
     lit = (without_legend(canvas.images[-1]) > 0).any(axis=-1)
     assert 0 < lit.sum() < 20 ** 2                  # the dot of the new particles, not the 5000 of the queued frame
 

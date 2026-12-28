@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import taichi as ti
 
-from fakes import CTRL, LMB, MMB, PANEL, RMB, SCENE, SPACE, FakeEngine, FakeHook, FakeWindow, H, Hands, ToolNotes, W
+from fakes import CTRL, LMB, MMB, OPENER, PANEL, RMB, SCENE, SPACE, FakeEngine, FakeHook, FakeWindow, H, Hands, ToolNotes, W
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.ui.canvas_layer import KEY_ZOOM_RATE, WHEEL_ZOOM_STEP
 from particle_mesh.ui.gestures import Gesture
@@ -44,13 +44,17 @@ def test_pm_only_toggles_ignored_in_nbody(rig):
     assert not rig.view.show_potential and not rig.view.show_field
 
 
-def test_m_toggles_panel_and_arrow_click_reopens(rig):
+def test_m_hides_the_panel_and_a_button_brings_it_back(rig):
     rig.frame(held={'m'})
     assert not rig.controls.ui_open
-    rig.frame(held=(), cursor=(0.02, 0.97))
+    rig.frame(held=(), cursor=OPENER)
+    assert not rig.controls.ui_open and rig.hands.router.over(rig.hands.cards)
+    assert not rig.frame(held={LMB}, cursor=OPENER).spawn
     assert not rig.controls.ui_open
-    assert not rig.frame(held={ti.ui.LMB}, cursor=(0.02, 0.97)).spawn   # the arrow is a UI element while it is there
-    assert rig.controls.ui_open
+    rig.frame(held=())
+    assert rig.controls.ui_open and rig.hands.router.over(rig.hands.cards)
+    rig.frame()
+    assert rig.hands.router.over(rig.hands.panel)
 
 
 def test_the_second_escape_quits(rig):
@@ -265,7 +269,8 @@ def test_brush_ring_stays_put_while_resizing(rig):
     def ring(held, cursor):
         rig.frame(held=held, cursor=cursor)
         assert rig.hands.canvas.ring.radius == rig.controls.radius
-        return rig.hands.canvas.ring.centre
+        x, y = rig.hands.canvas.ring.centre
+        return x / W, 1.0 - y / H
     assert ring((), (0.4, 0.5)) == pytest.approx((0.4, 0.5))                  # follows the cursor
     assert ring({ti.ui.CTRL, ti.ui.RMB}, (0.6, 0.5)) == pytest.approx((0.6, 0.5))
     assert ring({ti.ui.CTRL, ti.ui.RMB}, (0.62, 0.6)) == pytest.approx((0.6, 0.5))
@@ -348,11 +353,12 @@ def test_view_drags_that_start_on_the_panel_do_nothing(rig, held):
     assert (cam.cam_x, cam.cam_y, cam.zoom, rig.controls.radius) == before
 
 
-def test_arrow_click_dragged_away_opens_the_panel_and_nothing_else(rig):
+def test_a_press_on_the_button_dragged_away_does_nothing(rig):
     rig.controls.ui_open = False
-    for x in (0.02, 0.1, 0.5):
-        assert not rig.frame(held={LMB}, cursor=(x, 0.97)).spawn
-        assert rig.controls.ui_open
+    for x in (OPENER[0], 0.1, 0.5):
+        assert not rig.frame(held={LMB}, cursor=(x, OPENER[1])).spawn
+    rig.frame(held=())
+    assert not rig.controls.ui_open and rig.frame(held={LMB}).spawn
 
 
 def test_a_brush_drag_pauses_over_the_panel(rig):

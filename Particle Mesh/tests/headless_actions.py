@@ -191,7 +191,7 @@ def _sync_sections():
                     print(f"SLOW {name} {ms:.0f} ms n={ENG.num_active} zoom={CAM.zoom:.4g}", file=sys.stderr, flush=True)
         setattr(obj, name, timed)
     for obj, name in ((ENG, "step"), (ENG, "add_disk"), (ENG, "remove_particles"), (APP.mesh_renderer, "render_particles"),
-                      (APP.brush, "draw_ring"), (APP.panel, "render")):
+                      (APP.panel, "render")):
         wrap(obj, name)
 
 
@@ -608,7 +608,8 @@ def tools_in_hand():
 
 
 def panel_window():
-    """The panel's title bar, after which the panel is a new window in its old place; hiding it; the arrow."""
+    """The panel's title bar, after which the panel is a new window in its old place; hiding it; the
+    button that brings it back."""
     number = APP.panel_layer.guard.number
     drag("drag the panel by its title", {LMB}, (0.05, 0.998), (0.6, 0.6))
     expect(APP.panel_layer.guard.number == number + 1, "the panel was dragged by its title, but is not a new one")
@@ -617,9 +618,9 @@ def panel_window():
     tap("hide panel (M)", 'm')
     expect(not APP.controls.ui_open, "M did not hide the panel")
     paint("spawn with panel hidden", cursor=(0.1, 0.5))
-    step("reopen panel via arrow", held={LMB}, cursor=(0.02, 0.97))
+    step("reopen panel with the button", held={LMB}, cursor=(0.02, 0.97))
     release()
-    expect(APP.controls.ui_open, "panel arrow click did not reopen the panel")
+    expect(APP.controls.ui_open, "a click on the button did not reopen the panel")
 
 
 def edits():
