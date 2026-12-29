@@ -32,6 +32,10 @@ class Notices:
         """It is no longer true."""
         self._kept = [notice for notice in self._kept if notice.text != text]
 
+    def is_over(self, until: float) -> bool:
+        """Whether the time of a notice has run out, so that nobody had to take it back."""
+        return self._clock() >= until
+
     @property
     def showing(self) -> tuple[Notice, ...]:
         """What to show now, the newest last."""

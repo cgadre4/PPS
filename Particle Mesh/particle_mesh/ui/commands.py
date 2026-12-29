@@ -121,15 +121,26 @@ def _no_history(usual):
     return lambda session: usual if session.settings.undo_memory_mb else "It is turned off by UNDO_MEMORY_MB in config.json"
 
 
+def _next_size(session, step):
+    """The next multiple of 10 % that makes the panels larger (step 1) or smaller (-1) than they are in this window, which may
+    have no room for what is set. None: there is none."""
+    now, size = session.controls.ui_scale, (session.camera.width, session.camera.height)
+    shown, first = fitting_scale(*size, now), math.floor(step * now * 10 + 1e-6) + 1
+    for tenths in range(first, first + math.ceil((UI_SCALES[1] - UI_SCALES[0]) * 10) + 1):
+        wanted = min(max(tenths * step / 10, UI_SCALES[0]), UI_SCALES[1])
+        if fitting_scale(*size, wanted) != shown:
+            return wanted
+    return None
+
+
 def _scale_ui(step):
-    """1, -1: the next multiple of 10 %, larger or smaller. 0: as configured. The app makes the panels anew."""
+    """1, -1: the next size, larger or smaller. 0: as configured. The app makes the panels anew."""
     def scale(session):
-        controls, camera, usual = session.controls, session.camera, session.settings.ui_scale
-        now = controls.ui_scale
-        wanted = min(max((math.floor(step * now * 10 + 1e-6) + 1) * step / 10, UI_SCALES[0]), UI_SCALES[1]) if step else usual
-        size = camera.width, camera.height
-        if step > 0 and fitting_scale(*size, wanted) == fitting_scale(*size, now):
-            session.notices.say(f"This window has no room for more than {now:.0%}", "warning")
+        controls, usual = session.controls, session.settings.ui_scale
+        wanted = _next_size(session, step) if step else usual
+        if wanted is None:
+            session.notices.say(f"This window has no room for more than {controls.ui_scale:.0%}" if step > 0 else
+                                "This window is too small for another size", "warning")
             return
         controls.ui_scale = wanted
         keep = "" if wanted == usual else f". To keep it, set display.UI_SCALE to {wanted:g} in config.json"
@@ -167,7 +178,8 @@ def _choices():
         mode = color_modes.MODES.get(key)
         yield Command(f"color.{key}", f"Show: {mode.label.lower() if mode else 'automatic'}", "View",
                       mode.help if mode else "Charges where there are any, the speed of a few particles, the density of many",
-                      run=lambda s, key=key: s.color_by(key), active=lambda s, key=key: s.view.color_by == key,
+                      run=lambda s, key=key: s.color_by(key),       # which also leads back from the potential
+                      active=lambda s, key=key: s.view.color_by == key and not s.view.show_potential,
                       enabled=lambda s, key=key: _color_mode_of(s, key), refusal=CHARGES_ONLY,
                       short=mode.label if mode else "Automatic")
     for key, potential in registry.POTENTIALS.items():

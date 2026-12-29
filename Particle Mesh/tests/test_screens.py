@@ -439,6 +439,10 @@ def test_cards_that_open(interface):
     ui.session.controls.tool = "erase"                          # has nothing more
     draw(ui, 2)
     assert not ui.options.card.visible
+    ui._parts.opened.discard("details")
+    draw(ui, 2)
+    assert not ui.cancel(), "nothing is open that one could see"
+    ui._parts.opened.add("details")
     ui.session.controls.tool = "paint"
     draw(ui, 2)
     assert ui.options.card.visible and ui.session.close_card()
@@ -516,6 +520,33 @@ def test_a_press_in_the_scene_takes_the_keys_from_a_card(desk):
     d.frame({LMB}, d.SCENE, 2)
     d.frame({LMB}, keys=["escape"])
     assert d.hands.canvas.gesture.owner is None             # one Esc is enough for a stroke
+
+
+def test_every_colour_leads_back_from_the_potential(desk):
+    d = desk()
+    for color in "auto", "density":
+        d.session.view.color_by = color
+        d.press("p")
+        chips = d.app_ui.ui.find("look.color")
+        assert d.session.view.show_potential and chips.active() == -1       # none of them is what one sees
+        d.click(place_of(d.app_ui, f"color.{color}")[1])
+        assert not d.session.view.show_potential and chips.options[chips.active()].id == f"color.{color}"
+
+
+def test_a_message_waits_for_the_end_of_the_help(desk):
+    """Also if its time is over by then: nobody has seen it."""
+    d = desk()
+    d.press("f1")
+    d.session.notices.say("a.png cannot be read", "error", seconds=8.0)
+    d.session.notices.say("This is no longer true", seconds=60.0)
+    d.frame(frames=100, seconds=0.1)
+    d.session.notices.withdraw("This is no longer true")
+    d.frame()
+    assert not d.session.notices.showing and not d.texts()
+    d.press("escape")
+    assert d.texts() == ["a.png cannot be read"]
+    d.frame(frames=100, seconds=0.1)
+    assert not d.texts()
 
 
 def test_one_can_paint_through_a_message_but_not_begin_there(desk):

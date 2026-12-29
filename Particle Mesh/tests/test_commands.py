@@ -15,6 +15,7 @@ from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.input import GGUI_KEYS
 from particle_mesh.ui.keymap import GESTURES, KEYMAP, Chord
 from particle_mesh.ui.kit.events import KeyPress
+from particle_mesh.ui.screens.layout import fitting_scale
 from particle_mesh.ui.win32 import KEY_NAMES
 from support import TEST_SETTINGS, make_session
 
@@ -164,6 +165,21 @@ def test_the_size_of_the_interface_goes_in_steps_of_ten_percent():
     for _ in range(4):
         commands.run(small, "ui_scale.larger")
     assert small.controls.ui_scale == pytest.approx(1.2) and "no room" in small.notices.current.text
+
+
+def test_a_smaller_size_is_seen_at_once():
+    """config.json may ask for more than the window has room for. The next step begins with what is on the screen."""
+    def window(width, height, scale):
+        return make_session(FakeEngine(), settings=dataclasses.replace(TEST_SETTINGS, width=width, height=height, ui_scale=scale))
+    session = window(1920, 1080, 2.0)
+    assert fitting_scale(1920, 1080, 1.8) == fitting_scale(1920, 1080, 2.0) > fitting_scale(1920, 1080, 1.7)
+    commands.run(session, "ui_scale.smaller")
+    assert session.controls.ui_scale == pytest.approx(1.7) and "170%" in session.notices.current.text
+    commands.run(session, "ui_scale.larger")
+    assert session.controls.ui_scale == pytest.approx(1.8)
+    tiny = window(548, 480, 1.0)
+    commands.run(tiny, "ui_scale.smaller")
+    assert tiny.controls.ui_scale == 1.0 and "too small" in tiny.notices.current.text
 
 
 def test_undo_says_if_it_is_turned_off():

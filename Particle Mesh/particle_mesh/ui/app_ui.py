@@ -120,12 +120,14 @@ class AppUi:
         """Closes what has been opened last. The kit does that itself for a number field, a menu and the overlay, as long as
         the keys go through it."""
         opened, floating = self._parts.opened, self.ui.floating
+        shown = [name for name, card in (("options", self.options.card), ("details", self.details))
+                 if name in opened and card.visible]        # a tool without more settings does not show their card
         if floating.modal:
             floating.modal.hide()
         elif typing := next((panel for panel in self.ui.panels if panel.editor), None):
             typing.close_editor()
-        elif opened and self.session.controls.ui_open:
-            opened.discard("options" if "options" in opened else "details")
+        elif shown:
+            opened.discard(shown[0])
         else:
             return False
         return True
@@ -225,9 +227,11 @@ class AppUi:
             self.ui.place_toasts(options.bar.rect.centre[0], lowest.rect.y - GAP)
         else:
             self.ui.place_toasts(window.centre[0], window.bottom - 2 * GAP)
-        told = {notice.text: notice for notice in self.session.notices.showing}
+        notices = self.session.notices
+        told = {notice.text: notice for notice in notices.showing}
         for text in self._told.keys() - told.keys():
-            self.ui.withdraw_toast(text)
+            if not notices.is_over(self._told[text]):       # one that has run out goes by itself, or waits for the overlay
+                self.ui.withdraw_toast(text)
         for text, notice in told.items():
             if notice.until > self._told.get(text, -math.inf):      # a new one, or it is to stay for longer
                 self.ui.toast(text, notice.level, notice.until - time)
