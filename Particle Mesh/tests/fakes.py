@@ -180,7 +180,7 @@ class FakeEngine:
     def __init__(self, solver="pm"):
         self.solver = SimpleNamespace(key=solver, has_field=solver == "pm")
         self.num_active = self.live_count = 0
-        self.is_full = False
+        self.editor = SimpleNamespace(is_full=False)
         self.potential = SimpleNamespace(crowded=False, signed=False)
         self.start_scene = "rectangle"
 

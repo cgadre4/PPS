@@ -168,8 +168,8 @@ def _sync_sections():
                 if ms > 200:
                     print(f"SLOW {name} {ms:.0f} ms n={ENG.num_active} zoom={CAM.zoom:.4g}", file=sys.stderr, flush=True)
         setattr(obj, name, timed)
-    for obj, name in ((ENG, "step"), (ENG, "add_disk"), (ENG, "remove_particles"), (APP.mesh_renderer, "render_particles"),
-                      (UI, "draw")):
+    for obj, name in ((ENG, "step"), (ENG.editor, "spawn"), (ENG.editor, "remove_particles"),
+                      (APP.mesh_renderer, "render_particles"), (UI, "draw")):
         wrap(obj, name)
 
 

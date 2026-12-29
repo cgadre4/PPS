@@ -31,7 +31,7 @@ class Stroke:
 
     def __init__(self, engine: SimulationEngine, radius: float, count_per_disk: int, vel_mult: float = 0.0,
                  charge: str = "+", rate: float = 2.0):
-        """vel_mult, charge: as for SimulationEngine.add_disk. rate: disks sprayed per real second."""
+        """vel_mult, charge: as for ParticleEditor.spawn. rate: disks sprayed per real second."""
         self.engine = engine
         self.radius = radius
         limit = disk_limit(engine)
@@ -81,7 +81,7 @@ class Stroke:
             return self._add_places(x, y)
         if count == 0:
             return Outcome(0, 0)
-        room = engine.free_slots(count)
+        room = engine.editor.free_slots(count)
         if room == 0:
             return Outcome(count, 0, full(engine.num_active, engine.capacity()))
         centres = spawner.along(self._at, (x, y), room, engine.device)
@@ -92,7 +92,7 @@ class Stroke:
         wanted = None
         if not (contains(x, y, self.radius) and contains(*self._at, self.radius)):
             wanted = engine.particles.inside(pos)
-        start, end = engine.spawn(pos, self.vel_mult, self.charge, wanted)
+        start, end = engine.editor.spawn(pos, self.vel_mult, self.charge, wanted)
         if engine.potential.orbits and self.vel_mult != 0.0 and start < end:
             if end - start < room:
                 centres = centres[wanted]       # the others have been left out instead of being parked
@@ -101,6 +101,7 @@ class Stroke:
 
     def _add_places(self, x, y):
         engine = self.engine
-        if self._lattice is None or self._lattice.spacing != engine.crystal_spacing:
-            self._lattice = spawner.Lattice(engine.universe_w, engine.universe_h, engine.crystal_spacing)
-        return engine.add_places(self._lattice, self._lattice.take(x, y, self.radius, self._at), self.vel_mult, self.charge)
+        if self._lattice is None or self._lattice.spacing != engine.editor.crystal_spacing:
+            self._lattice = spawner.Lattice(engine.universe_w, engine.universe_h, engine.editor.crystal_spacing)
+        sites = self._lattice.take(x, y, self.radius, self._at)
+        return engine.editor.add_places(self._lattice, sites, self.vel_mult, self.charge)

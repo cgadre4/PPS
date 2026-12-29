@@ -12,7 +12,7 @@ from particle_mesh.ui.kit.events import KeyPress
 from particle_mesh.ui.playback import SPEEDS, Playback, next_speed
 from particle_mesh.ui.router import Tap
 from particle_mesh.view_state import ViewWindow
-from support import TEST_SETTINGS, WORLD_H, WORLD_W, make_session
+from support import TEST_SETTINGS, WORLD_H, WORLD_W, add_disk, make_session
 from test_presenter import PublicCanvas, make_app
 
 DT = 1e-3
@@ -188,7 +188,7 @@ def test_a_disk_painted_while_paused_turns(make_engine, solver):
     engine = make_engine(100, solver)
     engine.precompute_kernel()
     engine.step(DT)
-    engine.add_disk(WORLD_W / 2, WORLD_H / 2, 100.0, count=3000, vel_mult=1.0)
+    add_disk(engine, WORLD_W / 2, WORLD_H / 2, 100.0, count=3000, vel_mult=1.0)
     assert float(engine.vel[100:3100].norm()) == 0.0
     engine.refresh(DT)
     pos, vel = engine.pos[100:3100].cpu(), engine.vel[100:3100].cpu()

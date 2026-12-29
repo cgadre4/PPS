@@ -9,14 +9,14 @@ from PIL import Image
 
 from fakes import CTRL, LMB, RMB, SCENE, Hands
 from particle_mesh.geometry import RENDER_MULTIPLIERS
-from particle_mesh.physics import engine as E
+from particle_mesh.physics import editor
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.ui import commands, image_loader
 from particle_mesh.ui.dialogs import NO_DIALOGS, Dialogs
 from particle_mesh.ui.image_loader import Failed, ImageError, ImageLoader, Placement, Points, SourceImage, points_of, read_image
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.readouts import picture_count, picture_size
-from support import TEST_SETTINGS, WORLD_H, WORLD_W, depths, make_session
+from support import TEST_SETTINGS, WORLD_H, WORLD_W, add_disk, depths, make_session
 
 WHITE = np.ones((40, 80), np.float32)
 SOON = 5.0                      # seconds within which a thread has to answer
@@ -233,7 +233,7 @@ def test_the_dialog():
 @pytest.fixture
 def place(make_engine, monkeypatch):
     """A session with the tool in hand and a white picture, whose points come 1000 at a time."""
-    monkeypatch.setattr(E, "PIECE", 1000)
+    monkeypatch.setattr(editor, "PIECE", 1000)
 
     class Place:
         def __init__(self, n=100, zoom=1.0, multiplier=1, brightness=WHITE, **options):
@@ -404,7 +404,7 @@ def test_another_edit_while_it_arrives(place):
     p.session.record("paint")
     count = p.engine.num_active
     assert count > 10_000 and p.pictures.placement is None
-    p.engine.add_disk(4000.0, 4000.0, 50.0, 10)
+    add_disk(p.engine, 4000.0, 4000.0, 50.0, 10)
     p.session.undo()
     assert p.engine.num_active == count
     p.session.undo()

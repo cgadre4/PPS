@@ -1,6 +1,6 @@
 """
 Ways to add matter besides the turning disk: the shapes of a stamp, a stamp that is thrown, and a nozzle. Nothing here knows
-the engine: these functions only make positions and velocities, for physics.strokes or SimulationEngine.spawn to add.
+the engine: these functions only make positions and velocities, for physics.strokes or ParticleEditor.spawn to add.
 Lengths are in world units, angles in radians, counterclockwise from the right.
 """
 import math

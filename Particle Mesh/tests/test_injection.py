@@ -1,6 +1,8 @@
 """Sizes and start values come from the settings object that is passed in, never from anything global."""
 import ast
 import dataclasses
+import gc
+import weakref
 from types import SimpleNamespace
 
 import numpy as np
@@ -165,6 +167,22 @@ def test_a_mistake_in_the_configuration_needs_no_traceback(monkeypatch):
 # Two meshes over worlds of different sizes, and other start counts: whatever they shared would show
 FINE = dict(n=3000, grid_w=512, grid_h=512, physics_cell_size=2.0, width=400, height=300)
 COARSE = dict(n=2000, grid_w=256, grid_h=128, physics_cell_size=8.0, width=700, height=500)
+
+
+@pytest.mark.parametrize("solver", ["pm", "nbody"])
+def test_an_engine_goes_with_the_last_that_holds_it(solver):
+    """At once, not when Python looks for circles: it can be as large as the memory."""
+    gc.collect()
+    gc.disable()
+    try:
+        engine = make_engine(1000, solver)
+        engine.step(1e-3)
+        engine.editor.remove_particles(0.0, 0.0, 100.0)
+        gone = weakref.ref(engine), weakref.ref(engine.solver), weakref.ref(engine.pos)
+        del engine
+        assert [ref() for ref in gone] == [None] * 3
+    finally:
+        gc.enable()
 
 
 @pytest.mark.parametrize("backend", ["auto", "torch"])

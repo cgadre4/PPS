@@ -11,7 +11,7 @@ from particle_mesh.kernels.interface import LJ_CORE
 from particle_mesh.physics.nbody_solver import own_tile_count
 from particle_mesh.physics.potentials import Crowding
 from particle_mesh.physics.registry import POTENTIALS
-from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, dense_disk, force_params
+from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_disk, dense_disk, force_params
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2
@@ -28,7 +28,7 @@ def _scene(make_engine, name, potential):
     eng.sorting.interval = TEST_SETTINGS.sort_interval
     eng.set_potential(potential)
     if name == "brush":
-        eng.add_disk(CX, CY, BRUSH_RADIUS, count=BRUSH_COUNT, vel_mult=1.0)
+        add_disk(eng, CX, CY, BRUSH_RADIUS, count=BRUSH_COUNT, vel_mult=1.0)
     elif name == "disk":
         dense_disk(eng, CX, CY, BRUSH_RADIUS, BRUSH_COUNT)
     return eng
@@ -165,7 +165,7 @@ def test_painting_after_erasing_everything(make_engine, solver, start, count, so
     eng = make_engine(start, solver)
     eng.set_potential("lennard_jones")
     eng.step(DT)
-    eng.remove_particles(CX, CY, 2.0 * WORLD_W)
+    eng.editor.remove_particles(CX, CY, 2.0 * WORLD_W)
     eng.sorting.interval = int(sort)
     eng.step(DT)
     eng.sorting.interval = 0

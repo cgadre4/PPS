@@ -11,7 +11,7 @@ from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights, pr
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pm_solver import ParticleMeshSolver
 from particle_mesh.physics.potentials import PotentialsManager
-from support import CS, DEVICE, GRID, WORLD_H, WORLD_W, add_all, force_law, force_params, machine_settings
+from support import CS, DEVICE, GRID, WORLD_H, WORLD_W, add_all, add_disk, force_law, force_params, machine_settings
 
 CENTRE_Y = WORLD_H / 2.0 + CS / 2
 # LJ checks scale with the grid: PM resolves the core only to about the CIC width (sigma = 20 cells here)
@@ -79,8 +79,8 @@ def test_nothing_wraps_around_at_any_edge(make_engine, solver):
 
 def test_open_spawn_outside_the_mesh_is_dropped(make_engine):
     eng = make_engine(0)
-    eng.add_disk(0.0, CENTRE_Y, 50.0, count=10000, vel_mult=1.0)     # disk centred on the left edge
-    eng.add_disk(-51.0, CENTRE_Y, 50.0, count=10000)                 # all of it is outside
+    add_disk(eng, 0.0, CENTRE_Y, 50.0, count=10000, vel_mult=1.0)     # disk centred on the left edge
+    add_disk(eng, -51.0, CENTRE_Y, 50.0, count=10000)                 # all of it is outside
     assert eng.num_active <= 10000
     eng.step(1e-6)
     eng.settle()

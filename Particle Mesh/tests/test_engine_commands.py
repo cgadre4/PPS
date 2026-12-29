@@ -84,8 +84,8 @@ def test_erasing_does_not_grow_the_constant_cache(make_engine):
     """The erase brush runs every frame at a new position; it must not leave a cached device constant per call."""
     from particle_mesh.runtime import device as D
     eng = make_engine(1000)
-    eng.remove_particles(WORLD_W / 2, WORLD_H / 2, 1.0)
+    eng.editor.remove_particles(WORLD_W / 2, WORLD_H / 2, 1.0)
     before = len(D._CONSTS)
     for i in range(50):
-        eng.remove_particles(WORLD_W / 2 + 0.37 * i, WORLD_H / 2, 1.0)
+        eng.editor.remove_particles(WORLD_W / 2 + 0.37 * i, WORLD_H / 2, 1.0)
     assert len(D._CONSTS) == before

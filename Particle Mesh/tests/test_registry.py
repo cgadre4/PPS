@@ -14,7 +14,7 @@ from particle_mesh.physics.registry import POTENTIALS, Potential
 from particle_mesh.ui import commands
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.kit.widgets.base import Ctx
-from support import CS, DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, force_law, force_params, make_engine, make_session
+from support import CS, DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_disk, force_law, force_params, make_engine, make_session
 
 EACH = pytest.mark.parametrize("potential", POTENTIALS.values(), ids=list(POTENTIALS))
 
@@ -93,9 +93,9 @@ def test_a_spring_disk_turns_whether_or_not_it_is_flushed(make_engine, solver):
         engine = make_engine(0, solver)
         engine.set_potential("harmonic")
         engine.precompute_kernel()
-        engine.add_disk(WORLD_W / 2, WORLD_H / 2, 300.0, count=5000, vel_mult=1.0)
+        add_disk(engine, WORLD_W / 2, WORLD_H / 2, 300.0, count=5000, vel_mult=1.0)
         if erase:
-            engine.remove_particles(WORLD_W / 2 + 1500.0, WORLD_H / 2, 100.0)
+            engine.editor.remove_particles(WORLD_W / 2 + 1500.0, WORLD_H / 2, 100.0)
             assert not engine.orbits.disks
         engine.step(1e-7)
         r = (engine.pos[:5000] - torch.tensor([WORLD_W / 2, WORLD_H / 2], device=DEVICE)).norm(dim=1)
@@ -111,7 +111,7 @@ def test_the_others_start_with_a_gentle_temperature(make_engine, kind):
     engine = make_engine(0)
     engine.set_potential(kind)
     engine.sigma = 3.0                              # a crystal of 28,000
-    engine.add_disk(WORLD_W / 2, WORLD_H / 2, 300.0, count=20000, vel_mult=2.0)
+    add_disk(engine, WORLD_W / 2, WORLD_H / 2, 300.0, count=20000, vel_mult=2.0)
     assert engine.num_active >= 20000
     v = engine.vel[:engine.num_active]
     expected = 2.0 * engine.potential.thermal_speed(engine.force_params, engine.num_active)
@@ -121,7 +121,7 @@ def test_the_others_start_with_a_gentle_temperature(make_engine, kind):
 
 def test_another_potential_first_finishes_the_orbits_of_the_old_one(make_engine):
     engine = make_engine(0)
-    engine.add_disk(WORLD_W / 2, WORLD_H / 2, 300.0, count=5000, vel_mult=1.0)
+    add_disk(engine, WORLD_W / 2, WORLD_H / 2, 300.0, count=5000, vel_mult=1.0)
     engine.set_potential("gravity")                 # nothing happens: it is the active one
     assert engine.orbits.disks and not engine.vel[:5000].any()
     engine.set_potential("lennard_jones")

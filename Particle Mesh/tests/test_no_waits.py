@@ -23,7 +23,7 @@ from particle_mesh.render.ui_tiles import Ring, UiTiles
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.kit.events import PointerState
 from particle_mesh.view_state import ViewState
-from support import DEVICE, make_session
+from support import DEVICE, add_disk, make_session
 
 # With the machine's settings: the field solve of the 8192 mesh is not the one of the smaller meshes
 pytestmark = [pytest.mark.machine,
@@ -188,7 +188,7 @@ class Scene:
     def draw_a_new_scene(self):
         """The exposure jumps to the next measurement."""
         self.eng.clear()
-        self.eng.add_disk(*self.centre, 200.0, count=2000)
+        add_disk(self.eng, *self.centre, 200.0, count=2000)
         self.draw()
 
     def drag_the_exposure(self):
@@ -266,12 +266,12 @@ class Scene:
             self.renderer._potential_image(self.eng, self.camera, self.palettes.get(0), self.view)
 
     def paint(self):
-        self.eng.add_disk(*self.centre, 200.0, count=2000, vel_mult=1.0)
+        add_disk(self.eng, *self.centre, 200.0, count=2000, vel_mult=1.0)
         self.step()
 
     def refresh(self):
         """A frame while paused: a painted disk gets its speeds, and the arrows follow a slider of the forces."""
-        self.eng.add_disk(*self.centre, 200.0, count=2000, vel_mult=1.0)
+        add_disk(self.eng, *self.centre, 200.0, count=2000, vel_mult=1.0)
         self.eng.softening_length += 0.01
         self.eng.refresh(1e-3, need_field=True)
         window = self.renderer.window(self.camera)
@@ -288,7 +288,7 @@ class Scene:
         """Two pieces of one. The second finds that the first is still being read, and leaves it at that."""
         points = np.full((50_000, 2), 4000.0, np.float32)
         for _ in range(2):
-            self.eng.add_points(points)
+            self.eng.editor.add_points(points)
         self.step()
 
     def edit_and_undo(self):
@@ -303,7 +303,7 @@ class Scene:
     def paint_charges(self):
         if self.eng.potential_type != "coulomb":
             self.eng.set_potential("coulomb")
-        self.eng.add_disk(*self.centre, 200.0, count=2000, vel_mult=1.0, charge="mixed")
+        add_disk(self.eng, *self.centre, 200.0, count=2000, vel_mult=1.0, charge="mixed")
         self.step()
 
     def sort_while_the_gpu_is_behind(self):
@@ -337,7 +337,7 @@ class Scene:
         self.spray()
 
     def erase(self):
-        self.eng.remove_particles(*self.centre, 100.0)
+        self.eng.editor.remove_particles(*self.centre, 100.0)
         self.step()
 
     def lennard_jones(self):
@@ -346,14 +346,14 @@ class Scene:
         self.step()
 
     def paint_over_the_edge(self):
-        self.eng.add_disk(10.0, self.centre[1], 200.0, count=2000, vel_mult=1.0)
+        add_disk(self.eng, 10.0, self.centre[1], 200.0, count=2000, vel_mult=1.0)
         self.step()
 
     def lennard_jones_stroke(self):
         """A drag: every frame offers places that are new, some of them taken by the particles of the scene."""
         self.lennard_jones()
         self.spray(150.0, 1.0)
-        self.eng.end_erasing()
+        self.eng.editor.end_erasing()
         self.step()
 
     def drag_softening_with_pressure(self):

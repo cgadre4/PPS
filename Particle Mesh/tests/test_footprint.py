@@ -166,7 +166,7 @@ def test_erased_particles_have_no_say_in_the_size_of_a_dot(make_engine, monkeypa
     camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, eng.universe_w, eng.universe_h)
     points = []
     monkeypatch.setattr(footprint, "spread", lambda counts, scale, point, *_: points.append(point) or (counts.float(), 1.0))
-    eng.remove_particles(eng.universe_w / 2 + 300.0, eng.universe_h / 2, eng.universe_w / 2)
+    eng.editor.remove_particles(eng.universe_w / 2 + 300.0, eng.universe_h / 2, eng.universe_w / 2)
     left = int((eng.pos[:eng.num_active, 0] > 0.0).sum())
     while eng.live_count > left:
         eng.refresh(1e-3)

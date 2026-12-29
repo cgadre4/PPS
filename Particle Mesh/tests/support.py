@@ -18,6 +18,8 @@ import torch
 
 from particle_mesh.physics import spawner
 from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.physics.orbits import Disk
+from particle_mesh.physics.outcome import OUTSIDE, Outcome, full
 from particle_mesh.physics.registry import POTENTIALS, ForceParams
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.settings import PROFILE_ENV, load_settings
@@ -85,6 +87,32 @@ class Beside:
         return self._future.result()
 
 
+def add_disk(engine, x, y, radius, count=5000, vel_mult=0.0, charge="+") -> Outcome:
+    """
+    Add a disk of particles. vel_mult: for a potential with orbits a multiple of the circular orbit speed, which each
+    particle gets in the next step (physics.orbits); for the others of Potential.thermal_speed. charge: one of
+    registry.CHARGES, for a potential that uses them.
+    With a crowded potential the disk becomes a piece of crystal, which has as many particles as there is room for,
+    whatever count is. The brush of the app is a physics.strokes.Stroke.
+    """
+    count, editor = int(count), engine.editor
+    if not engine.particles.reaches_mesh(x, y, radius):
+        return Outcome(count, 0, OUTSIDE)
+    if engine.potential.crowded:
+        lattice = spawner.Lattice(engine.universe_w, engine.universe_h, editor.crystal_spacing)
+        return editor.add_places(lattice, lattice.take(x, y, radius), vel_mult, charge)
+    room = editor.free_slots(count)
+    start = end = engine.num_active
+    if room > 0:
+        pos = spawner.disk(room, x, y, radius, engine.uniform_spawn, engine.device, soft=engine.potential.orbits)
+        # What would lie outside the mesh is not wanted. Only looked for if the brush reaches over an edge
+        wanted = None if engine.particles.contains_disk(x, y, radius) else engine.particles.inside(pos)
+        start, end = editor.spawn(pos, vel_mult, charge, wanted)
+    if start < end and engine.potential.orbits and vel_mult != 0.0:         # once the field has been measured
+        engine.orbits.disks.append(Disk(start, end, (x, y), vel_mult))
+    return Outcome(count, end - start, "" if room == count else full(engine.num_active, engine.capacity()))
+
+
 def make_engine(n=0, solver='pm', settings=TEST_SETTINGS, device=None, **overrides):
     """A deterministic engine with n particles, evenly over a rectangle: no uniform gravity, no sorting unless a test turns
     it on. overrides: fields of the settings to replace."""
@@ -134,7 +162,7 @@ def add_all(eng, points):
     pos = torch.as_tensor(points, dtype=torch.float32, device=eng.device)
     points = pos[eng.particles.inside(pos)].cpu().numpy()
     while len(points):
-        outcome = eng.add_points(points, wait=True)
+        outcome = eng.editor.add_points(points, wait=True)
         points = points[outcome.done:]
         if outcome.reason:
             break

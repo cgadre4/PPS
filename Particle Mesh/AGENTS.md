@@ -131,7 +131,8 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `geometry.py`, `monitor.py`, `number_text.py`, `params.py`, `settings.py`, `view_state.py` | `GridSpec` and `ViewSpec`; how large the main monitor is; numbers as text, the only formatter; the parameter table; `Settings`; `ViewState` (what is shown and how) and `ViewWindow` (the part of the world on screen) |
 | `runtime/` | `bootstrap` (the only `ti.init`), `device` (`AsyncCounter`, `Readback`: device values without a wait), `upload_heap` |
 | `kernels/` | the `ParticleKernels` protocol and its two backends, the FFT convolution, grid operations, `launch` for every Taichi kernel |
-| `physics/engine.py`, `particles.py` | `SimulationEngine`: parameters, edits, `step`; `ParticleStore`: the arrays, sorting, parking; `SortSchedule` (`engine.sorting`): when it sorts |
+| `physics/engine.py`, `particles.py` | `SimulationEngine`: parameters, undo states, `step`; `ParticleStore`: the arrays, sorting, parking; `SortSchedule` (`engine.sorting`): when it sorts |
+| `physics/editor.py` | `ParticleEditor` (`engine.editor`): everything that adds or removes some of the particles: `spawn`, `add_points`, `remove_particles`. Tests add disks with `support.add_disk` |
 | `physics/solver.py` | `Solver` and `FieldSolver`: what `engine.solver` can do, and what the views read from `engine.field`; `make_solver`, the only place that knows which solver a setting means. The others ask it: `has_field`, `has_gas`, `parks` (`test_layering.py`) |
 | `physics/pm_solver.py`, `kernel_build.py`, `potentials.py`, `nbody_solver.py`, `registry.py` | the two solvers, field kernels made in stages, crowding, the tables |
 | `physics/strokes.py`, `spawner.py`, `orbits.py`, `scenes.py`, `history.py`, `outcome.py` | what the brush adds, where, and how fast it turns; start scenes; undo; what came of a request |

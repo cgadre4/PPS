@@ -5,7 +5,7 @@ import taichi as ti
 import torch
 
 from fakes import FakeClock, Hands
-from particle_mesh.physics import engine as engine_module
+from particle_mesh.physics import editor
 from particle_mesh.runtime.device import Readback
 from particle_mesh.ui.session import FIRST_STEPS
 from support import DEVICE, SlowEvent, add_all, dense_disk, depths, make_session
@@ -51,7 +51,7 @@ def test_no_room_left(app):
         text = frame(LMB)
         if text is not None:
             break
-        session.engine.spawn(torch.full((session.engine.free_slots(100), 2), 1000.0, device=DEVICE))
+        session.engine.editor.spawn(torch.full((session.engine.editor.free_slots(100), 2), 1000.0, device=DEVICE))
     assert text == "Full: 2,000 of 2,000. Erase or clear to add more"
 
 
@@ -121,22 +121,22 @@ def test_a_readback_does_not_wait():
 
 def _wait_for_the_copy(engine):
     """The stand-ins do not know when it has really been made. On a CPU it has, and there is no event."""
-    if engine._points_sent is not None:
-        engine._points_sent.synchronize()
+    if engine.editor._points_sent is not None:
+        engine.editor._points_sent.synchronize()
 
 
 def test_points_in_pieces(app, monkeypatch):
     """Through one piece of memory, which is not touched before the device has read it."""
-    monkeypatch.setattr(engine_module, "PIECE", 400)
+    monkeypatch.setattr(editor, "PIECE", 400)
     session, _ = app(n=0, max_particles=1000)
     engine, points = session.engine, np.random.default_rng(0).random((1200, 2), np.float32) * 1000.0
-    assert engine.add_points(points) == (1200, 400, "", None)
+    assert engine.editor.add_points(points) == (1200, 400, "", None)
     _wait_for_the_copy(engine)
-    engine._points_sent = SlowEvent(1)
-    assert engine.add_points(points[400:]) == (800, 0, "", None) and engine.num_active == 400
-    assert engine.add_points(points[400:]).done == 400
+    engine.editor._points_sent = SlowEvent(1)
+    assert engine.editor.add_points(points[400:]) == (800, 0, "", None) and engine.num_active == 400
+    assert engine.editor.add_points(points[400:]).done == 400
     _wait_for_the_copy(engine)
-    engine._points_sent = slow = SlowEvent(9)
-    last = engine.add_points(points[800:], wait=True)
+    engine.editor._points_sent = slow = SlowEvent(9)
+    last = engine.editor.add_points(points[800:], wait=True)
     assert slow.waited and last == (400, 200, "Full: 1,000 of 1,000. Erase or clear to add more", None)
     assert np.array_equal(engine.pos[:1000].cpu().numpy(), points[:1000]) and not engine.vel[:1000].any()

@@ -75,7 +75,7 @@ def _session(**state):
                                sound_speed=values["sound_speed"]),
         grid=TEST_SETTINGS.grid, pressure=SimpleNamespace(active=values["active"]),
         potential=SimpleNamespace(crowded=values["crowded"]), crowding=SimpleNamespace(value=values["value"]),
-        crystal_spacing=45.0)
+        editor=SimpleNamespace(crystal_spacing=45.0))
     return SimpleNamespace(engine=engine, fps=values["fps"], speed=values["speed"], settings=TEST_SETTINGS,
                            controls=SimpleNamespace(fps_cap=values["fps_cap"], radius=150.0), param=lambda key: values[key],
                            renderer=SimpleNamespace(picture=TEST_SETTINGS.view), camera=SimpleNamespace(zoom=1.0))

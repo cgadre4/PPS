@@ -24,7 +24,7 @@ from particle_mesh.ui.menus import MORE_MENU, PICTURE_MENU, SCENE_MENU
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.session import FIRST_STEPS
 from particle_mesh.ui.tools import TOOLS
-from support import NO_WIDGET, TEST_SETTINGS, make_engine, make_session
+from support import NO_WIDGET, TEST_SETTINGS, add_disk, make_engine, make_session
 
 # Of the window, and the user's own factor. What decides is the size in logical pixels
 SIZES = [((3840, 2160), 1.0), ((2880, 1800), 1.0), ((2560, 1440), 1.0), ((1920, 1080), 1.0), ((1600, 900), 1.0),
@@ -633,7 +633,7 @@ def test_an_empty_world_says_what_to_do(interface):
     ui.session.controls.ui_open = False
     assert not hint.visible or hint not in follow(ui)
     ui.session.controls.ui_open = True
-    engine.add_disk(500.0, 500.0, 100.0, 50)
+    add_disk(engine, 500.0, 500.0, 100.0, 50)
     assert hint not in follow(ui)
     engine.clear()
 

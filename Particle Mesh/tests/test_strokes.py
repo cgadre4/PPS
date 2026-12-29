@@ -13,7 +13,7 @@ from particle_mesh.physics import spawner
 from particle_mesh.physics.orbits import turn_with
 from particle_mesh.physics.outcome import Outcome
 from particle_mesh.physics.strokes import NBODY_SHARE, Stroke
-from support import DEVICE, WORLD_H, WORLD_W, SlowEvent, make_session
+from support import DEVICE, WORLD_H, WORLD_W, SlowEvent, add_disk, make_session
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2
@@ -91,7 +91,7 @@ def test_what_came_of_it(make_engine):
         assert outcome.done == done < outcome.requested
         assert outcome.reason == f"Full: {capacity:,} of {capacity:,}. Erase or clear to add more"
     engine.clear()
-    assert engine.add_disk(-500.0, CY, 100.0, count=7) == Outcome(7, 0, "Outside the mesh")
+    assert add_disk(engine, -500.0, CY, 100.0, count=7) == Outcome(7, 0, "Outside the mesh")
     assert Stroke(engine, 100.0, 7).begin(-500.0, CY).reason == "Outside the mesh"
     assert engine.num_active == 0
 
@@ -158,7 +158,7 @@ def test_the_slots_survive_a_sort(make_engine, monkeypatch, split):
         if i % 6 == 3:
             stroke.spray(CX + 30.0 * i, CY, 0.2)
         if i == 8:
-            engine.remove_particles(CX - 1500.0, CY, 1000.0)
+            engine.editor.remove_particles(CX - 1500.0, CY, 1000.0)
         _mark(engine, stroke)
         engine.step(DT)
         _marked(engine, stroke)
@@ -171,7 +171,7 @@ def test_an_erased_particle_of_the_stroke_is_forgotten(make_engine):
     stroke = Stroke(engine, RADIUS, 1000, vel_mult=1.0)
     stroke.begin(CX, CY)
     _mark(engine, stroke)
-    engine.remove_particles(CX + 100.0, CY, 80.0)
+    engine.editor.remove_particles(CX + 100.0, CY, 80.0)
     engine.settle()
     assert 0 < _marked(engine, stroke) < 1000
     first = engine.vel[0].clone()
@@ -229,7 +229,7 @@ def test_the_fused_kernel_turns_as_torch_does(make_engine, where):
     if not engine.kernels.fused:
         pytest.skip("needs the fused kernels")
     engine.step(DT)
-    engine.remove_particles(CX, CY, 100.0)
+    engine.editor.remove_particles(CX, CY, 100.0)
     generator = torch.Generator(DEVICE).manual_seed(1)
     start = torch.randn((20000, 2), generator=generator, device=DEVICE)
     if where == "a disk":
@@ -299,6 +299,6 @@ def test_a_disk_that_turns_has_a_soft_edge(make_engine):
     for potential, soft in (("gravity", True), ("coulomb", False)):
         engine = make_engine(0)
         engine.set_potential(potential)
-        engine.add_disk(4000.0, 4000.0, 100.0, 50_000)
+        add_disk(engine, 4000.0, 4000.0, 100.0, 50_000)
         outer = ((engine.pos[:50_000] - 4000.0).norm(dim=1) > 95.0).float().mean()
         assert (float(outer) < 0.02) == soft

@@ -124,7 +124,7 @@ class Pictures:
         name = self._placed.name
         if len(self._points) == 0:
             notices.say(f"{name}: no particles. It is too dark, or beside the mesh", "warning")
-        elif not engine.free_slots(1):          # nothing comes of it, so there is nothing to undo
+        elif not engine.editor.free_slots(1):          # nothing comes of it, so there is nothing to undo
             notices.say(f"{name}: {full(engine.num_active, engine.capacity())}", "warning")
         else:
             record("picture")
@@ -135,7 +135,7 @@ class Pictures:
 
     def _add(self, engine, notices, wait=False):
         points, name = self._points, self._placed.name
-        outcome = engine.add_points(points[self._added:], wait)
+        outcome = engine.editor.add_points(points[self._added:], wait)
         self._added += outcome.done
         if outcome.reason:
             notices.say(f"{name}: {format_number(self._added)} of {format_number(len(points))} particles, thinned out to fit",

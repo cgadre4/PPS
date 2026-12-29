@@ -288,7 +288,7 @@ def test_the_ring_warns_when_nothing_can_be_added(rig):
     rig.session.tell(Outcome(10, 0, "The brush is outside the mesh"))
     rig.session.tell(Outcome(10, 10, ""))
     assert color() == "accent"
-    rig.engine.is_full = True
+    rig.engine.editor.is_full = True
     assert color() == "warning"
 
 
@@ -579,7 +579,7 @@ def test_fit_after_everything_was_erased_says_so(make_engine, known):
     """While paused, erased particles keep their slots. known: whether their number has arrived."""
     session = make_session(make_engine(2000))
     engine = session.engine
-    engine.remove_particles(WORLD_W / 2, WORLD_H / 2, 10000.0)
+    engine.editor.remove_particles(WORLD_W / 2, WORLD_H / 2, 10000.0)
     while known and engine.live_count:
         engine.refresh(1e-3)
     session.fit()

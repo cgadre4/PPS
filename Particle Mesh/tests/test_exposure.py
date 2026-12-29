@@ -10,7 +10,7 @@ from particle_mesh.render.exposure import MIN_CHANGE, AutoExposure, Measured, _b
 from particle_mesh.render.follow import EVERY
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState, ViewWindow
-from support import DEVICE, VIEW
+from support import DEVICE, VIEW, add_disk
 from test_tone import brightness
 
 FRAME = 1.0 / 60.0
@@ -109,7 +109,7 @@ def test_what_makes_a_new_scene(make_engine, change):
     eng = make_engine(100)
     before, snapshot = eng.scene_version, eng.snapshot()
     eng.step(1e-3)
-    eng.add_disk(eng.universe_w / 2, eng.universe_h / 2, 100.0, count=100)
+    add_disk(eng, eng.universe_w / 2, eng.universe_h / 2, 100.0, count=100)
     assert eng.scene_version == before
     {"clear": eng.clear, "restart": eng.restart, "undo": lambda: eng.restore(snapshot),
      "potential": lambda: eng.set_potential("harmonic")}[change]()

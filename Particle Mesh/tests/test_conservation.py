@@ -8,7 +8,7 @@ import torch
 
 from particle_mesh.physics import conservation
 from particle_mesh.physics.conservation import INTERVAL, SETTLING_STEPS, Conservation, measure, read
-from support import CS, DEVICE, WORLD_H, WORLD_W
+from support import CS, DEVICE, WORLD_H, WORLD_W, add_disk
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2
@@ -195,9 +195,9 @@ def test_it_measures_twice_a_second_and_not_while_nothing_moves(run, monkeypatch
 
 
 CHANGES = {
-    "painting": lambda e, w: e.add_disk(CX, CY, 100.0, 50),
-    "erasing": lambda e, w: (e.remove_particles(CX, CY, 100.0), w.edited()),
-    "clear": lambda e, w: (e.clear(), e.add_disk(CX, CY, 500.0, 1000)),
+    "painting": lambda e, w: add_disk(e, CX, CY, 100.0, 50),
+    "erasing": lambda e, w: (e.editor.remove_particles(CX, CY, 100.0), w.edited()),
+    "clear": lambda e, w: (e.clear(), add_disk(e, CX, CY, 500.0, 1000)),
     "restore": lambda e, w: e.restore(e.snapshot()),
     "another force": lambda e, w: e.set_potential("harmonic"),
     "gravity": lambda e, w: e.set_param("gravity", 50.0),
@@ -271,7 +271,7 @@ def test_crowded_atoms_have_no_energy_to_compare(make_engine, solver):
     engine.step(DT)
     assert engine.crowding.value > 1 and totals(engine).potential is None
     engine.clear()
-    engine.add_disk(CX, CY, 300.0)
+    add_disk(engine, CX, CY, 300.0)
     engine.step(DT)
     engine.step(DT)
     assert engine.crowding.value == 1 and totals(engine).potential < 0.0        # they hold on to each other

@@ -186,7 +186,7 @@ class CanvasLayer:
         x, y = self._anchor if resizes else (self._state.x, self._state.y)
         if stays:
             x, y = (outline.at[0] - camera.cam_x) * camera.zoom, camera.height - (outline.at[1] - camera.cam_y) * camera.zoom
-        refused = tool.adds is not None and (self.session.refused or self.session.engine.is_full)
+        refused = tool.adds is not None and (self.session.refused or self.session.engine.editor.is_full)
         half_width, half_height = (outline.width / 2, outline.height / 2) if outline else (size, 0.0)
         self.ring = Ring((x, y), half_width, RING_COLORS["warning" if refused else tool.ring], half_height)
         if resizes:

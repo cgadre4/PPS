@@ -9,7 +9,7 @@ import torch
 from particle_mesh.physics import solver as SO
 from particle_mesh.render.arrows import ForceArrows
 from particle_mesh.view_state import ViewWindow
-from support import DEVICE, GRID, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W, dense_disk, machine_settings
+from support import DEVICE, GRID, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W, add_disk, dense_disk, machine_settings
 
 MULTIPLIERS = GRID.multipliers()
 BACKENDS = pytest.mark.parametrize("backend", ["auto", "torch"])
@@ -77,7 +77,7 @@ def test_the_particles_do_not_notice(make_engine, backend):
         eng.step(1e-2)
         if DEVICE.type == "cuda":
             torch.cuda.synchronize()                        # so that the host has seen them leave, however busy it is
-    eng.remove_particles(WORLD_W / 2, WORLD_H / 2, 100.0)
+    eng.editor.remove_particles(WORLD_W / 2, WORLD_H / 2, 100.0)
     before = _state(eng)
     assert before[3] > before[4] or not eng.kernels.fused
     for m in (2, 8, 4, 1):
@@ -90,7 +90,7 @@ def test_the_particles_do_not_notice(make_engine, backend):
 @BACKENDS
 def test_a_switch_does_not_forget_the_orbit_speeds(make_engine, backend):
     eng = make_engine(0, kernel_backend=backend)
-    eng.add_disk(WORLD_W / 2, WORLD_H / 2, 400.0, count=20000, vel_mult=1.0)
+    add_disk(eng, WORLD_W / 2, WORLD_H / 2, 400.0, count=20000, vel_mult=1.0)
     assert not eng.vel[:20000].any()
     eng.set_physics_multiplier(2)
     assert not eng.orbits.disks
@@ -285,7 +285,7 @@ def test_nbody_has_no_mesh_to_rebuild(make_engine):
     eng.set_physics_multiplier(4)
     assert eng.physics_multiplier == 4 and not eng.solver.has_field and _same_state(eng, before)
     assert (eng.universe_w, eng.universe_h) == (WORLD_W, WORLD_H)
-    eng.add_disk(WORLD_W / 2, WORLD_H / 2, 100.0, count=200, vel_mult=1.0)
+    add_disk(eng, WORLD_W / 2, WORLD_H / 2, 100.0, count=200, vel_mult=1.0)
     eng.step(1e-3)
     assert eng.num_active == 500
 

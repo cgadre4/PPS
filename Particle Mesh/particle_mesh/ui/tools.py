@@ -109,7 +109,7 @@ class PaintUse:
     def _record(self, spot):
         """Beside the mesh and without any room nothing comes of it, and levels that change nothing would push the others
         out of the history."""
-        if not self._recorded and _reaches(self._session, spot) and self._session.engine.free_slots(1):
+        if not self._recorded and _reaches(self._session, spot) and self._session.engine.editor.free_slots(1):
             self._recorded = True
             self._session.record("paint")
 
@@ -131,10 +131,10 @@ class EraseUse:
         if not self._recorded and engine.num_active > 0 and _reaches(self._session, spot):
             self._recorded = True
             self._session.record("erase")
-        self._session.tell(engine.remove_particles(spot.x, spot.y, spot.radius))
+        self._session.tell(engine.editor.remove_particles(spot.x, spot.y, spot.radius))
 
     def end(self) -> None:
-        self._session.engine.end_erasing()
+        self._session.engine.editor.end_erasing()
 
     cancel = end
 
@@ -153,7 +153,7 @@ class PictureUse:
             session.notices.say(pictures.status, "warning")
         elif pictures.image is None:
             self._asks = True
-        elif engine.is_full:
+        elif engine.editor.is_full:
             session.notices.say(full(engine.num_active, engine.capacity()), "warning")
         else:
             pictures.place(Placement((spot.x, spot.y), readouts.picture_size(session), session.camera.zoom,
@@ -196,7 +196,8 @@ TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
     Tool("picture", "Picture", "A click puts a picture there, made of particles: more of them where it is brighter", "image",
          "3", PictureUse, params=("picture_size", "spawn_density"), choices=(("image.browse",),), size="picture_size",
          note=lambda session: session.pictures.status, adds=readouts.picture_count, outline=_picture_outline,
-         menu=PICTURE_MENU, title=lambda session: session.pictures.title, chosen=lambda session: session.engine.expect_points()),
+         menu=PICTURE_MENU, title=lambda session: session.pictures.title,
+         chosen=lambda session: session.engine.editor.expect_points()),
     Tool("move", "Move view", "Drag the picture. With every other tool: middle drag, or Space and left drag", "hand", "4",
          None, size=None, ring=None),
 )})

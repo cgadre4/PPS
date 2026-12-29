@@ -83,7 +83,7 @@ def stamp(session: Session) -> str:
     if not engine.potential.crowded:
         limit = disk_limit(engine)
         return f"N-body: a disk is at most {limit:,} particles" if limit is not None else ""
-    places = crystal_count(session.controls.radius / session.camera.zoom, engine.crystal_spacing)
+    places = crystal_count(session.controls.radius / session.camera.zoom, engine.editor.crystal_spacing)
     return f"A stamp is a crystal of about {places}"
 
 
@@ -91,7 +91,7 @@ def brush_count(session: Session) -> str:
     """How many particles a click adds, if there is room for them."""
     engine, controls = session.engine, session.controls
     if engine.potential.crowded:
-        count = crystal_count(controls.radius / session.camera.zoom, engine.crystal_spacing)
+        count = crystal_count(controls.radius / session.camera.zoom, engine.editor.crystal_spacing)
     else:
         count, limit = math.pi * controls.radius ** 2 * controls.spawn_density, disk_limit(engine)
         count = max(1, int(count if limit is None else min(count, limit)))

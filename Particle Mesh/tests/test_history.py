@@ -7,7 +7,7 @@ import torch
 from fakes import Hands
 from particle_mesh.physics.history import MAX_LEVELS, History
 from particle_mesh.ui import commands
-from support import WORLD_H, WORLD_W, depths, make_session
+from support import WORLD_H, WORLD_W, add_disk, depths, make_session
 
 DT = 1e-3
 CENTRE = WORLD_W / 2, WORLD_H / 2
@@ -31,9 +31,9 @@ def history(engine, snapshots=100.0):
 
 
 EDITS = {
-    "paint": lambda engine: engine.add_disk(*CENTRE, 200.0, count=500, vel_mult=1.0),
-    "erase": lambda engine: engine.remove_particles(*CENTRE, 500.0),
-    "picture": lambda engine: engine.add_points(np.full((50, 2), 1000.0, dtype=np.float32)),
+    "paint": lambda engine: add_disk(engine, *CENTRE, 200.0, count=500, vel_mult=1.0),
+    "erase": lambda engine: engine.editor.remove_particles(*CENTRE, 500.0),
+    "picture": lambda engine: engine.editor.add_points(np.full((50, 2), 1000.0, dtype=np.float32)),
     "coulomb": lambda engine: engine.set_potential("coulomb"),
     "lennard_jones": lambda engine: engine.set_potential("lennard_jones"),
     "clear": lambda engine: engine.clear(),
@@ -87,7 +87,7 @@ def test_a_snapshot_with_parked_particles(make_engine):
     if not engine.solver.parks:
         pytest.skip("these kernels delete at once")
     engine.precompute_kernel()
-    engine.remove_particles(*CENTRE, 800.0)
+    engine.editor.remove_particles(*CENTRE, 800.0)
     engine.step(DT)
     past = history(engine)
     before = state(engine)

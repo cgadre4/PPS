@@ -19,7 +19,7 @@ from particle_mesh.render.ggui_window import join
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState
-from support import DEVICE
+from support import DEVICE, add_disk
 
 pytestmark = [pytest.mark.machine,
               pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
@@ -99,9 +99,9 @@ def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
         eng.set_potential(potential)
         eng.set_pressure_model(gas)
         for window in (renderer.window(camera), None):
-            eng.add_disk(eng.universe_w / 2, eng.universe_h / 2, 100.0, count=100, vel_mult=1.0)
+            add_disk(eng, eng.universe_w / 2, eng.universe_h / 2, 100.0, count=100, vel_mult=1.0)
             eng.step(1e-3, window)
-            eng.remove_particles(eng.universe_w / 2, eng.universe_h / 2, 50.0)
+            eng.editor.remove_particles(eng.universe_w / 2, eng.universe_h / 2, 50.0)
             eng.kernels.splat_view(eng.pos, eng.num_active, renderer.window(camera))
             for what in SUMS:
                 eng.kernels.splat_sums(eng.particles, renderer.window(camera), what)

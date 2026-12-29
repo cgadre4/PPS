@@ -8,19 +8,17 @@ import torch
 from particle_mesh.kernels import Push, make_backend
 from particle_mesh.kernels.interface import SUMS
 from particle_mesh.physics import registry, spawner
-from particle_mesh.physics.orbits import Disk, Orbits, StrokeOrbits, turn_with
-from particle_mesh.physics.outcome import NOTHING_THERE, OUTSIDE, Outcome, full
+from particle_mesh.physics.editor import ParticleEditor
+from particle_mesh.physics.orbits import Orbits, StrokeOrbits, turn_with
+from particle_mesh.physics.outcome import Outcome
 from particle_mesh.physics.particles import ParticleStore, SavedParticles, SortSchedule
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential, Pressure
 from particle_mesh.physics.scenes import START_SCENES, StartArea
 from particle_mesh.physics.solver import FieldSolver, Law, Solver, make_solver
-from particle_mesh.runtime.device import Readback, empty_cache, get_torch_device, host_buffer, random_state, record_event
+from particle_mesh.runtime.device import empty_cache, get_torch_device, random_state
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewWindow
-
-# add_points() takes so many at once: 8 MB, which the CPU copies in less than a millisecond
-PIECE = 1_000_000
 
 
 class Snapshot(NamedTuple):
@@ -82,7 +80,6 @@ class SimulationEngine:
         self.force_range_off = settings.param("gravity_range").high
 
         self.uniform_spawn = False
-        self._points = self._points_sent = None     # for add_points: pinned memory, and the event of the copy out of it
 
         self.kernels = make_backend(self.device, settings.kernel_backend)
         # What potentials with `crowded` (Lennard-Jones) divide their force by. Survives kernel rebuilds and, unless its
@@ -91,6 +88,7 @@ class SimulationEngine:
         self._make_mesh()
         self.particles = ParticleStore(self.capacity(), self.grid, self.device, self.kernels, sorts=self.solver.has_field)
 
+        self.editor = ParticleEditor(self)      # adds and removes some
         self.orbits = Orbits()                  # new particles that wait for the next field to get their orbit speeds
         self._start = random_state(self.device)         # for restart()
         self.start_scene = settings.start_scene     # what restart() brings back: a key of scenes.START_SCENES
@@ -106,7 +104,7 @@ class SimulationEngine:
         area = StartArea(self.universe_w / 2.0, self.universe_h / 2.0, settings.width, settings.height,
                          functools.partial(self._circling_speed, n) if self.potential.orbits else None, generator)
         self.orbits.disks.extend(START_SCENES[self.start_scene].fill(self.pos[:n], self.vel[:n], area))
-        self.masses[:n] = self._new_masses(n, generator=generator)
+        self.masses[:n] = self.editor.new_masses(n, generator=generator)
         self.particles.num_active = n
         if self.solver.has_field:               # in order from the start, or the first step would have to wait for a sort
             for start, end in [(disk.start, disk.end) for disk in self.orbits.disks] or [(0, n)]:
@@ -158,7 +156,7 @@ class SimulationEngine:
         old = self._physics_multiplier
         if multiplier == old:
             return Outcome(multiplier, old)
-        self._flush_pending_orbits()            # while the mesh they were spawned on is still there
+        self.flush_orbits()            # while the mesh they were spawned on is still there
         problem = self._try_mesh(multiplier)
         if problem is None:
             return Outcome(multiplier, multiplier)
@@ -243,7 +241,7 @@ class SimulationEngine:
     def settle(self) -> None:
         """Drop the particles that have left the mesh now rather than at the next sort, so that num_active is exact and
         every row of pos[:num_active] is on the mesh. Waits for the GPU: for tests, tools and exact counts."""
-        self._flush_pending_orbits()        # dropping particles would invalidate their index ranges
+        self.flush_orbits()        # dropping particles would invalidate their index ranges
         self.solver.settle(self.particles)
 
     def warm_up(self) -> None:
@@ -257,7 +255,8 @@ class SimulationEngine:
         scratch = ParticleStore(2, self.grid, self.device, self.kernels)
         lattice = spawner.Lattice(self.grid.world_w, self.grid.world_h, self.grid.world_w)
         places, free = spawner.lattice_places(lattice, np.zeros((2, 1), dtype=np.int64), scratch, self.kernels)
-        scratch.append_some(places, spawner.thermal_velocities(1, 1.0, self.device), self._new_masses(1), free, self.solver.parks)
+        scratch.append_some(places, spawner.thermal_velocities(1, 1.0, self.device), self.editor.new_masses(1), free,
+                            self.solver.parks)
         pixel = ViewWindow(0.0, 0.0, 1.0, 1, 1)
         self.kernels.splat_view(scratch.pos, 1, pixel)          # N-body frames launch it, too
         for what in SUMS:
@@ -265,7 +264,7 @@ class SimulationEngine:
         # The first stroke of the brush, and the first charges
         for uniform in (True, False):
             spawner.disk(2, 0.0, 0.0, 1.0, uniform, self.device, soft=not uniform)
-        self._new_charges(1)
+        self.editor.new_charges(1)
         turn, stroke = turn_with(scratch, lambda where: scratch.vel[where].unbind(1)), StrokeOrbits(scratch, 1.0)
         turn(slice(0, 1), (0.0, 0.0), 1.0, (1.0, 0.0), 0.0)
         stroke.add(0, 1, spawner.along((0.0, 0.0), (1.0, 1.0), 1, self.device))
@@ -308,11 +307,11 @@ class SimulationEngine:
             raise ValueError(f"Unknown potential: {kind}")
         if kind == self.potential_type:
             return
-        self._flush_pending_orbits()            # those disks were painted under the old one
+        self.flush_orbits()            # those disks were painted under the old one
         self.orbits.forget()
         self.potential_type = kind
         self.crowding.reset()
-        self.masses[:self.num_active] = self._new_masses(self.num_active)
+        self.masses[:self.num_active] = self.editor.new_masses(self.num_active)
         self.scene_version += 1
         self.precompute_kernel()
 
@@ -333,17 +332,6 @@ class SimulationEngine:
         """
         return self.solver.capacity
 
-    def _new_masses(self, count, charge="mixed", generator=None):
-        """Masses for newly spawned particles: 1, or, if the potential uses charges, one of registry.CHARGES."""
-        if self.potential.uses_charge and charge == "mixed":
-            return self._new_charges(count, generator)
-        sign = -1 if self.potential.uses_charge and charge == "-" else 1
-        return torch.full((count,), sign, device=self.device, dtype=torch.int8)
-
-    def _new_charges(self, count, generator=None):
-        """As many of each sign, by chance."""
-        return torch.randint(0, 2, (count,), device=self.device, dtype=torch.int8, generator=generator) * 2 - 1
-
     @property
     def force_params(self) -> ForceParams:
         """The parameters of the force laws as they are now."""
@@ -357,130 +345,11 @@ class SimulationEngine:
         """The forces as they are set now."""
         return Law(self.potential, self.force_params, self.pressure)
 
-    def _flush_pending_orbits(self):
+    def flush_orbits(self) -> None:
         """Give new disks their orbit speeds right now with a separate field evaluation. Only needed when particles are
         about to be reordered or erased before the next step (the normal path reuses the step's field)."""
         if self.orbits.disks:
             self.solver.apply_orbits(self.particles, self.law, self.orbits)
-
-    @property
-    def is_full(self) -> bool:
-        """Whether there is no room for another particle, as far as it is known."""
-        return self.live_count >= self.capacity()
-
-    def free_slots(self, wanted: int) -> int:
-        """How many of `wanted` particles may be added. If not all, this first drops the ones that have left the mesh."""
-        if self.num_active + wanted > self.capacity():
-            self._flush_pending_orbits()    # dropping particles would invalidate their index ranges
-        return self.particles.free_slots(self.capacity(), wanted)
-
-    def add_disk(self, x: float, y: float, radius: float, count: int = 5000, vel_mult: float = 0.0,
-                 charge: str = "+") -> Outcome:
-        """
-        Add a disk of particles. vel_mult: for a potential with orbits a multiple of the circular orbit speed, which each
-        particle gets in the next step (physics.orbits); for the others of Potential.thermal_speed. charge: one of
-        registry.CHARGES, for a potential that uses them.
-        With a crowded potential the disk becomes a piece of crystal, which has as many particles as there is room for,
-        whatever count is. For scripts and tests: the brush of the app is a physics.strokes.Stroke.
-        """
-        count = int(count)
-        if charge not in registry.CHARGES:
-            raise ValueError(f"Unknown charge {charge!r}: use one of {registry.CHARGES}")
-        if not self.particles.reaches_mesh(x, y, radius):
-            return Outcome(count, 0, OUTSIDE)
-        if self.potential.crowded:
-            lattice = spawner.Lattice(self.universe_w, self.universe_h, self.crystal_spacing)
-            return self.add_places(lattice, lattice.take(x, y, radius), vel_mult, charge)
-        room = self.free_slots(count)
-        start = end = self.num_active
-        if room > 0:
-            pos = spawner.disk(room, x, y, radius, self.uniform_spawn, self.device, soft=self.potential.orbits)
-            # What would lie outside the mesh is not wanted. Only looked for if the brush reaches over an edge
-            wanted = None if self.particles.contains_disk(x, y, radius) else self.particles.inside(pos)
-            start, end = self.spawn(pos, vel_mult, charge, wanted)
-        if start < end and self.potential.orbits and vel_mult != 0.0:       # once the field has been measured
-            self.orbits.disks.append(Disk(start, end, (x, y), vel_mult))
-        return Outcome(count, end - start, "" if room == count else full(self.num_active, self.capacity()))
-
-    def add_places(self, lattice: spawner.Lattice, sites: np.ndarray, vel_mult: float = 0.0, charge: str = "+") -> Outcome:
-        """Add the particles of a crystal at the sites that Lattice.take returned, where there is room for them. How many
-        that are only the GPU knows: the outcome has them `arriving`."""
-        wanted = sites.shape[1]
-        room = self.free_slots(wanted) if wanted else 0
-        if room == 0:
-            return Outcome(wanted, 0, full(self.num_active, self.capacity()) if wanted else "")
-        pos, free = spawner.lattice_places(lattice, sites[:, :room], self.particles, self.kernels)
-        self.spawn(pos, vel_mult, charge, free)
-        return Outcome(wanted, -1, "" if room == wanted else full(self.num_active, self.capacity()), Readback(free.sum()))
-
-    def spawn(self, pos: torch.Tensor, vel_mult: float = 0.0, charge: str = "+",
-              wanted: torch.Tensor | None = None) -> tuple[int, int]:
-        """
-        Add particles at (n, 2) positions, no more than free_slots() allows, with vel_mult times the potential's thermal
-        speed. wanted: a bool mask of those to add, for example the ones on the mesh. Returns their (start, end) range;
-        unwanted ones are in it, but parked, where the steps park particles.
-        """
-        count = len(pos)
-        speed = self.potential.thermal_speed(self.force_params, self.live_count + count) * vel_mult
-        return self._add(pos, spawner.thermal_velocities(count, speed, self.device), self._new_masses(count, charge), wanted)
-
-    def _add(self, pos, vel, masses, wanted=None):
-        """Append new particles, or, if `wanted` (a bool mask) is given, those of them. Returns their (start, end)."""
-        particles, solver = self.particles, self.solver
-        current = solver.is_current(particles)
-        if wanted is None:
-            start, end = particles.append(pos, vel, masses)
-        else:
-            start, end = particles.append_some(pos, vel, masses, wanted, park=solver.parks)
-        if start < end:
-            solver.added(particles, start, end, current)
-        return start, end
-
-    @property
-    def crystal_spacing(self) -> float:
-        """Distance between neighbours in the crystals that crowded potentials are painted as."""
-        return spawner.LJ_DISTANCE * self.sigma
-
-    def end_erasing(self) -> None:
-        """Call when an erase stroke has ended. The scene may be less crowded now, so that is measured again."""
-        self.crowding.reset()
-
-    def remove_particles(self, world_x: float, world_y: float, world_radius: float) -> Outcome:
-        """Erase the particles in a disk. With fused PM steps they are parked, which never waits for the GPU; num_active
-        then still counts them until the next sort (live_count does not), and `done` is -1."""
-        if self.num_active == 0:
-            return Outcome(0, 0, NOTHING_THERE)
-        if not self.particles.reaches_mesh(world_x, world_y, world_radius):
-            return Outcome(0, 0, OUTSIDE)
-        self._flush_pending_orbits()   # a compaction would invalidate their index ranges, and parked ones have no speed
-        removed = self.solver.remove_disk(self.particles, world_x, world_y, world_radius, self.potential.uses_charge)
-        return Outcome(removed, removed)
-
-    def expect_points(self) -> None:
-        """Prepare for add_points(), whose first call would take longer otherwise."""
-        if self._points is None:
-            self._points = host_buffer((PIECE, 2), torch.float32)
-
-    def add_points(self, points: np.ndarray, wait: bool = False) -> Outcome:
-        """
-        Add particles at rest at the first PIECE of these (n, 2) float32 world positions, which all have to be on the mesh.
-        For many of them call it once per frame with the rest, `done` further on each time: it does not wait for the device,
-        and does nothing while that still reads the piece before. wait: rather wait for it.
-        """
-        self.expect_points()
-        if self._points_sent is not None and not self._points_sent.query():
-            if not wait:
-                return Outcome(len(points), 0)
-            self._points_sent.synchronize()
-        wanted = min(len(points), PIECE)
-        room = self.free_slots(wanted)
-        if room > 0:
-            host = self._points[:room]
-            np.copyto(host.numpy(), points[:room])
-            pos = host.to(self.device, non_blocking=True, copy=True)
-            self._points_sent = record_event(self.device)
-            self._add(pos, torch.zeros_like(pos), self._new_masses(room))
-        return Outcome(len(points), room, "" if room == wanted else full(self.num_active, self.capacity()))
 
     def clear(self) -> None:
         """Remove all particles, and start the time again."""

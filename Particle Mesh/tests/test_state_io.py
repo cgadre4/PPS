@@ -12,7 +12,7 @@ import torch
 
 from particle_mesh.physics import state_io
 from particle_mesh.physics.state_io import SavedState, StateError, collect, read, restore, write
-from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W
+from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_disk
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2
@@ -99,7 +99,7 @@ def test_a_copy_does_not_follow_the_engine(make_engine):
 
 def test_disks_that_wait_for_their_speeds_get_them(make_engine):
     engine = make_engine(0)
-    engine.add_disk(CX, CY, 200.0, 5000, vel_mult=1.0)
+    add_disk(engine, CX, CY, 200.0, 5000, vel_mult=1.0)
     assert (np.linalg.norm(collect(engine, {}).vel, axis=1) > 1.0).mean() > 0.99
 
 
