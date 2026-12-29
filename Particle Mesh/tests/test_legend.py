@@ -132,26 +132,27 @@ def test_the_bar_of_the_potential(low, high, signed, ends):
 
 
 @pytest.mark.parametrize("multiplier", [1, 4])
-def test_no_arrow_starts_under_a_card(make_engine, multiplier):
+def test_no_arrow_reaches_under_a_card(make_engine, multiplier):
     engine = make_engine(5000)
-    engine.precompute_kernel()
-    engine.step(1e-3)
     renderer, camera = MeshRenderer(engine.kernels, TEST_SETTINGS), make_session(engine).camera
+    engine.pos[:5000] = torch.tensor(camera.screen_to_world(800.0, TEST_SETTINGS.height - 75.0)) + 20.0 * torch.randn(5000, 2)
+    engine.precompute_kernel()
+    engine.step(1e-3)                                          # so that all arrows point at the middle of the card
     renderer.set_covered([(700.0, 0.0, 200.0, 150.0)])
     if multiplier != 1:
         renderer.set_render_multiplier(multiplier)             # it still knows
     screen_w, screen_h = renderer.picture.screen_w, renderer.picture.screen_h
 
     def arrows():
-        """Where they start, in screen pixels, y down; and whether there is one."""
+        """Where their corners are, (count, 6) each, in screen pixels, y down; and whether there is one."""
         lines = renderer._arrows.vertices(engine, renderer.window(camera)).view(-1, 6, 12)[..., :2].cpu()
-        feet = lines[:, 0] * torch.tensor([screen_w, -screen_h]) + torch.tensor([0, screen_h])
-        return feet[:, 0], feet[:, 1], (lines[:, 1] != lines[:, 0]).any(dim=1)
+        x, y = (lines * torch.tensor([screen_w, -screen_h]) + torch.tensor([0, screen_h])).unbind(-1)
+        return x, y, (lines[:, 1] != lines[:, 0]).any(dim=1)
     x, y, there = arrows()
-    half = renderer._arrows.spacing * renderer.picture.cell / 2
     under = (x > 700.0) & (x < 900.0) & (y < 150.0)
-    near = (x > 700.0 - half) & (x < 900.0 + half) & (y < 150.0 + half)
-    assert under.any() and not there[under].any() and there[~near].all()
+    far = renderer._arrows.spacing * renderer.picture.cell
+    near = ((x > 700.0 - far) & (x < 900.0 + far) & (y < 150.0 + far))[:, 0]
+    assert under[:, 0].any() and not under[there].any() and there[~near].all()
     free = renderer._arrows._free
     renderer.set_covered([(700, 0, 200, 150)])
     arrows()

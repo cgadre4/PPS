@@ -74,19 +74,20 @@ class ForceArrows:
 
     def set_covered(self, rects: Sequence[tuple[float, float, float, float]]) -> None:
         """What lies over the picture: x, y, width and height in screen pixels, y down. GGUI draws lines after everything else,
-        so no arrow starts there or close by. For every frame: it only does something if they are others than before."""
+        so none may reach into it. For every frame: it only does something if they are others than before."""
         rects = tuple(map(tuple, rects))
         if rects != self._covered:
             self._covered, self._free = rects, None
 
     def _free_of(self, rects, device):
-        """(count,): whether the foot is not in one of these, nor within half a spacing of it."""
+        """(count,): whether the foot is so far from all of these that not even the longest arrow gets there."""
         cell, half = self.view.cell, self.spacing // 2
+        reach = LENGTHS[1] * self.length_scale * self.spacing + _pixels(DARK_WIDTH, self.view.screen_h) / 2.0 / cell
         x, y = (half + self.spacing * np.arange(size // self.spacing) for size in (self.view.width, self.view.height))
         free = np.ones((len(x), len(y)), bool)
         for left, top, width, height in rects:
             low = self.view.screen_h - top - height
-            columns, rows = ((at > start / cell - half) & (at < (start + size) / cell + half)
+            columns, rows = ((at > start / cell - reach) & (at < (start + size) / cell + reach)
                              for at, start, size in ((x, left, width), (y, low, height)))
             free[np.ix_(columns, rows)] = False
         host = host_buffer((self.count,), torch.bool)
