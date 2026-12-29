@@ -500,7 +500,7 @@ def test_a_drag_that_is_held_still_does_not_stop_a_reset(rig, held):
     rig.frame(held=held, cursor=SCENE)
     for _ in range(60):
         rig.frame(held={"r", *held} - {CTRL})         # which may be let go before the button
-    assert rig.camera.zoom == 1.0
+    assert rig.camera.zoom == pytest.approx(0.85)     # what the panel leaves of the window
 
 
 def test_wheel_over_the_panel_does_not_zoom(rig):
@@ -525,8 +525,21 @@ def test_r_resets_camera(rig):
     rig.settle()
     ref = SimulationCamera(W, H, 8192, 8192)
     ref.free_area = (0.15 * W, 0.0, W, H)                           # beside the panel
-    ref.reset()
+    ref.reset(show=(W, H))                                          # the even sheet fills a window
     assert (rig.camera.cam_x, rig.camera.cam_y, rig.camera.zoom) == (ref.cam_x, ref.cam_y, ref.zoom)
+
+
+def test_another_scene_is_shown_and_a_restart_leaves_the_view_alone(make_engine):
+    """Who watches a place start again does not want to look for it again."""
+    session = make_session(make_engine(1000))
+    camera = session.camera
+    camera.glides = False
+    camera.go_to(3000.0, 3000.0, 4.0)
+    before = camera.zoom, camera.cam_x, camera.cam_y
+    session.restart()
+    assert (camera.zoom, camera.cam_x, camera.cam_y) == before
+    session.restart("two_disks")
+    assert camera.zoom == 1.0 and camera.screen_to_world(*camera.middle) == pytest.approx((camera.universe_w / 2,) * 2)
 
 
 def test_fit_shows_all_particles(make_engine):

@@ -65,7 +65,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Left | **Previous colours**. Another palette |
 | Right | **Next colours**. Another palette |
 | G | **Fit**. Show all particles, as large as they can be |
-| R | **Reset view**. Back to the middle of the world, at zoom 1 |
+| R | **Reset view**. The view of the start: all of the start scene, beside the panels |
 | M | **Show the panels**, or hide them for a view of the scene alone |
 | F1, H, ? | **Keys and mouse**. A list like this one |
 | Ctrl++ | **Larger buttons and texts**. In steps of 10 %, up to twice the usual size, as far as the window has room |

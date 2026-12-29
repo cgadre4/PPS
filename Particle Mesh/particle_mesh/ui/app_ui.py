@@ -69,8 +69,7 @@ class AppUi:
         """All cards, for the size of the window."""
         ui, tools, shown, before = self.ui, self.tools, self._shown, self._before
         self._places = places = Places.of(ui.window)
-        opened, folded = (before._parts.opened, before._parts.folded) if before else (
-            None, set() if places.roomy else set(inspector.FOLDED))
+        opened, folded = (before._parts.opened, before._parts.folded) if before else (None, None)
         self._parts = parts = Parts(self.session, ui, opened, folded, one_at_a_time=not places.fair)
         ui.floating.most = TOASTS if places.fair else 1
         scene, tool_rail = top.scene_card(parts, places), rail.rail(parts, places, tools)
@@ -78,6 +77,8 @@ class AppUi:
         self.options = bottom.ToolOptions(parts, places, tools, self.legend)
         self.details = bottom.details_card(parts, places, status, self.options.bar, tool_rail)
         self.inspector = inspector.inspector(parts, places)
+        if not before:
+            inspector.fold_what_does_not_fit(self.inspector)
         self._always = [scene, top.transport_card(parts, places, scene), top.view_card(parts, places), tool_rail,
                         self.inspector, self.legend, status, self.options.bar]
         self._opener, self._paused = minimal.opener(parts, places), minimal.paused(parts, places)

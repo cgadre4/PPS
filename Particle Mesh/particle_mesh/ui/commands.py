@@ -239,7 +239,7 @@ def build() -> Mapping[str, Command]:
                 _next_color_mode),
         Command("palette_previous", "Previous colours", "View", "Another palette", _change_palette(-1)),
         Command("palette_next", "Next colours", "View", "Another palette", _change_palette(1)),
-        Command("reset_view", "Reset view", "View", "Back to the middle of the world, at zoom 1", _reset_view),
+        Command("reset_view", "Reset view", "View", "The view of the start: all of the start scene", _reset_view),
         Command("fit", "Fit", "View", "Show all particles, as large as they can be", lambda s: s.fit()),
         Command("zoom_in", "Zoom in", "View", "Closer to the middle of the picture",
                 lambda s: s.zoom_by(ZOOM_STEP, EASE_SECONDS)),

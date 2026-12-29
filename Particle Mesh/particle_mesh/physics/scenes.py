@@ -66,10 +66,14 @@ class StartScene(NamedTuple):
     help: str
     icon: str           # of ui.kit.icons
     fill: Scene
+    # How much of the world it takes, (width, height), around the middle of an area of this width and height
+    extent: Callable[[float, float], tuple[float, float]] = lambda width, height: (width, height)
 
 
 START_SCENES: Mapping[str, StartScene] = MappingProxyType({scene.key: scene for scene in (
-    StartScene("two_disks", "Two galaxies", "Two turning disks that fall past each other", "galaxies", two_disks),
+    StartScene("two_disks", "Two galaxies", "Two turning disks that fall past each other", "galaxies", two_disks,
+               extent=lambda width, height: (2.0 * (DISK_OFFSET[0] * width + DISK_RADIUS * height),
+                                             2.0 * (DISK_OFFSET[1] + DISK_RADIUS) * height)),
     StartScene("rectangle", "Even sheet", "Particles everywhere on the screen, almost at rest", "sheet", rectangle),
 )})
 

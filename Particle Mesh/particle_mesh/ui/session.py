@@ -110,9 +110,10 @@ class Session:
         camera.zoom_around_mouse(*camera.middle, factor, seconds)
 
     def reset_view(self, seconds: float = EASE_SECONDS) -> None:
-        """Back to the middle of the world, at zoom 1."""
+        """Back to the middle of the world: at zoom 1, or so far away that the panels cover nothing of the start scene."""
         self._extent = None
-        self._aim().reset(seconds)
+        camera = self._aim()
+        camera.reset(seconds, START_SCENES[self.engine.start_scene].extent(camera.width, camera.height))
 
     def fit(self) -> None:
         """Show all the particles, but for the outermost few, as soon as it is known where they are: some frames later."""
@@ -277,11 +278,14 @@ class Session:
             self.notices.say(CANCELLED if cancelled else "There are no particles")
 
     def restart(self, scene: str | None = None) -> None:
-        """The start scene again, with the present force law and parameters. scene: another one, a key of START_SCENES."""
+        """The start scene again, with the present force law and parameters. scene: another one, a key of START_SCENES, which is
+        then shown as at the start."""
         self.end_drag()
         self.pictures.drop()
         self.record("restart" if scene is None else "scene")
         self.engine.restart(scene)
+        if scene is not None:
+            self.reset_view()
         self.edited = False
         self.notices.withdraw(CLEARED)
         self.notices.say("Started again" if scene is None else START_SCENES[scene].label)

@@ -46,10 +46,15 @@ class SimulationCamera:
 
     # ------------------------------------------------------------------ moving
 
-    def reset(self, seconds: float = 0.0) -> None:
-        """Show the middle of the world at zoom 1, or all that there is of a mesh that is smaller than the window."""
-        self.go_to(self.universe_w / 2.0, self.universe_h / 2.0,
-                   max(1.0, self.width / self.universe_w, self.height / self.universe_h), seconds)
+    def reset(self, seconds: float = 0.0, show: tuple[float, float] = (0.0, 0.0)) -> None:
+        """Show the middle of the world at zoom 1, or all that there is of a mesh that is smaller than the window. show: so much
+        of it, (width, height) in world units, is to be in the free area, even if that takes a smaller zoom."""
+        zoom = max(1.0, self.width / self.universe_w, self.height / self.universe_h)
+        left, bottom, right, top = self.free_area
+        for pixels, size, all_of_it in (right - left, show[0], self.universe_w), (top - bottom, show[1], self.universe_h):
+            if size > 0.0:
+                zoom = min(zoom, pixels / min(size, all_of_it))
+        self.go_to(self.universe_w / 2.0, self.universe_h / 2.0, zoom, seconds)
 
     def fit(self, bounds: tuple[float, float, float, float], seconds: float = EASE_SECONDS) -> None:
         """Show this part of the world, (left, bottom, right, top), in the free area."""

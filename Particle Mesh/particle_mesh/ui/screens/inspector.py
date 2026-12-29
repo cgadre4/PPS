@@ -21,7 +21,14 @@ from particle_mesh.ui.screens.parts import Parts
 HEAD, SWITCH, DIAL = 38, 34, 52         # heights
 COLORS = [f"color.{key}" for key in (color_modes.AUTO, *color_modes.MODES)]
 COLOR_COLUMNS = 3
-FOLDED = {"gas", "field", "resolution"}         # at the start, in a window that has no room for all of them
+FOLDED_FIRST = "resolution", "field", "gas"      # in a window that has no room for all of them
+
+
+def fold_what_does_not_fit(panel: Panel) -> None:
+    """At the start nothing is out of sight, if folding some sections is enough for that."""
+    for section in FOLDED_FIRST:
+        if panel.extent > panel.rect.h and panel.get(section):
+            panel.toggle(section)
 
 
 def inspector(parts: Parts, places: Places) -> Panel:

@@ -179,6 +179,7 @@ def test_every_row_of_the_tables_can_be_reached(interface):
             ui.session.engine.set_potential(potential)
             ui.session.engine.pressure_model = model
             ui.session.controls.tool = tool
+            ui.inspector.folded.clear()
             for panel in follow(ui):
                 for widget in panel.widgets:
                     actions, numbers = _rows(widget)
@@ -270,6 +271,21 @@ def test_the_longest_inspector_scrolls_in_a_low_window(interface):
     assert card.y <= place.y and place.bottom <= card.bottom
 
 
+@pytest.mark.parametrize("solver", ["pm", "nbody"])
+@pytest.mark.parametrize("size", [(1280, 720), (1600, 900), (1920, 1080), (2560, 1440)])
+def test_the_settings_do_not_scroll_at_the_start(interface, solver, size):
+    """They did at 1920 x 1080, so the last ones were out of sight. At 1280 x 720 the colours alone are too much."""
+    ui = interface(solver, size=size)
+    draw(ui)
+    folded = ui.inspector.folded
+    assert ui.inspector.scroll_limit == 0 or (size == (1280, 720) and folded >= {"resolution", "field"})
+    assert not folded or size[1] < 1440
+    if folded and size[1] > 720:                    # and no more of them than had to be
+        ui.inspector.toggle(next(section for section in ("gas", "field", "resolution") if section in folded))
+        draw(ui)
+        assert ui.inspector.scroll_limit > 0
+
+
 def test_a_window_that_is_too_small_gets_smaller_cards(interface):
     ui = interface(size=(548, 480))
     assert ui.ui.scale == 0.5 and all(panel.rect.right <= 1096 for panel in follow(ui))
@@ -300,7 +316,7 @@ def test_what_a_small_window_leaves_out(interface):
     def keys(ui):
         return {widget.key for panel in follow(ui) for widget in panel.widgets}
     roomy, small, least = (interface(size=size) for size in ((1600, 900), (1280, 720), (1100, 620)))
-    assert not roomy.inspector.folded and small.inspector.folded == {"gas", "field", "resolution"}
+    assert roomy.inspector.folded == small.inspector.folded == {"gas", "field", "resolution"}
     assert keys(roomy) >= {"clear", "restart", "frames", "speed", "ms"} and small.legend.rect.w < roomy.legend.rect.w
     for ui in small, least:
         assert not keys(ui) & {"clear", "restart", "frames"} and _menu(ui, "more")[:2] == ["clear", "restart"]
