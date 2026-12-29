@@ -12,7 +12,7 @@ import torch
 from particle_mesh.kernels.interface import SUMS
 from particle_mesh.render import color_modes, footprint, tone
 from particle_mesh.render.color_modes import ColorMode
-from particle_mesh.render.colormap import Indexed
+from particle_mesh.render.colormap import Indexed, compact
 from particle_mesh.render.exposure import AutoExposure, Measured
 from particle_mesh.render.follow import Follower, quantile_above, thinned
 from particle_mesh.render.legend import ColorScale, Legend
@@ -42,7 +42,7 @@ class DensityPicture:
         self.scale: ColorScale | None = None    # that of the last picture. None: not known yet
         self._clock = clock
         self._scene = None
-        self._table = self._table_key = self._table_map = None
+        self._table = self._table_key = self._table_map = self._compact = None
         self._hue = None                # _HueScale of the colour mode, if it has one
 
     def jump(self) -> None:
@@ -73,13 +73,14 @@ class DensityPicture:
             # Lit: not by the outskirts of a dot alone
             top = self.exposure.follow(u, Measured(1.0, lit=tone.SMALLEST), view.auto_exposure)
             curve = tone.tone(top, view.exposure, view.contrast)
-            image = tone.color_densities(u, self._table_for(tone.density_table, greys if hue else color_map, curve), curve.top)
+            table = self._table_for(tone.density_table, greys if hue else color_map, curve)
+            image = tone.color_densities(u, table, curve.top, None if hue else self._few())
         else:
             counts = counts if counts is not None else sums[-1].int()
             top = self.exposure.follow(counts, Measured(share, scatter=scatter(scale)), view.auto_exposure)
             curve = tone.within_table(tone.tone(top, view.exposure, view.contrast), share)
             table = self._table_for(tone.count_table, greys if hue else color_map, curve, share, least)
-            image = tone.color_counts(counts, table)
+            image = tone.color_counts(counts, table, None if hue else self._few())
         if hue:
             image = hue.color(image.image(), sums, crowd_cell, view.auto_exposure, wait=first)
             self.scale = hue.scale
@@ -107,8 +108,14 @@ class DensityPicture:
         """make(color_map, *key), kept until one of them is another."""
         if self._table_key != (make, key) or self._table_map is not color_map:
             self._table = make(color_map, *key)
-            self._table_key, self._table_map = (make, key), color_map
+            self._table_key, self._table_map, self._compact = (make, key), color_map, None
         return self._table
+
+    def _few(self):
+        """The Compact of the table."""
+        if self._compact is None:
+            self._compact = compact(self._table)
+        return self._compact
 
     def _hue_scale(self, mode, color_map):
         """The _HueScale of a mode, kept until it or the palette is another."""

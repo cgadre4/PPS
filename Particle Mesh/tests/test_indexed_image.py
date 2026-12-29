@@ -1,4 +1,5 @@
 """Pictures of numbers: they are the same as those in colour. test_compositor.py has what the window makes of them."""
+import collections
 import dataclasses
 import hashlib
 from types import SimpleNamespace
@@ -8,12 +9,13 @@ import pytest
 import torch
 
 from particle_mesh.app import hands_over_numbers, uses_shader
-from particle_mesh.render import ggui_window
+from particle_mesh.render import ggui_window, tone, ui_tiles
 from particle_mesh.render import mesh_renderer as MR
+from particle_mesh.render import window_shader as W
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.color_modes import MODES, shades
-from particle_mesh.render.colormap import MAX_COLORS, Indexed
-from particle_mesh.render.palettes import Palettes
+from particle_mesh.render.colormap import MAX_COLORS, MOST, SHORT_COLORS, SHORT_MARK, Indexed, compact
+from particle_mesh.render.palettes import PALETTES, Palettes
 from particle_mesh.view_state import ViewState
 from support import DEVICE, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W
 
@@ -24,11 +26,16 @@ def colors_of(picture):
     """The packed colours of a picture that is numbers or not, on the host."""
     if not isinstance(picture, Indexed):
         return picture.cpu().numpy()
-    colors = np.zeros(1 << 16, dtype=np.int32)
-    colors[:len(picture.colors)] = picture.colors.cpu().numpy()
+    index = picture.index.cpu().numpy()
+    if picture.compact is None:
+        colors, mark = np.zeros(1 << 16, dtype=np.int32), MAX_COLORS
+        colors[:len(picture.colors)] = picture.colors.cpu().numpy()
+    else:
+        rank, colors = (part.cpu().numpy().copy() for part in picture.compact)
+        index, mark = rank[index], SHORT_MARK
     if picture.marks is not None:
-        colors[MAX_COLORS:MAX_COLORS + len(picture.marks)] = picture.marks.cpu().numpy()
-    return colors[picture.index.cpu().numpy()]
+        colors[mark] = int(picture.marks[0])
+    return colors[index]
 
 
 def test_another_shader_of_taichi_is_left_alone(monkeypatch):
@@ -78,6 +85,7 @@ def test_numbers_and_colors_are_the_same_picture(pictures, key, zoom):
     for point_size in (0, 2):
         index, plain = pictures(view, zoom, potential=potential, point_size=point_size)
         assert isinstance(index, Indexed) and not isinstance(plain, Indexed)
+        assert index.per_texel == (3 if key == "density" else 2)
         assert np.array_equal(colors_of(index), colors_of(plain))
 
 
@@ -91,3 +99,40 @@ def test_all_shades_fit():
     for mode in MODES.values():
         if mode.hues is not None:
             assert len(shades(mode, RAMPS.get(0))) == MAX_COLORS
+
+
+def test_a_compact_table_loses_no_color():
+    """At any exposure and contrast that a slider allows, in each palette, zoomed in and out."""
+    different = collections.Counter()
+    for number, palette in enumerate(PALETTES):
+        for top in (1.0, 30.0, 1000.0, 1e5):
+            for exposure in (-4.0, 0.0, 4.0):
+                for contrast in (0.4, 1.0, 2.5):
+                    curve = tone.tone(top, exposure, contrast)
+                    tables = [tone.density_table(RAMPS.get(number), curve)]
+                    for share in 1.0, 0.09:
+                        tables.append(tone.count_table(RAMPS.get(number), tone.within_table(curve, share), share))
+                    for table in tables:
+                        rank, few = compact(table)
+                        assert torch.equal(few[rank[:-1]], table) and len(rank) == len(table) + 1 and rank[-1] == SHORT_MARK
+                        different[palette.name] = max(different[palette.name], int(rank[-2]) + 1)
+    assert max(different.values()) < MOST, different
+
+
+def test_a_table_of_too_many_colors():
+    """No palette has one. It would be shown a little coarser."""
+    table = torch.arange(5000, dtype=torch.int32, device=DEVICE)
+    rank, few = compact(table)
+    assert len(few) == SHORT_COLORS and rank[:-1].max() == MOST - 1 and (few[rank[:-1]] - table).abs().max() <= 5
+
+
+@pytest.mark.parametrize("size", [(3840, 2160), (5120, 2880)])
+def test_a_picture_with_all_cards_stays_below_the_limit(size):
+    """Above 32 MiB the staging buffer of GGUI is made anew for each picture."""
+    w, h = size
+    joined = ggui_window.join(Indexed(torch.zeros(size, dtype=torch.int32, device=DEVICE), RAMPS.get(0)[:1, 0].int(),
+                                      compact=compact(RAMPS.get(0)[:1, 0].int())),
+                              torch.zeros(W.glass_size(w, h), dtype=torch.int32, device=DEVICE))
+    scale = h / 1234                                # that of the interface: AGENTS.md
+    tiles = w * h // 64 + (ui_tiles.LAYER_ROOM * scale ** 2) + 64 * (6000 + ui_tiles.RESERVE) * scale
+    assert 4 * (joined.texels.numel() + tiles) < 0.9 * (32 << 20)

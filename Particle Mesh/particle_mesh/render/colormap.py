@@ -10,17 +10,51 @@ import torch
 ALPHA = -(1 << 24)  # 0xFF000000
 # A window takes pictures of up to this many colours as 16-bit numbers. The numbers above are for what is drawn into them
 MAX_COLORS = 252 * 256
+# Or as 10-bit numbers, three in 32 bits: so many colours, the last of them for what is drawn into them
+SHORT_COLORS = 1 << 10
+SHORT_MARK = SHORT_COLORS - 1
+MOST = 1000             # different neighbours in the table of a compact(). No palette has as many: test_indexed_image.py
+
+
+class Compact(NamedTuple):
+    """A table of colours in which neighbours are often the same, with one number for all of these."""
+    rank: torch.Tensor                  # (n + 1,) int32: the number of each entry, and at last SHORT_MARK
+    colors: torch.Tensor                # (SHORT_COLORS,) packed RGBA8
 
 
 class Indexed(NamedTuple):
     """A picture of numbers and the colours that they stand for."""
     index: torch.Tensor                 # integers, [x, y]
     colors: torch.Tensor                # (n,) packed RGBA8
-    marks: torch.Tensor | None = None   # the colours of the numbers from MAX_COLORS on
+    marks: torch.Tensor | None = None   # (1,) the colour of the number `mark`, for what is drawn into the picture
+    compact: Compact | None = None      # of the colours, if they are few enough
+
+    @property
+    def mark(self) -> int:
+        """The number that none of the colours has: see marks."""
+        return MAX_COLORS if self.compact is None else len(self.colors)
+
+    @property
+    def per_texel(self) -> int:
+        """How many of its numbers a window takes in 32 bits (render.window_shader)."""
+        return 2 if self.compact is None else 3
 
     def image(self) -> torch.Tensor:
         """The picture in packed colours. Not for one with marks."""
         return self.colors[self.index]
+
+
+def compact(colors: torch.Tensor) -> Compact:
+    """The table with fewer numbers: equal neighbours share one. Of more than MOST different ones some would share the number
+    of a neighbour that is only similar. Nothing waits for the device."""
+    first = torch.ones_like(colors)
+    first[1:] = colors[1:] != colors[:-1]
+    rank = first.cumsum(0) - 1
+    last = rank[-1:]
+    rank = torch.where(last < MOST, rank, rank * (MOST - 1) // last.clamp(min=1))
+    few = torch.zeros(SHORT_COLORS, dtype=torch.int32, device=colors.device)
+    few.scatter_reduce_(0, rank, colors, "amax", include_self=False)
+    return Compact(torch.nn.functional.pad(rank.int(), (0, 1), value=SHORT_MARK), few)
 
 
 def gradient(norm: torch.Tensor, color_map: torch.Tensor) -> torch.Tensor:

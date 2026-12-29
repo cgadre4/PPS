@@ -1135,19 +1135,24 @@ def test_messages_wait_for_the_overlay_and_last_as_long():
 
 
 def test_the_overlay_is_painted_before_it_is_wanted():
+    """But whoever shows it gets it when it is opened, all at once."""
     d = Desk(1280, 900)
     d.ui.load_overlay(shortcuts())
-    parts = []
     for _ in range(200):
         d.ui.refresh(d.time, budget=.0025)
-        new = [p for p in d.ui.take_dirty(room=1e9) if p.layer == "overlay"]
-        assert sum(p.pixels.shape[0] * p.pixels.shape[1] for p in new) <= 1e5
-        parts += new
-    assert len(parts) > 3 and d.ui.opacity["overlay"] == 0 == d.ui.dim and {p.of for p in parts} == {parts[0].of}
+        assert not [p for p in d.ui.take_dirty(room=1e9) if p.layer == "overlay"]
+    overlay = d.ui.floating.overlay
+    assert overlay.panels[0].attached and d.ui.opacity["overlay"] == 0 == d.ui.dim
     d.ui.open_overlay()
     d.frame()
+    part, = (p for p in d.ui.take_dirty() if p.layer == "overlay")
+    assert (part.x, part.y, part.x + part.pixels.shape[1], part.y + part.pixels.shape[0]) == part.of
     d.frame(dt=1)
     assert d.ui.opacity["overlay"] == 1 and d.ui.dim == .5
+    d.ui.close_overlay()
+    d.frame(dt=1)
+    d.ui.open_overlay()
+    d.frame(dt=1)
     assert not [p for p in d.ui.take_dirty() if p.layer == "overlay"]
 
 

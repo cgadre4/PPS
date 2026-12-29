@@ -4,7 +4,7 @@ The program that draws the window, and how the image that it reads is laid out (
 GGUI gives a shader one image. Ours holds the picture and the whole user interface: the shader reads it as a row of texels,
 counted along y first, and puts together what the screen shows.
 
-    picture     as colours, or as two 16-bit numbers per texel (colormap.Indexed) followed by their colours
+    picture     as colours, or as two 16-bit or three 10-bit numbers per texel (colormap.Indexed) followed by their colours
     glass       the picture again, small and blurred, for what lies under the cards. Not always there
     interface   render/ui_tiles.py: maps of tiles, and the tiles
     header      SIZE numbers, backwards from the last texel but one: number k is texel N - 2 - k. The names are below. All
@@ -23,7 +23,7 @@ LAYERS = "toasts", "menu", "tooltip", "overlay"         # above the cards, from 
 
 # The header
 ROWS = 0                                # of the picture, in texels along x
-NUMBERS = 1                             # 1: it is one of numbers, 0: of colours
+NUMBERS = 1                             # how many of them each texel of the picture has, 2 or 3. 0: it is one of colours
 MAP = 2                                 # first texel of the map of the cards. 0: there are none
 WIDTH, HEIGHT = 3, 4                    # of the screen in pixels
 GLASS_AT = 5                            # first texel of the glass picture. 0: the cards are flat
@@ -38,15 +38,16 @@ LAYER_FIELDS = 6
 ABOVE = LAYER + LAYER_FIELDS * len(LAYERS)              # 1: there is something to draw over the cards, a layer or the dim
 RING_HEIGHT = ABOVE + 1                 # 0: the ring is a circle. Otherwise the outline of a picture: half its height in
 # sixteenths of a pixel, and RING_RADIUS is half its width
-SIZE = RING_HEIGHT + 1
+CELLS_UP = RING_HEIGHT + 1              # the height of a picture of numbers in pixels: its last texels may be partly empty
+SIZE = CELLS_UP + 1
 MIN_HALF = SIZE + 1
 
 RING_WIDTH, HALO_WIDTH, HALO = 3.5, 7.0, 0.5            # screen pixels of the line and of the shade around it; how dark that is
 
 
-def color_rows(half: int) -> int:
-    """How many rows of an image that is `half` texels high the colours of 65,536 numbers take."""
-    return 0xFFFF // half + 1
+def color_rows(half: int, count: int) -> int:
+    """How many rows of an image that is `half` texels high so many colours take."""
+    return -(-count // half)
 
 
 def glass_size(width: int, height: int) -> tuple[int, int]:
@@ -151,12 +152,13 @@ def program() -> bytes:
         op("Store", "color", sample(code.value("VectorShuffle", "vec2", place, place, 1, 0)))
 
     with code.when(ordinary, otherwise=True):
-        rows, numbers = header(ROWS), header(NUMBERS).is_set()
+        rows, each = header(ROWS), header(NUMBERS)
+        numbers = each.is_set()
         with code.when(numbers):
-            cell = (uv * join("ivec2", rows, half * 2).to_float()).to_int()
-            x, y = cell[0], cell[1]
-            number = (packed(fetch(y >> 1, x)) >> ((y & 1) << 4)) & 0xFFFF
-            shown.set(at(rows * half + number.bits("int")))
+            cell = (uv * join("ivec2", rows, header(CELLS_UP)).to_float()).to_int()
+            x, y, bits = cell[0], cell[1], 28 - each * 6                    # 16 or 10
+            number = (packed(fetch(y / each, x)) >> (y % each) * bits).bits("int") & (code.const("int", 1) << bits) - 1
+            shown.set(at(rows * half + number))
         with code.when(numbers, otherwise=True):
             def along(part: Value, cells: Value, all_: Value) -> Value:
                 """No further out than the middle of the outermost texels, beyond which are others."""

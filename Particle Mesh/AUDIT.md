@@ -1013,3 +1013,22 @@ With a gas every particle also reads the grid of the pressure, so its place in t
 | 100M, frames 160 to 800 | −0.49 [−2.27, +0.62], 5 of 7 |
 
 - The kernel takes 7 s to compile once per machine, and then 0.7 s to load at every start. torch's way stays in `TaichiConvolution.solve` for as long as it is not there.
+
+### Three numbers in a texel, and an atlas without the help
+
+Where the GPU has little to do (physics x2 and x4, few bodies) the frame waits for the CPU to hand the picture to GGUI, and that takes as long as it has bytes. The interface of our own had made it 18 % larger.
+
+- **Ten bits per cell.** The table of the densities has 4,096 colours, but neighbours in it are often the same: no palette has more than 1,000 different ones, whatever the exposure and the contrast (`test_indexed_image.py`). So `colormap.compact` renumbers them, and three cells go into one texel instead of two. The picture is the same in every pixel, at 640×360 and at 4K (`test_compositor.py`). It shrinks from 16.6 to 11.1 MB at 4K, and a density picture of 5120×2880 stays below GGUI's 32 MiB.
+- The colour modes with a colour circle (speed, direction, spread, charge) have 64,512 colours and keep 16 bits, and so do few bodies, which are shown by their speed. Nothing is held up when the mode changes: the first frame takes 2 to 3 ms more, as before.
+- **1,300 spare slots per unit of scale instead of 3,000.** Counted: at 4K the help takes 1,660 of the 2,480 that come and go over the cards, although it is hardly ever open. It is handed over when it is opened for the first time, which costs that frame 13 ms. The interface is 2.4 MB now instead of 3.2.
+
+11 pairs, frames 100 to 500, the cards open, against `33467cc` (before there were any) and `b1a01c1`:
+
+| | against `33467cc` | against `b1a01c1` |
+|---|---|---|
+| 1M, physics x2 | −0.04 [−1.22, +0.45] | −0.42 [−0.70, −0.04] (7 pairs, still with 3,000 slots) |
+| 1M, physics x4 | −0.13 [−1.39, +1.14] | −0.45 [−0.79, −0.11] (9 pairs, likewise) |
+| N-body, 8,000 | +0.41 [−0.11, +1.49], 14 pairs | see the end of this section |
+| 1M | −1.29 [−1.99, −0.93], 7 pairs, with the kernel of the rows | |
+
+- The target against `33467cc` was +0.1 ms. N-body with 8,000 **misses** it: 16 bits per cell, and a picture of 19.1 MB instead of 16.9. Host time by part, one run each: `set_image` 1.50 against 1.39 ms, the drawing 1.89 against 1.59, everything of the interface 0.23 against 0.27 for ImGui. So the rest is the price of cards in the picture, not work that could be left out.

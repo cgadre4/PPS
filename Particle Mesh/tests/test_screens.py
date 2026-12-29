@@ -358,7 +358,7 @@ def test_another_size_takes_the_place_of_what_is_shown_when_all_of_it_is_there(i
 @pytest.mark.parametrize("size,factor", [((3840, 2160), 1.0), ((2880, 1800), 1.0), ((1920, 1080), 1.0), ((3840, 2160), 1.7)])
 @pytest.mark.parametrize("solver", SOLVERS)
 def test_all_of_it_fits_into_the_atlas(interface, solver, size, factor):
-    """As it is at the start: a larger one would have to be uploaded again as a whole."""
+    """As it is at the start: a larger one would have to be uploaded again as a whole. Only the help makes it grow, once."""
     ui = interface(solver, size, factor)
     tiles = UiTiles(*size, ui.ui.scale)
     draw(ui, 2, tiles)
@@ -369,8 +369,15 @@ def test_all_of_it_fits_into_the_atlas(interface, solver, size, factor):
     ui.ui.find("scene").action.run()
     draw(ui, 20, tiles)
     assert ui.ui.floating.menu.open and len(ui.ui.floating.messages) == 3
-    ui.session.controls.help_open = True
     draw(ui, 120, tiles)
+    assert tiles.size == before
+    ui.session.controls.help_open = True
+    draw(ui, 60, tiles)
+    assert ui.ui.dim == 0.5 and tiles.size > before
+    before, ui.session.controls.help_open = tiles.size, False
+    draw(ui, 60, tiles)
+    ui.session.controls.help_open = True
+    draw(ui, 60, tiles)
     assert ui.ui.dim == 0.5 and tiles.size == before
 
 

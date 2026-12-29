@@ -13,7 +13,7 @@ from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render import color_modes, footprint
 from particle_mesh.render.arrows import ForceArrows, strokes
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.colormap import ALPHA, MAX_COLORS, Indexed
+from particle_mesh.render.colormap import ALPHA, MAX_COLORS, Indexed, compact
 from particle_mesh.render.compose import UiPlane, blend
 from particle_mesh.render.density import DensityPicture, Picture
 from particle_mesh.render.frame_presenter import FramePresenter
@@ -56,7 +56,7 @@ class MeshRenderer:
         self.picture = picture              # its size in render cells
         self._view_grid = self._view_grid_key = None
         # Only where a cell is a pixel: GGUI would have to mix the colours of cells, and numbers cannot be mixed
-        self._numbers = self.indexed and picture.cell == 1 and picture.height % 2 == 0
+        self._numbers = self.indexed and picture.cell == 1
         self._glass = Glass(picture) if self.frosted else None
         self._arrows = self._new_arrows()
         self._presenter = FramePresenter(picture.width, picture.height, self.overlap, strokes(picture.screen_h),
@@ -154,8 +154,8 @@ class MeshRenderer:
         self.scale = None
         size = self.picture.width, self.picture.height
         if self._numbers:
-            image = Indexed(torch.zeros(size, dtype=torch.int32, device=device),
-                            const_tensor((ALPHA,), device, torch.int32))
+            black = const_tensor((ALPHA,), device, torch.int32)
+            image = Indexed(torch.zeros(size, dtype=torch.int32, device=device), black, compact=compact(black))
         else:
             image = torch.full(size, ALPHA, dtype=torch.int32, device=device)
         self._show(canvas, image, None, ui)
@@ -180,11 +180,12 @@ class MeshRenderer:
             picture, self.scale = self._potential_image(engine, camera, color_map, view), self._potential.scale
         else:
             picture, self.scale = self._density_image(counts, engine, camera, color_map, view), self._density.scale
-        numbers = self._numbers and len(picture.colors) <= MAX_COLORS
+        fits = picture.compact is not None or len(picture.colors) <= MAX_COLORS and self.picture.height % 2 == 0
+        numbers = self._numbers and fits
         image = picture.index if numbers else picture.image()
         width = max(round(EDGE_WIDTH * self.picture.screen_h / 2160 / self.picture.cell), 1)
         draw_mesh_edge(image, self.window(camera), engine.universe_w, engine.universe_h, width,
-                       MAX_COLORS if numbers else EDGE)
+                       picture.mark if numbers else EDGE)
         return picture._replace(marks=const_tensor((EDGE,), engine.device, torch.int32)) if numbers else image
 
     def _density_image(self, counts, engine, camera, color_map, view):

@@ -34,6 +34,7 @@ class Floating:
         self._since = self._closed = _NEVER                         # when that began, when the last tooltip went
         self._tag: tuple[str, float, float] | None = None           # what tag() shows
         self._tagged = False                                        # it was called since the last refresh
+        self._wanted = False                                        # the overlay has been open
         self._used = False                                          # no tooltip until the cursor is over something else
 
     @property
@@ -75,7 +76,11 @@ class Floating:
                 budget = 0.0                    # the others have to wait
 
     def take(self) -> list[Dirty]:
-        return [dirty for layer in self.layers for dirty in layer.take(math.inf if layer.open else IDLE_ROOM)]
+        """What has changed. The overlay, by far the largest, is not in it before it is opened for the first
+        time: whoever shows all this would have it in every frame."""
+        self._wanted = self._wanted or self.overlay.open
+        return [dirty for layer in (self.layers if self._wanted else self.layers[:-1])
+                for dirty in layer.take(math.inf if layer.open else IDLE_ROOM)]
 
     # ---- menu and overlay
 

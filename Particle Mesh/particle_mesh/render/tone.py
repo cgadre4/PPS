@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 import torch
 
-from particle_mesh.render.colormap import Indexed, pack, to_linear, to_srgb
+from particle_mesh.render.colormap import Compact, Indexed, pack, to_linear, to_srgb
 
 # The end of the ramp stands for at least this many particles: a scene of single ones must not look like dense clouds
 MIN_TOP = 4.0
@@ -115,9 +115,10 @@ def bar(color_map: torch.Tensor, curve: Tone, length: int) -> torch.Tensor:
     return pack(to_srgb(_light(to_linear(color_map / 255.0), curve, u)) * 255.0)
 
 
-def color_counts(counts: torch.Tensor, table: torch.Tensor) -> Indexed:
-    """The colours of integer counts through a table with an entry for each. Overwrites counts."""
-    return Indexed(counts.clamp_(max=len(table) - 1), table)
+def color_counts(counts: torch.Tensor, table: torch.Tensor, few: Compact | None = None) -> Indexed:
+    """The colours of integer counts through a table with an entry for each. Overwrites counts. few: colormap.compact of the
+    table."""
+    return Indexed(counts.clamp_(max=len(table) - 1), table, compact=few)
 
 
 def count_table(color_map: torch.Tensor, curve: Tone, share: float, floor: float = FLOOR) -> torch.Tensor:
@@ -139,8 +140,9 @@ def density_table(color_map: torch.Tensor, curve: Tone) -> torch.Tensor:
     return pack(to_srgb(_light(to_linear(color_map / 255.0), curve, u)) * 255.0)
 
 
-def color_densities(u: torch.Tensor, table: torch.Tensor, top: float) -> Indexed:
-    """The colours of the densities u through a density_table whose curve ends at `top`. Overwrites u."""
+def color_densities(u: torch.Tensor, table: torch.Tensor, top: float, few: Compact | None = None) -> Indexed:
+    """The colours of the densities u through a density_table whose curve ends at `top`. Overwrites u. few: colormap.compact
+    of the table."""
     low, factor = _density_scale(top)
     place = u.add_(SMALLEST).log2_().sub_(low).mul_(factor).round_().clamp_(0.0, DENSITY_ENTRIES - 1)
-    return Indexed(place.int(), table)
+    return Indexed(place.int(), table, compact=few)
