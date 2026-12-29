@@ -20,6 +20,7 @@ from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.registry import POTENTIALS, ForceParams
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.settings import PROFILE_ENV, load_settings
+from particle_mesh.ui import win32
 from particle_mesh.view_state import ViewState
 
 TEST_SETTINGS = dataclasses.replace(load_settings(environ={PROFILE_ENV: "base"}), hold_upload_heap=False)
@@ -28,6 +29,18 @@ GRID = TEST_SETTINGS.grid
 CS = GRID.cell_size
 WORLD_W, WORLD_H = int(GRID.world_w), int(GRID.world_h)
 VIEW = TEST_SETTINGS.view
+
+
+def forbid_dialogs():
+    """From now on nothing in this process can open a window of the system: the functions of win32 that do raise instead.
+    Every harness calls it first. Nobody is handed the real dialogs in a test anyway (ui.dialogs); this is the second lock.
+    Returns the real functions by name."""
+    def forbidden(*_):
+        raise AssertionError("a test reached a real dialog")
+    real = {name: getattr(win32, name) for name in ("ask_for_file",)}
+    for name in real:
+        setattr(win32, name, forbidden)
+    return real
 
 
 @functools.cache

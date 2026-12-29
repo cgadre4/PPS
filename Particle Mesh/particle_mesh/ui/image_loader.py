@@ -16,7 +16,7 @@ from typing import NamedTuple
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from particle_mesh.ui import win32
+from particle_mesh.ui.dialogs import NO_DIALOGS, Dialogs
 
 IMAGE_PATTERNS = ("*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp")
 LONGEST = 4096                  # pixels that a side of a picture keeps
@@ -61,10 +61,10 @@ def scan_images(folder: str) -> list[str]:
     return sorted({name for pattern in IMAGE_PATTERNS for name in glob.glob(pattern, root_dir=folder)})
 
 
-def ask_for_image(owner: int | None) -> str | None:
+def ask_for_image(dialogs: Dialogs, owner: int | None) -> str | None:
     """The path of a picture that the user picks. None: no picture. owner: the handle of the window that asks."""
     try:
-        return win32.ask_for_file(owner, "Choose a picture", "Pictures", IMAGE_PATTERNS)
+        return dialogs.open(owner, "Choose a picture", "Pictures", IMAGE_PATTERNS)
     except (OSError, AttributeError) as error:
         raise ImageError(f"there is no file dialog ({error}). The list has the pictures of the working folder") from None
 
@@ -205,11 +205,12 @@ class _Job:
 class ImageLoader:
     """Does one job after the other. Nothing here waits for the thread."""
 
-    def __init__(self, ask: Callable[[int | None], str | None] = ask_for_image,
-                 read: Callable[[str], SourceImage] = read_image, make: Callable[..., np.ndarray] = points_of):
-        """ask, read, make: the file dialog, and what comes of a file and of a placement (for tests to replace)."""
+    def __init__(self, dialogs: Dialogs = NO_DIALOGS, read: Callable[[str], SourceImage] = read_image,
+                 make: Callable[..., np.ndarray] = points_of):
+        """read, make: what comes of a file and of a placement (for tests to replace)."""
         self.owner: int | None = None           # the handle of our window, for the dialog. ui.win32 has it
-        self._ask, self._read, self._make = ask, read, make
+        self.dialogs = dialogs
+        self._read, self._make = read, make
         Image.preinit()                         # imports what reads the usual kinds, or the first picture would
         self._image: SourceImage | None = None                  # the last one that poll() has returned
         self._opening: _Job | None = None                       # under way
@@ -295,7 +296,7 @@ class ImageLoader:
 
     def _open(self, job, path):
         if path is None:
-            path = self._ask(self.owner)
+            path = ask_for_image(self.dialogs, self.owner)
             if path is None:
                 return None
             job.name = os.path.basename(path)

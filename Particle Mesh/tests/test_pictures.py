@@ -12,6 +12,7 @@ from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.physics import engine as E
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.ui import commands, image_loader
+from particle_mesh.ui.dialogs import NO_DIALOGS, Dialogs
 from particle_mesh.ui.image_loader import Failed, ImageError, ImageLoader, Placement, Points, SourceImage, points_of, read_image
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.readouts import picture_count, picture_size
@@ -149,9 +150,9 @@ def test_more_where_it_is_brighter_and_any_part_shows_all_of_it():
 class SlowLoader:
     """An ImageLoader whose jobs wait until go() lets the next one end."""
 
-    def __init__(self, ask=lambda owner: None):
+    def __init__(self, dialogs=NO_DIALOGS):
         self._go = threading.Semaphore(0)
-        self.loader = ImageLoader(ask, self._slow(self.read), self._slow(self.make))
+        self.loader = ImageLoader(dialogs, self._slow(self.read), self._slow(self.make))
         self.asked = []             # of a placement: whether it was still wanted
 
     def _slow(self, work):
@@ -215,7 +216,7 @@ def test_a_failure_is_an_answer():
 
 def test_the_dialog():
     answers, owners = [None, "C:/x/c.png"], []
-    slow = SlowLoader(ask=lambda owner: (owners.append(owner), answers.pop(0))[1])
+    slow = SlowLoader(Dialogs(open=lambda owner, *_: (owners.append(owner), answers.pop(0))[1]))
     loader = slow.loader
     loader.owner = 77
     loader.open(None)
@@ -433,7 +434,7 @@ def test_from_a_click_to_a_picture(place, tmp_path):
     Image.fromarray(np.full((20, 20, 3), 200, np.uint8)).save(tmp_path / "grey.png")
     answers = [str(tmp_path / "grey.png"), None]
     p = place(brightness=None)
-    p.pictures.loader = ImageLoader(ask=lambda owner: answers.pop(0))
+    p.pictures.loader = ImageLoader(Dialogs(open=lambda *_: answers.pop(0)))
     assert p.hands.canvas.ring is None and p.pictures.title == "No picture" and "click" in p.pictures.status
     p.frame({LMB})
     assert p.pictures.loader.opening is None                                # the button is still down

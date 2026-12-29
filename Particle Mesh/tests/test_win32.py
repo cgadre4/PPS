@@ -7,6 +7,7 @@ import sys
 import pytest
 import taichi as ti
 
+from conftest import REAL_DIALOGS
 from particle_mesh.ui import win32 as WH
 from particle_mesh.ui.input import GGUI_KEYS, KeyEdges
 from particle_mesh.ui.kit.events import KeyPress
@@ -199,5 +200,5 @@ def test_a_file_dialog_that_does_not_open_is_an_error(monkeypatch):
     wrong = type("Wrong", (right,), {"_fields_": [("more", ctypes.c_uint64)]})
     monkeypatch.setattr(WH, "_open_file_name", lambda: wrong)
     with pytest.raises(OSError, match="0x0001"):
-        WH.ask_for_file(None, "Choose", "Pictures", ("*.png",))
+        REAL_DIALOGS["ask_for_file"](None, "Choose", "Pictures", ("*.png",))
     assert os.getcwd() == folder

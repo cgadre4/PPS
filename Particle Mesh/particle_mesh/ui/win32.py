@@ -14,6 +14,7 @@ import os
 import sys
 from collections.abc import Sequence
 
+from particle_mesh.ui.dialogs import Dialogs
 from particle_mesh.ui.kit.events import KeyPress
 
 WM_SETFOCUS = 0x0007
@@ -209,6 +210,10 @@ def ask_for_file(owner: int | None, title: str, kind: str, patterns: Sequence[st
         if started:
             com.CoUninitialize()
         os.chdir(folder)
+
+
+# The real ones, for app.main() alone. The function is looked up when it is called, so that the tests can forbid it
+DIALOGS = Dialogs(open=lambda *request: ask_for_file(*request))
 
 
 def attach(title: str) -> WindowHook | None:

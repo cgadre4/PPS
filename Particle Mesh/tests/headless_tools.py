@@ -11,7 +11,12 @@ import json
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [PM_DIR, os.path.join(PM_DIR, "tools")]
+
+from support import forbid_dialogs
+
+forbid_dialogs()
 
 for n, (tool, *args) in enumerate(json.loads(sys.argv[1])):
     print(f"=== {n}", flush=True)

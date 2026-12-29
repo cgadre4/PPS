@@ -75,7 +75,7 @@ from particle_mesh.ui import app_ui, commands
 from particle_mesh.ui.adapters import ParamValue
 from particle_mesh.ui.canvas_layer import RING_COLORS
 from particle_mesh.ui.commands import COMMANDS
-from particle_mesh.ui.image_loader import ImageLoader
+from particle_mesh.ui.dialogs import Dialogs
 from particle_mesh.ui.input import GGUI_KEYS, InputReader
 from particle_mesh.ui.keymap import KEYMAP
 from particle_mesh.ui.kit.events import KeyPress
@@ -84,10 +84,11 @@ from particle_mesh.ui.kit.tokens import Motion
 from particle_mesh.ui.kit.widgets.buttons import SectionHeader
 from particle_mesh.ui.kit.widgets.sliders import Dial
 from particle_mesh.ui.menus import EDIT_MENU, MORE_MENU, PICTURE_MENU, SCENE_MENU
-from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.session import QUIT_SECONDS
 from particle_mesh.ui.tools import TOOLS
-from support import NO_WIDGET, lit_fraction, machine_settings
+from support import NO_WIDGET, forbid_dialogs, lit_fraction, machine_settings
+
+forbid_dialogs()
 
 
 class _Interface:
@@ -117,9 +118,11 @@ RNG = random.Random(ARGS.seed)
 
 # ====================================================================== the harness
 
-APP = build_app(SETTINGS, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible, read_back=False))
+DIALOGS = Dialogs(open=lambda *_: None)         # nobody is there to answer them
+APP = build_app(SETTINGS, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible, read_back=False),
+                dialogs=DIALOGS)
 ENG, CAM, WIN, SESSION, VIEW = APP.engine, APP.camera, APP.window, APP.session, APP.view
-SESSION.pictures = Pictures(ImageLoader(ask=lambda owner: None))        # nobody is there to answer the file dialog
+assert SESSION.pictures.loader.dialogs is DIALOGS
 HOOK = FakeHook()
 APP.reader = InputReader(WIN, CAM.width, CAM.height, HOOK)
 

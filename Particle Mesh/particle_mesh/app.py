@@ -29,6 +29,7 @@ from particle_mesh.settings import ConfigError, Settings, load_settings
 from particle_mesh.ui import keymap, win32
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.canvas_layer import CanvasLayer
+from particle_mesh.ui.dialogs import NO_DIALOGS, Dialogs
 from particle_mesh.ui.input import InputReader
 from particle_mesh.ui.router import Router
 from particle_mesh.ui.scale import fitting_scale
@@ -226,13 +227,14 @@ def has_glass(choice: bool | str, engine: SimulationEngine) -> bool:
 
 
 def build_app(settings: Settings, window_factory: WindowFactory | None = None,
-              engine_factory: Callable[[Settings], SimulationEngine] = SimulationEngine, warm_up: bool = True) -> App:
+              engine_factory: Callable[[Settings], SimulationEngine] = SimulationEngine, warm_up: bool = True,
+              dialogs: Dialogs = NO_DIALOGS) -> App:
     """
     Wires the app together: everything it makes gets its sizes and start values from `settings`. Requires
     bootstrap.init_taichi() first (the engine reads the active arch).
     window_factory: by default a window with our shader (ggui_window). engine_factory(settings) makes the
     engine. warm_up: prepare everything a frame can need, so that no first use of anything stalls; False starts sooner, for
-    tests.
+    tests. dialogs: what asks the user for a file. Only main() passes the real ones: nothing else may open a window.
     """
     # Before the window, whose first uploads would otherwise go into that heap. Released by App.close, or at exit
     upload_heap = hold_upload_heap(settings.hold_upload_heap, get_torch_device())
@@ -261,7 +263,8 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
                                  glass=has_glass(settings.glass, engine))
     if warm_up:
         mesh_renderer.warm_up(engine, camera, palettes.get(view.palette), view)
-    session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, settings)
+    session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, settings,
+                      dialogs=dialogs)
     app = App(window, session, InputReader(window, settings.width, settings.height, hook))
     session.reset_view(seconds=0.0)         # only the app knows what its cards leave free
     session.notices.say(FIRST_STEPS, seconds=12.0)
@@ -280,6 +283,6 @@ def main(settings: Settings | None = None, window_factory: WindowFactory | None 
         sys.exit(str(error))                # to stderr, with exit code 1
     bootstrap.configure_torch_env()
     bootstrap.init_taichi(settings.taichi_backend)
-    app = build_app(settings, window_factory, warm_up=warm_up)
+    app = build_app(settings, window_factory, warm_up=warm_up, dialogs=win32.DIALOGS)
     app.run()
     return app

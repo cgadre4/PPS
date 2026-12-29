@@ -1,6 +1,7 @@
 """Sizes and start values come from the settings object that is passed in, never from anything global."""
 import ast
 import dataclasses
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -11,9 +12,13 @@ from particle_mesh.app import build_app
 from particle_mesh.geometry import GridSpec, ViewSpec
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.settings import ConfigError
+from particle_mesh.ui import win32
+from particle_mesh.ui.dialogs import NO_DIALOGS
+from particle_mesh.ui.image_loader import ImageLoader
 from particle_mesh.ui.kit.events import PointerState
+from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.router import Input
-from support import TEST_SETTINGS, make_engine
+from support import TEST_SETTINGS, make_engine, make_session
 from test_layering import MODULES
 from test_presenter import PublicCanvas
 
@@ -57,6 +62,23 @@ def test_the_app_is_as_big_as_its_settings(solver):
 def test_the_app_moves_things_only_if_it_may(motion):
     app = build_app(dataclasses.replace(SMALL, motion=motion), window_factory=FakeWindow)
     assert app.camera.glides == app.app_ui.ui.moves == motion
+
+
+def test_nothing_but_the_program_itself_opens_a_dialog():
+    """Without being told, an app has none. In a test the real ones do not open either, whoever has them."""
+    session = build_app(SMALL, window_factory=FakeWindow).session
+    assert session.pictures.loader.dialogs is NO_DIALOGS is ImageLoader().dialogs is Pictures().loader.dialogs
+    assert make_session(session.engine, pictures=None).pictures.loader.dialogs is NO_DIALOGS
+    with pytest.raises(AssertionError, match="a test reached a real dialog"):
+        win32.DIALOGS.open(None, "Choose", "Pictures", ("*.png",))
+
+
+def test_the_program_itself_has_the_real_dialogs(monkeypatch):
+    given = []
+    monkeypatch.setattr(A, "build_app", lambda *_, **options: given.append(options) or SimpleNamespace(run=lambda: None))
+    A.main(TEST_SETTINGS)
+    assert given[0]["dialogs"] is win32.DIALOGS
+    assert _modules_that_name("DIALOGS") == {"particle_mesh.app", "particle_mesh.ui.win32"}
 
 
 def test_the_app_starts_with_the_configured_cell_sizes():
@@ -169,16 +191,21 @@ def test_engines_do_not_disturb_each_other(backend):
         assert (pos[:n] - before[:n]).abs().median() > 0.1      # they did move
 
 
-def test_only_the_app_loads_the_settings():
-    """Everything below app.py is given its settings."""
-    callers = set()
+def _modules_that_name(wanted):
+    """The modules in whose code this name occurs."""
+    found = set()
     for module, path in MODULES:
         for node in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
             name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else \
                 node.name if isinstance(node, ast.alias) else None
-            if name == "load_settings":
-                callers.add(module)
-    assert callers == {"particle_mesh.app"}
+            if name == wanted:
+                found.add(module)
+    return found
+
+
+def test_only_the_app_loads_the_settings():
+    """Everything below app.py is given its settings."""
+    assert _modules_that_name("load_settings") == {"particle_mesh.app"}
 
 
 def test_a_given_device_is_used():

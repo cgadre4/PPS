@@ -17,6 +17,8 @@ from particle_mesh.render.legend import Legend
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.settings import Settings
+from particle_mesh.ui.dialogs import NO_DIALOGS, Dialogs
+from particle_mesh.ui.image_loader import ImageLoader
 from particle_mesh.ui.notices import Notices
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.playback import Playback, next_speed
@@ -38,10 +40,10 @@ FPS_CAPS = (240.0,)
 class Session:
     def __init__(self, engine: SimulationEngine, camera: SimulationCamera, controls: Controls, view: ViewState,
                  palettes: Palettes, renderer: MeshRenderer, settings: Settings, pictures: Pictures | None = None,
-                 clock: Callable[[], float] = time.perf_counter):
+                 clock: Callable[[], float] = time.perf_counter, dialogs: Dialogs = NO_DIALOGS):
         """renderer: the mesh renderer, whose resolution can be changed. pictures: those that can be turned
         into particles; default: any, and those in the working folder are on offer. clock: seconds, for messages and the
-        second Esc."""
+        second Esc. dialogs: what asks the user for a file; default: nothing does."""
         self.engine = engine
         self.camera = camera
         self.controls = controls
@@ -49,7 +51,7 @@ class Session:
         self.palettes = palettes
         self.renderer = renderer
         self.settings = settings
-        self.pictures = pictures or Pictures()
+        self.pictures = pictures or Pictures(ImageLoader(dialogs))
         self.notices = Notices(clock)
         # Ends the mouse drag in the scene, and says whether there was one. ui.canvas_layer puts its own here
         self.cancel_drag: Callable[[], bool] = lambda: False
