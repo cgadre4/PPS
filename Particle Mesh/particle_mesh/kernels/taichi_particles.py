@@ -149,7 +149,7 @@ def park_disk_kernel(
     pos: ndarray(), vel: ndarray(), mass: ndarray(), escaped: ndarray(), density: ndarray(), n: ti.i32, x: ti.f32,
     y: ti.f32, radius: ti.f32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, subtract: ti.template()
 ):
-    """interface.ParticleKernels.park_disk. subtract: whether there is a density to take the particles out of."""
+    """interface.FusedKernels.park_disk. subtract: whether there is a density to take the particles out of."""
     inv_cell = 1.0 / cell_size
     for p in range(n):
         dx = pos[p, 0] - x
@@ -170,7 +170,7 @@ def orbit_kernel(
     grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, strength: ti.f32, centre_x: ti.f32, centre_y: ti.f32,
     vel_mult: ti.f32, drift_x: ti.f32, drift_y: ti.f32, kick: ti.f32, indexed: ti.template()
 ):
-    """interface.ParticleKernels.set_orbits for the particles first, first + 1, ... around one centre, or, if indexed, for
+    """interface.FusedKernels.set_orbits for the particles first, first + 1, ... around one centre, or, if indexed, for
     those in `slots` around one of `centres` each."""
     inv_cell = 1.0 / cell_size
     for k in range(n):

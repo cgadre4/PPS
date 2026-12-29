@@ -30,7 +30,7 @@ class Turn(Protocol):
 
     def __call__(self, where: slice | torch.Tensor, centre: tuple[float, float] | torch.Tensor, vel_mult: float,
                  drift: tuple[float, float], kick: float) -> None:
-        """The arguments are those of kernels.interface.ParticleKernels.set_orbits."""
+        """The arguments are those of kernels.interface.FusedKernels.set_orbits."""
 
 
 def turn_with(particles: ParticleStore, field: Field) -> Turn:

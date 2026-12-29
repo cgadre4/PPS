@@ -258,7 +258,7 @@ class ParticleStore:
     def park_disk(self, x: float, y: float, radius: float, density: torch.Tensor | None = None, lowest: float = 0.0) -> None:
         """Delete the particles within radius of (x, y) without a sync and without moving the others: they are parked, as
         a fused pass does with escapes. Only for particles that such a pass advances. density, lowest: their deposit, to
-        take them out of, and what no cell of it can be below (ParticleKernels.park_disk)."""
+        take them out of, and what no cell of it can be below (FusedKernels.park_disk)."""
         self.kernels.park_disk(self, x, y, radius, density, lowest)
         increment_version(self.pos)         # key() cannot see what a Taichi kernel writes
 
