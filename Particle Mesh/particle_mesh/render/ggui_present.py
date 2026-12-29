@@ -10,6 +10,9 @@ from taichi.ui.utils import get_field_info
 # GGUI vertex layout (taichi.ui.staging_buffer): position 3, normal 3, texcoord 2, colour 4, all float32
 VERTEX_STRIDE = 12
 VERTEX_POSITION = slice(0, 2)       # x, y of a 2D vertex
+# Once per session, after 210 to 250 submissions to the graphics queue, the driver holds up a call of GGUI for 5 to 10 ms
+# (measured on Windows with an RTX 5090, also in an empty window). An image is one submission: see pass_the_stall
+SUBMISSIONS = 256
 
 Color = tuple[float, float, float]
 
@@ -33,6 +36,15 @@ def draw_host_image(canvas: ti.ui.Canvas, image: np.ndarray) -> None:
         py_canvas.set_image(get_field_info(image))
     else:
         canvas.set_image(np.ascontiguousarray(image.view(np.uint8).reshape(*image.shape, 4)[..., :3]))
+
+
+def pass_the_stall(canvas: ti.ui.Canvas) -> None:
+    """Submit so many tiny images that the driver's one stall is over before the first frame that anybody waits for. Whatever
+    is drawn next covers them. Takes 40 ms. Does nothing with the public API, where images are expensive."""
+    if _py_canvas(canvas, "set_image") is not None:
+        image = np.full((16, 16), 0xFF000000, dtype=np.uint32)
+        for _ in range(SUBMISSIONS):
+            draw_host_image(canvas, image)
 
 
 def draw_host_lines(canvas: ti.ui.Canvas, vbo: np.ndarray, width: float, color: Color = (0.0, 0.0, 0.0)) -> bool:

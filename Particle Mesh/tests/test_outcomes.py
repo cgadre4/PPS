@@ -125,9 +125,11 @@ def test_points_in_pieces(app, monkeypatch):
     session, _ = app(n=0, max_particles=1000)
     engine, points = session.engine, np.random.default_rng(0).random((1200, 2), np.float32) * 1000.0
     assert engine.add_points(points) == (1200, 400, "", None)
+    engine._points_sent.synchronize()       # the stand-ins do not know when the copy has really been made
     engine._points_sent = SlowEvent(1)
     assert engine.add_points(points[400:]) == (800, 0, "", None) and engine.num_active == 400
     assert engine.add_points(points[400:]).done == 400
+    engine._points_sent.synchronize()
     engine._points_sent = slow = SlowEvent(9)
     last = engine.add_points(points[800:], wait=True)
     assert slow.waited and last == (400, 200, "Full: 1,000 of 1,000. Erase or clear to add more", None)

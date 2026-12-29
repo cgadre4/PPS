@@ -2,6 +2,7 @@
 import taichi as ti
 import torch
 
+from particle_mesh.render import ggui_present
 from particle_mesh.render.colormap import ALPHA
 from particle_mesh.render.compose import UiPlane, blend
 from particle_mesh.render.frame_presenter import FramePresenter
@@ -38,6 +39,7 @@ def show_start(window: ti.ui.Window, width: int, height: int, scale: float, shad
         interface.put(dirty)
     image = torch.full((width, height), ALPHA, dtype=torch.int32, device=device)
     presenter, canvas = FramePresenter(width, height, shader=shader), window.get_canvas()
+    ggui_present.pass_the_stall(canvas)         # now, rather than in frame 80
     presenter.submit(image if shader else blend(image, interface), ui=interface if shader else None)
     presenter.present(canvas, interface if shader else None)
     window.show()
