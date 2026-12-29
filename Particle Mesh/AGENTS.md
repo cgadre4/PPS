@@ -114,7 +114,7 @@ At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1
   - `UI_COMPOSITOR`: what puts the cards over the picture. `"auto"`: our window's shader, or torch (`render/compose.py`) where there is none, with another version of Taichi. `"torch"`: always torch.
   - `GLASS`: the picture shows through the cards, blurred (`render/glass.py`); otherwise they are darker and flat. `"auto"`: with CUDA and the mesh solver.
   - `HOLD_UPLOAD_HEAP`: without Resizable BAR, GGUI puts every image into a small CPU-visible GPU heap, which costs ~9 ms of a 4K frame. `build_app` fills that heap before the window exists, all but `LEAVE_FREE` (5 MiB; 3 and 7 are both worse, §13). Other programs cannot use it meanwhile.
-  - `FFT_KERNEL`: `"auto"` takes the fused Taichi column kernel for 8192² on CUDA. It compiles for ~25 s on a machine's first start, then loads in ~1 s.
+  - `FFT_KERNEL`: `"auto"` takes the fused Taichi column kernel for 8192² on CUDA. It compiles for ~25 s on a machine's first start, then loads in ~1 s. 4096² has a kernel of its own, which `App` fetches when a scene has 8M particles or more (`solver.prepare_faster`, §17).
   - `SORT_INTERVAL`: steps between sorts by tile (12 with CUDA, 50 otherwise); `SORT_INTERVAL_GAS` (6): the same for an isothermal gas of 50 million particles and more. `FIELD_INTERVAL`: steps that share one field (1). `UNDO_MEMORY_MB`: for undo and redo together, 17 bytes per particle and level.
   - `PHYSICS_CELL_MULTIPLIER` (1, 2, 4, 8) and `RENDER_CELL_MULTIPLIER` (1, 2, 4): start values; the section Resolution changes them. Lennard-Jones needs σ ≳ 20 cells.
   - `nbody_sliders`: start values of single sliders for `SOLVER: "nbody"`. The mass of a scene is its number of particles, so 8,000 need 100 times the G of a million to move as fast.
@@ -135,7 +135,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `physics/warm_up.py` | what an engine compiles and loads before its first step |
 | `physics/editor.py` | `ParticleEditor` (`engine.editor`): everything that adds or removes some of the particles: `spawn`, `add_points`, `remove_particles`. Tests add disks with `support.add_disk` |
 | `physics/solver.py` | `Solver` and `FieldSolver`: what `engine.solver` can do, and what the views read from `engine.field`; `make_solver`, the only place that knows which solver a setting means. The others ask it: `has_field`, `has_gas`, `parks` (`test_layering.py`) |
-| `physics/pm_solver.py`, `kernel_build.py`, `potentials.py`, `nbody_solver.py`, `registry.py` | the two solvers, field kernels made in stages, crowding, the tables |
+| `physics/pm_solver.py`, `gas_law.py`, `kernel_build.py`, `potentials.py`, `nbody_solver.py`, `registry.py` | the two solvers, field kernels made in stages, crowding, the tables |
 | `physics/strokes.py`, `spawner.py`, `orbits.py`, `scenes.py`, `history.py`, `outcome.py` | what the brush adds, where, and how fast it turns; start scenes; undo; what came of a request |
 | `render/mesh_renderer.py` | `MeshRenderer.render_particles`: the whole picture, for both solvers |
 | `render/density.py`, `tone.py`, `footprint.py`, `color_modes.py`, `exposure.py`, `follow.py`, `palettes.py`, `colormap.py` | from counts to colours: the curve, dots, hues, exposure |

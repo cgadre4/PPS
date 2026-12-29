@@ -33,9 +33,14 @@ class Solver(Protocol):
     has_gas: bool           # gas pressure
     parks: bool             # its steps park the particles that leave the mesh, so parked ones are allowed in the arrays
     capacity: int           # the most particles
+    faster_from: float      # from this many particles on, prepare_faster() pays; inf: there is nothing to prepare
 
     def warm_up(self, particles: ParticleStore) -> None:
-        """Compile every kernel that a step can launch."""
+        """Compile every kernel that a step can launch, but for prepare_faster()."""
+
+    def prepare_faster(self) -> None:
+        """Get a faster way to solve for the field, which takes a second, or many if the machine has never done it. If that
+        fails, the present one stays, and there is nothing to prepare any more."""
 
     def rebuild(self, law: Law) -> None:
         """Get everything ready for this law now, in one go: for the start, another potential or another mesh."""

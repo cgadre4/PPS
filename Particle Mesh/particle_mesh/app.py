@@ -41,6 +41,7 @@ from particle_mesh.view_state import ViewState
 WINDOW_TITLE = "PyTorch + Taichi Flexible Physical Sandbox"
 BACKGROUND = (0.0, 0.0, 0.0)         # as an empty place in a picture
 WARM_UP_FRAMES = 3                  # that do not count for the frame rate
+FASTER_AFTER = 0.5                  # seconds for reading what the window will be busy with: see App._prepare_faster
 
 WindowFactory = Callable[..., ti.ui.Window]     # called like ti.ui.Window
 
@@ -87,6 +88,8 @@ class App:
         self.hook = None                # ui.win32.WindowHook, set by build_app
         self.upload_heap = None         # runtime.upload_heap.UploadHeapHold, set by build_app
         self.frame_dt = 1.0 / session.settings.fps_target       # simulated seconds per frame at time scale 1
+        self._looked_at = self._scene()             # for a faster solver
+        self._faster_at: float | None = None        # when it will be prepared
         # For the readouts of FPS and speed, refreshed every 0.5 s. The first frames do not count: much is made in them
         self._fps_frames, self._fps_simulated = -1 - WARM_UP_FRAMES, 0.0
         self._fps_since = time.time()
@@ -132,6 +135,27 @@ class App:
         if request.render is not None:
             self.mesh_renderer.set_render_multiplier(request.render)
 
+    def _scene(self):
+        return self.engine.physics_multiplier, self.engine.scene_version
+
+    def _prepare_faster(self, now):
+        """For many particles some meshes have a faster solver, but it has to be loaded. That is looked at when the mesh or the
+        scene has changed. A message comes first, and nobody has a hand on anything."""
+        solver, count = self.engine.solver, self.engine.num_active
+        if self.router.owner is not None:
+            return
+        if self._faster_at is None:
+            if self._scene() != self._looked_at:
+                self._looked_at = self._scene()
+                if count >= solver.faster_from:
+                    self._faster_at = now + FASTER_AFTER
+                    self.session.notices.say("Preparing a faster solver for this mesh. The first time on a computer this takes "
+                                             "about 15 s")
+        elif now >= self._faster_at:
+            self._faster_at = None
+            if count >= solver.faster_from and (problem := prepare_faster(self.engine)):
+                self.session.notices.say(f"No faster solver: {problem}", "error", seconds=8.0)
+
     def frame(self) -> None:
         """One frame, without the FPS throttle."""
         self._change_resolution()
@@ -147,6 +171,7 @@ class App:
             self.session.speed = self._fps_simulated / (now - self._fps_since)
             self._fps_frames, self._fps_simulated = 0, 0.0
             self._fps_since = now
+        self._prepare_faster(now)
 
         # Keys, camera and this frame's brush action
         frame = self.reader.read()
@@ -196,6 +221,15 @@ class App:
         if self.upload_heap is not None:
             self.upload_heap.close()
             self.upload_heap = None
+
+
+def prepare_faster(engine: SimulationEngine) -> str:
+    """engine.solver.prepare_faster(), but returns what went wrong, or nothing."""
+    try:
+        engine.solver.prepare_faster()
+    except Exception as error:              # whatever it is, the solver goes on as before
+        return f"{type(error).__name__}: {error}"
+    return ""
 
 
 def overlaps_frames(choice: bool | str, engine: SimulationEngine) -> bool:
@@ -251,6 +285,8 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     bootstrap.print_status(engine)
     if warm_up:
         engine.warm_up()
+        if engine.num_active >= engine.solver.faster_from and (problem := prepare_faster(engine)):
+            print(f"[Kernels] No faster solver for this mesh: {problem}")
     engine.precompute_kernel()
 
     palettes = Palettes(engine.device)      # on the sim device; view.palette is the active one

@@ -19,19 +19,20 @@ from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.convolution import Convolution, make_convolution
 from particle_mesh.kernels.grid_ops import (
     Corners,
-    block_sums,
     cic_corners,
     gaussian_weights,
+    own_block_count,
     sample_gradient,
     sample_pressure,
     smoothing_stride,
 )
 from particle_mesh.kernels.interface import Gas, ParticleKernels, Push
+from particle_mesh.physics.gas_law import gas_law, smoothing_for
 from particle_mesh.physics.kernel_build import KernelBuild
 from particle_mesh.physics.orbits import CHUNK, Orbits, Turn, turn_with
 from particle_mesh.physics.particles import ParticleStore, SortSchedule
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
-from particle_mesh.physics.registry import GAS_MODELS, ForceParams, Potential, Pressure
+from particle_mesh.physics.registry import ForceParams, Potential, Pressure
 from particle_mesh.physics.solver import Law
 from particle_mesh.view_state import ViewWindow
 
@@ -41,15 +42,6 @@ from particle_mesh.view_state import ViewWindow
 CIC_DECONV_MAX_GAIN = 4.0
 # Gas pressure: the density used in the denominator is at least this many particles per cell
 PRESSURE_DENSITY_FLOOR = 0.05
-# The density is smoothed over at least this many times the distance that sound travels in a step. With less, small waves
-# grow from step to step until the gas blows itself apart. A polytropic gas gets room for denser places, where its sound
-# is faster
-SOUND_STEPS = 1.5
-POLYTROPIC_ROOM = 1.5
-MAX_SMOOTHING = 12.0            # cells: from here on the sound speed is limited instead
-# The density at which a polytropic gas has the sound speed that was asked for, times the mean density of the world. About
-# that of the start scene
-REFERENCE_DENSITY = 8.0
 
 
 class ParticleMeshSolver:
@@ -192,6 +184,13 @@ class ParticleMeshSolver:
         self.convolution.warm_up()
         self.kernels.warm_up(particles)
 
+    @property
+    def faster_from(self) -> float:
+        return self.convolution.faster_from
+
+    def prepare_faster(self) -> None:
+        self.convolution.prepare_faster()
+
     def release(self) -> None:
         self._row_pad = self.density_grid = self.phi_pad = self.phi_scaled = self.gas = self._number = None
         self.convolution = self._build = self._other = None
@@ -290,17 +289,12 @@ class ParticleMeshSolver:
         self.phi_scaled = self.phi_pad[:, :self.grid.width]
         if potential.crowded and self.crowding is not None:
             # With the sigma of the kernel in use: while its slider moves, the engine's is ahead of it. A tile is a whole
-            # number of cells, so on a coarse mesh it can be much larger than sigma
+            # number of cells, so on a coarse mesh it can be much larger than sigma. The masses are all 1 where crowding
+            # counts, so the density counts particles
             cells = max(1, round(self.kernel_params.sigma / self.grid.cell_size))
-            self.phi_scaled.div_(self.crowding.update(self._own_tile_count(cells), cells * self.grid.cell_size))
+            shared = own_block_count(self.density_grid, cells)
+            self.phi_scaled.div_(self.crowding.update(shared, cells * self.grid.cell_size))
         self.field_valid = True
-
-    def _own_tile_count(self, cells):
-        """How many particles share a particle's own tile of cells x cells, itself included, on average: sum(c^2) / sum(c)
-        over the tile counts c, and 0 on an empty mesh. The masses are all 1 where crowding counts, so the density counts
-        particles."""
-        counts = block_sums(self.density_grid, cells)
-        return (counts * counts).sum() / counts.sum().clamp(min=1.0)
 
     def corners(self, positions: torch.Tensor) -> Corners:
         """What sample_forces needs to know about (M, 2) positions. Keep it for points that are sampled every frame."""
@@ -328,27 +322,15 @@ class ParticleMeshSolver:
 
     # ------------------------------------------------------------------ gas
 
-    def _smoothing_for(self, params, pressure, speed, dt):
-        """The smoothing length of a gas with this sound speed, in cells. In steps of a quarter octave, because the speed
-        follows the number of particles and every length has weights of its own."""
-        room = POLYTROPIC_ROOM if GAS_MODELS[pressure.model].uses_gamma else 1.0
-        cell = self.grid.cell_size
-        wanted = max(params.softening_length, cell, SOUND_STEPS * room * speed * dt) / cell
-        return min(2.0 ** (math.ceil(4.0 * math.log2(wanted) - 1e-6) / 4.0), MAX_SMOOTHING)
-
     def _speed_wanted(self, particles, potential, params, pressure):
         return pressure.sound_speed * potential.speed_scale(params, particles.live_count)
 
     def _gas_law(self, particles, potential, params, pressure, dt):
         """The scalars of the Gas for the present smoothing length, which limits the sound speed. Sets sound_speed."""
         wanted = self._speed_wanted(particles, potential, params, pressure)
-        limit = self._smoothing / (SOUND_STEPS * dt) if dt > 0.0 else math.inf
-        used = min(wanted, limit)
+        law, used = gas_law(pressure, wanted, self._smoothing, dt, particles.live_count, self.grid)
         self.sound_speed = used, wanted
-        # Where a polytropic gas is denser its sound is faster, by sqrt(gamma * cap) at most: up to the limit
-        return {"strength": used * used, "gamma": pressure.exponent,
-                "reference": REFERENCE_DENSITY * max(particles.live_count, 1) / (self.grid.world_w * self.grid.world_h),
-                "cap": max(1.0, (limit / used) ** 2) / pressure.exponent}
+        return law._asdict()
 
     def update_gas(self, particles: ParticleStore, potential: Potential, params: ForceParams, pressure: Pressure,
                    dt: float) -> None:
@@ -371,7 +353,8 @@ class ParticleMeshSolver:
             self.kernels.deposit(particles.pos, particles.masses[:n].abs(), n, self._number, self.grid.cell_size,
                                  self.grid.width, particles.tile)
             number = self._number
-        cell, sigma = self.grid.cell_size, self._smoothing_for(params, pressure, speed, dt)
+        cell = self.grid.cell_size
+        sigma = smoothing_for(params, pressure, speed, dt, cell)
         stride = smoothing_stride(sigma, self.grid.width, self.grid.height)
         if self._smooth_key != (sigma, stride):
             # Applied once per axis, so 1 / cell_size here turns counts per cell into a density per unit area
@@ -385,10 +368,12 @@ class ParticleMeshSolver:
     def _follow_gas(self, particles, potential, params, pressure, dt):
         """update_gas without a new field: the density is only smoothed again if there is none or its smoothing length has
         changed, which the model, the sound speed and dt decide."""
-        speed = self._speed_wanted(particles, potential, params, pressure) if pressure.active else 0.0
+        cell, speed = self.grid.cell_size, 0.0
+        if pressure.active:
+            speed = self._speed_wanted(particles, potential, params, pressure)
         if speed <= 0.0:
             self.gas = None
-        elif self.gas is None or self._smoothing != self._smoothing_for(params, pressure, speed, dt) * self.grid.cell_size:
+        elif self.gas is None or self._smoothing != smoothing_for(params, pressure, speed, dt, cell) * cell:
             self._deposit(particles)
             self.update_gas(particles, potential, params, pressure, dt)
         else:

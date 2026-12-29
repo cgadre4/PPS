@@ -1,3 +1,5 @@
+import math
+
 import torch
 
 from particle_mesh.kernels import Push, nbody_accel
@@ -31,6 +33,7 @@ class DirectNBodySolver:
     key = "nbody"
     label = "Exact forces"
     has_field = has_gas = parks = False
+    faster_from = math.inf
 
     def __init__(self, device: torch.device, crowding: Crowding | None = None, tile_elements: int = TILE_ELEMENTS,
                  use_taichi: bool = True, capacity: int = 0):
@@ -50,6 +53,9 @@ class DirectNBodySolver:
             for potential in POTENTIALS.values():
                 for inv_range in (0.0, 1.0):
                     nbody_accel(pos, masses, potential.taichi_kind, potential.uses_charge, 1.0, 1.0, 1.0, inv_range)
+
+    def prepare_faster(self) -> None:
+        pass
 
     def solve(self, pos: torch.Tensor, masses: torch.Tensor, potential: Potential,
               params: ForceParams) -> tuple[torch.Tensor, torch.Tensor]:

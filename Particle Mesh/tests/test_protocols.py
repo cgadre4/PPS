@@ -7,7 +7,7 @@ import inspect
 import pytest
 
 from particle_mesh.kernels import TaichiBackend, TorchBackend
-from particle_mesh.kernels.convolution import Convolution, TaichiConvolution, TorchConvolution
+from particle_mesh.kernels.convolution import Convolution, TaichiConvolution, TaichiConvolution4096, TorchConvolution
 from particle_mesh.kernels.interface import FusedKernels, ParticleKernels
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.pm_solver import ParticleMeshSolver
@@ -18,7 +18,8 @@ from test_layering import MODULES
 SMALL = dataclasses.replace(TEST_SETTINGS, grid_w=128, grid_h=128, max_particles=1000, initial_particles=10,
                             nbody_initial_particles=10)
 PAIRS = [(TaichiBackend, FusedKernels), (TorchBackend, ParticleKernels), (ParticleMeshSolver, FieldSolver),
-         (DirectNBodySolver, Solver), (TorchConvolution, Convolution), (TaichiConvolution, Convolution)]
+         (DirectNBodySolver, Solver), (TorchConvolution, Convolution), (TaichiConvolution, Convolution),
+         (TaichiConvolution4096, Convolution)]
 
 
 def _name(cls):

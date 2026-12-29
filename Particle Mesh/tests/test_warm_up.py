@@ -46,6 +46,7 @@ NBODY_KERNELS = {"nbody_accel_kernel": [(row.taichi_kind, row.uses_charge, scree
                                         for screened in (True, False)], "mark_occupied_kernel": [()],
                  "splat_view_kernel": [()], "splat_sums_kernel": PM_KERNELS["splat_sums_kernel"]}
 NOT_ON_CUDA = {"advance_kernel"}
+ON_REQUEST = {"column_conv_4096"}        # solver.prepare_faster()
 
 
 def taichi_kernels():
@@ -66,7 +67,7 @@ def compiled(monkeypatch):
 
 
 def test_every_kernel_is_known():
-    assert set(taichi_kernels()) == {*PM_KERNELS, *NBODY_KERNELS, *NOT_ON_CUDA}
+    assert set(taichi_kernels()) == {*PM_KERNELS, *NBODY_KERNELS, *NOT_ON_CUDA, *ON_REQUEST}
 
 
 @pytest.mark.parametrize("solver", ["pm", "nbody"])

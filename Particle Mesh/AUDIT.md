@@ -1032,3 +1032,17 @@ Where the GPU has little to do (physics x2 and x4, few bodies) the frame waits f
 | 1M | −1.29 [−1.99, −0.93], 7 pairs, with the kernel of the rows | |
 
 - The target against `33467cc` was +0.1 ms. N-body with 8,000 **misses** it: 16 bits per cell, and a picture of 19.1 MB instead of 16.9. Host time by part, one run each: `set_image` 1.50 against 1.39 ms, the drawing 1.89 against 1.59, everything of the interface 0.23 against 0.27 for ImGui. So the rest is the price of cards in the picture, not work that could be left out.
+
+### The columns of the 4096 mesh
+
+`taichi_fft.column_conv_4096` does for physics x2 what `column_conv` does for x1. The field solve takes 1.32 ms of the GPU instead of 1.92, and the potential is the same within 4e-7 of its largest value.
+
+It takes 15.6 s to compile once per machine and 1 s to load, so it is only fetched where it pays. Blocks of 24 frames in one process, physics x2, median of the paired differences:
+
+| Particles | 1M | 4M | 5M | 8M | 16M | 50M | 100M |
+|---|---|---|---|---|---|---|---|
+| ms | −0.07 | +0.16 | −0.22, −0.27 | −0.39, −0.27, −0.52 | −0.65 | −0.53 | −0.38, −0.44 |
+
+- Hence `convolution.COLUMNS_FROM` = 8M (16M was planned). With fewer the frame waits for the CPU, not for the field.
+- 7 pairs of whole runs, 100M at x2: −0.53 [−1.27, −0.02] against the commit before, −0.86 against `b1a01c1`. 1M at x2: −0.04 [−0.39, +0.29], as it should be, because nothing is fetched there.
+- `engine.warm_up` and so a change of the mesh never compile it. `App` looks after every new scene or mesh whether `solver.faster_from` has been reached, says what is coming, waits half a second for the message to be read, and then calls `solver.prepare_faster()`. If the app begins with such a scene, that happens behind the start card. If it fails, torch goes on, and a message says why.

@@ -28,8 +28,10 @@ it first copies its input, which lies the wrong way round, and computes the disc
 - That is split by the parity of k, and only the first half of z is put together.
 - Both values that Z[k] needs are read once: their threads trade them through 32 KB of shared memory.
 
+column_conv_4096 is column_conv for the 4096 x 4096 mesh: two parts of 4096, and only one of its two quarters is kept.
+
 Compiling column_conv takes about 20 s once per machine (Taichi's offline cache), then about 1 s per process; inverse_rows
-about 7 s and 0.7 s.
+about 7 s and 0.7 s; column_conv_4096 about 15 s and 0.7 s.
 """
 import math
 
@@ -80,13 +82,14 @@ def thread_freq(device: torch.device) -> torch.Tensor:
 
 
 def thread_kernel(kernel: torch.Tensor) -> torch.Tensor:
-    """(S, M) real kernel, even in ky -> (M, 4, 4096) in the order the threads read it: entry (kx, q, p) is
-    ky = 4 * thread_freq[p] + q. Only the rows ky <= S / 2 are read."""
-    k = thread_freq(kernel.device)
-    out = torch.empty((kernel.shape[1], SPLIT, POINTS), device=kernel.device)
-    for q in range(SPLIT):
-        ky = SPLIT * k + q
-        out[:, q] = kernel[torch.minimum(ky, SIZE - ky)].t()
+    """(S, M) real kernel, even in ky -> (M, parts, 4096) in the order the threads read it: entry (kx, q, p) is
+    ky = parts * thread_freq[p] + q. Only the rows ky <= S / 2 are read. S: 4096 for each part."""
+    k, size = thread_freq(kernel.device), len(kernel)
+    parts = size // POINTS
+    out = torch.empty((kernel.shape[1], parts, POINTS), device=kernel.device)
+    for q in range(parts):
+        ky = parts * k + q
+        out[:, q] = kernel[torch.minimum(ky, size - ky)].t()
     return out
 
 
@@ -324,6 +327,43 @@ def column_conv(rows: _nd(), kernel: _nd(), out: _nd(), tw: _nd(), cols: ti.i32)
 def _w32(a, b, r: ti.template()):
     """(a + i b) w_32^r"""
     return cmul(a, b, ti.static(math.cos(math.pi / 16 * r)), ti.static(-math.sin(math.pi / 16 * r)))
+
+
+@ti.kernel
+def column_conv_4096(rows: _nd(), kernel: _nd(), out: _nd(), tw: _nd(), cols: ti.i32):
+    """column_conv for 4096 rows, padded to 8192. rows: (4096, cols); out: (cols, 4096); kernel: (cols, 2, 4096)."""
+    ti.loop_config(block_dim=THREADS)
+    for g in range(cols * THREADS):
+        shared = ti.simt.block.SharedArray((POINTS,), ti.f32)
+        c = g >> _COLUMN_SHIFT
+        t = g & (THREADS - 1)
+        even_r = ti.Vector([0.0] * 16)
+        even_i = ti.Vector([0.0] * 16)
+        hr, hi = unpack(tw[_HALF_STEP + t])
+        for q in range(2):
+            re = ti.Vector([0.0] * 16)
+            im = ti.Vector([0.0] * 16)
+            for r in ti.static(range(16)):
+                a, b = unpack(rows[t + THREADS * r, c])
+                if q == 1:                                          # times w_8192^(t + 256 r)
+                    wr, wi = _w32(hr, hi, r)
+                    a, b = cmul(a, b, wr, wi)
+                re[r] = a
+                im[r] = b
+            re, im = fwd4096(re, im, t, tw, shared)
+            for r in ti.static(range(16)):
+                k = kernel[c, q, t + THREADS * r]
+                re[r] *= k
+                im[r] *= k
+            re, im = inv4096(re, im, t, tw, shared)
+            if q == 0:
+                even_r = re
+                even_i = im
+            else:
+                for r in ti.static(range(16)):
+                    wr, wi = _w32(hr, hi, r)
+                    a, b = cmul(re[r], im[r], wr, -wi)
+                    out[c, t + THREADS * r] = pack(even_r[r] + a, even_i[r] + b)
 
 
 @ti.kernel

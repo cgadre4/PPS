@@ -7,7 +7,7 @@ import torch
 from particle_mesh import kernels as K
 from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights, sample_pressure, smoothing_stride
-from particle_mesh.physics import pm_solver
+from particle_mesh.physics import gas_law, pm_solver
 from support import CS, DEVICE, GRID
 
 DT = 1.0 / 120.0
@@ -68,7 +68,7 @@ def test_a_gas_that_is_too_fast_for_the_step_is_slowed_down(make_engine):
     eng, gas = _gas_after_a_step(make_engine, 20000, speed=200.0)
     used, wanted = eng.solver.sound_speed
     assert wanted == pytest.approx(200.0 * math.sqrt(eng.G * 20000))
-    assert used == pytest.approx(pm_solver.MAX_SMOOTHING * CS / (1.5 * DT)) and used < wanted
+    assert used == pytest.approx(gas_law.MAX_SMOOTHING * CS / (1.5 * DT)) and used < wanted
     assert gas.strength == pytest.approx(used ** 2)
     eng.step(DT / 100)
     assert eng.solver.sound_speed == pytest.approx((wanted, wanted))     # a shorter step allows it

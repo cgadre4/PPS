@@ -115,6 +115,66 @@ def test_it_says_why_a_mesh_cannot_be_had(start, monkeypatch):
     assert app.session.notices.current.text == "Physics mesh 2048 x 2048" and _sizes(app) == (1, 2)
 
 
+@pytest.fixture
+def slow_solver(start, monkeypatch):
+    """An app whose solver could be faster from 6000 particles on, unless it fails, and what has been done."""
+    app, frame = start()
+    solver, done = app.engine.solver, []
+    monkeypatch.setattr(type(solver), "faster_from", property(lambda _: 6000), raising=False)
+    monkeypatch.setattr(type(solver), "prepare_faster", lambda _: done.append(app.window.shown))
+    clock = Clock()
+    clock.now = 1000.0
+    monkeypatch.setattr(A, "time", clock)
+    return app, frame, clock, done
+
+
+def test_a_faster_solver_is_announced_before_it_blocks(slow_solver):
+    app, frame, clock, done = slow_solver
+    message = "Preparing a faster solver"
+
+    def told():
+        return any(notice.text.startswith(message) for notice in app.session.notices.showing)
+    app.engine.num_active = 7000                    # they have been painted: nobody is held up for that
+    frame()
+    clock.now += 10.0
+    frame()
+    assert not told() and not done
+    app.engine.scene_version += 1                   # another scene, but there is a hand on something
+    app.router._owner = app.canvas_layer
+    app._prepare_faster(clock.now)
+    assert not told()
+    app.router._owner = None
+    frame()
+    assert told() and not done
+    clock.now += A.FASTER_AFTER + 0.01
+    app.router._owner = app.canvas_layer
+    app._prepare_faster(clock.now)
+    assert not done
+    app.router._owner = None
+    frame()
+    frame()
+    assert len(done) == 1
+
+
+def test_few_particles_wait_for_no_faster_solver(slow_solver, monkeypatch):
+    app, frame, clock, done = slow_solver
+    app.engine.scene_version += 1
+    frame()
+    clock.now += 10.0
+    frame()
+    assert not done and not any("faster" in notice.text for notice in app.session.notices.showing)
+    app.engine.num_active = 7000
+    app.engine.scene_version += 1
+
+    def fail(_):
+        raise RuntimeError("no memory")
+    monkeypatch.setattr(type(app.engine.solver), "prepare_faster", fail)
+    frame()
+    clock.now += 1.0
+    frame()
+    assert app.session.notices.current.text == "No faster solver: RuntimeError: no memory"
+
+
 def _offered(app, kind):
     return [option.label for option in app.app_ui.ui.find(f"{kind}.cells").options if option.enabled()]
 
