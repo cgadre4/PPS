@@ -98,7 +98,9 @@ def _brightness(path):
             file.draft("RGB", (LONGEST, LONGEST))           # a JPEG that is much larger is read in half its size
             file.load()
             ImageOps.exif_transpose(file, in_place=True)
-            picture = file if file.mode == "RGB" else file.convert("RGB")
+            deep = file.mode[0] in "IF"                     # I, I;16, F: grey, with more than 8 bits
+            clear = not deep and file.has_transparency_data
+            picture = file if deep or clear or file.mode == "RGB" else file.convert("RGB")
     except UnidentifiedImageError:
         raise ImageError("not a picture, or of an unknown kind") from None
     except (OSError, Image.DecompressionBombError) as error:        # missing, cut off, far too large
@@ -106,11 +108,42 @@ def _brightness(path):
     scale = min(LONGEST / max(picture.size), 1.0)
     width, height = (max(1, round(side * scale)) for side in picture.size)
     brightness = np.empty((height, width), np.float32)
-    whole = picture.width, picture.height
-    for first, rows in _bands(lambda y0, y1: picture.crop((0, y0, whole[0], y1)), *whole, width, height):
-        np.mean(rows, axis=2, dtype=np.float32, out=brightness[first:first + BAND])
+    prepare = _to_8_bits(picture) if deep else _over_black if clear else lambda rows: rows
+    for first, rows in _bands(lambda y0, y1: prepare(_rows(picture, y0, y1)), *picture.size, width, height):
+        np.mean(np.atleast_3d(rows)[..., :3], axis=2, dtype=np.float32, out=brightness[first:first + BAND])
     brightness /= 255.0
-    return brightness
+    # The resampling of numbers with a fraction overshoots at sharp edges
+    return np.clip(brightness, 0.0, 1.0, out=brightness) if deep else brightness
+
+
+def _rows(picture, top, bottom):
+    return picture.crop((0, top, picture.width, bottom))
+
+
+def _over_black(rows):
+    """What one cannot see is no particles, whatever colour the file has there. "RGBa" has the colours times the opacity;
+    Image.alpha_composite would keep Python's lock for milliseconds."""
+    return rows.convert("RGBA").convert("RGBa")
+
+
+def _to_8_bits(picture):
+    """A function that brings some rows of a grey picture to 0 to 255, with their fractions: PIL itself would cut off all that
+    is brighter. 16 bits have a white of their own. For other numbers it is the largest in the picture, and the smallest is
+    black."""
+    low, high = 0.0, 65535.0
+    if not picture.mode.startswith("I;16"):
+        low, high = math.inf, -math.inf
+        for top in range(0, picture.height, BAND):
+            values = np.asarray(_rows(picture, top, min(top + BAND, picture.height)), np.float32)
+            values = values[np.isfinite(values)]
+            low, high = min(low, float(values.min(initial=math.inf))), max(high, float(values.max(initial=-math.inf)))
+        if not high > low:                      # all of it is the same
+            low, high = 0.0, math.inf
+
+    def prepare(rows):
+        values = np.nan_to_num((np.asarray(rows, np.float32) - low) * (255.0 / (high - low)), copy=False, nan=0.0)
+        return Image.fromarray(np.clip(values, 0.0, 255.0, out=values).astype(np.float32, copy=False))
+    return prepare
 
 
 def _bands(part, width, height, columns, rows):

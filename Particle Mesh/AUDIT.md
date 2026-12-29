@@ -883,7 +883,9 @@ Painted disks that turn fade out over the outer 15 % of their radius. `test_stro
 
 ### Pictures that become particles
 
-Choosing a file, reading it and making the points are jobs of one thread (`ui/image_loader.py`); before, the program stood still meanwhile. The points go to the device through one pinned buffer, at most a million per frame (8 MB, copied in under a millisecond). A picture is one level of the undo history, recorded when its first piece arrives. Undo or Esc before that only takes it back. An edit while it arrives adds the rest first, because otherwise the history would hold half a picture.
+Choosing a file, reading it and making the points are jobs of one thread (`ui/image_loader.py`); before, the program stood still meanwhile. The points go to the device through one pinned buffer, at most a million per frame (8 MB, copied in under a millisecond). A picture is one level of the undo history, recorded when its first piece arrives. Undo or Esc before that only takes it back. An edit while it arrives adds the rest first, because otherwise the history would hold half a picture. If its points are ready while a tool is at work, they wait until the button is up: undoing the picture took the rest of the stroke with it.
+
+Brightness is the mean of red, green and blue over black, so transparent parts are empty. Grey pictures of 16 bits go from 0 to 65,535. Whole numbers of 32 bits and floating-point numbers (TIFF) have no fixed white: there the smallest is black and the largest is white.
 
 Python lets only one thread run at a time, so what counts is for how long one call of the thread keeps the others out. Freeing or copying 24 MB at once is a millisecond. The picture is therefore turned into brightness and resampled 64 to 100 rows at a time, and Pillow's memory goes back in blocks of 16 MB.
 

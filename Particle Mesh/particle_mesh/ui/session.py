@@ -175,14 +175,14 @@ class Session:
         """Say so if it turns out, some frames later, that none of the places of a crystal was free."""
         self._arriving = outcome.arriving
 
-    def look_for_answers(self) -> None:
-        """Call once per frame, for watch() and for the pictures."""
+    def look_for_answers(self, busy: bool = False) -> None:
+        """Call once per frame, for watch() and for the pictures. busy: a tool is at work."""
         free = self._arriving.poll() if self._arriving is not None else None
         if free is not None:
             self._arriving = None
             if free == 0:
                 self.notices.say(NO_FREE_PLACE, "warning")
-        self.pictures.follow(self.engine, self.record, self.notices)
+        self.pictures.follow(self.engine, self.record, self.notices, hold=busy)
 
     def record(self, edit: str) -> None:
         """Call before every change of the particles, with what it is about to do. If it cannot be undone, the user is

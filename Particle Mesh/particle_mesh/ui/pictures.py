@@ -32,6 +32,7 @@ class Pictures:
         self._folder = os.getcwd()                      # a file dialog may change it
         self._placed: _Placed | None = None
         self._points: np.ndarray | None = None          # of _placed, once they are there
+        self._begun = False                             # the history has the state from before them
         self._added = 0                                 # so many of them are in the scene
 
     # ---- which picture
@@ -84,7 +85,7 @@ class Pictures:
 
     def cancel(self) -> bool:
         """Take back a picture of which nothing is there yet. Returns whether there was one."""
-        waits = self._placed is not None and self._added == 0
+        waits = self._placed is not None and not self._begun
         if waits:
             self.drop()
         return waits
@@ -92,10 +93,11 @@ class Pictures:
     def drop(self) -> None:
         """Forget what has not arrived of a picture that is on its way."""
         self.loader.cancel()
-        self._placed, self._points, self._added = None, None, 0
+        self._placed, self._points, self._begun, self._added = None, None, False, 0
 
-    def follow(self, engine: SimulationEngine, record: Callable[[str], None], notices: Notices) -> None:
-        """Call once per frame. record: see Session.record."""
+    def follow(self, engine: SimulationEngine, record: Callable[[str], None], notices: Notices, hold: bool = False) -> None:
+        """Call once per frame. record: see Session.record. hold: another edit is going on. A picture that has become ready
+        waits for its end: to undo the picture would undo the rest of that edit, too."""
         result = self.loader.poll()
         if isinstance(result, SourceImage):
             self.image = result
@@ -108,13 +110,14 @@ class Pictures:
                 self._error = text
         elif result is not None:
             self._points = result.positions
-            self._begin(engine, record, notices)
-        elif self._points is not None:
+        if self._begun:
             self._add(engine, notices)
+        elif self._points is not None and not hold:
+            self._begin(engine, record, notices)
 
     def finish(self, engine: SimulationEngine, notices: Notices) -> None:
         """Add the rest of a picture now, if a part of it is there. Waits for the device."""
-        while self._points is not None and self._added:
+        while self._begun:
             self._add(engine, notices, wait=True)
 
     def _begin(self, engine, record, notices):
@@ -125,6 +128,7 @@ class Pictures:
             notices.say(f"{name}: {full(engine.num_active, engine.capacity())}", "warning")
         else:
             record("picture")
+            self._begun = True
             self._add(engine, notices)
             return
         self.drop()

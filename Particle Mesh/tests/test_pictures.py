@@ -53,6 +53,50 @@ def test_a_file_becomes_its_brightness(tmp_path, monkeypatch):
     assert image.brightness[:, 25:] == pytest.approx(60 / 255, abs=0.02) and image.brightness[:, :20].max() < 0.02
 
 
+RAMP = np.linspace(0.0, 1.0, 8 * 250).reshape(8, 250)          # over several bands of rows once it lies on its side
+
+
+@pytest.mark.parametrize("name,pixels", [
+    ("8.png", (RAMP.T * 255).round().astype(np.uint8)), ("16.png", (RAMP.T * 65535).round().astype(np.uint16)),
+    ("16.tif", (RAMP.T * 65535).round().astype(np.uint16)), ("32.tif", (RAMP.T * 1e6).astype(np.int32) - 400_000),
+    ("float.tif", RAMP.T.astype(np.float32) * 0.01)])
+def test_grey_pictures_of_any_depth(tmp_path, name, pixels):
+    Image.fromarray(pixels).save(tmp_path / name)
+    image = read_image(str(tmp_path / name))
+    assert image.brightness == pytest.approx(RAMP.T, abs=0.003) and 0.0 <= image.brightness.min() <= image.brightness.max() <= 1.0
+
+
+def test_numbers_that_are_none(tmp_path):
+    """Pictures of telescopes have gaps. One without any contrast shows nothing."""
+    pixels = np.full((20, 30), 5.0, np.float32)
+    Image.fromarray(pixels).save(tmp_path / "even.tif")
+    assert read_image(str(tmp_path / "even.tif")).mean == 0.0
+    pixels[:, :10], pixels[:10, 20:], pixels[10:, 20:] = np.nan, np.inf, 9.0
+    Image.fromarray(pixels).save(tmp_path / "gaps.tif")
+    brightness = read_image(str(tmp_path / "gaps.tif")).brightness
+    assert not brightness[:, :18].any() and brightness[:, 22:] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("mode", ["RGBA", "LA", "P"])
+def test_what_is_transparent_is_empty(tmp_path, monkeypatch, mode):
+    """Whatever colour it has: here all of the picture is white."""
+    pixels = np.full((250, 90, 4), 255, np.uint8)
+    pixels[:, :30, 3], pixels[:, 30:60, 3] = 0, 128
+    picture = Image.fromarray(pixels)
+    if mode == "P":
+        picture = Image.fromarray(np.where(pixels[..., 3] == 0, 1, 2).astype(np.uint8), "L").convert("P")
+        picture.putpalette([255] * 9)
+        picture.info["transparency"] = 1
+    else:
+        picture = picture.convert(mode)
+    picture.save(tmp_path / "a.png")
+    monkeypatch.setattr(image_loader, "LONGEST", 125)
+    brightness = read_image(str(tmp_path / "a.png")).brightness
+    assert brightness.shape == (125, 45)
+    assert not brightness[:, :13].any() and brightness[:, 32:] == pytest.approx(1.0)
+    assert brightness[:, 17:28] == pytest.approx(1.0 if mode == "P" else 0.5, abs=0.01)
+
+
 def test_a_broken_file_says_why(tmp_path):
     (tmp_path / "text.png").write_text("no picture")
     Image.fromarray(np.random.randint(0, 255, (50, 50, 3), dtype=np.uint8)).save(tmp_path / "whole.png")
@@ -284,6 +328,33 @@ def test_one_undo_for_all_of_it(place):
     assert p.engine.num_active == 100 and p.said().startswith("Undone: picture")
     p.session.redo()
     assert p.engine.num_active == count
+
+
+@pytest.mark.parametrize("button,tool", [(LMB, "paint"), (RMB, "erase")])
+def test_a_picture_waits_for_the_end_of_a_stroke(place, button, tool):
+    """Each of the two is one undo, whichever has begun first."""
+    p = place()
+    p.click()
+    commands.run(p.session, "tool.paint")
+    p.frame({button}, (0.6, 0.6))
+    wait_for(lambda: (p.frame({button}), p.pictures._points is not None)[1])
+    for i in range(20):
+        p.frame({button}, (0.6 + i / 200, 0.6))
+    assert p.pictures.placement is not None and depths(p.session.history) == (1, 0)
+    p.frame()
+    p.arrive()
+    count = p.engine.live_count
+    assert depths(p.session.history) == (2, 0)
+    p.session.undo()
+    assert p.said().startswith("Undone: picture") and p.engine.live_count != count
+    p.session.undo()
+    assert p.said().startswith(f"Undone: {tool}") and p.engine.num_active == 100
+    commands.run(p.session, "tool.picture")
+    p.click()
+    commands.run(p.session, "tool.paint")
+    p.frame({LMB})
+    p.session.undo()                                                        # it is only taken back
+    assert p.said() == "Picture cancelled" and p.pictures.placement is None
 
 
 def test_a_second_press_has_to_wait(place):
