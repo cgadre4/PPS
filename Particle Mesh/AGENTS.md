@@ -39,7 +39,7 @@ This folder lives inside the `PPS` repo (`../`), which also holds `Ep1/` (unrela
 | a colour mode | a row of `render/color_modes.MODES`; new sums over the cells also go into `kernels/interface.SUMS` and both backends | command, button, key V, legend, warm-up |
 | a palette | a row of `render/palettes.PALETTES` (knots in OKLCH) | command, button |
 | a start scene | a row of `physics/scenes.START_SCENES`, and its name in `settings.py` | command, menu row |
-| a tool | a row of `ui/tools.TOOLS`, with a `ToolUse` that works from press to release | command, key, help, ring |
+| a tool | a row of `ui/tools.TOOLS`, with a `ToolUse` that works from press to release. The rail has room for two more; make several of a kind the `choices` of one tool, or change the rail (`test_screens.py` fails) | command, key, help, ring |
 | a readout, or a warning inside a section | a row of `ui/readouts.READOUTS`, and its key in `NOTES` | its line on the card of all numbers, or in that section |
 | a menu row | the id of a command in `ui/menus.py`, or a `MenuRow` for what depends on files or settings | |
 | a card | a function in `ui/screens/` that returns a `Panel`, its place in `screens/layout.Places`, and a line in `AppUi._make`; `_follow` if it is not always there | drawing, input, the checks of `test_screens.py` at every size |
@@ -105,7 +105,7 @@ At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1
 - **Profiles:** `profiles.<name>` overrides keys of the base sections. The name is `$PPS_PROFILE`, else the torch build's tag (`cuda`, `xpu`, `cpu`), read without importing torch. The base values are the laptop's: 2048² mesh with cells of 4 (an 8192-wide world), 2880×1800, at most 4M particles; that mesh fits its 16 MB last-level cache. `cuda` has an 8192² mesh with cells of 1 over the same world, 100M. Both machines take the size of the window from the monitor.
 - Keys that need an explanation:
   - `WIDTH`, `HEIGHT`: a number, or `"auto"`: that of the main monitor (`monitor.py`), and the base value where that is not known. `Settings` holds the number.
-  - `UI_SCALE` (0.75 to 2): times the size that suits the height of the window, but no larger than everything fits (`ui/screens/layout.fitting_scale`). What the user sets while the app runs is in `controls.ui_scale` and is not written to the file.
+  - `UI_SCALE` (0.75 to 2): times the size that suits the height of the window, but no larger than everything fits (`ui/scale.fitting_scale`). What the user sets while the app runs is in `controls.ui_scale` and is not written to the file.
   - `FPS_TARGET`: a frame simulates 1/FPS_TARGET s at time scale 1, whatever the real rate. `FPS_CAP`: 0 is none, `null` the same as the target.
   - `MOTION`: menus, messages and the help fade in within 0.12 s, and the colours of what the pointer is on change within 0.08 s (`ui/kit/tokens.Motion`); the camera glides. `false`: all of it at once.
   - `OVERLAP_FRAMES`: show each frame one late while the GPU computes the next. `"auto"`: with CUDA and the fused kernels, where it saves 0.9-1.6 ms (§13).
@@ -123,7 +123,7 @@ At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1
 
 ### Package (`particle_mesh/`)
 
-Layers, lowest first; a module imports only from its own or lower ones (`test_layering.py`): geometry → monitor → number_text → params → settings → view_state → runtime → kernels → physics → render → ui → app.
+Layers, lowest first; a module imports only from its own or lower ones, and in `ui` only what draws the cards knows them (`test_layering.py`): geometry → monitor → number_text → params → settings → view_state → runtime → kernels → physics → render → ui → app.
 
 | Module | Role |
 |---|---|
@@ -140,6 +140,7 @@ Layers, lowest first; a module imports only from its own or lower ones (`test_la
 | `render/potential.py`, `arrows.py`, `legend.py`, `viewport.py`, `camera.py` | potential view, force arrows, legend, sampling the mesh, camera |
 | `render/frame_presenter.py`, `ggui_present.py` | from device image to window; the only use of Taichi's private canvas API |
 | `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `readouts.py`, `menus.py` | everything the user can see, set and ask for, without a window |
+| `ui/scale.py` | how large the cards are in a window |
 | `ui/input.py`, `win32.py`, `router.py`, `canvas_layer.py` | what keys and mouse report, the window hook, which layer gets it, what the mouse does in the scene |
 | `ui/tools.py` | what the left button does, as a table: paint, erase, put a picture there, move the view. A `ToolUse` lasts from press to release and is one undo |
 | `ui/app_ui.py`, `screens/` | the cards on the screen as a layer of the router: what each holds, and where it is for every size of the window (`layout.py`; below 1600×900 and 1280×720 logical pixels some leave something out). For another UI scale `App` makes a second `AppUi`, paints it a little per frame, and then puts it in the place of the first. They read the tables through `ui/adapters.py` and hold no settings |

@@ -23,19 +23,14 @@ _PRINTING = {*"abcdefghijklmnopqrstuvwxyz0123456789", "space", "plus", "minus", 
 TURNS = 4                       # frames until every card has been asked whether it has changed, while the user rests
 
 
-def ui_scale(height: int, factor: float = 1.0) -> float:
-    """Device pixels per logical pixel for a window of this height. factor: the user's own."""
-    return max(1.0, height / 1080 * .875) * factor
-
-
 class Ui:
     def __init__(self, width: int, height: int, scale: float | None = None, moves: bool = True):
-        """width, height: of the window in pixels. scale: default ui_scale(height). moves: False: no fades, everything
-        changes at once."""
+        """width, height: of the window in pixels. scale: default tokens.ui_scale(height). moves: False: no fades,
+        everything changes at once."""
         self.moves = moves
         self.panels: list[Panel] = []           # bottom to top; change the list as you like
         self.width, self.height = width, height
-        self.scale = ui_scale(height) if scale is None else scale
+        self.scale = T.ui_scale(height) if scale is None else scale
         self._cards = Surface("cards", width, height, self.scale)
         self._cards.panels = self.panels
         self.floating = Floating(width, height, self.scale, self.moves)

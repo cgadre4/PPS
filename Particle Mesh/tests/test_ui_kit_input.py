@@ -20,7 +20,8 @@ from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.model import DIVIDER, SimpleAction, SimpleValue
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.popovers import tooltip_panel
-from particle_mesh.ui.kit.ui import Ui, ui_scale
+from particle_mesh.ui.kit.tokens import ui_scale
+from particle_mesh.ui.kit.ui import Ui
 from particle_mesh.ui.kit.widgets.buttons import Area, Button, IconButton, SectionHeader, Toggle
 from particle_mesh.ui.kit.widgets.choices import Segmented
 from particle_mesh.ui.kit.widgets.sliders import Dial, InlineSlider, Slider

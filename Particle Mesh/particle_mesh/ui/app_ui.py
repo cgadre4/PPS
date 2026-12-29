@@ -15,8 +15,9 @@ from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.kit.model import Action, SimpleAction
 from particle_mesh.ui.kit.popovers import TOASTS
 from particle_mesh.ui.kit.ui import TURNS, Ui
+from particle_mesh.ui.scale import fitting_scale
 from particle_mesh.ui.screens import bottom, inspector, minimal, rail, top
-from particle_mesh.ui.screens.layout import GAP, Places, fitting_scale
+from particle_mesh.ui.screens.layout import GAP, Places
 from particle_mesh.ui.screens.parts import Parts
 from particle_mesh.ui.session import FIRST_STEPS, Session
 from particle_mesh.ui.tools import TOOLS, Tool

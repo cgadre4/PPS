@@ -15,6 +15,11 @@ class Color(NamedTuple):
     a: float = 1.0
 
 
+def ui_scale(height: int, factor: float = 1.0) -> float:
+    """Device pixels per logical pixel for a window of this height. factor: the user's own."""
+    return max(1.0, height / 1080 * .875) * factor
+
+
 # Surfaces: neutral, slightly cool. SURFACE lies over the blurred canvas, SURFACE_SOLID is the same card without blur
 SURFACE = Color(17, 19, 25, 0.84)
 SURFACE_SOLID = Color(17, 19, 25, 0.93)

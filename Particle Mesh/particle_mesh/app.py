@@ -31,7 +31,7 @@ from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.canvas_layer import CanvasLayer
 from particle_mesh.ui.input import InputReader
 from particle_mesh.ui.router import Router
-from particle_mesh.ui.screens.layout import fitting_scale
+from particle_mesh.ui.scale import fitting_scale
 from particle_mesh.ui.session import FIRST_STEPS, Session
 from particle_mesh.ui.start_screen import show_start
 from particle_mesh.ui.state import Controls, ResolutionRequest

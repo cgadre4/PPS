@@ -6,7 +6,6 @@ from typing import NamedTuple
 
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.layout import Rect
-from particle_mesh.ui.kit.ui import ui_scale
 
 MARGIN, GAP = T.LG, T.MD            # to the edge of the window, between two cards
 BAR, DOCK = 48, 60                  # height of the cards at the top and at the bottom
@@ -15,13 +14,8 @@ STATUS, RAMP = 324, 176             # width of the status card, and of the colou
 SHORT_STATUS, SHORT_RAMP = 280, 96  # ...in a window that is not ROOMY
 PAD = 16                            # inside a card
 # Windows, in logical pixels. In one smaller than ROOMY some cards leave something out, in one that is not even FAIR more of
-# them do. SMALLEST: all of it still fits into that; for a smaller one everything is made smaller
-ROOMY, FAIR, SMALLEST = (1600, 900), (1280, 720), (1096, 616)
-
-
-def fitting_scale(width: int, height: int, factor: float = 1.0) -> float:
-    """Device pixels per logical pixel for a window of this size. factor: how much larger than usual the user wants it."""
-    return min(ui_scale(height, factor), width / SMALLEST[0], height / SMALLEST[1])
+# them do. None is smaller than ui.scale.SMALLEST
+ROOMY, FAIR = (1600, 900), (1280, 720)
 
 
 class Places(NamedTuple):

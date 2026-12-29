@@ -16,7 +16,7 @@ from particle_mesh.render.camera import EASE_SECONDS
 from particle_mesh.render.palettes import PALETTES
 from particle_mesh.settings import UI_SCALES
 from particle_mesh.ui import tools
-from particle_mesh.ui.screens.layout import fitting_scale
+from particle_mesh.ui.scale import fitting_scale
 from particle_mesh.ui.session import Session
 
 # Zoom factor of the zoom_in and zoom_out commands
