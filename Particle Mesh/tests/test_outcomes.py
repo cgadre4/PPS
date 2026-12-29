@@ -119,17 +119,23 @@ def test_a_readback_does_not_wait():
 
 # ---- arrays of points
 
+def _wait_for_the_copy(engine):
+    """The stand-ins do not know when it has really been made. On a CPU it has, and there is no event."""
+    if engine._points_sent is not None:
+        engine._points_sent.synchronize()
+
+
 def test_points_in_pieces(app, monkeypatch):
     """Through one piece of memory, which is not touched before the device has read it."""
     monkeypatch.setattr(engine_module, "PIECE", 400)
     session, _ = app(n=0, max_particles=1000)
     engine, points = session.engine, np.random.default_rng(0).random((1200, 2), np.float32) * 1000.0
     assert engine.add_points(points) == (1200, 400, "", None)
-    engine._points_sent.synchronize()       # the stand-ins do not know when the copy has really been made
+    _wait_for_the_copy(engine)
     engine._points_sent = SlowEvent(1)
     assert engine.add_points(points[400:]) == (800, 0, "", None) and engine.num_active == 400
     assert engine.add_points(points[400:]).done == 400
-    engine._points_sent.synchronize()
+    _wait_for_the_copy(engine)
     engine._points_sent = slow = SlowEvent(9)
     last = engine.add_points(points[800:], wait=True)
     assert slow.waited and last == (400, 200, "Full: 1,000 of 1,000. Erase or clear to add more", None)

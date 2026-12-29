@@ -1,6 +1,7 @@
 """Nothing a frame does may wait for the GPU: with overlapped presentation (render.frame_presenter) a single wait costs
 the whole overlap. Work is queued on the GPU, then the call has to return while that work still runs."""
 import dataclasses
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -28,12 +29,12 @@ from support import DEVICE, make_session
 pytestmark = [pytest.mark.machine,
               pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
                                  reason="frames overlap on CUDA with the fused kernels only")]
-LOAD_MS = 80.0
+LOAD_MS = 20.0, 80.0            # at least and at most
 
 
 @pytest.fixture(scope="module")
 def queue_work():
-    """A function that queues about LOAD_MS of GPU work and returns an event that completes with it."""
+    """A function that queues about so many ms of GPU work, LOAD_MS at the most, and returns an event that completes with it."""
     a = torch.rand((4000, 4000), device=DEVICE)
     out = torch.empty_like(a)
     torch.mm(a, a, out=out)
@@ -43,10 +44,10 @@ def queue_work():
         torch.mm(a, a, out=out)
     end.record()
     end.synchronize()
-    repeats = max(1, round(LOAD_MS / (start.elapsed_time(end) / 10)))
+    each = start.elapsed_time(end) / 10
 
-    def queue():
-        for _ in range(repeats):
+    def queue(ms=LOAD_MS[1]):
+        for _ in range(max(1, round(min(ms, LOAD_MS[1]) / each))):
             torch.mm(a, a, out=out)
         event = torch.cuda.Event()
         event.record()
@@ -54,13 +55,22 @@ def queue_work():
     return queue
 
 
+def _load_for(seconds):
+    """So many ms of work that a call which takes this long by itself ends well before it."""
+    return max(LOAD_MS[0], 6e3 * seconds)
+
+
 def waits(call, queue_work):
-    """Whether call() waits for the GPU. A stalled CPU looks the same, so only three waits out of three count."""
+    """Whether call() waits for the GPU. A stalled CPU looks the same, so only three waits out of three count. The GPU is kept
+    busy for several times as long as the call takes by itself."""
     for _ in range(2):              # compile kernels and fill caches first
+        torch.cuda.synchronize()
+        start = time.perf_counter()
         call()
+    load = _load_for(time.perf_counter() - start)
     for _ in range(3):
         torch.cuda.synchronize()
-        event = queue_work()
+        event = queue_work(load)
         call()
         if not event.query():
             return False
@@ -374,12 +384,16 @@ def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
 def test_no_stage_of_a_kernel_build_waits(make_machine_engine, queue_work):
     """The steps of a drag take turns with the stages (physics.kernel_build)."""
     scene = Scene(make_machine_engine(20000))
-    for _ in range(STAGES):
+    longest = 0.0
+    for i in range(2 * STAGES):         # the first of each stage may compile
+        torch.cuda.synchronize()
+        start = time.perf_counter()
         scene.drag_softening_with_pressure()
+        longest = max(longest, time.perf_counter() - start) if i >= STAGES else 0.0
     version, waited = scene.eng.pm_solver.kernel_version, []
     for _ in range(2 * STAGES):
         torch.cuda.synchronize()
-        event = queue_work()
+        event = queue_work(_load_for(longest))
         scene.drag_softening_with_pressure()
         waited.append(event.query())
     assert scene.eng.pm_solver.kernel_version == version + 2
@@ -388,14 +402,23 @@ def test_no_stage_of_a_kernel_build_waits(make_machine_engine, queue_work):
 
 def test_another_force_does_not_wait(make_machine_engine, queue_work):
     """Neither the stages of its kernel nor the frame in which it starts to act."""
-    eng, waited = Scene(make_machine_engine(20000)).eng, []
+    eng, waited, longest = Scene(make_machine_engine(20000)).eng, [], 0.0
+
+    def change(kind):
+        if eng.prepare_potential(kind):
+            eng.snapshot()
+            eng.set_potential(kind)
     for kind in ("coulomb", "gravity"):
         for _ in range(STAGES):
             torch.cuda.synchronize()
-            event = queue_work()
-            if eng.prepare_potential(kind):
-                eng.snapshot()
-                eng.set_potential(kind)
+            start = time.perf_counter()
+            change(kind)
+            longest = max(longest, time.perf_counter() - start)
+    for kind in ("coulomb", "gravity"):
+        for _ in range(STAGES):
+            torch.cuda.synchronize()
+            event = queue_work(_load_for(longest))
+            change(kind)
             waited.append(event.query())
         assert eng.potential_type == kind
     assert not any(all(waited[stage::STAGES]) for stage in range(STAGES)), waited

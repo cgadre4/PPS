@@ -29,8 +29,30 @@ bootstrap.init_taichi(support.machine_settings().taichi_backend)
 REAL_DIALOGS = support.forbid_dialogs()      # no test opens a window on the desktop
 
 
-def pytest_collection_modifyitems(items):
-    items.sort(key=lambda item: hasattr(item.module, "BESIDE"))
+# The modules that need no GPU: quick.py runs them on the CPU. One that does not pass there, or is slow, has no place here
+QUICK = {"adapters", "camera", "commands", "controls", "emitters", "geometry", "glass", "imports", "layering", "menus", "params",
+         "registry", "router", "screens", "settings", "start_screen", "taichi_launch", "tone", "tool_table", "ui_kit",
+         "ui_kit_gallery", "ui_kit_input", "ui_tiles", "win32"}
+
+
+def _quick_tests_run_aside(config):
+    """Whether they run on the CPU in a process of their own, beside the others (test_quick.py): in a run of everything on a
+    machine with a GPU. Whoever asks for a marker, a word or a file gets just that, here."""
+    return (support.DEVICE.type != "cpu" and config.option.markexpr == "not actions" and not config.option.keyword
+            and config.args_source is not pytest.Config.ArgsSource.ARGS)
+
+
+@pytest.hookimpl(tryfirst=True)                 # the markers have to be there when -m looks for them
+def pytest_collection_modifyitems(config, items):
+    aside, kept, left_out = _quick_tests_run_aside(config), [], []
+    for item in items:
+        name = item.module.__name__.removeprefix("test_")
+        if name in QUICK:
+            item.add_marker(pytest.mark.quick)
+        (left_out if (aside if item.get_closest_marker("quick") else name == "quick" and not aside) else kept).append(item)
+    if left_out:
+        config.hook.pytest_deselected(items=left_out)
+    items[:] = sorted(kept, key=lambda item: hasattr(item.module, "BESIDE"))
 
 
 def pytest_collection_finish(session):
@@ -40,6 +62,13 @@ def pytest_collection_finish(session):
                 process.start()
         gc.collect()
         gc.freeze()             # what is imported stays: no collection has to look at it again, which took 0.1 s each
+
+
+def pytest_terminal_summary(terminalreporter):
+    """What the quick tests said, if they ran aside."""
+    module = sys.modules.get("test_quick")
+    if module is not None and module.QUICK.started:
+        terminalreporter.write_line(f"The quick tests, on the CPU: {module.last_line()}")
 
 
 @pytest.fixture

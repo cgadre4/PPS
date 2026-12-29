@@ -64,6 +64,10 @@ class Beside:
         if self._future is None:
             self._future = self._threads.submit(self._run)
 
+    @property
+    def started(self) -> bool:
+        return self._future is not None
+
     def result(self) -> subprocess.CompletedProcess:
         """Waits until it has ended."""
         self.start()

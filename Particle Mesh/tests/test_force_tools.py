@@ -76,8 +76,9 @@ def test_in_the_middle_the_force_is_proportional_to_the_distance():
 
 
 def test_a_particle_reaches_the_typical_speed_on_its_way():
-    """Attracted from the edge to the middle, and blown from near the middle to the edge."""
-    pos = torch.tensor([[X + 0.97 * R, Y]], device=DEVICE)
+    """Attracted from the edge to the middle, and blown from near the middle to the edge. One particle and 8,000 small steps,
+    which a GPU takes a second for."""
+    pos = torch.tensor([[X + 0.97 * R, Y]])
     vel, fastest = torch.zeros_like(pos), 0.0
     for _ in range(4000):
         apply(pos, vel, tool("attract"), 1e-3)
@@ -85,7 +86,7 @@ def test_a_particle_reaches_the_typical_speed_on_its_way():
         fastest = max(fastest, float(vel.norm()))
         assert float((pos[0, 0] - X).abs()) < R                         # it swings to and fro
     assert fastest == pytest.approx(SPEED, rel=0.03)
-    near = torch.tensor([[X + 0.03 * R, Y]], device=DEVICE)
+    near = torch.tensor([[X + 0.03 * R, Y]])
     assert float(fly(tool("repel"), near, torch.zeros_like(near), 4.0, 1e-3).norm()) == pytest.approx(SPEED, rel=0.03)
 
 

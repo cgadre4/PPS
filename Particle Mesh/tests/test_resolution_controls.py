@@ -50,6 +50,19 @@ def start():
     return make
 
 
+@pytest.fixture(scope="module")
+def one_app():
+    """For the tests that change nothing but the frame rate."""
+    return build_app(SETTINGS, window_factory=Window)
+
+
+@pytest.fixture
+def shared(one_app):
+    cap = one_app.controls.fps_cap
+    yield one_app
+    one_app.controls.fps_cap, one_app.window.running = cap, True
+
+
 def _sizes(app):
     return app.engine.physics_multiplier, app.mesh_renderer.render_multiplier
 
@@ -166,11 +179,10 @@ def test_another_cap_starts_a_new_schedule(monkeypatch):
 
 
 @pytest.mark.parametrize("cap,wait", [(None, 1 / 120), (240.0, 1 / 240), (0.0, None), (120.0, 1 / 120)])
-def test_the_cap_limits_the_frame_rate_but_not_the_time_step(start, monkeypatch, cap, wait):
-    app, frame = start()
-    clock = Clock()
+def test_the_cap_limits_the_frame_rate_but_not_the_time_step(shared, monkeypatch, cap, wait):
+    app, clock = shared, Clock()
     monkeypatch.setattr(A, "time", clock)
-    frame()
+    app.frame()
     if cap is not None:
         app.session.set_fps_cap(cap)
     steps = []
@@ -187,11 +199,10 @@ def test_the_cap_limits_the_frame_rate_but_not_the_time_step(start, monkeypatch,
     assert clock.slept == pytest.approx([] if wait is None else [wait - 1e-3] * 2)      # the first one sets the schedule
 
 
-def test_only_the_caps_on_offer_can_be_set(start):
-    app, _ = start()
+def test_only_the_caps_on_offer_can_be_set(shared):
     with pytest.raises(ValueError, match="FPS cap"):
-        app.session.set_fps_cap(75.0)
-    assert app.controls.fps_cap == 120.0
+        shared.session.set_fps_cap(75.0)
+    assert shared.controls.fps_cap == 120.0
 
 
 @pytest.mark.parametrize("settings,offered,active", [
