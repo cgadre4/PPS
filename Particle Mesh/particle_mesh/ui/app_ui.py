@@ -90,10 +90,13 @@ class AppUi:
 
     # ---- as a layer of the router
 
-    def hit(self, x: float, y: float) -> bool:
+    def hit(self, x: float, y: float, passing: bool = False) -> bool:
         if not self._resting():
             self._follow()
-        return self.ui.covers(x, y)
+        return self.ui.covers(x, y, messages=not passing)
+
+    def pressed_elsewhere(self) -> None:
+        self.ui.leave()
 
     def pointer(self, state: PointerState, active: bool) -> None:
         if state.left or state.right or state.middle or state.wheel:

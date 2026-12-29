@@ -80,8 +80,11 @@ class FakePanel:
     def width(self):
         return COVERED * self.session.camera.width if self.session.controls.ui_open else 0.0
 
-    def hit(self, x, y):
+    def hit(self, x, y, passing=False):
         return x < self.width
+
+    def pressed_elsewhere(self):
+        pass
 
     def pointer(self, state, active):
         self.seen = state, active

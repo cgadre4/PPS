@@ -26,9 +26,14 @@ class Notes:
     def __init__(self, width, wants=()):
         self.width, self.wants, self.all_keys = width, set(wants), False
         self.seen, self.got, self.typed = [], [], ""
+        self.others = 0                 # presses that were for another layer
+        self.message = 0.0              # so far to the right one lies over what is beside the card
 
-    def hit(self, x, y):
-        return x < self.width
+    def hit(self, x, y, passing=False):
+        return x < self.width or not passing and x < self.message
+
+    def pressed_elsewhere(self):
+        self.others += 1
 
     def pointer(self, state, active):
         self.seen.append(("".join(name[0] for name in ("left", "right", "middle") if getattr(state, name)), state.wheel, active))
@@ -80,6 +85,44 @@ def test_the_press_decides_who_has_the_drag(desk):
     assert desk.frame("m", BOTTOM) == (REST, ("m", 0.0, True)) and router.owner is canvas
     assert desk.frame("m") == (REST, ("m", 0.0, True)) and not router.pressed
     assert desk.frame("l") == (("l", 0.0, True), REST)                  # one came up and the other went down in between
+
+
+def test_a_layer_that_wants_all_keys_gets_the_next_press_too(desk):
+    """But not the wheel: one can zoom with a number field open."""
+    router, card, canvas = desk.router, desk.card, desk.canvas
+    card.all_keys = True
+    assert desk.frame(at=BOTTOM, wheel=1.0) == (REST, ("", 1.0, True))
+    assert desk.frame("l", BOTTOM) == (("l", 0.0, True), REST) and router.owner is card and router.over(canvas)
+    card.all_keys = False                               # the press has closed what was open
+    assert desk.frame("l", BOTTOM) == (("l", 0.0, True), REST)
+    desk.frame("", BOTTOM)
+    assert desk.frame("l", BOTTOM) == (REST, ("l", 0.0, True))
+
+
+def test_the_others_are_told_of_a_press(desk):
+    card, canvas = desk.card, desk.canvas
+    desk.frame("l")
+    desk.frame("lr", BOTTOM)                            # belongs to the same drag
+    assert (card.others, canvas.others) == (0, 1)
+    desk.frame()
+    desk.frame("r", BOTTOM)
+    desk.frame("r")
+    assert (card.others, canvas.others) == (1, 1)
+
+
+def test_a_message_is_not_in_the_way_of_a_drag(desk):
+    router, card, canvas = desk.router, desk.card, desk.canvas
+    desk.frame("l", BOTTOM)
+    card.message = 1e9
+    desk.frame("l", BOTTOM)
+    assert router.over(canvas)
+    desk.frame("l", TOP)
+    assert router.over(card)
+    desk.frame("", BOTTOM)
+    desk.frame("", BOTTOM)
+    assert router.over(card)
+    desk.frame("l", BOTTOM)
+    assert router.owner is card                         # to dismiss it
 
 
 def test_the_wheel_is_for_the_topmost_layer_under_the_pointer(desk):
@@ -169,8 +212,11 @@ class KitLayer:
     def __init__(self, ui):
         self.ui = ui
 
-    def hit(self, x, y):
-        return self.ui.floating.modal is not None or any(panel.contains(x, y) for panel in self.ui.panels)
+    def hit(self, x, y, passing=False):
+        return self.ui.covers(x, y, messages=not passing)
+
+    def pressed_elsewhere(self):
+        self.ui.leave()
 
     def pointer(self, state, active):
         self.ui.pointer(state if active else state._replace(x=-1.0, y=-1.0))
@@ -179,7 +225,7 @@ class KitLayer:
         return self.ui.keys(presses, text)
 
     def takes_keys(self):
-        return self.ui.floating.modal is not None or any(panel.editor for panel in self.ui.panels)
+        return self.ui.takes_keys
 
     def cancel(self):
         return False

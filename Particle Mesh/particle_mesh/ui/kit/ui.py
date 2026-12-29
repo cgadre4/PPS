@@ -117,11 +117,17 @@ class Ui:
         """A few words centred at a place of the screen (in its pixels), for this frame: call it in every one."""
         self.floating.tag(text, x / self.scale, y / self.scale)
 
-    def covers(self, x: float, y: float) -> bool:
-        """Whether something of the UI is at this place, in screen pixels, or has the mouse for itself."""
+    def covers(self, x: float, y: float, messages: bool = True) -> bool:
+        """Whether something of the UI is at this place, in screen pixels, or has the mouse for itself. messages:
+        False: what is under one counts instead of it. While `takes_keys`, the next press is for the UI in any
+        case."""
         x, y = x / self.scale, y / self.scale
-        return (self.floating.modal is not None or self.floating.toast_at(x, y) is not None
-                or self._panel_at(x, y) is not None)
+        return (self.floating.modal is not None or messages and self.floating.toast_at(x, y) is not None
+                or self._panel_at(x, y, messages) is not None)
+
+    def leave(self) -> None:
+        """The user has pressed a button somewhere else, which pointer() is not told: no widget keeps the keys."""
+        self._set_focus(None)
 
     def covered(self) -> list[Rect]:
         """Where the cards are in the picture that take_dirty() describes, in screen pixels, and what floats over
@@ -192,9 +198,10 @@ class Ui:
         self._hover(x, y, moved)
         return self._owner == "ui" or self._owner is None and self._over
 
-    def _panel_at(self, x: float, y: float) -> Panel | None:
-        """The card under the cursor. While a menu or the overlay is open, only that can be. None under a message."""
-        if self.floating.toast_at(x, y) is not None:
+    def _panel_at(self, x: float, y: float, messages: bool = True) -> Panel | None:
+        """The card under the cursor. While a menu or the overlay is open, only that can be. None under a message,
+        unless those do not count."""
+        if messages and self.floating.toast_at(x, y) is not None:
             return None
         modal = self.floating.modal
         for panel in modal.panels if modal else reversed(self.panels):

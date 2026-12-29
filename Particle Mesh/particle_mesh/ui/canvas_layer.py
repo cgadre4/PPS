@@ -102,8 +102,11 @@ class CanvasLayer:
 
     # ---- as a layer: only what has to happen before the commands of this frame
 
-    def hit(self, x: float, y: float) -> bool:
+    def hit(self, x: float, y: float, passing: bool = False) -> bool:
         return True
+
+    def pressed_elsewhere(self) -> None:
+        pass
 
     def pointer(self, state: PointerState, active: bool) -> None:
         self._before, self._state = self._state, state

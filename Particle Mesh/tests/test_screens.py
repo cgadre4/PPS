@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from fakes import NoPaint
+from fakes import LMB, FakeHook, Hands, NoPaint, place_of
 from particle_mesh.params import PARAMS
 from particle_mesh.physics import registry
 from particle_mesh.render.camera import SimulationCamera
@@ -104,6 +104,54 @@ def press(ui, key):
     for left in (False, True, False):
         ui.clock.now += 1.0
         ui.pointer(PointerState(x, y, left=left, time=ui.clock.now), True)
+
+
+class Desk:
+    """The real cards over the real scene, with the router between them, and a hand on the mouse and the keys."""
+    SCENE, ELSEWHERE = (0.45, 0.45), (0.5, 0.6)         # two places without a card
+
+    def __init__(self, ui):
+        self.app_ui, self.session, self.engine = ui, ui.session, ui.session.engine
+        self.hook, self.to = FakeHook(), Nowhere()
+        self.hands = Hands(self.session, self.hook, panel=ui, clock=lambda: ui.clock.now)
+        self.frame((), self.SCENE, 3)
+
+    def frame(self, held=None, cursor=None, frames=1, keys=(), text="", seconds=1.0 / 60.0):
+        self.hook.keys, self.hook.text = [key if isinstance(key, KeyPress) else KeyPress(key) for key in keys], text
+        for _ in range(frames):
+            self.app_ui.clock.now += seconds
+            self.hands.frame(held, cursor)
+            self.app_ui.draw(self.to, self.app_ui.clock.now, self.hands.canvas.tag)
+
+    def click(self, place):
+        self.frame((), place)
+        self.frame({LMB}, frames=2)
+        self.frame((), frames=2)
+
+    def press(self, key, text="", **modifiers):
+        self.frame(keys=[KeyPress(key, **modifiers)], text=text)
+        self.frame(frames=2)
+
+    def at(self, x, y):
+        """Where the cursor has to be for this place, in logical pixels."""
+        window = self.app_ui.ui.window
+        return x / window.w, 1.0 - y / window.h
+
+    def number_of(self, key):
+        slider = self.app_ui.ui.find(key)
+        return self.at(*slider.panel.to_screen(*slider.number_box().centre))
+
+    def label_of(self, key):
+        slider = self.app_ui.ui.find(key)
+        return self.at(*slider.panel.to_screen(slider.rect.x + 10, slider.rect.y + 8))
+
+    def texts(self):
+        return [message.text for message in self.app_ui.ui.floating.messages]
+
+
+@pytest.fixture
+def desk(interface):
+    return lambda *a, **options: Desk(interface(*a, **options))
 
 
 # ---- everything has its place
@@ -431,6 +479,61 @@ def test_messages_become_toasts(interface):
     assert floating.toast_place[1] < ui.options.bar.rect.y
     draw(ui, seconds=5.0)
     assert not floating.messages
+
+
+def test_a_press_in_the_scene_ends_typing(desk):
+    """It accepts the number and does nothing else. The next one paints, and the keys work again."""
+    d = desk()
+    d.click(d.number_of("friction"))
+    d.frame(keys=["2"], text="2")
+    assert d.app_ui.takes_keys()
+    d.click(d.SCENE)
+    assert not d.app_ui.takes_keys() and d.session.param("friction") == 2.0 and d.engine.num_active == 0
+    d.click(d.SCENE)
+    assert d.engine.num_active > 0
+    d.press("space", " ")
+    assert d.session.playback.paused
+
+
+def test_a_press_in_the_scene_takes_the_keys_from_a_card(desk):
+    d = desk()
+    d.click(d.label_of("gravity"))
+    slider, gravity, palette = d.app_ui.ui.find("gravity"), d.session.param("gravity"), d.session.view.palette
+    assert slider.focused
+    d.click(d.SCENE)
+    d.press("right")
+    assert not slider.focused and d.session.param("gravity") == gravity and d.session.view.palette != palette
+    d.click(d.ELSEWHERE)
+    d.click(place_of(d.app_ui, "undo")[1])                  # there is one more to undo, so the button stays on
+    d.press("tab")
+    d.press("tab", shift=True)
+    assert d.app_ui.ui.find("undo").focused
+    d.click(d.ELSEWHERE)
+    count = d.engine.num_active
+    d.press("space", " ")
+    assert count > 0 and d.engine.num_active == count and d.session.playback.paused
+    d.click(d.label_of("gravity"))
+    d.frame({LMB}, d.SCENE, 2)
+    d.frame({LMB}, keys=["escape"])
+    assert d.hands.canvas.gesture.owner is None             # one Esc is enough for a stroke
+
+
+def test_one_can_paint_through_a_message_but_not_begin_there(desk):
+    d = desk()
+    d.frame({LMB}, d.SCENE, 2)
+    d.session.notices.say("There is something to tell", seconds=60.0)
+    d.frame({LMB}, frames=3)
+    message = d.at(*d.app_ui.ui.floating.toasts.panels[-1].rect.centre)
+    d.frame({LMB}, message, 2)
+    count = d.engine.num_active
+    d.frame({LMB}, message, 30)
+    assert d.engine.num_active > count and d.hands.canvas.ring is not None
+    d.frame({LMB}, d.label_of("gravity"), 2)
+    assert d.hands.canvas.ring is None                      # a card is still in the way
+    d.frame((), message, 2)
+    count = d.engine.num_active
+    d.click(message)
+    assert d.engine.num_active == count and not d.texts()
 
 
 def test_a_note_lies_in_the_section_that_it_concerns(interface, monkeypatch):
