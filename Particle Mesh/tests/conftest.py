@@ -26,6 +26,11 @@ import support
 
 bootstrap.init_taichi(support.machine_settings().taichi_backend)
 
+from particle_mesh.ui import image_loader
+
+# As if the user had closed the file dialog: no test opens one on the desktop
+image_loader.win32 = SimpleNamespace(ask_for_file=lambda *_: None)
+
 
 def pytest_collection_modifyitems(items):
     items.sort(key=lambda item: hasattr(item.module, "BESIDE"))
