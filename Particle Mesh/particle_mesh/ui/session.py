@@ -70,6 +70,7 @@ class Session:
         self._extent = None                     # where the particles are, on its way from the GPU, for fit()
         self._change: tuple[str, Callable[[], None]] | None = None      # what waits for the field of a force: _with_force
         self._force = ""                        # the force that the user has chosen, while it waits
+        self.changing: str | None = None        # the parameter whose slider is held
         self.quit = False                       # the app ends after this frame
         self._clock = clock
         self._quit_asked = -math.inf            # when Esc last found nothing to cancel

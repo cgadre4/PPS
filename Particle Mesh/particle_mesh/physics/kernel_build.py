@@ -39,6 +39,21 @@ class KernelBuild:
         return self.kernel
 
 
+RESERVE_IF_FREE = 8 << 30       # bytes
+
+
+def reserve_memory(manager: PotentialsManager) -> None:
+    """Makes torch ask the driver for the memory of a build now (1.5 GB for the 8192 mesh), and keep it: otherwise the first
+    change of the force makes a frame 10 ms longer. Only on CUDA, and only if plenty is free."""
+    if manager.device.type != "cuda" or torch.cuda.mem_get_info(manager.device)[0] < RESERVE_IF_FREE:
+        return
+    size, half = manager.isolated_size, manager.isolated_size // 2 + 1
+    # The finished kernel and the rows it is made from: those of a build, and once more, because a second one may begin while
+    # the convolution still has the first
+    blocks = [torch.empty((rows, half), device=manager.device) for rows in (size, half, size, half)]
+    del blocks
+
+
 def _stages(manager, potential, params, scale, max_gain):
     """Yields None after each stage but the last, and then the kernel. Not a method: its frame would hold on to the
     KernelBuild, and one that is dropped halfway would keep its grids (0.5 GB at 8192^2) until Python looks for cycles."""

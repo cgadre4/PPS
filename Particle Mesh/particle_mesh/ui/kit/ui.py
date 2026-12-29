@@ -172,6 +172,11 @@ class Ui:
 
     # ---- mouse
 
+    @property
+    def holding(self) -> bool:
+        """Whether a button that went down on a widget is still down."""
+        return self._grabbed is not None
+
     def pointer(self, state: PointerState) -> bool:
         """One frame of the mouse. True: the UI has it in this frame."""
         self._cards.lay_out()

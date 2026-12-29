@@ -28,7 +28,7 @@ from particle_mesh.kernels.grid_ops import (
 )
 from particle_mesh.kernels.interface import Gas, ParticleKernels, Push
 from particle_mesh.physics.gas_law import gas_law, smoothing_for
-from particle_mesh.physics.kernel_build import KernelBuild
+from particle_mesh.physics.kernel_build import KernelBuild, reserve_memory
 from particle_mesh.physics.orbits import CHUNK, Orbits, Turn, turn_with
 from particle_mesh.physics.particles import ParticleStore, SortSchedule
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
@@ -183,6 +183,7 @@ class ParticleMeshSolver:
     def warm_up(self, particles: ParticleStore) -> None:
         self.convolution.warm_up()
         self.kernels.warm_up(particles)
+        reserve_memory(self.pot_manager)
 
     @property
     def faster_from(self) -> float:

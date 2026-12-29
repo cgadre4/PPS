@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from particle_mesh.geometry import GridSpec
-from particle_mesh.physics import potentials
+from particle_mesh.physics import kernel_build, potentials
 from particle_mesh.physics.kernel_build import STAGES, KernelBuild
 from particle_mesh.physics.potentials import PotentialsManager
 from particle_mesh.physics.registry import POTENTIALS
@@ -85,6 +85,18 @@ def test_a_kernel_built_in_stages_is_the_same(make_engine, potential):
     at_once.precompute_kernel()
     assert staged.solver.kernel_version == at_once.solver.kernel_version
     assert torch.equal(_kernel(staged), _kernel(at_once))
+
+
+@pytest.mark.skipif(DEVICE.type != "cuda", reason="only on CUDA")
+@pytest.mark.parametrize("free,asks", [(9 << 30, True), (7 << 30, False)])
+def test_the_memory_of_a_build_is_there_before_the_first_one(make_engine, monkeypatch, free, asks):
+    engine = make_engine(0)
+    asked = []
+    monkeypatch.setattr(kernel_build.torch.cuda, "mem_get_info", lambda device: (free, 24 << 30))
+    monkeypatch.setattr(kernel_build.torch, "empty", lambda shape, device: asked.append(shape))
+    kernel_build.reserve_memory(engine.solver.pot_manager)
+    size = engine.solver.pot_manager.isolated_size
+    assert asked == ([(size, size // 2 + 1), (size // 2 + 1, size // 2 + 1)] * 2 if asks else [])
 
 
 def test_a_drag_ends_with_the_last_value(make_engine):

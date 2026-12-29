@@ -400,6 +400,24 @@ def test_a_change_from_outside_shows_up_in_refresh():
     assert len(surface.take()) == 1 and np.array_equal(surface.pixels, painted_whole(surface))
 
 
+@pytest.mark.parametrize("scale", [1.0, 1.46, 1.75])
+@pytest.mark.parametrize("name", ["slider", "slider across zero", "slider, off", "inline slider"])
+def test_a_drag_repaints_the_knob_and_the_number_only(name, scale):
+    surface, widget = card_with(SAMPLES[name], scale)
+    surface.take()
+    widget.pressed = True
+    surface.panels[0].refresh()
+    whole = sum(dirty.pixels.size for dirty in surface.take())
+    for unit in (.5, .51, .515, .2, .999, 1.0, 0.0, .3):
+        widget.value.set(widget.value.from_unit(unit))
+        surface.panels[0].refresh()
+        painted = sum(dirty.pixels.size for dirty in surface.take())
+        assert np.array_equal(surface.pixels, painted_whole(surface)), unit
+        surface.take()
+        if unit in (.51, .515) and name != "inline slider":
+            assert 0 < painted < .6 * whole
+
+
 def test_a_new_colour_ramp_shows_up_whatever_else_is_painted():
     """Also if the same array is filled anew, or if a neighbour is repainted first and reaches into the bar."""
     ramp, title = RAMP.copy(), ["Above it"]

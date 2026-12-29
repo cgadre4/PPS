@@ -87,6 +87,12 @@ class ParamValue:
     def set(self, value: float) -> None:
         self._session.set_param(self.key, self.spec.clamp(value))
 
+    def grabbed(self) -> None:
+        self._session.changing = self.key
+
+    def released(self) -> None:
+        self._session.changing = None
+
     def to_unit(self, value: float) -> float:
         return self.spec.to_unit(value)
 

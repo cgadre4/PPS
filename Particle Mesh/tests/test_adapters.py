@@ -31,6 +31,10 @@ def test_a_parameter_as_a_value(session, key):
     value.set(value.parse(f"{spec.high * 10:g}"))
     assert session.param(key) == spec.high
     assert Slider(key, Rect(0, 0, 200, 44), value).tip().title == spec.label
+    value.grabbed()
+    assert session.changing == key
+    value.released()
+    assert session.changing is None
 
 
 def test_the_spin_is_heat_where_nothing_turns(session):

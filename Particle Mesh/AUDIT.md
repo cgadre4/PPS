@@ -1046,3 +1046,20 @@ It takes 15.6 s to compile once per machine and 1 s to load, so it is only fetch
 - Hence `convolution.COLUMNS_FROM` = 8M (16M was planned). With fewer the frame waits for the CPU, not for the field.
 - 7 pairs of whole runs, 100M at x2: −0.53 [−1.27, −0.02] against the commit before, −0.86 against `b1a01c1`. 1M at x2: −0.04 [−0.39, +0.29], as it should be, because nothing is fetched there.
 - `engine.warm_up` and so a change of the mesh never compile it. `App` looks after every new scene or mesh whether `solver.faster_from` has been reached, says what is coming, waits half a second for the message to be read, and then calls `solver.prepare_faster()`. If the app begins with such a scene, that happens behind the start card. If it fails, torch goes on, and a message says why.
+
+### A slider in the hand, and the first change of force
+
+How much longer a frame is while a slider is dragged, than one at rest. 6 runs before and after in turn, 7 blocks of 40 frames each, 4K:
+
+| | Before | Now | Target |
+|---|---|---|---|
+| friction, 1M | +0.63 | +0.51 ms | 0.4, **missed** |
+| exposure, 1M | +1.17 | +0.93 | 0.6, **missed** |
+| friction, 8,000 bodies | +1.32 | +1.17 | 0.8, **missed** |
+| exposure, 8,000 bodies | +2.42 | +1.71 | 0.9, **missed** |
+
+- Of a slider only the number and the piece between the two places of the knob are painted anew (`Slider.changed`): the router takes 0.56 ms instead of 0.74.
+- A value knows whether it is in a hand (`Value.grabbed`, `released`; `Session.changing`). While the exposure or the contrast is, the light behind the glass stays as it was, 0.4 ms less, and it is brought up to date at the release. The other cards take turns.
+- What is left: painting 0.5 ms, handing over the tiles 0.3 to 0.4, and with the exposure a new table of colours, 0.6 to 0.8 ms of calls to torch. It stays in although it misses its targets: each part gains, and none costs anything elsewhere.
+
+**The first change of force** made a frame 10 ms longer, because torch had to ask the driver for the 1.5 GB of a new kernel. If more than 8 GB are free, `kernel_build.reserve_memory` asks for them while everything else is being prepared, and torch keeps them. The slowest of the first seven frames is now +6.2 ms over the median [+4.6, +8.9] (7 runs), it was +10.3 [+9.4, +13.9] (6 runs). The target was +4.5, **missed**; later changes are at +3 to +6 too, so what remains is the build itself. torch holds 7.1 GB from the start instead of after the first change.

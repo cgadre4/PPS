@@ -22,6 +22,12 @@ class Value(Protocol):
     def set(self, value: float) -> None:        # clamps
         ...
 
+    def grabbed(self) -> None:                  # a hand has taken hold of it: many set() will follow
+        ...
+
+    def released(self) -> None:                 # and let go of it, also if that was not on purpose
+        ...
+
     def to_unit(self, value: float) -> float:   # 0..1 along the track, logarithmic scale included
         ...
 
@@ -74,6 +80,12 @@ class SimpleValue:
 
     def set(self, value: float) -> None:
         self.value = min(max(value, self.low), self.high)
+
+    def grabbed(self) -> None:
+        pass
+
+    def released(self) -> None:
+        pass
 
     def to_unit(self, value: float) -> float:
         if self.log:

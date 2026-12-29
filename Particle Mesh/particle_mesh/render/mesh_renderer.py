@@ -47,6 +47,7 @@ class MeshRenderer:
         self._density = DensityPicture()
         self._potential = PotentialPicture()
         self.scale: ColorScale | None = None    # what the colours of the last picture stand for, if that is known
+        self.changing: str | None = None        # the parameter whose slider is held: ui.session.Session.changing
         self._covered: Sequence[tuple[float, float, float, float]] = ()
         self._use_picture(settings.view)
 
@@ -142,11 +143,10 @@ class MeshRenderer:
             lines = self._arrows.vertices(engine, self.window(camera), view.auto_exposure)
         self._show(canvas, image, lines, ui, self.window(camera), self._look(engine, color_map, view))
 
-    @staticmethod
-    def _look(engine, color_map, view):
-        """For Glass.picture."""
-        return (engine.scene_version, id(color_map), view.color_by, view.show_potential, view.auto_exposure, view.exposure,
-                view.contrast)
+    def _look(self, engine, color_map, view):
+        """For Glass.picture. While the light is being changed the glass follows in its usual rhythm, not in every frame."""
+        light = None if self.changing in ("exposure", "contrast") else (view.auto_exposure, view.exposure, view.contrast)
+        return engine.scene_version, id(color_map), view.color_by, view.show_potential, light
 
     def render_empty(self, canvas: ti.ui.Canvas, device: torch.device, ui: UiTiles | UiPlane | None = None) -> None:
         """Draws a frame without particles. It has the kind of picture that the others have, or GGUI would need time for

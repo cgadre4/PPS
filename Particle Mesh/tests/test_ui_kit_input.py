@@ -246,6 +246,35 @@ def test_slider_ends_are_exact_and_a_press_jumps():
     assert d.strength.get() == pytest.approx(1, rel=.05)        # the middle of 0.01..100 on a logarithmic scale
 
 
+def test_a_value_knows_when_it_is_in_a_hand():
+    """Also if the card goes away during the drag, and once for each press."""
+    d = Desk()
+    told = []
+    for value in (d.strength, d.size):
+        value.grabbed, value.released = lambda: told.append("grabbed"), lambda: told.append("released")
+    d.hold(at=d.on_track("strength", .2))
+    d.move(*d.on_track("strength", .4))
+    assert told == ["grabbed"] and d.ui.holding
+    d.let_go()
+    assert told == ["grabbed", "released"] and not d.ui.holding
+    d.hold(at=d.on_track("size", .2))
+    d.bar.visible = False
+    d.frame()
+    assert told == ["grabbed", "released"] * 2 and not d.ui.holding
+
+
+def test_a_dial_knows_it_too():
+    told, angle = [], SimpleValue("Angle", 0, 0, 360)
+    angle.grabbed, angle.released = lambda: told.append("grabbed"), lambda: told.append("released")
+    d = Desk()
+    d.ui.panels.append(Panel("dial", Rect(300, 100, 200, 120), [Dial("angle", Rect(16, 16, 168, 88), angle)]))
+    d.frame()
+    d.hold(at=d.ui.find("angle").centre())
+    assert told == ["grabbed"]
+    d.let_go()
+    assert told == ["grabbed", "released"]
+
+
 def test_a_press_on_the_knob_does_not_move_it():
     d = Desk()
     x, y = d.on_track("softening", d.softening.to_unit(1.5))
