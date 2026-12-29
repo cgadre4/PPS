@@ -77,8 +77,7 @@ def test_numbers_and_colors_are_the_same_picture(pictures, key, zoom):
     view = ViewState(show_potential=True) if key == "potential" else ViewState(color_by=key)
     for point_size in (0, 2):
         index, plain = pictures(view, zoom, potential=potential, point_size=point_size)
-        # The directions have more colours than there are numbers
-        assert isinstance(index, Indexed) == (key != "direction") and not isinstance(plain, Indexed)
+        assert isinstance(index, Indexed) and not isinstance(plain, Indexed)
         assert np.array_equal(colors_of(index), colors_of(plain))
 
 
@@ -87,6 +86,8 @@ def test_coarse_cells_are_never_numbers(pictures):
 
 
 def test_all_shades_fit():
+    """The directions once had 524,288 colours. So their 4K pictures were handed over as colours, 34 MiB in all, and the first
+    ones held up the app for half a second."""
     for mode in MODES.values():
-        if mode.hues is not None and mode.key != "direction":
+        if mode.hues is not None:
             assert len(shades(mode, RAMPS.get(0))) == MAX_COLORS

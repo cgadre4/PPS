@@ -6,6 +6,7 @@ In every mode the brightness of a place says how many particles there are, as in
 take the hue from what those particles have in common: a mean over the particles of a render cell, whose sums
 kernels.splat_sums makes. The hue is a row of a table of shades, the brightness its column.
 """
+import functools
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -22,8 +23,11 @@ from particle_mesh.view_state import ViewWindow
 
 AUTO = "auto"
 LEVELS = 256                    # brightnesses per hue: the sRGB grey with the same luminance
-HUES = MAX_COLORS // LEVELS     # rows of the modes with a single number
-ANGLES, FRESHNESS = 128, 16     # those of the directions: hues, and steps from grey to the full hue
+# No mode may have more rows: with more colours than there are numbers, a 4K picture has to be handed over as colours, which
+# is twice as much. Above 32 MiB GGUI's new memory for each picture sometimes takes over 100 ms
+HUES = MAX_COLORS // LEVELS
+# Those of the directions: hues, and steps from grey to the full hue. So few that they are dithered: see _flow_row
+ANGLES, FRESHNESS = 36, 7
 # More particles than this are not needed for a mean: of larger scenes only every so many-th is looked at
 MAX_SAMPLES = 25_000_000
 # The part of the palette that stands for the slowest to the fastest: its ends have hardly any hue
@@ -104,17 +108,32 @@ def _hues_of(color_map):
 
 def _flow_hues(color_map):
     """For every direction FRESHNESS rows, from grey to the full hue, all with the same luminance."""
-    full = _constant(CYCLIC.ramp[::len(CYCLIC.ramp) // ANGLES])(color_map)[:, None]
+    at = np.arange(ANGLES) * len(CYCLIC.ramp) / ANGLES
+    full = _constant(CYCLIC.ramp[at.round().astype(int)])(color_map)[:, None]
     grey = full @ const_tensor(LUMINANCE, color_map.device, torch.float32)[:, None]
     fresh = torch.linspace(0.0, 1.0, FRESHNESS, device=color_map.device)[None, :, None]
     return (grey + (full - grey) * fresh).view(-1, 3)
 
 
+# The order in which 4 x 4 cells beside each other are rounded up, as the value gets larger: all of them spread evenly
+DITHER = (0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5)
+
+
+@functools.lru_cache(maxsize=1)
+def _dither(width, height, device):
+    """(width, height) numbers from -0.5 to 0.5 to add before rounding: then the mean over 4 x 4 cells is that of the exact
+    values. Kept, because it is the same in every frame."""
+    tile = const_tensor(DITHER, device, torch.float32)
+    return ((tile + 0.5) / 16.0 - 0.5).repeat(-(-width // 4), -(-height // 4))[:width, :height]
+
+
 def _flow_row(means, top):
+    """The dither is mirrored for how fresh the hue is, or both numbers would be rounded up in the same places."""
     x, y = means
-    angle = torch.atan2(y, x).mul_(ANGLES / (2.0 * torch.pi)).round_().remainder_(ANGLES)
-    fresh = torch.hypot(x, y).mul_((FRESHNESS - 1) / (FULL_FLOW * top)).clamp_(max=FRESHNESS - 1).round_()
-    return angle.mul_(FRESHNESS).add_(fresh)
+    dither = _dither(*x.shape, x.device)
+    angle = torch.atan2(y, x).mul_(ANGLES / (2.0 * torch.pi)).add_(dither).round_().remainder_(ANGLES)
+    fresh = torch.hypot(x, y).mul_((FRESHNESS - 1) / (FULL_FLOW * top)).clamp_(max=FRESHNESS - 1)
+    return angle.mul_(FRESHNESS).add_(fresh.add_(dither.flip(0)).round_().clamp_(0, FRESHNESS - 1))
 
 
 def _flow_bar(at):

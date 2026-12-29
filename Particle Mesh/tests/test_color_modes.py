@@ -1,5 +1,6 @@
 """What the colours of the particles stand for: the sums over the cells, the hues, and which mode is shown when."""
 import dataclasses
+import math
 
 import pytest
 import torch
@@ -99,6 +100,19 @@ def blobs(first, second, charges=(1.0, -1.0)):
 def test_opposite_directions_have_opposite_hues(window):
     right, left = blobs((100.0, 0.0), (-100.0, 0.0))("direction", window)
     assert right[0] > 1.5 * right[1] and left[1] > 1.5 * left[0]            # red to the right, green or cyan to the left
+
+
+def test_the_directions_are_exact_on_average():
+    """There are only 36 hues and 7 steps of freshness, but the mean over 4 x 4 cells knows finer ones."""
+    for degrees, share in ((3.0, 0.31), (47.0, 0.55), (181.0, 0.9), (356.0, 0.12)):
+        angle = torch.full((64, 32), math.radians(degrees), device=DEVICE)
+        means = torch.stack((angle.cos(), angle.sin())) * share * color_modes.FULL_FLOW
+        rows = MODES["direction"].row(means, 1.0)
+        assert torch.equal(rows, rows.round()) and 0 <= float(rows.min()) and float(rows.max()) < 252
+        fresh, hue = rows % color_modes.FRESHNESS, (rows // color_modes.FRESHNESS) * 360.0 / color_modes.ANGLES
+        around = (hue - degrees + 180.0) % 360.0 - 180.0                    # 356 is next to 0
+        assert abs(float(around.mean())) < 0.5
+        assert float(fresh.mean()) / (color_modes.FRESHNESS - 1) == pytest.approx(share, abs=0.01)
 
 
 @pytest.mark.parametrize("window", [WINDOW, ViewWindow(100.0, 50.0, 2.0, 640, 360)], ids=["out", "in"])
