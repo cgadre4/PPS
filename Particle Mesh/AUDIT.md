@@ -1,312 +1,8 @@
-# Particle Mesh — Code Audit
+# Particle Mesh: what was measured, tried and rejected
 
-Audit date: 2026-10-15. Scope: every module (`main.py`, `engine.py`, `pm_solver.py`, `nbody_solver.py`, `potentials.py`, `mesh_renderer.py`, `circle_renderer.py`, `gui.py`, `camera.py`, `image_loader.py`, `colors.py`, `config.json`). I also benchmarked XPU options on the laptop (Intel Core Ultra X7 358H, **Arc B390 iGPU**, 16.7 GB shared, torch 2.13.0+xpu, Taichi 1.7.4).
+Every section is as old as its title says. The newest numbers are in §16, how it all works now is in §15. §1 to §5, the first audit of October 2026, are in [`docs/audit-early.md`](../docs/audit-early.md); comments like "AUDIT 2.3" in the code mean those. §6 to §13 are records of their time: many modules that they name have other names now, or are gone.
 
-> **Which version this audits.** The line references in §1–§4 point to the June 2026 copy of the code, which was backed up to Google Drive from the CUDA machine. The version committed in this repo is the August 2026 copy. That copy changes `main.py`, `engine.py`, `pm_solver.py`, `nbody_solver.py`, `mesh_renderer.py` and `config.json` (XPU/Vulkan backend selection, absolute config paths, a smaller config), so line numbers in those files will be off. The findings still apply unless noted. §5.2 reviews the August changes specifically.
-
-> **Package layout.** Since the October 2026 refactor the modules live in the `particle_mesh/` package (`engine.py` → `particle_mesh/physics/engine.py`, `mesh_renderer.py` → `particle_mesh/render/mesh_renderer.py`, `gui.py` → `particle_mesh/ui/panel.py`, `kernels_torch.py` → `particle_mesh/kernels/torch_impl.py`, and so on; AGENTS.md has the full table). File and line references in §1–§5 use the old flat names.
-
-Severity: **High** = wrong results, crash, or a feature that silently does nothing. **Medium** = wrong in some settings, or a large waste of performance. **Low** = minor, cosmetic, or code quality.
-
-"Verified" means I reproduced the behaviour or confirmed it in library source. Everything else comes from reading the code.
-
----
-
-## 1. Top findings
-
-| # | Sev | Finding | Where | Status |
-|---|-----|---------|-------|--------|
-| 1 | High | The FFT minimap is never displayed, but it is still computed every frame (on by default). **Verified.** | `main.py:365-394`, `mesh_renderer.py:175,185` | Done (PR #1) |
-| 2 | High | Coulomb in PM mode ignores the particle's own charge, so + and − particles accelerate identically. | `pm_solver.py:47-51` | Done (PR #1) |
-| 3 | High | Friction factor `(1 - friction*dt)` goes negative at high friction × time scale and blows up the velocities. | `pm_solver.py:50-51`, `engine.py:229-230` | Done (PR #1) |
-| 4 | High | N-body view ignores zoom: the culling and normalisation use screen pixels as world units. | `main.py:270-278`, `circle_renderer.py:21-22,46-47` | Done (PR #1) |
-| 5 | High | N-body mode has no particle cap after startup. One brush stroke spawns ~785k particles, which needs terabytes for the N×N matrices, so it OOMs or hangs. | `main.py:61-64,234-237`, `nbody_solver.py:24-39` | Done (PR #1) |
-| 6 | High | Mouse-wheel zoom and brush resize are dead code: Taichi 1.7.4 GGUI emits no wheel events. **Verified in source.** | `main.py:166-172` | Done (PR #6): dead code and legend hints removed |
-| 7 | Medium | The k=0 (mean) mode of the potential isn't zeroed. That adds a huge constant to φ, which wrecks float32 precision at large force range and washes out the potential view. | `potentials.py:39-47,79-88` | Done (PR #1) |
-| 8 | Medium | Forces are periodic (FFT) but particles are deleted at the edges, not wrapped. Mass near one edge pulls particles at the opposite edge. The GUI calls this mode "UNIVERSE WRAPPED". | `engine.py:198-206`, `gui.py:113` | Done (PR #3) |
-| 9 | Medium | Pressure is applied as acceleration `-P∇ρ^γ` rather than `-∇P/ρ`, so it explodes in dense regions. | `potentials.py:106-115` | Done (PR #5) |
-| 10 | Medium | Potential, field and bandpass views are wrong whenever `RENDER_CELL_SIZE ≠ 1` (the local `config.json` uses 2). | `main.py:283-296,380-381` | Done (PR #1, #2) |
-| 11 | Medium | Particle data is read 3–4 times per frame plus a GPU sync. At 100M particles that is about 6–7 GB of memory traffic per frame. | `engine.py:199-206`, `pm_solver.py`, `mesh_renderer.py:37-46` | Partial (PR #3): sync removed, cell sorting and a shared CIC stencil added; the single fused kernel is option B |
-| 12 | Medium | About 1 GB of redundant precomputed grids, and the kernel is stored as full complex when only half is used. | `potentials.py:12-25`, `pm_solver.py:69-74` | Done (PR #3, #6) |
-| 13 | High (XPU) | The August Arc port passes XPU tensors into Taichi Vulkan kernels. Taichi copies every argument to the CPU and back on every call. **Verified, measured.** | `pm_solver.py` (August copy) | Done (PR #3) |
-| 14 | Medium (XPU) | The port's Vulkan Poisson fallback (12 red-black Gauss-Seidel sweeps) is far from converged, so its gravity is effectively ~12-cell range. | same | Done (PR #3, removed) |
-| 15 | Low | Two diverged copies of the project, and neither is under working version control. | — | Done (repo `cgadre4/PPS`) |
-
----
-
-## 2. Correctness bugs
-
-### 2.1 FFT minimap never appears (High, verified)
-`MeshRenderer.render()` / `render_grid()` call `canvas.set_image(display_pixels)` first. `main.py` then calls `overlay_fft()`, which writes into `display_pixels`. In Taichi 1.7.4, `Canvas.set_image` immediately copies the field into an RGBA8 staging buffer (`taichi/ui/canvas.py:48` → `staging_buffer.to_rgba8`). Anything written to the field afterwards is overwritten by the next frame's full repaint.
-
-I reproduced this headlessly (`window.get_image_buffer_as_numpy()`). Written in `main.py`'s order, the overlay quarter stays at background value on every frame; written before `set_image`, it shows.
-
-Since `show_fft` defaults to `True` (it isn't in `config.json`), every frame pays for an extra full-grid `rfft2`, `abs`, sigmoid bandpass, resize and `log1p` for nothing.
-
-**Fix:** run the overlay before `set_image`. That means moving the PIP into `MeshRenderer` and drawing it between `render_color_kernel` and `set_image`. Also reuse the solver's `rho_k` (see 3.3) and refresh the thumbnail only every N frames.
-
-Smaller issues in the same block:
-- `interpolate(..., mode='bilinear')` without `antialias=True` aliases badly when shrinking 7680×3841 down to ~576×288. *Fixed in PR #7* (`antialias=True`, which XPU supports).
-- The mirrored half is built with a horizontal flip only. For a real input, |F(−k)| = |F(k)| is a point reflection, so the left half should be flipped in both axes (after `fftshift`).
-
-### 2.2 PM Coulomb ignores the sign of the charge (High)
-`scatter_mass_kernel` deposits `mass[p]` (±1 in Coulomb mode), so φ is a charge potential. But `gather_and_integrate_kernel` applies `vel += F * dt` with no `* mass[p]`, so a negative charge is pushed the same way as a positive one. The N-body path gets this right: `nbody_solver.py:87-88` multiplies by `masses`.
-
-**Fix:** pass `mass` into the gather kernel and scale `fx, fy` by `q_p` when the potential is Coulomb. A mass/charge-to-mass factor works for all potentials.
-
-Related issues:
-- `add_galaxy` (`engine.py:142`) and `load_particles_from_array` (`engine.py:177`) always set `masses = 1`, so particles spawned in Coulomb mode are all positive. Randomise ±1 when `potential_type == 'coulomb'`.
-
-### 2.3 Friction can flip velocities and blow up (High)
-`vel = (vel + a*dt) * (1 - friction*dt)`. The friction slider goes up to 5, and the time-scale slider up to 10² gives dt = 0.83, so the factor reaches −3.2. Velocities then flip sign and grow every step. The same formula appears in the N-body path.
-
-**Fix:** `damp = exp(-friction*dt)`, computed once on the host and passed as a float.
-
-### 2.4 N-body circles don't zoom (High)
-`main.py:275-276` passes `camera.width, camera.height` (screen pixels). `CircleRenderer` uses them both as the world-space culling window (`circle_renderer.py:46-47`) and as the normalisation divisor (`:21-22`). Zooming therefore only shifts `cam_x/cam_y`. The view never scales, and culling is wrong at any zoom other than 1.
-
-**Fix:** pass `camera.width / camera.zoom`, `camera.height / camera.zoom`.
-
-### 2.5 N-body mode has no runtime particle cap (High)
-The 10,000 cap only applies to `initial_particles` (`main.py:61-64`). The brush spawns `π·r²·density` particles per frame, which is 785k at the defaults. The N-body solver builds about ten dense N×N float32 tensors (`diff`, `dx`, `dy`, `r_sq`, `r`, `screening`, `factor`, …). That is already ~4 GB at N = 10k, and it grows with N².
-
-**Fix:** enforce an N-body cap in `add_galaxy` / `load_particles_from_array`. Then tile the computation in blocks of rows (see 3.5) so memory is O(N·block).
-
-### 2.6 Mouse wheel does nothing (High, verified in source)
-`taichi/ui` contains no wheel/scroll handling in 1.7.4. GGUI events have no `delta` attribute (that belongs to the legacy `ti.GUI`), and `getattr(ti.ui, 'WHEEL', 'Wheel')` just returns the fallback string. Scroll-to-zoom and scroll-to-resize never fire. Only the Z+drag, arrow-key and slider fallbacks work. The hotkey legend in `gui.py:244-245` advertises scroll.
-
-**Fix:** remove the branch and update the legend, or switch to a windowing layer that reports scroll (see §5, option B).
-
-### 2.7 The potential's mean (k = 0) term isn't removed (Medium)
-For gravity and Coulomb, `K_k[0,0] = ∓G/λ²` with λ = 1/force_range. After `irfft2`, φ gets a constant offset of `G·M_total/(λ²·H·W)`.
-
-- With the shipped config (G = 1, 100M particles, 7680² grid, range 100), the offset is ≈1.7×10⁴. At the slider maximum (range 8192) it is ≈1.1×10⁸, where the float32 spacing is 8. `torch.gradient` then differences values that are quantised in steps of 8, which adds noise of up to ~4 units per cell to every force. That is significant for small clumps.
-- The potential view plots `log10|φ|`, so the offset dominates the image and the view is close to uniform.
-- `denom_safe[0,0] = 1e-8` only triggers when λ² < 1e-8. At range 8192, λ² ≈ 1.49e-8, so the guard doesn't fire.
-
-**Fix:** set `K_k[0,0] = 0` (the standard zero-mean condition for periodic Poisson solves). For harmonic and LJ the k = 0 term is also a pure constant and can be zeroed too.
-
-### 2.8 Periodic forces with non-periodic particles (Medium)
-**Fixed** in the XPU port, which takes the truly periodic option. Positions wrap after each drift, CIC wraps its neighbour indices, N-body uses minimum-image displacements, and forces use periodic central differences. Particles are no longer deleted at the edges, which also removes the per-frame `.item()` sync. `reflective_walls` is unchanged.
-
-*Status, 2026-10-16:* the isolated option is now the default `open` boundary. Particles that leave the mesh are deleted (one sync per step), and the field is a zero-padded square FFT of side 2·max(W, H) with the free-space kernel. `reflective_walls` uses the same isolated solve, so the opposite-wall pull is gone. `periodic` is still available. Measured cost: the step goes 5.7–6.0 → 12.9–14.0 ms at 1M on 2048², and 19.5–21.7 → 52.6–55.7 ms on 4096².
-
-*Status, 2026-12-10:* `periodic` was removed at the user's request (nothing may wrap across an edge), so the isolated `open` boundary is the only one. The pressure smoothing, which still used an unpadded (wrapping) FFT, now smooths the padded spectrum too (§10).
-
-The FFT treats the universe as a torus, but in `wrap_delete` mode particles that leave are deleted. Near an edge, a particle feels the periodic image of mass on the opposite side. The CIC scatter also clamps rather than wraps (`pm_solver.py:14-15,38-39`), which piles the outermost half-cell of mass onto the edge cells.
-
-Pick one model:
-- **Truly periodic:** wrap positions (`pos %= universe`) and wrap the CIC neighbour indices (`(i+1) % W`). There's no need to delete particles, which also removes the per-frame compaction and sync (3.2).
-- **Isolated:** zero-pad the grid to 2W×2H for the FFT (Hockney–Eastwood). Each FFT is about 4× the size, but nothing wraps.
-
-The current hybrid is neither. At minimum, rename the "UNIVERSE WRAPPED" button.
-
-### 2.9 Pressure force has the wrong form (Medium)
-**Fixed** (PR #5): `a = -∇P/ρ` on a Gaussian-smoothed number density per unit area, with a density floor. In Coulomb mode it uses a separate `|mass|` deposit and is gathered without the charge factor. Measured: a 100× denser clump of the same shape gets a 1.11× push (before, ~100×).
-
-`compute_pressure_forces` returns `-P·∇(ρ^γ)` and adds it straight to the acceleration field. Physically, acceleration is `-∇P/ρ = -K·γ·ρ^(γ-2)·∇ρ`. For isothermal gas (γ = 1) that is `-K·∇ln ρ`. The current form scales with the local density, so dense clumps get enormous kicks while diffuse gas gets almost none.
-
-The raw CIC density is also noisy (shot noise), and its gradient is noisier still.
-
-**Fix:** divide by `max(ρ, ε)` and smooth the density first. A Gaussian filter in k-space is free here, because `rho_k` is already computed.
-
-### 2.10 Advanced views break when `RENDER_CELL_SIZE ≠ 1` (Medium)
-**Fixed** on branch `fix/render-cell-size-views`: `build_view_grid()` (then in `main.py`, now `particle_mesh/render/viewport.py`) scales by `RENDER_CELL_SIZE` and samples at render-cell centres. The minimap sizing part was fixed in PR #1.
-
-`main.py:291-292` computes `world = screen_x / zoom + cam_x` with `screen_x` in render cells, not pixels. With `RENDER_CELL_SIZE = 2` (the setting in `C:\Python Dev\PPS\Particle Mesh\config.json`), the potential, bandpass and field views show the wrong quarter of the screen at 2× scale.
-
-The minimap size (`main.py:380-381`) is also in pixels but is written into a render-cell-sized buffer.
-
-**Fix:** `world_gx = (screen_x + 0.5) * RENDER_CELL_SIZE / zoom + cam_x` (same for y), and divide the minimap size by `RENDER_CELL_SIZE`.
-
-### 2.11 PM and N-body don't match for the same slider values (Low/Medium)
-**Fixed** (PR #5):
-- Both solvers use `|a| = G·m/r`. The PM kernel is `-2πG/(k²+λ²)/cell_size²`.
-- Harmonic uses 1/N mean-field scaling in both solvers.
-- The softening slider is relabelled "Force Softening Length".
-- Measured PM vs N-body: gravity and Coulomb within 0.7%, harmonic within 0.2%.
-- Default G is retuned from 1.0 to 0.64, keeping the default PM scene's strength.
-- *2026-10-16:* every PM kernel except periodic gravity/Coulomb is now built from the N-body force law (`potentials.attraction`), so screening matches as well. Two bugs fixed: PM harmonic springs turned repulsive beyond 2·range (the potential was screened instead of the force), and N-body Lennard-Jones had its sign flipped (core attracted, tail repelled). The N-body LJ `vel *= 0.99` per step (frame-rate dependent hidden damping) is removed. The force-range default is now "off" (no screening), i.e. the pure 2D law.
-
-- **Gravity/Coulomb:** PM solves ∇²φ = Gρ, giving `|g| = G·M/(2π r)`. N-body uses `G·m·dx/r²`, giving `|g| = G·M/r`. The same G is therefore 2π stronger in N-body.
-- **Harmonic:** N-body divides by N (`nbody_solver.py:57`); PM does not.
-- **Units:** PM deposits mass per cell, not per unit area, so changing `PHYSICS_CELL_SIZE` silently rescales every force by `cell_size²`. Divide `density_grid` by `cell_size**2`.
-- **Softening:** the GUI calls it "Plummer" (`gui.py:125`), but PM uses a Gaussian `exp(-k²s²/2)`. Only N-body is Plummer.
-
-### 2.12 Spawned galaxies aren't in equilibrium (Low)
-**Fixed** (PR #5):
-- Spawn speeds are `sqrt(G·M(<r)·(κr)K₁(κr))`, which includes the force-range screening.
-- The spawn-velocity slider is now a multiple of the orbit speed: range −2…2, default 1.
-- Measured: a 200k-particle disk keeps its median radius within 7% over 1 s (+20% by 2 s, from the screening approximation). At rest it collapses to 39%.
-- *PR #7:* replaced the analytic formula with the measured field, `v = sqrt(r·a_inward)`, from a real field solve (PM) or the N-body solver. Disks now hold their median radius within **0.5% over 2 s**, in both dense-core and uniform modes.
-
-`orbital_speed = sqrt(|G|·100/(r+10))` (`engine.py:131`) is an arbitrary profile. For the 2D PM law, the circular speed is `v² = G·M(<r)/(2π)`. For the "dense core" distribution (r uniform), M(<r) = count·r/R, so `v = sqrt(G·count·r/(2π·R))` (divided by cell_size² once 2.11 is fixed). The current formula makes disks either fly apart or collapse depending on brush size and density. `spawn_vel` then multiplies whatever the result is.
-
-### 2.13 Smaller issues
-**Fixed** (PR #6):
-- the image list is cached, with a "Rescan Images" button;
-- view and bandpass slider ranges come from `config.json`;
-- the unused `show_fft_panel` is gone;
-- the Coulomb colour tensors are created once;
-- `image_loader` reports when an image yields no particles.
-
-Not changed: `time.sleep` throttling (the project now runs on Python 3.13, with high-resolution timers), and `dt` from the target frame time (kept deliberately for deterministic steps; documented in AGENTS.md).
-
-- `gui.py:91-94, 235-237`: the view and bandpass sliders hard-code their ranges (−5…15, 0…5) and ignore the `config.json` ranges, which differ.
-- `gui.py:202-205`: five `glob.glob` calls per frame, which is a filesystem query 120 times a second (much worse when run from a Google Drive virtual disk). Cache the list and add a "Rescan" button.
-- `gui.py:15`: `show_fft_panel` is never used.
-- `main.py:414-417`: `time.sleep` FPS throttling. On Python 3.10 on Windows (the `__pycache__` is cp310), sleep granularity is about 15.6 ms, which caps the frame rate near 64 FPS when the target is 120. Python 3.11+ uses high-resolution timers.
-- `main.py:120`: `dt` comes from the *target* frame time, not the measured one, so the simulation runs in slow motion whenever FPS drops. That may be intentional (deterministic steps), but it isn't documented.
-- `main.py:258-259`: two small host→device `torch.tensor` uploads per frame in Coulomb N-body rendering. Hoist them out of the loop.
-- `image_loader.py`: if the image has very few bright pixels, `total_spawn == 0` returns `None` silently.
-
----
-
-## 3. Performance and memory
-
-### 3.1 Memory footprint at the shipped config (100M particles, 7680² grid)
-**Fixed** (PR #3, #6):
-- `kx_grid`/`ky_grid` are gone, and one `k_sq` in rfft2 layout is shared.
-- The distance grid is built on demand only.
-- Kernels are built directly in rfft2 layout: real float32 for gravity/Coulomb, `rfft2` for harmonic/LJ.
-- `K_eff` (kernel × softening) is cached.
-
-At 7680² that removes ~1.2 GB of persistent grids.
-
-| Item | Size |
-|------|------|
-| `pos`, `vel` (float32, MAX_PARTICLES×2), `masses` (int8) | 1.7 GB |
-| `PotentialsManager` `kx_grid`, `ky_grid`, `k_sq`, `r` | 0.94 GB (only `k_sq` and `r` are used after init, and `k_sq` duplicates the solver's) |
-| `ParticleMeshSolver` `k_sq`, `density_grid` | 0.47 GB |
-| `K_k` stored as full complex64 from `fft2` | 0.47 GB (only half the columns are ever used; gravity/Coulomb kernels are purely real) |
-| Per-step temporaries: `rho_k`, `phi_k`, `gaussian`, `phi`, `fx`, `fy` | ~1.5 GB churn |
-
-Savings:
-- Drop `kx_grid`/`ky_grid`, share one `k_sq`, and build `r` only when building a harmonic or LJ kernel.
-- Store `K_k` in `rfft2` layout, as real float32 for gravity/Coulomb: 0.12 GB instead of 0.47 GB, and real×complex multiplies.
-- Precompute `K_eff = K_k · exp(-k²s²/2)` with `K_eff[0,0] = 0`. Rebuild it only when G, range or softening change. That removes one `exp` pass and one complex multiply per step.
-
-### 3.2 Particle memory traffic dominates
-Per frame at N = 100M:
-
-| Pass | Traffic |
-|------|---------|
-| Boundary mask: reads `pos` and builds four 100 MB bool temporaries, then `.all().item()` | ~1.2 GB + a **GPU→CPU sync every frame** |
-| Scatter: reads `pos`, `masses` | 0.9 GB |
-| Gather + integrate: reads and writes `pos`, `vel` | 3.2 GB |
-| Render scatter: reads `pos` | 0.8 GB |
-
-That totals about 6 GB, roughly 6 ms of pure DRAM time even on a ~1 TB/s RTX 4090. The random-access atomics make it worse, so 120 FPS at 100M isn't reachable regardless of the solver.
-
-Fixes:
-- **Fuse integrate + boundary + next-step deposit + render splat** into the single gather kernel. After moving a particle, wrap or reflect it, `atomic_add` it into next step's `density_grid`, and if it's on screen, into `visual_density`. Particle traffic per frame drops to one read and one write (~3.3 GB).
-- **Remove the per-frame `.item()`.** With periodic wrapping (2.8) nothing needs deleting. Otherwise, compact every N frames or on demand.
-- **Sort particles by cell periodically.** The 7680² grid is 236 MB, far larger than any GPU cache, so CIC scatter and gather are cache-miss bound. Measured on the Arc B390 at 16M particles on a 4096² grid: sorting cut scatter from 103 ms to 39 ms and gather from 140 ms to 78 ms. One argsort plus permute costs 81 ms, so doing it every ~50 frames is nearly free. The same applies on CUDA.
-
-### 3.3 Redundant FFTs
-**Fixed** in the XPU port: the solver keeps `rho_k`, which the minimap and bandpass view reuse. The softened kernel `K_eff` is also cached instead of recomputing `exp` every step.
-
-`main.py` recomputes `rfft2(density_grid)` for the bandpass render view and again for the FFT minimap, on top of the solver's own forward FFT. Keep `rho_k` on the solver (it's already computed in `solve`) and reuse it. The bandpass mask code is also duplicated verbatim (`main.py:311-320` and `366-375`); extract it into one function and cache the mask until the sliders change.
-
-### 3.4 Force differencing
-**Fixed** (PR #3): periodic central differences with `torch.roll` when the boundary is periodic.
-
-`torch.gradient` allocates two new grids and uses one-sided differences at the edges, which doesn't match the periodic solve. Use either a periodic central difference with `torch.roll`, or a single fused kernel that writes `fx`/`fy` in place. Spectral differentiation (`i·k·φ_k`) is exact but needs two inverse FFTs, so only consider it if accuracy matters more than speed.
-
-### 3.5 N-body solver
-**Fixed** (PR #6): row-tiled pairwise computation with separate x/y arrays and in-place ops.
-
-| Particles | Before | After |
-|---|---|---|
-| 10k | 3.35 GiB, 180 ms | 0.13 GiB, 146 ms |
-| 20k | 13.4 GiB, 842 ms | 0.13 GiB, 630 ms |
-
-Skipping the screening at maximum range was *not* done: `exp(-r/8192)` is still 0.6 at r = 4096, so skipping it would change the physics. The cap stays at 10k because the solver is speed-bound on the iGPU; it's configurable.
-
-- **Memory:** about ten dense N×N tensors. Process the target particles in row blocks (e.g. 1024–4096 rows) against all sources, so memory is O(N·block) and N = 50k+ becomes feasible.
-- **Cost:** `screening = exp(-r/range)` is always computed, even when the range is at its maximum. Skip it when `range ≥ universe size`.
-
-### 3.6 Kernel rebuilds while dragging sliders
-**Fixed** (PR #6): sliders call `engine.request_kernel_rebuild()`. The rebuild runs once the value has been still for 0.15 s.
-
-Every frame that a G, range, spring or LJ slider moves rebuilds the kernel. For harmonic and LJ that means a full-grid `fft2` (472 MB of complex output) plus several 236 MB temporaries such as `r**2` and `(σ/r)^12`. Rebuild on slider release, or at most every ~100 ms.
-
----
-
-## 4. Code quality and maintainability
-
-- **Two diverged copies.** At audit time, the June Google Drive copy and the August laptop copy had drifted apart, and neither was under version control. *Resolved:* the August copy is now this repo. The Google Drive copy (`GDrive\Documents\Scripts\PPS\Particle Mesh`) is stale; don't put a `.git` folder there, because Google Drive syncing can corrupt it.
-- **Relative `config.json` paths and import-time side effects.** `main.py`, `engine.py` and `mesh_renderer.py` each load the config with a relative path. `mesh_renderer.py` and `circle_renderer.py` allocate Taichi fields at import. One `config.py` with an absolute path (the August copy already does the path part) plus lazy field allocation would make the modules importable in tests.
-  - *Status, PR #6:* `config.py` is now the only reader of `config.json`.
-  - *Status, PR #7:* fields are now created by their owners after `ti.init()`, so modules import in any order (`tests/test_imports.py`).
-  - *Status, package refactor:* `particle_mesh/settings.py` reads the config (typed `SETTINGS`), and `main.py` no longer initialises Taichi at import; `runtime/bootstrap.init_taichi()` is the single, idempotent initialisation point.
-- **`main.py` does too much.** Input handling, view resampling, colouring and overlays all live in one 420-line loop. Move the PM view and overlay logic into `MeshRenderer` (which also fixes 2.1), and keep the key edge-trigger state in a dict.
-  - *Status, PR #6:* the PM views, minimap, bandpass and arrows moved into `MeshRenderer.render_pm`, and `main.py` dropped ~110 lines.
-  - *Status, PR #7:* the input edge-trigger flags are replaced by a `KeyEdges` helper.
-  - *Status, package refactor:* `main.py` is a ~30-line entry point. The loop is `particle_mesh/app.App.frame`; input is `ui/input.InputController`, N-body colouring is `CircleRenderer.render_nbody`, and overlays are `render/overlays.BrushOverlay`.
-- **No tests.** *Resolved (PR #4 onwards): `tests/`, run with `uv run pytest`, all headless.* Taichi's `ti.cpu` arch plus CPU tensors runs the real kernels with zero-copy, so headless physics checks are cheap:
-  - Two-body force against the analytic 2D law, for PM and N-body: this catches the 2π mismatch.
-  - Total momentum stays ~0 for a symmetric configuration.
-  - Coulomb: an opposite-charge pair attracts and a like-charge pair repels in both solvers: this catches 2.2.
-  - Damping never flips velocity sign: this catches 2.3.
-- **Dependencies are undeclared here.** The parent `C:\Python Dev\PPS\pyproject.toml` lists `opencv-python`, `pygame` and `torchvision`, which this project doesn't import (they may be for `Ep1/`). `Pillow` and `tkinter` are used lazily.
-
----
-
-## 5. Running efficiently on Intel XPU (Arc B390)
-
-### 5.1 What's on this machine
-- torch **2.13.0+xpu** in `C:\Python Dev\PPS\.venv`. `torch.xpu.is_available()` is True: B390, 96 EUs, 16.7 GB shared memory, 16 MB last-level cache. oneMKL SYCL DFT is installed, so `torch.fft` runs on the GPU.
-- Taichi **1.7.4**, which has **no XPU backend**. On Intel it runs on **Vulkan** (verified working on the B390).
-- `triton_xpu` 3.7.2 is installed, but **`torch.compile` fails**: "Failed to find C compiler". No MSVC or clang is installed.
-
-### 5.2 Why the August port is slow (verified)
-`taichi/lang/kernel_impl.py:777-785`: if a torch tensor's device is anything other than `cpu` (or `cuda` on the CUDA arch), Taichi copies it to a CPU tensor before the launch. The Vulkan runtime then uploads it, runs the kernel, downloads the result, and a callback copies it back to the XPU tensor. That happens **for every ndarray argument on every kernel call**. The August port keeps `pos`, `vel` and the grids on XPU and calls Taichi kernels on them several times per frame.
-
-Measured: scatter on an XPU tensor with 1M particles on a 1440² grid takes **9.45 ms per call**. The same kernel on Taichi-owned Vulkan ndarrays does **4M particles in 2.44 ms**, about 15× faster per particle.
-
-The port also has these problems:
-- The Vulkan red-black Gauss-Seidel fallback runs 12 sweeps from φ = 0 each step. Information travels about one cell per sweep, so gravity is truncated to ~12 cells. It also uses Dirichlet (φ = 0) edges and ignores G, force range, softening and potential type.
-- Its Taichi N-body kernel uses `dx/r³` (3D gravity), while the torch path uses `dx/r²` (2D).
-
-### 5.3 Benchmarks on the B390 (ms per call)
-| Stage | 1M / 2048² | 4M / 2048² | 16M / 4096² | 32M / 4096² |
-|---|---|---|---|---|
-| torch eager XPU: CIC deposit (`index_add_`) | 2.7 | 11.6 | 105 (39 sorted) | 207 |
-| torch eager XPU: FFT solve + gradient | 5.6 | 5.5 | 22.6 | 23.0 |
-| torch eager XPU: gather + integrate | 3.4 | 18.5 | 77–140 (78 sorted) | 149 |
-| Taichi **Vulkan** scatter (Taichi-owned ndarrays) | — | 2.4 | 27.4 | — |
-| Taichi **Vulkan** gather + integrate | — | 3.1 | 15.1 | — |
-| Grid hand-off Vulkan ↔ XPU via host (density down, fx/fy up) | — | 18.0 | 94.6 | — |
-
-The 2048² grid is 16 MB and fits the B390's 16 MB last-level cache; 4096² doesn't, which explains the jump in cost. Reading back a finished RGB frame from XPU costs **1.96 ms** at 2880×1800 and **0.55 ms** at 1440×900. `canvas.set_image()` accepts a NumPy `uint8` array, so presenting a torch-rendered frame through GGUI is cheap.
-
-Takeaways:
-- Taichi's generated particle kernels are **4–6× faster** than eager PyTorch. Eager PyTorch creates many N-sized temporaries and int64 index tensors.
-- The XPU FFT (oneMKL) is fast.
-- Moving grids between Taichi Vulkan and torch XPU goes through the CPU and costs more than everything else combined.
-
-### 5.4 Options
-**A. Now, no installs: pure torch on XPU, no Taichi compute.** Rewrite the four Taichi compute kernels (scatter, gather + integrate, render splat, colormap) as torch ops (`index_add_`, gather indexing, LUT lookup). Keep Taichi only for the GGUI window on Vulkan, and present with `canvas.set_image(img.cpu().numpy())`. Expected physics cost per frame: ~12 ms at 1M particles / 2048², ~36 ms at 4M. That is playable at 1–2M particles. Add periodic sorting (3.2) for larger grids.
-
-**B. Recommended: torch XPU + Triton kernels.** Install **Visual Studio 2022 Build Tools (C++ workload)**. Triton's Windows XPU backend needs a host C compiler, and PyTorch's Intel GPU guide lists MSVC for `torch.compile` on Windows. Then:
-- Write the hot particle passes as `@triton.jit` kernels that operate directly on XPU tensors, with zero copies:
-  - one fused "gather → kick → drift → wrap → deposit next density → splat visible" kernel;
-  - a colormap kernel.
-  Alternatively, `torch.compile` the torch version from option A.
-- Keep the FFT in `torch.fft` (oneMKL).
-- Keep GGUI only as the window: one ~0.5–2 ms frame readback, and Taichi never sees an XPU tensor.
-
-Native GPU kernels with atomics should be roughly as fast as the Taichi Vulkan numbers above. My estimate is ~12–15 ms per frame at 4M particles / 2048² (60+ FPS), but that is an extrapolation until the compiler is installed and it's measured.
-
-**C. All-Vulkan Taichi.** Particles, rendering and the Poisson solve all live in Taichi Vulkan, so nothing crosses devices. That needs a hand-written Taichi FFT (power-of-two grid; roughly 22 radix-2 passes at 2048²) or a periodic multigrid solver, which can't do the arbitrary LJ/harmonic kernels. You'd own and maintain that FFT, so I'd only take this route if you want to drop PyTorch.
-
-**Not recommended:**
-- The current hybrid (XPU tensors into Taichi kernels).
-- Intel Extension for PyTorch (IPEX). Upstream torch-xpu already provides everything used here.
-
-### 5.5 Suggested config for the B390
-`PHYSICS_GRID_W/H = 2048`, `PHYSICS_CELL_SIZE = 1`, `MAX_PARTICLES ≈ 4–8M`, `initial_particles ≈ 1–2M`, window 2880×1800 with `RENDER_CELL_SIZE = 1` (or 2 for speed once 2.10 is fixed), `show_fft = false` until 2.1 is fixed. Remove Taichi's `device_memory_fraction`; it only applies to CUDA.
+"Verified" means reproduced, or confirmed in the source of the library.
 
 ---
 
@@ -856,87 +552,9 @@ What each change gave. Pairs of runs that alternate, before and after; 3840×216
 - **Erasing** takes the erased particles' share out of the density (`park_disk_kernel`) and then sets the nodes that only they can have touched to exactly 0 (`tidy_disk_kernel`), so that no rounding is left where nothing is.
 - **N-body** no longer waits for the number of its escapes in every step.
 - **The picture as numbers** (`display.INDEXED_IMAGE`): every kind of picture is a table of colours and a number for each pixel. GGUI copies an image twice on the CPU, 33 MB each at 4K. Two 16-bit numbers per texel and the table in the last rows of the same image are 17 MB; a fragment shader of our own looks the colours up (`render/ggui_window.py`, which has the GLSL and puts the SPIR-V together). It is only used with exactly the shader of Taichi 1.7.4 in place, at render x1, and for at most 64,512 colours: the directions have more and stay RGBA. Both ways give the same pixels (`test_indexed_image.py`).
-- **The brush ring** was painted into the host image just before GGUI got it, since the upload of GGUI's lines waited for the GPU in every frame. Now the shader draws it (next section).
+- **The brush ring** was painted into the host image just before GGUI got it, since the upload of GGUI's lines waited for the GPU in every frame. Now the shader draws it (§16).
 - **The picture:** a million particles are drawn as dots, which costs 0.43 ms and makes the scene twice as bright instead of a dark grain. At 100M the middle of the ramp is darker. Render x4 and the view from far away show thin areas instead of one flat red, Silver has hues for the speed, the Lennard-Jones potential is no longer white, and its atoms are larger. The numbers of the legend are densities also where dots are drawn; with the largest dots they were 33 times too high at zoom 1, and more zoomed out. Contrast of the 99th percentile, after 30, 180 and 700 frames: 13.4 / 14.7 / 11.6 at 1M, 16.6 / 13.7 / 16.4 at 100M, 9.2 / 10.2 / 8.6 with N-body; at most 0.34 % clipped.
 - **N-body starts with other forces** (`nbody_sliders`), or its galaxies would stand still.
-
-### The interface in the window's shader (2026-12-28)
-
-Our own cards have replaced the ImGui panel (next section). The shader that looks up the colours of the picture draws them too, with the brush ring, at every render multiplier and for pictures in colours as well as in numbers.
-
-- **Tiles** (`render/ui_tiles.py`): the interface is cut into tiles of 8 x 8 pixels, and each different one is kept once, in an atlas behind the picture in the same image. With all cards of the mock-up screen (now `tests/ui_sample.py`) that is 2.2 MB at 4K instead of 33. The atlas has room for what comes and goes, 1,200 tiles times the scale. When it is full after all it grows by a quarter, which is a new texture: the slowest frame after that took 11.8 ms at 1M (median 10.5) and 8.8 ms with N-body (4.9).
-- **Layers:** menu, tooltip, messages and overlay have maps of their own, so that showing one changes nothing else. A layer is painted once, and the shader fades it with one number (`UiTiles.place`).
-- **Glass** (`render/glass.py`): every fourth pixel both ways, averaged in linear light and blurred by 32 pixels, 1/256 of the picture. Made again in every 4th frame, in every 2nd while the view moves: every 4th showed as steps in a pan.
-- **Without our shader** (another version of Taichi, or `display.UI_COMPOSITOR: "torch"`) `render/compose.py` blends the same with torch. The tests compare the two; they are at most one level apart.
-
-What it costs, against a frame without any interface (4K, offscreen, median of the paired differences of alternating blocks of 30 frames, with their quartiles):
-
-| | Cards | Glass | A slider is dragged |
-|---|---|---|---|
-| 1M (40 pairs; drag 20) | +0.13 [-0.10, +0.26] | +0.14 [+0.01, +0.39] | +0.25 [+0.15, +0.40] |
-| 100M (16) | -0.08 [-0.50, +0.28] | +0.02 [-0.49, +0.76] | |
-| N-body, 25,000 (20) | +0.08 [+0.01, +0.21] | | +0.09 [-0.05, +0.32] |
-| N-body, 8,000 (50; drag 30) | +0.25 [+0.10, +0.40] | | +1.18 [+0.98, +1.28] |
-
-Targets were 0.15 for the cards, 0.25 with glass and 0.6 for the drag. **Both were missed with 8,000 bodies**, where the CPU is what the frame waits for. The cards cost what the larger image costs GGUI: as many empty texels take as long. Of the drag, 0.4 ms are the painting of the slider and 0.35 its tiles.
-
-### The cards in place of ImGui (2026-12-28)
-
-`App.frame` offscreen at 4K, medians of the paired differences from `master`, whose panel is open too, with the range of all pairs. Negative is faster. 16M was measured before the cards took turns, and the rows with 25,000 bodies or hidden panels before a click counted towards the 2 ms.
-
-| | Difference in ms | Target |
-|---|---|---|
-| 100M (9 pairs) | -2.41 [-3.56, -1.41] | -1.5 |
-| 16M (7) | -0.67 [-1.60, -0.39] | -0.4 |
-| 1M (9) | -0.34 [-1.72, +0.48] | -0.4: **just missed**. Four runs gave -0.52, -0.28, -0.40 and -0.34 |
-| N-body, 25,000 (9) | -0.03 [-0.24, +0.07] | +0.15 |
-| N-body, 8,000 (9) | +0.37 [+0.03, +0.73] | +0.25: **missed**. +0.30 in the run before |
-| the same two, panels hidden (9) | -0.02 and -0.03 | +0.15 |
-
-- **While nothing is done** the cards take turns: each is asked in one of 4 frames whether it shows something else now. To ask all of them in every frame took 0.15 ms, now it is 0.09. Within one run, open cards cost 0.06 ms more than hidden ones with 8,000 bodies, so most of the 0.37 is not explained by what the cards do.
-- **A change of the layout** is painted within 2 ms per frame, what the click itself took included, and shows when all of it is ready: after 20 to 60 ms, and 60 to 300 after a change of the force (the longer times probably because the legend is read again only every 0.25 s). A card behind it stays as it was until then. The interface then takes 2 to 5 ms in a frame. The target was no frame more than 4 ms over the median. Menus, folds, messages and the overlay keep it at 1M. With 8,000 bodies single frames are up to 5 ms over.
-- **A change of the force** misses it with the mesh solver: one frame is 17 to 27 ms longer. 9 to 13 ms of that are the CPU's part of the new kernel, made by the same code as in `master`, about 5 are waited for when the picture is shown, and the rest is the interface. With N-body the first change to Coulomb, which gives out charges, is 11 to 15 ms over, the others 5 to 8.
-- **Menu, messages and overlay** are at their full strength 125 to 170 ms after the click (target 150), of which 120 are the fade.
-
-### The first seconds (2026-12-28)
-
-The window says what it is waiting for: one frame with a card, 2.4 s after the start, then `engine.warm_up`. The first frame of the scene follows after 5.1 s (5.0 to 5.1 without the card), and about 20 s later (an estimate) where no kernels have been compiled yet. **The window does not react in between.** Taichi compiles on the thread that calls it, a second one is not safe, and Windows may put "not responding" into the title if it is clicked meanwhile.
-
-### Small states (2026-12-28)
-
-Looked at as pictures of the running app, at 3840×2160, 2880×1800 and 1920×1080 (not every state at every size): both solvers, all forces but the springs, paused, full, 100M, the potential, the frames before the first legend, a resolution that is being prepared, no undo, and an empty world. What was wrong:
-
-- "1 FPS, 677 ms" was the first number to read, because the first frames are slow. They do not count any more.
-- Without a legend its card was shorter, so the bar of the tool jumped with the first stroke in an empty world. The card keeps its size now, grey and without numbers.
-- An empty world was a black window. It says what to do now, and the mouse goes through the words.
-- With undo turned off, its button said that there was nothing to undo. Now it says who turned it off.
-
-Painted disks that turn fade out over the outer 15 % of their radius. `test_strokes.py` holds unchanged: a disk keeps its median radius within 3 %.
-
-### Pictures that become particles (2026-12-28)
-
-Choosing a file, reading it and making the points are jobs of one thread (`ui/image_loader.py`); before, the program stood still meanwhile. The points go to the device through one pinned buffer, at most a million per frame (8 MB, copied in under a millisecond). A picture is one level of the undo history, recorded when its first piece arrives. Undo or Esc before that only takes it back. An edit while it arrives adds the rest first, because otherwise the history would hold half a picture.
-
-Python lets only one thread run at a time, so what counts is for how long one call of the thread keeps the others out. Freeing or copying 24 MB at once is a millisecond. The picture is therefore turned into brightness and resampled 64 to 100 rows at a time, and Pillow's memory goes back in blocks of 16 MB.
-
-A picture of 24 megapixels, 1M particles, 4K, density 1 and 2, JPEG and PNG, 16 rounds, offscreen. The target was that no frame takes 3 ms more than the median:
-
-| | Time | Frames over 3 ms | The worst |
-|---|---|---|---|
-| nothing going on | | 5 of 9,600 | +3.4 |
-| reading | 0.9 s (JPEG), 1.8 s (PNG) | 4 of 2,444: **just missed** | +4.0 |
-| making the points | 0.2 s | 5 of 369: **missed** | +4.7 |
-| arriving | 3 or 4 frames | none | +1.7 |
-
-A shorter `sys.setswitchinterval` (0.3 instead of 5 ms) made points better (1 of 648 against 7 of 759) and reading worse (12 of 2,952 against 7 of 3,250), so it stays as it is. The dialog of Windows itself has not been seen by a test, which must not open windows: only its structure and its errors are tested.
-
-### Another size of the interface (2026-12-28)
-
-All cards at 4K take 60 to 100 ms to make, paint and cut into tiles. They are made beside those on the screen, about 3 ms in a frame, and take their place 43 to 70 frames later. Of the 160 frames after each of 16 changes, 0 to 7 take 3 ms more than the median. In most changes the worst is the first or second one, +2 to +10 ms, in which the cards are made (once a later one, +14). It was +15 to +28 before a text was measured without painting it as well. Handing over half as many pixels per frame took twice as long and was hardly smoother.
-
-While the pointer crosses the cards, the colours that light up and go out over 0.08 s take 0.4 to 1.3 ms per frame of the CPU, while the GPU steps: the median of a frame is the same with and without them (8.9 to 9.3 ms at 1M, 4K), and so are the slow ones (2 against 0 of 3,000 over 3 ms).
-
-Python looks through all objects for garbage now and then, and those of torch and Taichi make that 80 ms. It came once in 16 changes. `App.run` therefore declares what is there at the start permanent (`gc.freeze`), and it did not come again.
 
 ### What was tried and rejected
 
@@ -960,9 +578,9 @@ Python looks through all objects for garbage now and then, and those of torch an
 - **The slowest steps at 100M** are the first halves of sorts (keys and order, ~5 ms), which cannot be split further this way.
 - **Gas at 16M and more** is weaker than asked. A real fix are shorter time steps.
 - **Long strokes** set the speeds of their last 2M particles again in every step: up to 0.8 ms at 1M (`orbits.STROKE_LIMIT`).
-- **One frame of about 18 ms** once per session, near frame 68, in `master` as well. Its cause is not known; the measurements begin after it.
+- **One frame of about 18 ms** once per session, near frame 68, in `master` as well. The measurements begin after it. (§16 says in which call it happens; why is not known.)
 - **Speed colours at 1M** cost 1.02 ms [+0.89, +1.12] over density in the final check, not 0.47 as in the table above (target 0.7: **missed**), probably since a million particles are drawn as dots.
-- **Zooming into a scene drawn as dots** makes it darker: an even patch at 1M falls to 29 % of its brightness between zoom 1 and 2 (target: within 10 %). Single particles nearly disappear at render x2 and x4 in dense scenes (contrast 1.2 and 1.1 at 16M).
+- **Zooming into a scene drawn as dots** made it darker: an even patch at 1M fell to 29 % of its brightness between zoom 1 and 2 (target: within 10 %). Mended since, §16. Single particles nearly disappear at render x2 and x4 in dense scenes (contrast 1.2 and 1.1 at 16M).
 - **Directions** have more colours than the window's table and are still handed over as 33 MB.
 - **Not tested:** the Intel Arc (only its settings and the torch kernels, on the 5090) and a visible window.
 
@@ -991,11 +609,11 @@ The passes of a step and what differs between devices: AGENTS.md. The CPU does w
   - Commands: `set_potential(kind)` (resets masses/charges and rebuilds the kernel; the active one again does nothing), `set_pressure_model(model)`. `set_param(key, value)` sets any parameter of the engine that `params.PARAMS` lists, clamped to its range. The parameters are plain attributes, which tests and tools may also write.
   - `engine.solver` is the solver in use. Its `has_field` and `has_gas` say what there is to show and to set; cards, input and renderers ask those, not `solver_type`.
   - New particles are added through `SimulationEngine._add`. With fused kernels it adds their deposit to the density of the others if that is current (`ParticleMeshSolver.deposit_added`), which saves 5 ms per painted frame at 100M. Erasing still costs a whole deposit.
-  - **Undo:** `snapshot()` clones the particles in use on the device, without a wait (`SimulationEngine.restore` puts exactly those slots back), and `physics/history.History` keeps the lists. The history records before every change of the particles that the user makes: a whole brush drag (`ui/painter.Painter`), an image, another potential, `clear()`, `restart()`; not before a change of a parameter. Go through the `Session` methods for these, not the engine's. Undo is reversible: it first puts the present on the redo list, because it throws away everything simulated since the edit. Memory is only taken when something is recorded.
+  - **Undo:** `snapshot()` clones the particles in use on the device, without a wait (`SimulationEngine.restore` puts exactly those slots back), and `physics/history.History` keeps the lists. The history records before every change of the particles that the user makes: a whole drag with a tool, a picture, another potential, `clear()`, `restart()`; not before a change of a parameter. Go through the `Session` methods for these, not the engine's. Undo is reversible: it first puts the present on the redo list, because it throws away everything simulated since the edit. Memory is only taken when something is recorded.
   - `restart()` makes the start scene again with the same random numbers (`runtime.device.random_state`), under the present potential and parameters.
-- **Painting** (`physics/strokes.Stroke`, driven by `ui/painter.Painter`): a press adds exactly one disk. After 0.25 s, or once the brush has moved by half its radius, it sprays `spawn_rate` disks' worth of particles per **real** second, spread evenly over its way, whatever the frame rate. N-body disks have at most a 20th of the capacity.
+- **Painting** (`physics/strokes.Stroke`, driven by `ui/tools.PaintUse`): a press adds exactly one disk. After 0.25 s, or once the brush has moved by half its radius, it sprays `spawn_rate` disks' worth of particles per **real** second, spread evenly over its way, whatever the frame rate. N-body disks have at most a 20th of the capacity.
 - **The cards** (`ui/app_ui.py`, `ui/screens/`): `AppUi` is a layer of the router and is brought up to date once per frame, or card by card over four frames while the user does nothing. Which cards there are follows from the `Session`; only which of them are unfolded is their own. `Places` has where each is, in logical pixels, for every window from 1280 x 720; in a smaller one everything is smaller (`fitting_scale`). There is no ImGui any more: the app never asks GGUI for it.
-- **Nothing fails silently:** `add_disk`, `remove_particles`, `load_particles_from_array` and `set_physics_multiplier` return an `outcome.Outcome`: requested, done, and a sentence for the user if they differ. `done` is -1 where only the GPU knows; for the places of a crystal the number arrives a few frames later (`Outcome.arriving`, a `Readback`). The caller in `ui/` passes the reason on to `Session.notices`. An image that does not fit is thinned out at random. `load_image_particles` raises `ImageError` for a file that cannot be read, and nothing else is caught.
+- **Nothing fails silently:** `add_disk`, `remove_particles`, `load_particles_from_array` and `set_physics_multiplier` return an `outcome.Outcome`: requested, done, and a sentence for the user if they differ. `done` is -1 where only the GPU knows; for the places of a crystal the number arrives a few frames later (`Outcome.arriving`, a `Readback`). The caller in `ui/` passes the reason on to `Session.notices`. A picture that does not fit is thinned out at random. `image_loader.read_image` raises `ImageError` for a file that cannot be read.
 - **View state:** `App.view`, a `ViewState`: what is shown and how. Input and panel write it, the renderers get it as an argument, and the engine does not know it.
 - **UI state:** `App.session`, a `Session`, has all of it: the engine, the camera, the `ViewState`, `Controls` (brush radius, spawn velocity/density, time scale, FPS cap, whether the panels and the help are open, a requested resolution), the `Palettes` and the `Notices`. The keys, the cards and scripts work on it; `session.param(key)` and `set_param` reach every row of `params.PARAMS`, whatever holds it. A new thing to ask for is a row in `ui/commands.py`, with its key in `ui/keymap.py` and its place on a card or in a menu. Choices between the rows of another table (palettes, potentials, gas models, charges, cell sizes) make their own rows. A command that is not `enabled` says why instead of doing nothing.
 - **Boundary: open, the only one** (the user's choice, December 2026: nothing may wrap around to the opposite edge):
@@ -1097,7 +715,7 @@ All image math runs in PyTorch on the simulation device; Taichi only receives fi
   - The end of the scale is the 98 % quantile of the lit cells (95 % for the charge), followed like the exposure. The charge is a mean over about 18 screen pixels each way as long as dots are smaller than 2 pixels (`near`), on a scale of its own: with many particles every cell holds as many charges of both signs, and the picture was grey. In a random mixture the spots are what chance leaves over, and the legend says how little that is (0.24 per particle at 1M, 0.06 at 16M). Spread takes its means over about 12 particles, in larger cells: a single particle has no spread.
   - Charge that the potential does not have cannot be picked; if the potential changes, `Session` goes back to `"auto"` and says so. The potential view stays open.
   - Costs over density at 4K: speed 1.6 ms at 100M (§14) and 1.0 ms at 1M. The sums are blurred like the counts, all of them in one call, and the last of them, the number of particles, serves as the counts, so that it is not blurred twice.
-- **Legend** (`render/legend.py`): every picture says what its colours stand for in its `scale` (`ColorScale`): a `Legend` (quantity, unit, low, high, linear or log) and a function that makes the colours from low to high, out of the same tables as the picture. `LegendRamp` brings 256 of them to the CPU without waiting, some frames late: at once for another palette, and while the exposure moves in every 12th frame at most. `ui/cards.py` shows them on a card in the lower right corner, with numbers that change 4 times a second at most; the ImGui panel shows `session.legend.text`. Whoever changes a curve or a scale has to change its `scale` with it (`tests/test_legend.py` compares colours and picture).
+- **Legend** (`render/legend.py`): every picture says what its colours stand for in its `scale` (`ColorScale`): a `Legend` (quantity, unit, low, high, linear or log) and a function that makes the colours from low to high, out of the same tables as the picture. `LegendRamp` brings 256 of them to the CPU without waiting, some frames late: at once for another palette, and while the exposure moves in every 12th frame at most. The legend's card in the lower right corner shows them (`ui/screens/bottom.py`), with numbers that change 4 times a second at most. Whoever changes a curve or a scale has to change its `scale` with it (`tests/test_legend.py` compares colours and picture).
 - **N-body** frames are the same picture, with `kernels.splat_view` for the counts. What they cost next to the circles that were drawn before: §14.
 - **Exposure** (`render/exposure.AutoExposure`): every 4th frame, the density that 99.7 % of the lit cells do not exceed is measured on the very numbers that are coloured, and copied to the host without waiting. `top` moves there with a time constant of 1.2 s, shorter in proportion the further it is off; the table is made again (0.3 ms, 0.85 ms with averages) when it moved by 1/32 octave. A shorter time constant follows every swing of a collapsing cluster and makes the picture pulse. It jumps instead when `engine.scene_version` or the multiplier changes (start, restart, clear, undo, another potential): whatever replaces all particles at once has to raise that number. The very first picture waits for its measurement. The slider `exposure` (in stops) comes on top; with `view.auto_exposure` off (key E) `top` stays where it is.
 - **Potential view** (`render/potential.PotentialPicture`): samples `phi_scaled` with `grid_sample`, rescales the viewport by `phi_unit · strength`, and colours it linearly between its 1 % and 99 % quantiles, wells bright. With charges and Lennard-Jones atoms (`Potential.signed`) the colours are `DIVERGING`, even around zero; if the whole picture lies on one side of zero, they begin at the value closest to it. The range is followed like the exposure, but with a time constant of 0.05 s, because the potential is smooth and wells deepen fast; key E stops it, too. 12 contour lines over the range, 1.5 screen pixels wide by the local slope, which fade where they would touch. Beyond the mesh it is black (`viewport.cells_on_mesh`). The view grid is cached while the camera is still.
@@ -1107,20 +725,20 @@ All image math runs in PyTorch on the simulation device; Taichi only receives fi
   - On CUDA the overlapped copies run on `runtime.device.copy_stream`, beside the next step's kernels. The slot therefore keeps the image and the lines until the copy is done: the allocator would give their memory to the next step at once. Never write to a submitted image. Elsewhere the copies stay on the current stream.
   - Serial (one slot, the default of `MeshRenderer`): a blocking copy, so tests and tools see the frame they just rendered.
   - `render/ggui_present.py` is the only module touching Taichi's private canvas API (`PyCanvas.set_image(host_info)` and the like: what `Canvas.set_image` does after its to_rgba8 conversion, minus that conversion and the `from_torch` upload). A public-API fallback covers the case where the PyCanvas attribute disappears.
-- **Cards and brush ring** (`render/ui_tiles.py`, `window_shader.py`, `glass.py`, `compose.py`; §14, "The interface in the window's shader"): drawn over the picture in this order: ring, cards, dimming, then the layers that open over them (menu, tooltip, message, overlay). The arrows are GGUI lines and lie over everything, so none starts under a card or within half a spacing of one (`ForceArrows.set_covered`).
+- **Cards and brush ring** (`render/ui_tiles.py`, `window_shader.py`, `glass.py`, `compose.py`; §16): drawn over the picture in this order: ring, cards, dimming, then the layers that open over them (menu, tooltip, message, overlay). The arrows are GGUI lines and lie over everything, so none starts under a card or within half a spacing of one (`ForceArrows.set_covered`).
 - **Force arrows** (`render/arrows.ForceArrows`): 72 screen pixels apart on a 4K screen, less on smaller ones but at least 40, whatever the size of a render cell. They show the field, the uniform field and the gas pressure, sampled only at their feet (`solver.sample_forces`; the cells around the feet are kept while the camera is still). Their length goes from 0.25 to 0.9 of the distance, by the logarithm of the force, between the forces that 5 % and 95 % of the arrows do not exceed; that range is followed like the exposure (time constant 0.3 s, and key E stops it). Their line vertices are built on the device in GGUI's layout and travel with their frame through the presenter, which draws them twice (`strokes()`): a dark line, and a narrower light one on it, so that they show on black and on white. GGUI draws the widths it is asked for, but with hard edges, so 2.4 pixels are asked for where 2 are wanted.
 - **Palettes** (`render/palettes.PALETTES`): ramps of 256 sRGB colours, given by a few knots in OKLCH. The lightness of each rises evenly from near black to near white, so a lighter place means more in all of them (`tests/test_palettes.py`). A new one is a row there, and gets its command and its place in the panel by itself. `DIVERGING` and `SIGNED_HUES` (below and above zero) and `CYCLIC` (directions) are for views that need them, not for the user to pick. On the device a palette is an `(n, 3)` float tensor, 0 to 255.
 
 ### Zoom, keys and camera
 
 - **Zoom:** the mouse wheel (towards the cursor, `WHEEL_ZOOM_STEP` 1.2× per notch; over a card it scrolls that), Ctrl+left drag (anchored where the drag started), the up/down arrows (about the cursor at a fixed rate per second, `KEY_ZOOM_RATE`: 1.02× per frame at 120 FPS, at any frame rate; a frame longer than `MAX_KEY_DT` counts as 0.1 s), or the buttons beside the legend (×1.5, about the middle of what the panels leave free). The wheel, the buttons, Reset view and Fit glide to their goal within `EASE_SECONDS` (0.12 s); drags and held keys act at once. A zoom by hand ends a glide; a pan goes along with it, so the wheel works while one pans.
-  - Taichi 1.7 GGUI (`ti.ui.Window`) reports no wheel events (only the legacy `ti.GUI` has them). `ui/win32.py` subclasses the GGUI window's Win32 window procedure (`SetWindowSubclass`, found by title in this process) to count `WM_MOUSEWHEEL` notches, to note every key press with its modifiers and repeats, and typed text, none of which GGUI reports in full. It passes every message on to GLFW/ImGui. `build_app` attaches it (`app.hook`); it's `None` off Windows and on offscreen windows (no HWND), and the wheel then does nothing. Verified in a real window: two posted notches zoomed 1.44×.
+  - Taichi 1.7 GGUI (`ti.ui.Window`) reports no wheel events (only the legacy `ti.GUI` has them). `ui/win32.py` subclasses the GGUI window's Win32 window procedure (`SetWindowSubclass`, found by title in this process) to count `WM_MOUSEWHEEL` notches, to note every key press with its modifiers and repeats, and typed text, none of which GGUI reports in full. It passes every message on to GLFW. `build_app` attaches it (`app.hook`); it's `None` off Windows and on offscreen windows (no HWND), and the wheel then does nothing. Verified in a real window: two posted notches zoomed 1.44×.
   - Brush size is Ctrl+right drag. Pan is middle drag or Space+left drag. `R` (Reset view) re-centres at zoom 1, `G` (Fit) shows all particles but the outermost 1 % on each side, both in the part of the window that the open panels leave free (`Session.free_area`). A gesture belongs to its press (`ui/canvas_layer.GestureTracker`): what was under the cursor and which modifiers were held when the button went down decide what it does until that button is released. So a slider drag that leaves its card never paints, and neither does releasing Ctrl or Space before the button. A brush drag pauses while the cursor is over a card.
 - **Keys:** a key press runs a command (`ui/keymap.KEYMAP` → `ui/commands.COMMANDS`), and so does every button and choice on the cards. Presses come from the window hook if there is one, otherwise from `KeyEdges`, never from both. GGUI's `is_pressed` knows a-z, the arrows, Esc, Tab, Return, Backspace, Space and the left Shift and Ctrl only, so every command that has keys needs one of those. What is held down (Ctrl, Space, Up, Down, the buttons) comes from `is_pressed`; only the hook knows the right Ctrl key.
   - **Esc** closes a number field, a menu or the help, ends the drag in the scene that is going on, or closes a card that was opened: one of them each time. If there is none it says "Press Esc again to quit", and only a second one within 2 s quits: nothing is saved. Ctrl+Q and Quit in the menu close the app at once, unless the scene was edited since it was made: then the first one says that it is not saved, and a second one within 6 s closes it.
   - **Typing into a slider:** a click on its number, or Enter while it has the focus, opens a field. While that, a menu or the help is open, the router gives all keys to the cards.
 - **Camera** (`render/camera.py`): zoom-out stops where the mesh takes up half the view along the axis it fills first, or a little later on very wide screens, so that all of it is in view (`min_zoom`, 0.23 at 3840×2160 and an 8192 universe); zoom-in stops at `MAX_ZOOM` (1000: a world unit is then a quarter as wide as a 4K screen). The middle of the window stays on the world. Where the edge of the mesh is in view, `viewport.draw_mesh_edge` draws a faint line around it into the image.
-  - A glide goes evenly in log2(zoom), with the corner moving in proportion to 1/zoom, so the point under the cursor stays. `InputController.process` moves the camera last (`Session.move_camera`), before it says where the brush is: brush, ring and picture of a frame always agree.
+  - A glide goes evenly in log2(zoom), with the corner moving in proportion to 1/zoom, so the point under the cursor stays. `CanvasLayer` moves the camera last (`Session.move_camera`), before it says where the brush is: brush, ring and picture of a frame always agree.
   - `fit` reads the extent of at most 200,000 particles back without waiting (`ParticleStore.extent`), so the view moves a few frames after the key. `zoom_around_mouse` ignores non-finite or non-positive factors.
 
 ### Intel XPU rule: never pass XPU tensors to Taichi kernels
@@ -1145,3 +763,179 @@ Where the time goes at 1M:
 - **Render:** ~2.1–3.2 ms at 1M: splat, colour by count, one 5.2 MB readback, GGUI upload.
 - **Open boundary** (isolated solve, padded square FFT, 4× the cells): synced `engine.step` at 1M measured 12.9–14.0 ms vs 5.7–6.0 ms periodic on 2048² (cell 2), and 52.6–55.7 ms vs 19.5–21.7 ms on 4096² (an 8192² FFT). (Periodic mode has since been removed; open is the only boundary.)
 - **Whole windowed `App.frame`** (visible window, panel open, no throttle): ~9.7 ms at 1M. Wall-clock per section: step 4–5.7, render_pm ~3.9, brush ring 0.4, panel 0.4, `window.show()` 0.8–1.2, input under 0.1.
+
+## 16. An interface of our own (2026-12-28)
+
+Branch `feat/own-ui`, compared with `master` 33467cc (§14). The program has its own user interface, which its window's shader draws, instead of the ImGui panel; and the mesh solver is faster at every number of particles, as long as its mesh is not made coarser. Where a frame takes less than 5 ms it is a little slower.
+
+### Results
+
+RTX 5090, 8192² mesh, 3840×2160, `App.frame` offscreen with the `show()` stand-in, gravity, start rectangle, friction 0.1, 100 frames after 60 steps (N-body: 200 after 70), all cards of the branch and the panel of `master` open. 7 alternating pairs, 9 with N-body and the laptop's settings; medians, and the median of the paired differences with the range of all pairs.
+
+| | `master` | Branch | Difference | Target |
+|---|---|---|---|---|
+| 1M | 9.03 ms | 8.85 ms | −0.25 [−0.44, +0.22] | ≤ 8.75: **missed** by 0.1 |
+| 16M | 9.67 ms | 9.11 ms | −0.56 [−0.66, −0.43] | ≤ 9.2: met |
+| 100M | 15.19 ms | 12.69 ms | −2.45 [−2.60, −2.40] | ≤ 13.7: met |
+| 100M, frames 100 to 800 | 16.95 ms | 15.96 ms | −0.97 [−1.08, −0.87] | |
+| the same, p99 | 22.97 ms | 22.46 ms | −0.54 [−0.75, −0.29] | ≤ 19: **missed** |
+| the same, what a sort adds to its slowest frame | 5.33 ms | 5.66 ms | +0.39 [−0.07, +0.50] | not more, if possible ≤ 2.5: **missed** |
+| 100M, physics and render x2 | 8.86 ms | 7.99 ms | −0.84 [−0.93, −0.80] | ≤ 8.2: met |
+| 1M, physics and render x2 | 4.19 ms | 4.14 ms | −0.07 [−0.10, +0.04] | not slower: met |
+| 1M, zoom 2 / zoom 4 | 9.05 / 9.03 ms | 8.83 / 8.93 ms | −0.18 / −0.11 | not slower: met |
+| 1M, panels hidden | 9.04 ms | 8.77 ms | −0.27 [−0.42, −0.14] | |
+| N-body, 8,000 | 4.26 ms | 4.63 ms | +0.36 [+0.06, +0.64] | ≤ +0.25: **missed** |
+| N-body, 25,000 | 5.19 ms | 5.30 ms | +0.14 [+0.07, +0.23] | ≤ +0.15: met |
+| N-body, 8,000 / 25,000, panels hidden | 4.48 / 5.15 ms | 4.55 / 5.27 ms | +0.08 / +0.14 | ≤ +0.15: met |
+| Laptop's settings and torch kernels, 1M, 2880×1800 | 3.58 ms | 3.87 ms | +0.27 [+0.04, +0.33] | ≤ +0.3: met. The mean: +0.37 |
+
+The other multipliers, in the same way:
+
+| Physics | Render | 1M, `master` | Branch | Difference | 100M, `master` | Branch | Difference |
+|---|---|---|---|---|---|---|---|
+| x1 | x2 | 8.55 ms | 8.15 ms | −0.39 [−0.53, −0.37] | 14.97 ms | 12.98 ms | −2.04 [−2.23, −1.81] |
+| x2 | x1 | 4.63 ms | 4.92 ms | **+0.29** [+0.12, +0.37] | 9.60 ms | 8.13 ms | −1.54 [−1.73, −1.37] |
+| x4 | x1 | 3.94 ms | 4.46 ms | **+0.52** [+0.25, +0.80] | 6.48 ms | 6.55 ms | +0.12 [−0.01, +0.19] |
+
+With 1M particles and a coarser mesh the frame waits for the CPU and for the hand-over of the 4K picture, as with N-body, and there the interface costs what it saves elsewhere. With the panels hidden on both sides, physics x4 still takes 0.25 ms more [+0.06, +0.40].
+
+A sort adds more to its slowest frame than before because the others got faster; its frames together take 0.4 ms less.
+
+Against the branch itself:
+
+| | Difference | Target |
+|---|---|---|
+| Speed colours over density, 1M | +0.82 [+0.56, +0.92] | ≤ +0.7: **missed** (`master`: +1.02) |
+| Glass over flat cards, 1M | +0.05 [−0.10, +0.10] | |
+| Blended by torch instead of the shader, 1M / N-body, 8,000 | +1.09 / +1.35 | ≤ +1.3 |
+| The friction is dragged, 1M / N-body, 8,000 | +0.48 / +1.10 | ≤ +0.6: met / **missed** |
+| The exposure is dragged, which changes the picture, its glass and the legend, too | +0.90 [+0.77, +0.99] / +1.29 [+1.24, +1.53] | ≤ +0.6: **missed** |
+| Menu, tooltip or help open, both | −0.09 to +0.11 | ≤ +0.6: met |
+
+Peak memory is that of `master` (torch: 6.14 GB at 1M, 8.62 GB at 100M). The first frame of the scene comes 5.0 to 5.2 s after the start (4.8 s; target 5.1: met by the median, 5.05). The suite takes 45 s (2,023 tests), the actions 145 to 162 s.
+
+### Faster steps
+
+- **The deposit patch moves with its particles.** 512 sorted particles add up their deposit in a patch of 48 x 48 cells in shared memory. It was placed before the step, so some steps after a sort many of them landed beside it and went through slow global atomics. Now the particle in the middle of the block says how far it moves. 100M: 15.6 → 13.3 ms in frames 60 to 160.
+- **Two of the four partial sums of the column FFT stay in shared memory:** 3.8 → 3.3 ms for the kernel, 0.5 ms per frame.
+- **The sort interval stays at 12.** With the moving patch a sort serves for longer, but at 100M the mean frame grew with every longer interval (16, 24, 36, 50), and at 16M it was the same.
+- **Colour modes** blur the number of particles once instead of twice: −0.4 ms.
+
+### Brightness and zoom
+
+A dot kept its size on the screen while one zoomed in, but its light was spread over zoom² as many pixels. Light of an even patch at 1M, relative to zoom 1, with the exposure held:
+
+| Zoom | 0.48 | 0.7 | 1.4 | 2 | 4 | 7 | 15 | 32 |
+|---|---|---|---|---|---|---|---|---|
+| before | | | 0.5 | 0.3 | 0.3 | 0.3 | 0.3 | 0.3 |
+| now, 1M | 1.30 | 1.14 | 1.07 | 1.11 | 1.14 | 1.10 | 1.10 | 1.08 |
+| now, 200,000 | 1.35 | 1.16 | 1.04 | 1.07 | 1.04 | 0.90 | 0.70 | 0.47 |
+| now, 1.6M | 1.09 | 1.03 | 1.04 | 1.01 | 1.01 | 1.01 | 1.01 | 0.98 |
+
+The automatic exposure follows what is on the screen, and so makes it darker: 0.80 at 1M and 0.27 with 200,000 at zoom 32. At render x2 and x4 scenes of a million and more still change by up to 22 % and 29 % in one notch of the wheel, where dots begin and end.
+
+### The interface in the window's shader
+
+The shader that looks up the colours of the picture draws them too, with the brush ring, at every render multiplier and for pictures in colours as well as in numbers.
+
+- **Tiles** (`render/ui_tiles.py`): the interface is cut into tiles of 8 x 8 pixels, and each different one is kept once, in an atlas behind the picture in the same image. With all cards of the mock-up screen (now `tests/ui_sample.py`) that is 2.2 MB at 4K instead of 33. The atlas has room for what comes and goes, 1,200 tiles times the scale. When it is full after all it grows by a quarter, which is a new texture: the slowest frame after that took 11.8 ms at 1M (median 10.5) and 8.8 ms with N-body (4.9).
+- **Layers:** menu, tooltip, messages and overlay have maps of their own, so that showing one changes nothing else. A layer is painted once, and the shader fades it with one number (`UiTiles.place`).
+- **Glass** (`render/glass.py`): every fourth pixel both ways, averaged in linear light and blurred by 32 pixels, 1/256 of the picture. Made again in every 4th frame, in every 2nd while the view moves: every 4th showed as steps in a pan.
+- **Without our shader** (another version of Taichi, or `display.UI_COMPOSITOR: "torch"`) `render/compose.py` blends the same with torch. The tests compare the two; they are at most one level apart.
+
+What it costs, against a frame without any interface (4K, offscreen, median of the paired differences of alternating blocks of 30 frames, with their quartiles):
+
+| | Cards | Glass | A slider is dragged |
+|---|---|---|---|
+| 1M (40 pairs; drag 20) | +0.13 [-0.10, +0.26] | +0.14 [+0.01, +0.39] | +0.25 [+0.15, +0.40] |
+| 100M (16) | -0.08 [-0.50, +0.28] | +0.02 [-0.49, +0.76] | |
+| N-body, 25,000 (20) | +0.08 [+0.01, +0.21] | | +0.09 [-0.05, +0.32] |
+| N-body, 8,000 (50; drag 30) | +0.25 [+0.10, +0.40] | | +1.18 [+0.98, +1.28] |
+
+Targets were 0.15 for the cards, 0.25 with glass and 0.6 for the drag. **Both were missed with 8,000 bodies**, where the CPU is what the frame waits for. The cards cost what the larger image costs GGUI: as many empty texels take as long. Of the drag, 0.4 ms are the painting of the slider and 0.35 its tiles.
+
+### The cards in place of ImGui
+
+What they cost over the panel is in the table of the results.
+
+- **While nothing is done** the cards take turns: each is asked in one of 4 frames whether it shows something else now. To ask all of them in every frame took 0.15 ms, now it is 0.09. Within one run, open cards cost 0.06 ms more than hidden ones with 8,000 bodies, so most of the 0.36 are not explained by what the cards do.
+- **A change of the layout** is painted within 2 ms per frame, what the click itself took included, and shows when all of it is ready: after 20 to 60 ms, and 60 to 300 after a change of the force (the longer times probably because the legend is read again only every 0.25 s). A card behind it stays as it was until then. The interface then takes 2 to 5 ms in a frame. The target was no frame more than 4 ms over the median. Menus, folds, messages and the overlay keep it at 1M (2.9 at most). With 8,000 bodies menus, messages and the overlay do (3.1 to 3.6), but a fold takes 4.1 to 5.1 and all panels at once 4.5 when they come and 6.0 when they go: **missed**. All panels come and go piece by piece, over 15 to 22 frames, see the end.
+- **A change of the force** misses it with the mesh solver: one frame is 18 to 23 ms longer, and was up to 27 in earlier runs. 9 to 13 ms of that are the CPU's part of the new kernel, made by the same code as in `master`, about 5 are waited for when the picture is shown, and the rest is the interface. With N-body the first change to Coulomb, which gives out charges, is 9 ms over, the others 4 to 7.
+- **Menu, messages and overlay** are at their full strength 127 to 143 ms after the click at 1M (target 150), of which 120 are the fade.
+
+### The first seconds
+
+The window says what it is waiting for: one frame with a card, 2.4 s after the start, then `engine.warm_up`. The first frame of the scene follows after 5.1 s (5.0 to 5.1 without the card), and about 20 s later (an estimate) where no kernels have been compiled yet. **The window does not react in between.** Taichi compiles on the thread that calls it, a second one is not safe, and Windows may put "not responding" into the title if it is clicked meanwhile.
+
+### Small states
+
+Looked at as pictures of the running app, at 3840×2160, 2880×1800 and 1920×1080 (not every state at every size): both solvers, all forces but the springs, paused, full, 100M, the potential, the frames before the first legend, a resolution that is being prepared, no undo, and an empty world. What was wrong:
+
+- "1 FPS, 677 ms" was the first number to read, because the first frames are slow. They do not count any more.
+- Without a legend its card was shorter, so the bar of the tool jumped with the first stroke in an empty world. The card keeps its size now, grey and without numbers.
+- An empty world was a black window. It says what to do now, and the mouse goes through the words.
+- With undo turned off, its button said that there was nothing to undo. Now it says who turned it off.
+- A number whose background lit up in the same frame faded over it, and the old and the new one could be read on top of each other for 80 ms. It changes at once then.
+- "Dense scene: force divided by 10" stayed after a paused scene had been cleared.
+- The tips of force arrows lay over the edges of the cards, because the window draws lines over everything. The room they leave is now as wide as the longest arrow.
+
+Painted disks that turn fade out over the outer 15 % of their radius. `test_strokes.py` holds unchanged: a disk keeps its median radius within 3 %.
+
+### Pictures that become particles
+
+Choosing a file, reading it and making the points are jobs of one thread (`ui/image_loader.py`); before, the program stood still meanwhile. The points go to the device through one pinned buffer, at most a million per frame (8 MB, copied in under a millisecond). A picture is one level of the undo history, recorded when its first piece arrives. Undo or Esc before that only takes it back. An edit while it arrives adds the rest first, because otherwise the history would hold half a picture.
+
+Python lets only one thread run at a time, so what counts is for how long one call of the thread keeps the others out. Freeing or copying 24 MB at once is a millisecond. The picture is therefore turned into brightness and resampled 64 to 100 rows at a time, and Pillow's memory goes back in blocks of 16 MB.
+
+A picture of 24 megapixels, 1M particles, 4K, density 1 and 2, JPEG and PNG, 16 rounds, offscreen. The target was that no frame takes 3 ms more than the median:
+
+| | Time | Frames over 3 ms | The worst |
+|---|---|---|---|
+| nothing going on | | 1 of 9,600 | +3.3 |
+| reading | 0.9 s (JPEG), 1.8 s (PNG) | 3 of 2,426: **just missed** | +3.8 |
+| making the points | 0.2 s | 7 of 364: **missed** | +4.2 |
+| arriving | 3 or 4 frames | 1 of 56: **just missed** | +3.3 |
+
+A shorter `sys.setswitchinterval` (0.3 instead of 5 ms) made points better (1 of 648 against 7 of 759) and reading worse (12 of 2,952 against 7 of 3,250), so it stays as it is. The dialog of Windows itself has not been seen by a test, which must not open windows: only its structure and its errors are tested.
+
+### Another size of the interface
+
+All cards at 4K take 60 to 100 ms to make, paint and cut into tiles. They are made beside those on the screen, about 3 ms in a frame, and take their place 43 to 70 frames later. Of the 160 frames after each of 16 changes, 0 to 7 take 3 ms more than the median. In most changes the worst is the first or second one, +2 to +10 ms, in which the cards are made (once a later one, +14). It was +15 to +28 before a text was measured without painting it as well. Handing over half as many pixels per frame took twice as long and was hardly smoother.
+
+While the pointer crosses the cards, the colours that light up and go out over 0.08 s take 0.4 to 1.3 ms per frame of the CPU, while the GPU steps: the median of a frame is the same with and without them (8.9 to 9.3 ms at 1M, 4K), and so are the slow ones (2 against 0 of 3,000 over 3 ms).
+
+Python looks through all objects for garbage now and then, and those of torch and Taichi make that 80 ms. It came once in 16 changes. `App.run` therefore declares what is there at the start permanent (`gc.freeze`), and it did not come again.
+
+### Ways to get the interface into the picture
+
+The window gets one image of 32-bit texels, two 16-bit colour numbers in each, and an interface cannot be blended into numbers. Measured before anything was built, over the ImGui panel (median of paired differences, blocks of 24 frames):
+
+| | Tiles in the shader | with glass | Colours and a blend by torch | with glass |
+|---|---|---|---|---|
+| 1M | +0.06 | +0.08 | +0.93 | +1.04 |
+| 100M | +0.17 | +0.27 | | +1.12 |
+| N-body, 8,000 | +0.20 | +0.39 | | +1.77 |
+
+| Rejected | Why |
+|---|---|
+| Blending with torch, as the usual way | About 1 ms per frame, since the picture has to be 33 MB of colours again. It is the way without our shader. |
+| Merging menus and the help into the cards on the CPU | 5.8 ms for a menu, 23 ms for the help, and again for every step of a fade. They are layers of the shader. |
+| An atlas that has just the room for the cards | It would grow when the first menu opens, which is a new texture in the very frame in which the user has clicked. |
+| All four sums of the column FFT in shared memory | 80 KB per block: the kernel crashes. |
+| A longer sort interval | See above. |
+| More gain instead of larger dots for zooming in | The middle of a dot is at the end of the curve already. |
+| Painting a card in the frame of its click | 17 to 23 ms for the settings, 32 for the help. In pieces, no frame takes 4 ms more than the median at 1M. |
+
+### What is left
+
+- **N-body with 8,000 particles** takes 0.36 ms more than with the ImGui panel and 1.1 ms more while a slider is dragged. There the CPU is what a frame waits for. Most of the 0.36 are not explained by what the cards do.
+- **1M with physics x4** takes 0.5 ms more than before, with x2 0.3 ms, see the table above.
+- **Hiding all panels at 4K** wipes them away from the top in bands, 300,000 pixels per frame, and for these 0.15 s force arrows lie over what is left. A way to empty tiles without looking at their pixels would do it in one frame.
+- **A slider that changes the picture** (exposure) costs 0.9 ms a frame at 1M while it is dragged.
+- **Another force** makes one frame 18 to 23 ms longer at 1M, see above.
+- **One frame of about 13 ms** once per session, near frame 80 (68 in `master`): GGUI takes 10 ms longer to accept the image (`ggui_present.draw_host_image`), always at the same frame, whatever the program does. What it does then has not been looked for in Taichi.
+- **Single particles** are faint at render x2 and x4 in dense scenes (contrast 2.4 and 1.4 at 1M and zoom 0.48).
+- **The help** lists the keys of the potential and the force arrows with the exact solver, too, which has neither.
+- **The quit question** is not asked when the window is closed with X or Alt+F4.
+- **The settings scroll** at 1920×1080 when all sections are open.
+- **Not tested:** the Intel Arc, a visible window, the file dialog of Windows, and input by hand.

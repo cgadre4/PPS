@@ -25,7 +25,7 @@ An interactive, GPU-accelerated 2D particle sandbox (gravity, Lennard-Jones, spr
 This folder lives inside the `PPS` repo (`../`), which also holds `Ep1/` (unrelated tutorial work). The uv project (`pyproject.toml`, `uv.lock`, `.venv`) is at the repo root. Which document has what:
 
 - `../README.md`: the user's side. Update it when controls, settings or the cost of the multipliers change.
-- `AUDIT.md`: what was measured, tried and rejected. §14 has the newest numbers, §15 how the simulation and the picture work in detail, with the reasons. Read the part about a module before you change it. §1–5 use the file names from before the package.
+- `AUDIT.md`: what was measured, tried and rejected. §16 has the newest numbers and the user interface, §15 how the simulation and the picture work in detail, with the reasons. Read the part about a module before you change it. §1–5 are in `../docs/audit-early.md`.
 - `mono_code/`: old single-file versions, for reference. Don't edit them unless asked.
 
 ## Tables: where to add things
@@ -42,6 +42,8 @@ This folder lives inside the `PPS` repo (`../`), which also holds `Ep1/` (unrela
 | a tool | a row of `ui/tools.TOOLS`, with a `ToolUse` that works from press to release | command, key, help, ring |
 | a readout, or a warning inside a section | a row of `ui/readouts.READOUTS`, and its key in `NOTES` | its line on the card of all numbers, or in that section |
 | a menu row | the id of a command in `ui/menus.py`, or a `MenuRow` for what depends on files or settings | |
+| a card | a function in `ui/screens/` that returns a `Panel`, its place in `screens/layout.Places`, and a line in `AppUi._make`; `_follow` if it is not always there | drawing, input, the checks of `test_screens.py` at every size |
+| an icon | a row of `ui/kit/icons.ICONS`: lines, areas and dots in a square of 24 | every size of it |
 | a config key | a field of `Settings` with `option(...)`. One that is removed goes into `_REMOVED`, with what to use instead | check, error message |
 | a kernel, template argument or view | also `TaichiBackend.warm_up` or `MeshRenderer.warm_up`: `test_warm_up.py` fails otherwise | |
 | anything that runs inside a frame | also a case in `tests/test_no_waits.py` | |
@@ -60,11 +62,11 @@ uv run python main.py              # from this folder; the same as python -m par
 
 ### Tests
 
-`uv run pytest` from this folder: ~47 s on the desktop, all headless. Run it before and after any change, and `uv run ruff check`, which has to stay clean (don't run `ruff format`: it would rewrite every file). Public functions have type hints (`test_layering.py`); nothing checks that they are right.
+`uv run pytest` from this folder: ~45 s on the desktop, all headless. Run it before and after any change, and `uv run ruff check`, which has to stay clean (don't run `ruff format`: it would rewrite every file). Public functions have type hints (`test_layering.py`); nothing checks that they are right.
 
 - **Settings:** tests take settings, sizes and engines from `tests/support.py`: the **base** profile (2048² mesh) and the rectangle scene, whatever the machine. A window, a hook and a clock to script are in `tests/fakes.py`; the `rig` fixture is input and scene on them, with a plain rectangle for the cards, and `test_screens.py` has the real cards. Those marked `machine` use the machine's own. `PPS_PROFILE=xpu uv run pytest -m machine` (~14 s) repeats them with the laptop's settings.
 - **One subprocess per app:** GGUI allows one window at a time. The `headless_canvas` fixture and `test_compositor.py` make one per module and destroy it. `test_smoke.py` (via `headless_main.py`) runs the whole app in phases, because starting it takes most of the time: a new one is a line in `PHASES`. `test_tools.py` runs both tools in `headless_tools.py`. These processes run while the other tests do (`support.Beside`), and their own tests come last.
-- **`uv run pytest -m actions`** (~2 min, not part of the default run): `tests/headless_actions.py` is a hand on the mouse and the keys, with both solvers: every command by key and by widget, every slider at both ends, a list of scenes, then 1,500 random actions. After every frame it checks particles, counts, camera and legend, and now and then the picture. It takes new rows of the tables by itself. Run it after changes to input, cards, camera, rendering or the step. `--seed N --walk N` for other walks, `--visible` for a real window, `--torch-kernels` with `PPS_PROFILE=xpu` for the laptop's path; `ACTIONS_TRACE=1` prints every step.
+- **`uv run pytest -m actions`** (~2.5 min, not part of the default run): `tests/headless_actions.py` is a hand on the mouse and the keys, with both solvers: every command by key and by widget, every menu row, slider and tool, a list of scenes, then 1,500 random actions. After every frame it checks particles, counts, camera, legend and cards, now and then the picture. It takes new rows of the tables by itself. Run it after changes to input, cards, camera, rendering or the step. `--seed N --walk N`: other walks; `--only walk` or `tour`; `--size 1280x720`; `--visible`: a real window; `--torch-kernels` with `PPS_PROFILE=xpu`: the laptop's path; `ACTIONS_TRACE=1` prints every step.
 - **Don't loosen a physics tolerance** to make a test pass.
 
 | Area | Tests |
@@ -85,17 +87,17 @@ uv run python main.py              # from this folder; the same as python -m par
 - **Compare back to back**, alternating, against a copy of the other commit with that commit's own tools, never against numbers in a document: they vary by up to 1 ms from day to day, and more on the laptop when it is warm. At least 7 pairs for a difference below 3 %.
 - **Without a visible window** (`tools/_offscreen.py`): never call `window.show()`, it crashes. Read the image or the depth buffer every frame instead, or GGUI's work piles up until Level Zero runs out of resources. On a visible window don't read the image buffer outside `show()` (assertion abort).
 
-Milliseconds on the RTX 5090, 8192² mesh, 3840×2160, gravity, start rectangle, whole `App.frame` offscreen (`AUDIT.md` §14; x1/x1 and x2/x2 with the faster column FFT and deposit):
+Milliseconds on the RTX 5090, 8192² mesh, 3840×2160, gravity, start rectangle, whole `App.frame` offscreen with all cards (`AUDIT.md` §16):
 
 | Physics | Render | 1M | 100M |
 |---|---|---|---|
-| x1 | x1 | 8.6 | 13.3 |
-| x1 | x2 | 8.5 | 15.0 |
-| x2 | x1 | 4.6 | 9.8 |
-| x2 | x2 | 4.2 | ~8 |
-| x4 | x1 | 3.9 | 6.5 |
+| x1 | x1 | 8.9 | 12.7 |
+| x1 | x2 | 8.2 | 13.0 |
+| x2 | x1 | 4.9 | 8.1 |
+| x2 | x2 | 4.1 | 8.0 |
+| x4 | x1 | 4.5 | 6.6 |
 
-At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1M and most of the rest at 100M. With coarser meshes the hand-over of the 4K picture to GGUI is the limit. The Arc's numbers are in `AUDIT.md` §15 and older than the present picture.
+At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1M and most of the rest at 100M. With coarser meshes the hand-over of the 4K picture to GGUI is the limit. The Arc's numbers (`AUDIT.md` §15) are older than the present picture.
 
 ## Configuration (`config.json`)
 
@@ -228,8 +230,9 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 ## Known issues
 
 - Nothing of the present picture, brush and gas has run on the Intel Arc. Its path (torch kernels, serial frames) is tested on the desktop only. Frame times were never measured in a visible window.
-- N-body frames take 0.4 ms more at 4K than when they were drawn as circles (4.2 instead of 3.8 ms at 8,000 particles), because a whole picture is handed over.
-- Scenes of a few 100,000 particles get darker beyond zoom 8 (to a quarter at zoom 32 for 200,000), because only single dots are left in view.
+- With 8,000 bodies the cards take 0.4 ms more per frame than ImGui did, and 0.5 ms with 1M particles and physics x4: there the CPU is the limit (§16).
+- Scenes of a few 100,000 particles get darker beyond zoom 5 (to a quarter at zoom 32 for 200,000), because only single dots are left in view.
 - At 16M particles and more with gravity the gas is weaker than asked, because of the time step.
 - Below about two cells the mesh's force is too weak and its direction a few percent off.
-- The ends of `AUDIT.md` §12 to §14 list what else is known, and ideas for more speed.
+- The window does not react while kernels are compiled: ~20 s on a machine's first start.
+- The ends of `AUDIT.md` §12, §13, §14 and §16 list what else is known, and ideas for more speed.
