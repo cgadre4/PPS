@@ -476,7 +476,11 @@ def slide(label, frames=1, **values):
         if isinstance(widget, Dial):
             (x, y), r = widget.rect.centre, widget.rect.w / 2 - 4
             if value == "default":
-                _click(f"{label}: {key}", at(x, y - r / 2), double=True)
+                for _ in range(5):      # if the frames took too long for a double click, it was two clicks
+                    _click(f"{label}: {key}", at(x, y - r / 2), double=True)
+                    if math.isclose(widget.value.get(), widget.value.default):
+                        break
+                    time.sleep(1.2 * Motion.DOUBLE_CLICK)       # or the next click would belong to the last one
             else:                       # almost to the right, from above or from below
                 side = -1.0 if value == "min" else 1.0
                 step(f"{label}: {key} {value}", 2, held={LMB}, cursor=at(x, y + side * r), to=at(x + r, y + side * 0.06 * r))
