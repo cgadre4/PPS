@@ -12,6 +12,7 @@ changing it takes effect on the next step without rebuilding a kernel.
 """
 import functools
 import math
+from collections.abc import Iterator
 
 import torch
 
@@ -180,10 +181,15 @@ class ParticleMeshSolver:
         if self.advance_kernel(law.potential, law.params):
             self._field_dirty = True
 
-    def warm_up(self, particles: ParticleStore) -> None:
-        self.convolution.warm_up()
-        self.kernels.warm_up(particles)
+    def warm_up(self, particles: ParticleStore, law: Law) -> Iterator[str]:
+        parts = self.convolution.warm_up(), self.kernels.warm_up(particles, law.gas.active)
+        for part in parts:
+            next(part, None)
+        yield "the first steps"
+        for part in parts:
+            yield from part
         reserve_memory(self.pot_manager)
+        yield "memory for another force"
 
     @property
     def faster_from(self) -> float:

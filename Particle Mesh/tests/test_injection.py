@@ -104,14 +104,23 @@ def test_the_window_says_what_it_waits_for(warm_up):
     def engine(settings):
         seen.extend((windows[0].shown, *windows[0].canvas.images))
         return SimulationEngine(settings)
-    build_app(SMALL, window_factory=window, engine_factory=engine, warm_up=warm_up)
+    app = build_app(SMALL, window_factory=window, engine_factory=engine, warm_up=warm_up)
     if not warm_up:
-        assert seen == [0]
+        assert seen == [0] and not list(app.warming)
         return
+    left = len(list(app.warming))
+    assert left > 10, "the first picture should not wait for all of it"
     shown, image = seen
     lit = np.argwhere(image.max(axis=2) > 120)                          # of the texts on the card
     assert shown == 1 and image.shape == (640, 360, 3) and len(lit) > 100
     assert abs(lit.min(axis=0) + lit.max(axis=0) - (640, 360)).max() < 24 and not image[:100].any()
+
+
+@pytest.mark.parametrize("first_start", [False, True])
+def test_the_kernels_that_have_to_be_compiled_are_behind_the_start_card(monkeypatch, first_start):
+    monkeypatch.setattr(A, "FIRST_START", -1.0 if first_start else 1e9)
+    app = build_app(SMALL, window_factory=FakeWindow, warm_up=True)
+    assert ("a stroke of the brush" in set(app.warming)) == (not first_start)
 
 
 def test_cards_of_another_size_wait_until_nobody_needs_the_old_ones():

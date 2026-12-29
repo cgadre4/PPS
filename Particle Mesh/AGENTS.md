@@ -45,7 +45,7 @@ This folder lives inside the `PPS` repo (`../`), which also holds `Ep1/` (unrela
 | a card | a function in `ui/screens/` that returns a `Panel`, its place in `screens/layout.Places`, and a line in `AppUi._make`; `_follow` if it is not always there | drawing, input, the checks of `test_screens.py` at every size |
 | an icon | a row of `ui/kit/icons.ICONS`: lines, areas and dots in a square of 24 | every size of it |
 | a config key | a field of `Settings` with `option(...)`. One that is removed goes into `_REMOVED`, with what to use instead | check, error message |
-| a kernel, template argument or view | also `TaichiBackend.warm_up` or `MeshRenderer.warm_up`: `test_warm_up.py` fails otherwise | |
+| a kernel, template argument or view | also `TaichiBackend.warm_up` or `MeshRenderer.warm_up`, which `yield` after each: `test_warm_up.py` fails otherwise | |
 | anything that runs inside a frame | also a case in `tests/test_no_waits.py` | |
 
 ## Running
@@ -132,7 +132,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `runtime/` | `bootstrap` (the only `ti.init`), `device` (`AsyncCounter`, `Readback`: device values without a wait), `upload_heap` |
 | `kernels/` | the protocols `ParticleKernels` and, for the fused backend, `FusedKernels`; the two backends (`taichi_particles`, `taichi_grid`, `taichi_nbody`; `torch_impl`), the FFT convolution, grid operations, `launch` for every Taichi kernel |
 | `physics/engine.py`, `particles.py` | `SimulationEngine`: parameters, undo states, `step`; `ParticleStore`: the arrays, sorting, parking; `SortSchedule` (`engine.sorting`): when it sorts |
-| `physics/warm_up.py` | what an engine compiles and loads before its first step |
+| `physics/warm_up.py` | what an engine compiles and loads: a first part before its first step, the others one per frame (`App.warming`) |
 | `physics/editor.py` | `ParticleEditor` (`engine.editor`): everything that adds or removes some of the particles: `spawn`, `add_points`, `remove_particles`. Tests add disks with `support.add_disk` |
 | `physics/solver.py` | `Solver` and `FieldSolver`: what `engine.solver` can do, and what the views read from `engine.field`; `make_solver`, the only place that knows which solver a setting means. The others ask it: `has_field`, `has_gas`, `parks` (`test_layering.py`) |
 | `physics/pm_solver.py`, `gas_law.py`, `kernel_build.py`, `potentials.py`, `nbody_solver.py`, `registry.py` | the two solvers, field kernels made in stages, crowding, the tables |

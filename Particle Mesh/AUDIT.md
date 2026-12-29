@@ -688,8 +688,8 @@ The passes of a step and what differs between devices: AGENTS.md. The CPU does w
 
 ### No stall on first use
 
-`build_app(warm_up=True)` prepares everything a frame can need before the first one, about 1.2 s more at start-up (Taichi's cache warm). Otherwise the first use of gas pressure alone would hold up a frame for 200 ms.
-- `engine.warm_up()`: the FFT kernel and every specialisation of every particle kernel (`TaichiBackend.warm_up`), or the N-body kernels (`DirectNBodySolver.warm_up`). Also after a change of the mesh, where it finds nothing left to do.
+`build_app(warm_up=True)` prepares everything a frame can need, because otherwise the first use of gas pressure alone would hold up a frame for 200 ms. Every `warm_up()` below the engine is an iterator of parts, and an item is the name of the part that was just done. The first part is all that the first frames launch, and only that is behind the start card. `App` then does one part per frame, for about 2 s, except while a button is down, a menu is open or something is being typed (`App.warming`). Whatever needs a kernel sooner compiles it itself. A change of the mesh does what is left at once.
+- `engine.warm_up()`, or `physics/warm_up.steps(engine)` in parts: the FFT kernels and every specialisation of every particle kernel (`TaichiBackend.warm_up`), or the N-body kernels (`DirectNBodySolver.warm_up`). Also after a change of the mesh, where it finds nothing left to do.
 - `MeshRenderer.warm_up()`: every way to colour the particles, the potential view and the force arrows once, undrawn, because torch loads an operation's code when it is first used. The potential and the arrows also get a small made-up slope: before the first step there is no field, and an empty one skips most of the operations.
 - A new kernel, template argument or view belongs in there. `tests/test_warm_up.py` fails for a kernel it does not know, and for one that is still uncompiled after `warm_up()`.
 
@@ -1063,3 +1063,19 @@ How much longer a frame is while a slider is dragged, than one at rest. 6 runs b
 - What is left: painting 0.5 ms, handing over the tiles 0.3 to 0.4, and with the exposure a new table of colours, 0.6 to 0.8 ms of calls to torch. It stays in although it misses its targets: each part gains, and none costs anything elsewhere.
 
 **The first change of force** made a frame 10 ms longer, because torch had to ask the driver for the 1.5 GB of a new kernel. If more than 8 GB are free, `kernel_build.reserve_memory` asks for them while everything else is being prepared, and torch keeps them. The slowest of the first seven frames is now +6.2 ms over the median [+4.6, +8.9] (7 runs), it was +10.3 [+9.4, +13.9] (6 runs). The target was +4.5, **missed**; later changes are at +3 to +6 too, so what remains is the build itself. torch holds 7.1 GB from the start instead of after the first change.
+
+### The first picture before everything is warm
+
+Preparing every kernel took a second, in front of the first picture. Now `warm_up()` is made of named parts everywhere (§15), and only the first of them is behind the start card.
+
+| Start to the first picture, warm caches | `b1a01c1` | Now | Difference |
+|---|---|---|---|
+| 1M, 8 pairs of 10 | 6.5 s | 5.5 s | −0.9 s [−2.2, −0.7] |
+| N-body, 8,000, 5 pairs of 6 | 4.5 s | 4.2 s | −0.3 s [−0.4, −0.05] |
+
+The pairs that are left out were disturbed: other programs held up one of the two runs for 4 to 12 s.
+
+- With 1M everything is warm 2.2 to 2.5 s after the first picture, after 37 frames. The longest frame, 0.7 s, loads the kernel of the rows, and Taichi can only load a kernel as a whole. Four more take 120 to 180 ms (once 275): the smoothing and three of the steps with a gas, one kernel each. In the first second two frames are above 60 ms.
+- N-body needs 0.55 to 0.7 s for the rest, no frame is above 100 ms. Its four force kernels stay behind the start card, 0.3 s: a frame each would have made it stutter at once.
+- A press, a menu or a number being typed stops the warm-up until it is over. What is needed earlier is compiled there, by the call that needs it, and the part finds it done.
+- With an empty cache everything has to be compiled, 40 s. If the first part takes more than 6 s, the others stay behind the start card, too (`app.FIRST_START`).

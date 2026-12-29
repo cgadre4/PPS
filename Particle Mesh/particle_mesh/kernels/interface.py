@@ -8,7 +8,7 @@ velocity. Every kernel skips parked particles, and the next sort or compaction (
 them for good.
 """
 import math
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from types import MappingProxyType
 from typing import NamedTuple, Protocol
 
@@ -78,9 +78,10 @@ class ParticleKernels(Protocol):
     name: str
     fused: bool     # advance() parks escapes, leaves the moved particles' density in `density` and draws `window`
 
-    def warm_up(self, particles: Particles) -> None:
+    def warm_up(self, particles: Particles, gas: bool) -> Iterator[str]:
         """Compile whatever steps and frames with these particles (their device and tile size) can launch, so that no
-        frame has to. Costs next to nothing the second time. The particles are not touched."""
+        frame has to: a part for each item, whose name it is. The first part is what the first frame launches, with gas
+        pressure or without. Costs next to nothing the second time. The particles are not touched."""
 
     def deposit(self, pos: torch.Tensor, mass: torch.Tensor, n: int, density: torch.Tensor, cell_size: float,
                 grid_w: int, tile: int | None = None) -> None:

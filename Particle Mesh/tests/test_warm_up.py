@@ -13,6 +13,7 @@ from particle_mesh.kernels import taichi_launch
 from particle_mesh.kernels.interface import SUMS
 from particle_mesh.physics.registry import POTENTIALS
 from particle_mesh.physics.strokes import Stroke
+from particle_mesh.physics.warm_up import steps
 from particle_mesh.render import footprint
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.ggui_window import join
@@ -84,6 +85,46 @@ def test_warm_up_compiles_every_kernel(make_machine_engine, compiled, solver):
     assert len(compiled()) == sum(map(len, expected.values()))
 
 
+@pytest.mark.parametrize("solver,gas", [("pm", "none"), ("pm", "isothermal"), ("nbody", "none")])
+def test_the_first_part_is_enough_for_the_first_frames(make_machine_engine, compiled, solver, gas):
+    """The rest comes while they run, a part per frame, and what one of them needs sooner is not compiled again."""
+    eng = make_machine_engine(0, solver)
+    if gas != "none":
+        eng.set_pressure_model(gas)
+    window = SimulationCamera(eng.settings.width, eng.settings.height, eng.universe_w, eng.universe_h).window(
+        eng.settings.width, eng.settings.height, 1)
+    parts = steps(eng)
+    next(parts)
+    done = set(compiled())
+    eng.precompute_kernel()
+    add_disk(eng, eng.universe_w / 2, eng.universe_h / 2, 100.0, count=2000)
+    for _ in range(3):
+        if eng.step(1e-3, window) is None:
+            eng.kernels.splat_view(eng.pos, eng.num_active, window)
+    late = {kernel.__name__ for kernel, _ in compiled() - done}
+    assert late <= ({"splat_view_kernel"} if solver == "nbody" else set())
+    names = list(parts)
+    assert len(names) == len(set(names)) < 40 and all(names)
+    before = set(compiled())
+    eng.warm_up()
+    assert compiled() == before
+
+
+def test_the_views_are_as_they_were_after_a_part(make_machine_engine):
+    """The parts come between frames: the range of the potential on the screen and its grid must not begin anew."""
+    eng = make_machine_engine(2000)
+    camera = SimulationCamera(eng.settings.width, eng.settings.height, eng.universe_w, eng.universe_h)
+    renderer, colors = MeshRenderer(eng.kernels, eng.settings, overlap=True), Palettes(eng.device).get(0)
+    view = ViewState(show_potential=True)
+    eng.precompute_kernel()
+    eng.step(1e-3)
+    renderer._image(eng, camera, colors, view)
+    kept = renderer._potential, renderer._arrows, renderer._view_grid, renderer.scale, renderer._potential.scale
+    list(renderer.warm_up(eng, camera, colors, view))
+    now = renderer._potential, renderer._arrows, renderer._view_grid, renderer.scale, renderer._potential.scale
+    assert all(a is b for a, b in zip(kept, now, strict=True))
+
+
 def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
     eng = make_machine_engine(2000)
     settings = eng.settings
@@ -93,7 +134,7 @@ def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
     eng.warm_up()
     eng.precompute_kernel()
     before = eng.pos[:2000].clone()
-    renderer.warm_up(eng, camera, colors, ViewState())
+    list(renderer.warm_up(eng, camera, colors, ViewState()))
     assert eng.num_active == 2000 and torch.equal(eng.pos[:2000], before) and eng.step_count == 0
     done = set(compiled())
     eng.sorting.interval = 1
@@ -162,8 +203,9 @@ def test_no_view_has_operations_of_its_own(make_machine_engine):
     footprint._weights.cache_clear()                    # from other tests
     with Operations() as warmed:
         eng.warm_up()
-        renderer.warm_up(eng, camera, colors, ViewState())
+        list(renderer.warm_up(eng, camera, colors, ViewState()))
         assert renderer._potential.scale is None and renderer._arrows.range.values is None   # nothing of it is left
+        assert renderer._view_grid is None
         renderer._image(eng, camera, colors, ViewState())           # what the first frame shows
     late = {}
     for potential, gas in (("gravity", "none"), ("coulomb", "isothermal")):

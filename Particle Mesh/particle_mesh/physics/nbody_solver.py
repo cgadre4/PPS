@@ -1,4 +1,5 @@
 import math
+from collections.abc import Iterator
 
 import torch
 
@@ -46,13 +47,15 @@ class DirectNBodySolver:
         # Fused Taichi kernel (AUDIT §8 F36) unless disabled; the tiled torch path is the fallback/reference
         self.use_taichi = use_taichi
 
-    def warm_up(self, particles: ParticleStore) -> None:
-        """The kernel for every potential, with and without screening."""
+    def warm_up(self, particles: ParticleStore, law: Law) -> Iterator[str]:
+        """The kernel for every potential, with and without screening. In one part: a frame for each would be four slow ones in
+        the first half second."""
         if self.use_taichi:
             pos, masses = torch.zeros((1, 2), device=self.device), torch.ones(1, dtype=torch.int8, device=self.device)
             for potential in POTENTIALS.values():
                 for inv_range in (0.0, 1.0):
                     nbody_accel(pos, masses, potential.taichi_kind, potential.uses_charge, 1.0, 1.0, 1.0, inv_range)
+            yield "the forces"
 
     def prepare_faster(self) -> None:
         pass

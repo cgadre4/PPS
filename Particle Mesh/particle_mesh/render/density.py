@@ -4,7 +4,7 @@ density (render.color_modes), the sums of what they stand for come along with th
 """
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import NamedTuple
 
 import torch
@@ -90,8 +90,9 @@ class DensityPicture:
         return image
 
     @staticmethod
-    def warm_up(color_map: torch.Tensor, view: ViewState) -> None:
-        """Run each operation once on a tiny picture: torch loads the code of an operation when it is first used."""
+    def warm_up(color_map: torch.Tensor, view: ViewState) -> Iterator[str]:
+        """Run each operation once on a tiny picture, a part for each way to colour: torch loads the code of an operation when
+        it is first used."""
         for mode in color_modes.MODES.values():
             apart = 2 if mode.crowd or mode.near else 0         # then the sums have cells of their own
             for scale, point, crowd_cell in ((1.0, 0.0, 0), (0.5, 0.0, apart), (1.0, 1.0, apart)):
@@ -103,6 +104,7 @@ class DensityPicture:
                 density.draw(Picture(counts, scale, point=point, mode=mode, sums=sums, crowd_cell=crowd_cell), color_map, view)
                 if density.scale is not None:
                     density.scale.colors(8)
+            yield mode.label
 
     def _table_for(self, make, color_map, *key):
         """make(color_map, *key), kept until one of them is another."""

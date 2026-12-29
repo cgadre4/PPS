@@ -6,16 +6,19 @@ engine.step(dt), or engine.refresh(dt) while paused -> the cards, which are pain
 cards over the picture -> window.show() -> FPS throttle (run() only).
 dt = (1 / FPS_TARGET) * controls.time_scale, however many frames per second there are.
 """
+import collections
 import functools
 import gc
+import itertools
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import taichi as ti
 import torch
 
 from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.physics.warm_up import steps
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.compose import UiPlane
 from particle_mesh.render.ggui_window import Window
@@ -41,6 +44,7 @@ from particle_mesh.view_state import ViewState
 WINDOW_TITLE = "PyTorch + Taichi Flexible Physical Sandbox"
 BACKGROUND = (0.0, 0.0, 0.0)         # as an empty place in a picture
 WARM_UP_FRAMES = 3                  # that do not count for the frame rate
+FIRST_START = 6.0                   # seconds that the first part of the warm-up only takes if it has to compile
 FASTER_AFTER = 0.5                  # seconds for reading what the window will be busy with: see App._prepare_faster
 
 WindowFactory = Callable[..., ti.ui.Window]     # called like ti.ui.Window
@@ -87,6 +91,7 @@ class App:
         self.router = Router((self.app_ui, self.canvas_layer), functools.partial(keymap.run, session))
         self.hook = None                # ui.win32.WindowHook, set by build_app
         self.upload_heap = None         # runtime.upload_heap.UploadHeapHold, set by build_app
+        self.warming: Iterator[str] = iter(())      # what later frames may need, a part per item. Set by build_app
         self.frame_dt = 1.0 / session.settings.fps_target       # simulated seconds per frame at time scale 1
         self._looked_at = self._scene()             # for a faster solver
         self._faster_at: float | None = None        # when it will be prepared
@@ -127,6 +132,7 @@ class App:
             return
         self.controls.resolution = ResolutionRequest()
         if request.physics is not None:
+            collections.deque(self.warming, 0)      # it would keep the old solver
             outcome, grid = self.engine.set_physics_multiplier(request.physics), self.engine.grid
             if outcome.reason:
                 self.session.notices.say(f"Not changed. {outcome.reason}", "error", seconds=8.0)
@@ -134,6 +140,12 @@ class App:
                 self.session.notices.say(f"Physics mesh {grid.width} x {grid.height}")
         if request.render is not None:
             self.mesh_renderer.set_render_multiplier(request.render)
+
+    def _warm_up(self):
+        """One more part of what later frames may need, a tenth of a second at most but for one. Not while the user does
+        something: that would be felt, and what he needs is compiled when he needs it."""
+        if self._fps_frames > 0 and self.router.owner is None and not self.app_ui.takes_keys():
+            next(self.warming, None)
 
     def _scene(self):
         return self.engine.physics_multiplier, self.engine.scene_version
@@ -171,6 +183,7 @@ class App:
             self.session.speed = self._fps_simulated / (now - self._fps_since)
             self._fps_frames, self._fps_simulated = 0, 0.0
             self._fps_since = now
+        self._warm_up()
         self._prepare_faster(now)
 
         # Keys, camera and this frame's brush action
@@ -268,8 +281,9 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     Wires the app together: everything it makes gets its sizes and start values from `settings`. Requires
     bootstrap.init_taichi() first (the engine reads the active arch).
     window_factory: by default a window with our shader (ggui_window). engine_factory(settings) makes the
-    engine. warm_up: prepare everything a frame can need, so that no first use of anything stalls; False starts sooner, for
-    tests. dialogs: what asks the user for a file. Only main() passes the real ones: nothing else may open a window.
+    engine. warm_up: prepare what the first frames need, and the rest while they run (App.warming), so that no first use of
+    anything stalls; False: nothing, for tests. dialogs: what asks the user for a file. Only main() passes the real ones:
+    nothing else may open a window.
     """
     # Before the window, whose first uploads would otherwise go into that heap. Released by App.close, or at exit
     upload_heap = hold_upload_heap(settings.hold_upload_heap, get_torch_device())
@@ -284,8 +298,11 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
 
     engine = engine_factory(settings)
     bootstrap.print_status(engine)
+    warming, began = steps(engine) if warm_up else iter(()), time.monotonic()
+    next(warming, None)
     if warm_up:
-        engine.warm_up()
+        if time.monotonic() - began > FIRST_START:      # on this computer: frames that take seconds each would look broken
+            collections.deque(warming, 0)
         if engine.num_active >= engine.solver.faster_from and (problem := prepare_faster(engine)):
             print(f"[Kernels] No faster solver for this mesh: {problem}")
     engine.precompute_kernel()
@@ -299,13 +316,13 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
                                  indexed=hands_over_numbers(settings.indexed_image, engine.device),
                                  glass=has_glass(settings.glass, engine))
     if warm_up:
-        mesh_renderer.warm_up(engine, camera, palettes.get(view.palette), view)
+        warming = itertools.chain(warming, mesh_renderer.warm_up(engine, camera, palettes.get(view.palette), view))
     session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, settings,
                       dialogs=dialogs)
     app = App(window, session, InputReader(window, settings.width, settings.height, hook))
     session.reset_view(seconds=0.0)         # only the app knows what its cards leave free
     session.notices.say(FIRST_STEPS, seconds=12.0)
-    app.hook = hook
+    app.hook, app.warming = hook, warming
     session.pictures.loader.owner = hook.hwnd if hook is not None else None
     app.upload_heap = upload_heap
     return app

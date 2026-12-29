@@ -175,6 +175,24 @@ def test_few_particles_wait_for_no_faster_solver(slow_solver, monkeypatch):
     assert app.session.notices.current.text == "No faster solver: RuntimeError: no memory"
 
 
+def test_the_rest_is_prepared_between_frames_while_nobody_works(start):
+    app, frame = start()
+    done, busy = [], [False]
+    app._fps_frames = -1 - A.WARM_UP_FRAMES             # as after the start
+    app.warming = (done.append(i) or str(i) for i in range(5))
+    app.app_ui.takes_keys = lambda: busy[0]
+    for _ in range(4 + A.WARM_UP_FRAMES):
+        frame()
+    assert done == [0, 1, 2], "the first frames are not to be held up"
+    busy[0] = True
+    frame()
+    assert len(done) == 3
+    app.controls.resolution.physics = 2                 # its solver is another one: everything for the old one ends before
+    frame()
+    frame()
+    assert len(done) == 5 and _sizes(app) == (2, 1)
+
+
 def _offered(app, kind):
     return [option.label for option in app.app_ui.ui.find(f"{kind}.cells").options if option.enabled()]
 

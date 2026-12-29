@@ -14,7 +14,7 @@ from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential, Pressure
 from particle_mesh.physics.scenes import START_SCENES, StartArea
 from particle_mesh.physics.solver import FieldSolver, Law, Solver, make_solver
-from particle_mesh.physics.warm_up import warm_up
+from particle_mesh.physics.warm_up import steps
 from particle_mesh.runtime.device import empty_cache, get_torch_device, random_state
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewWindow
@@ -244,8 +244,10 @@ class SimulationEngine:
         self.solver.settle(self.particles)
 
     def warm_up(self) -> None:
-        """Compile every kernel that a step can launch now, instead of in the first step that needs it."""
-        warm_up(self)
+        """Compile every kernel that a step can launch now, all of them, instead of in the first step that needs it. The app
+        does that in parts, after its first picture (warm_up.steps)."""
+        for _ in steps(self):
+            pass
 
     def precompute_kernel(self) -> None:
         """Build the field kernel for the present parameters now, in one go (N-body has none). For the start, another

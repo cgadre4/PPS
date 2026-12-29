@@ -7,6 +7,7 @@ garbage or was never written; cropping it would cost a copy, and Taichi kernels 
 All transforms are unnormalised: the caller folds 1 / S^2 into the kernel.
 """
 import math
+from collections.abc import Iterator
 from typing import Protocol
 
 import torch
@@ -31,8 +32,9 @@ class Convolution(Protocol):
     def solve(self, row_pad: torch.Tensor) -> torch.Tensor:
         """(H, S) float32 density, columns >= W zero -> new (H, S) float32; only the columns < W are meaningful."""
 
-    def warm_up(self) -> None:
-        """Do the expensive one-time work now (kernel compilation) rather than in the first solve."""
+    def warm_up(self) -> Iterator[str]:
+        """Do the expensive one-time work (kernel compilation) before a solve needs it: a part for each item, whose name it
+        is. solve() works after the first one."""
 
     def prepare_faster(self) -> None:
         """Get a faster way to solve, which takes seconds. If that fails, the present one stays."""
@@ -66,8 +68,8 @@ class TorchConvolution:
         del spectrum
         return torch.fft.irfft(rows, n=s, dim=1, norm="forward")
 
-    def warm_up(self) -> None:
-        pass
+    def warm_up(self) -> Iterator[str]:
+        return iter(())
 
     def prepare_faster(self) -> None:
         pass
@@ -167,14 +169,16 @@ class TaichiConvolution:
         """Whether inverse_rows has been loaded. Until then torch transforms the rows back: 0.4 ms slower, but it is there."""
         return is_compiled(taichi_fft.inverse_rows)
 
-    def warm_up(self) -> None:
-        """Compile both kernels."""
+    def warm_up(self) -> Iterator[str]:
+        """The rows go back with torch until the second part is done."""
         columns = self._columns.view(torch.int64)
         if not is_compiled(taichi_fft.column_conv):
             print("[Kernels] Preparing the FFT kernel (about 25 s the first time on this machine)", flush=True)
             compile_kernel(taichi_fft.column_conv, (columns, torch.zeros((1, 1, 1), device=columns.device), columns,
                                                     self._twiddles))
+        yield "the columns of the field"
         compile_kernel(taichi_fft.inverse_rows, (columns, columns, self._twiddles))
+        yield "the rows of the field"
 
     def prepare_faster(self) -> None:
         pass

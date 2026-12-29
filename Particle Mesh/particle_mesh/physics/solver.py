@@ -3,6 +3,7 @@ What the engine asks of a solver, which moves the particles by the forces they f
 (pm_solver), whose forces come from a grid, and DirectNBodySolver (nbody_solver), which adds up all pairs. make_solver() is the
 only place that knows which one a setting means; everybody else asks the solver what it has.
 """
+from collections.abc import Iterator
 from typing import NamedTuple, Protocol
 
 import torch
@@ -35,8 +36,9 @@ class Solver(Protocol):
     capacity: int           # the most particles
     faster_from: float      # from this many particles on, prepare_faster() pays; inf: there is nothing to prepare
 
-    def warm_up(self, particles: ParticleStore) -> None:
-        """Compile every kernel that a step can launch, but for prepare_faster()."""
+    def warm_up(self, particles: ParticleStore, law: Law) -> Iterator[str]:
+        """Compile every kernel that a step can launch, but for prepare_faster(): a part for each item, whose name it is. The
+        first part is what the first steps with this law launch, the second what makes them faster."""
 
     def prepare_faster(self) -> None:
         """Get a faster way to solve for the field, which takes a second, or many if the machine has never done it. If that

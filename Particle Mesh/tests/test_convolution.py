@@ -111,7 +111,7 @@ def test_the_rows_come_back_as_torch_transforms_them(monkeypatch):
     one to the other in the middle of a run is not to be seen. The rest of its result is never written."""
     conv = TaichiConvolution(DEVICE)
     conv.set_kernel(_kernel(N, N, DEVICE, "gravity"))
-    conv.warm_up()
+    list(conv.warm_up())
     single = torch.zeros((N, 2 * N), device=DEVICE)
     single[5000, 3000] = 1.0
     for row_pad in (_density(N, N, DEVICE), single):
@@ -134,7 +134,7 @@ def test_the_faster_way_on_the_4096_mesh(monkeypatch):
     conv, kernel, row_pad = TaichiConvolution4096(grid, DEVICE), _kernel(n, n, DEVICE, "gravity"), _density(n, n, DEVICE)
     single = torch.zeros_like(row_pad)
     single[3000, 1000] = 1.0
-    conv.warm_up()
+    list(conv.warm_up())
     conv.set_kernel(kernel)
     assert (conv.name, conv.faster_from) == ("torch", COLUMNS_FROM)
     refs = [conv.solve(density)[:, :n] for density in (row_pad, single)]
@@ -170,10 +170,10 @@ def test_warm_up_only_compiles(capsys, monkeypatch):
     """And it says so, because that can take a while, but only if there is something to compile."""
     monkeypatch.setattr(taichi_launch, "_COMPILED", set())
     conv = TaichiConvolution(DEVICE)
-    conv.warm_up()
+    list(conv.warm_up())
     assert "FFT kernel" in capsys.readouterr().out
-    conv.warm_up()
-    TaichiConvolution(DEVICE).warm_up()
+    list(conv.warm_up())
+    list(TaichiConvolution(DEVICE).warm_up())
     assert not capsys.readouterr().out
     assert conv._kernel is None and not conv._columns.any()
 

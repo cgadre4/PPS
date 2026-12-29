@@ -7,7 +7,9 @@ particle store and the renderers.
 "torch":  pure PyTorch on the torch device (fused grid_sample CIC), one pass per task. Used for Intel XPU, where Taichi
           (Vulkan) cannot see torch memory.
 """
+import itertools
 import math
+from collections.abc import Iterator
 from types import SimpleNamespace
 
 import taichi as ti
@@ -51,8 +53,8 @@ class TorchBackend:
     def __init__(self):
         self.release_buffers()
 
-    def warm_up(self, particles: Particles) -> None:
-        pass                        # nothing to compile
+    def warm_up(self, particles: Particles, gas: bool) -> Iterator[str]:
+        return iter(())             # nothing to compile
 
     def release_buffers(self) -> None:
         self._buffers = KT.Buffers()
@@ -119,9 +121,9 @@ class TaichiBackend:
     def release_buffers(self) -> None:
         pass                        # it keeps none
 
-    def warm_up(self, particles: Particles) -> None:
+    def warm_up(self, particles: Particles, gas: bool) -> Iterator[str]:
         """Launch every kernel once, in every specialisation that a step or a frame can ask for, on one parked particle and
-        a mesh of one cell. A new kernel or template argument belongs in here."""
+        a mesh of one cell, what is needed soonest first. A new kernel or template argument belongs in here."""
         device = particles.pos.device
 
         def cells():
@@ -131,18 +133,34 @@ class TaichiBackend:
             masses=torch.ones(1, dtype=torch.int8, device=device), num_active=1,
             escaped=torch.zeros(1, dtype=torch.int32, device=device), grid=GridSpec(1, 1, 1.0), tile=particles.tile)
         phi, density, window = cells(), cells(), ViewWindow(0.0, 0.0, 1.0, 1, 1)
-        for gas in (None, Gas(cells(), 1.0, 1.0), Gas(cells(), 1.0, 1.0, gamma=2.0)):
-            for view in (window, None):
-                self.advance(parked, phi, density, 1.0, Push(0.0), gas, view)
+
+        def advance(gamma, view):
+            pressure = None if gamma is None else Gas(cells(), 1.0, 1.0, gamma=gamma)
+            self.advance(parked, phi, density, 1.0, Push(0.0), pressure, view)
+
+        def smooth():
+            self.smooth(density, 1, torch.ones(1, device=device))
+        if gas:
+            smooth()
         self.deposit(parked.pos, parked.masses, 1, density, 1.0, 1, parked.tile)
+        advance(1.0 if gas else None, window)
+        self.splat_view(parked.pos, 1, window)
+        yield "the first step"
         self.add_deposit(parked.pos, parked.masses, density, 1.0, 1)
-        self.smooth(density, 1, torch.ones(1, device=device))
+        yield "new particles"
         for grid in (None, density):
             self.park_disk(parked, 0.0, 0.0, 1.0, grid)
+            yield "the eraser" if grid is None else "the eraser, and its field"
+        self.sort_keys(parked.pos, 1, 1.0, 1, 1)
+        yield "sorting"
         for where, centre in ((slice(0, 1), (0.0, 0.0)), (torch.zeros(1, dtype=torch.int64, device=device), parked.pos)):
             self.set_orbits(parked, phi, 1.0, where, centre, 1.0)
-        self.splat_view(parked.pos, 1, window)
-        self.sort_keys(parked.pos, 1, 1.0, 1, 1)
+            yield "orbits" if isinstance(where, slice) else "orbits of some"
+        smooth()
+        yield "smoothing"
+        for gamma, view in itertools.product((None, 1.0, 2.0), (window, None)):
+            advance(gamma, view)
+            yield f"steps: gamma {gamma}{'' if view else ', drawing nothing'}"
 
     def _uses_block_local(self, tile):
         if self._block_local is not None:

@@ -2,7 +2,7 @@
 The picture of the world, for both solvers: the particle density or the potential, with optional force arrows.
 """
 import dataclasses
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 
 import taichi as ti
 import torch
@@ -98,24 +98,32 @@ class MeshRenderer:
         return camera.window(self.picture.width, self.picture.height, self.picture.cell)
 
     def warm_up(self, engine: SimulationEngine, camera: SimulationCamera, color_map: torch.Tensor,
-                view: ViewState) -> None:
+                view: ViewState) -> Iterator[str]:
         """Compute every kind of picture once, without drawing it: torch loads the code of each operation when it is first
-        used, which would hold up the first frame that shows it."""
-        self._density.warm_up(color_map, view)
+        used, which would hold up the first frame that shows it. A part for each item, whose name it is. Pictures may be shown
+        in between."""
         self._presenter.warm_up(engine.device)
         blank = torch.zeros((8, 8), dtype=torch.int32, device=engine.device)
         blank[:1] = EDGE                    # as draw_mesh_edge does
         if self._glass is not None:
             for image in blank, Indexed(blank, blank[0]):
                 Glass(ViewSpec(8, 8)).picture(image, None)
+        yield "the window"
+        yield from self._density.warm_up(color_map, view)
         if not engine.solver.has_field:
             return
-        self._potential_image(engine, camera, color_map, view)
+        # What they see now is not a picture to follow
+        potential, self._potential, unused = self._potential, PotentialPicture(), self._view_grid is None
+        try:
+            self._potential_image(engine, camera, color_map, view)
+        finally:
+            self._potential = potential
+        if unused:
+            self._view_grid = self._view_grid_key = None    # 66 MB at 4K, for a view that may never be opened
         PotentialPicture().warm_up(color_map)
-        self._arrows.warm_up(engine, self.window(camera))
-        # What they have just seen is not a picture to follow
-        self._potential, self._arrows = PotentialPicture(), self._new_arrows()
-        self._view_grid = self._view_grid_key = None        # 66 MB at 4K, for a view that may never be opened
+        yield "the potential"
+        self._new_arrows().warm_up(engine, self.window(camera))
+        yield "the arrows"
 
     # ------------------------------------------------------------------ caches
 
