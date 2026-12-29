@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
 from particle_mesh.params import ParamSpec
+from particle_mesh.physics.registry import POTENTIALS
 from particle_mesh.physics.scenes import START_SCENES
 from particle_mesh.ui import commands, keymap
 from particle_mesh.ui.session import Session
@@ -75,14 +76,13 @@ class ParamValue:
         return self.spec.parse(text)
 
 
-# The icons of commands (ui.kit.icons). Those that are not here have none
+# The icons of commands (ui.kit.icons). Those that are not here have none. The rows of other tables bring their own
 ICONS: Mapping[str, str] = MappingProxyType({
     "play_pause": "pause", "single_step": "step", "undo": "undo", "redo": "redo", "clear": "trash", "restart": "restart",
     "view_density": "density", "view_potential": "potential", "arrows": "arrows", "color_by_next": "eye",
     "palette_previous": "palette", "palette_next": "palette", "fit": "fit", "zoom_in": "plus", "zoom_out": "minus",
     "image.browse": "image", "toggle_panel": "panel", "help": "help", "cancel": "close", "quit": "quit",
-    "potential.gravity": "gravity", "potential.lennard_jones": "lj", "potential.harmonic": "spring",
-    "potential.coulomb": "coulomb",
+    **{f"potential.{key}": potential.icon for key, potential in POTENTIALS.items()},
     **{f"tool.{key}": tool.icon for key, tool in TOOLS.items()},
     **{f"scene.{key}": scene.icon for key, scene in START_SCENES.items()},
 })

@@ -32,7 +32,7 @@ This folder lives inside the `PPS` repo (`../`), which also holds `Ep1/` (unrela
 
 | To add | Edit | What follows by itself |
 |---|---|---|
-| a potential | a row of `physics/registry.POTENTIALS`, and the same law in `kernels/taichi_impl.nbody_accel_kernel` (`taichi_kind`; `test_nbody.py` compares them) | command, button, both solvers, the action test. Nothing else may test for a potential's name: ask `engine.potential` |
+| a potential | a row of `physics/registry.POTENTIALS`, which names its icon, and the same law in `kernels/taichi_impl.nbody_accel_kernel` (`taichi_kind`; `test_nbody.py` compares them) | command, button, both solvers, the action test. Nothing else may test for a potential's name: ask `engine.potential` |
 | a gas model | a row of `physics/registry.GAS_MODELS` | command, button |
 | a parameter (slider) | a row of `params.PARAMS`, its `[min, max, default]` under `sliders` in `config.json`, the attribute on its owner (`engine`, `controls` or `view`), and its place: a slider in a section of `ui/screens/inspector.py`, or `params` of a tool. One of a force law gets its slider by itself and is also a field of `ForceParams`, and part of `ForceParams.unit` and `strength` if it only scales the force (any other makes another field kernel when it changes) | range check, start value, `session.param` and `set_param`, log scale, text. If its name or range depends on the force: a row of `ui/adapters.VARIANTS` |
 | a command | a row in `ui/commands.build()`, its key in `ui/keymap._KEYS`, its place on a card in `ui/screens/` or in a menu of `ui/menus.py` (`test_screens.py` fails without one) | the help, the tooltip, the notice when it is not possible, the action test. Its icon: `ui/adapters.ICONS` |

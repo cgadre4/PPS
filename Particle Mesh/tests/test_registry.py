@@ -37,7 +37,7 @@ def test_every_potential_is_complete(potential):
 
 
 DUMMY = Potential(
-    "rubber", "Tired springs", "For this test",
+    "rubber", "Tired springs", "For this test", "spring",
     attraction=lambda p, d: p.spring_k * d * torch.exp(-d / 300.0),
     strength=lambda p, n: p.spring_k, taichi_kind=2, params=("dummy",),
     thermal_speed=lambda p, n: 10.0, speed_scale=lambda p, n: 1.0)
@@ -61,7 +61,7 @@ def test_a_new_row_is_found_by_everything(dummy):
     settings.refresh()
     kinds, = (widget for widget in settings.widgets if widget.key == "force.kind")
     tired, = (option for option in kinds.options if option.label == "Tired springs")
-    kinds.draw(Ctx(NoPaint(), 1.0, 0, 0))               # although there is no icon for it
+    kinds.draw(Ctx(NoPaint(), 1.0, 0, 0))
     tired.run()
     settings.refresh()
     slider, = (widget for widget in settings.widgets if widget.key == "dummy")
