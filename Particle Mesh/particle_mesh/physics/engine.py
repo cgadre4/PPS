@@ -8,7 +8,6 @@ import torch
 from particle_mesh.kernels import Push, make_backend
 from particle_mesh.kernels.convolution import make_convolution
 from particle_mesh.kernels.interface import SUMS
-from particle_mesh.number_text import format_number
 from particle_mesh.physics import registry, spawner
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.orbits import CHUNK, Disk, Orbits, turn_with
@@ -540,25 +539,6 @@ class SimulationEngine:
         if self.particles.keep(dx.mul_(dx).add_(dy.mul_(dy)) > float(world_radius) ** 2):
             self._field_dirty = True
         return Outcome(before - self.num_active, before - self.num_active)
-
-    def load_particles_from_array(self, points: np.ndarray) -> Outcome:
-        """Add particles at rest at (n, 2) world positions. Those outside the mesh are left out. If the others do not all
-        fit, a random choice of them is added, so that they still show the whole picture."""
-        if len(points) == 0:
-            return Outcome(0, 0)
-        pos = torch.from_numpy(points).to(self.device)
-        pos = pos[self.particles.inside(pos)]
-        wanted = len(pos)
-        if wanted == 0:
-            return Outcome(len(points), 0, OUTSIDE)
-        room = self.free_slots(wanted)
-        if room == 0:
-            return Outcome(wanted, 0, full(self.num_active, self.capacity()))
-        if room < wanted:
-            pos = pos[torch.randperm(wanted, device=self.device)[:room]]
-        self._add(pos, torch.zeros_like(pos), self._new_masses(room))
-        return Outcome(wanted, room, "" if room == wanted else
-                       f"{format_number(room)} of {format_number(wanted)} points, thinned out to fit")
 
     def expect_points(self) -> None:
         """Prepare for add_points(), whose first call would take longer otherwise."""

@@ -11,7 +11,7 @@ from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights, pr
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pm_solver import ParticleMeshSolver
 from particle_mesh.physics.potentials import PotentialsManager
-from support import CS, DEVICE, GRID, WORLD_H, WORLD_W, force_law, force_params, machine_settings
+from support import CS, DEVICE, GRID, WORLD_H, WORLD_W, add_all, force_law, force_params, machine_settings
 
 CENTRE_Y = WORLD_H / 2.0 + CS / 2
 # LJ checks scale with the grid: PM resolves the core only to about the CIC width (sigma = 20 cells here)
@@ -106,7 +106,7 @@ def test_pressure_smoothing_does_not_wrap(make_engine):
     pos = torch.rand(n, 2, device=eng.device, generator=g) * torch.tensor([2 * CS, WORLD_H / 4],
                                                                           device=eng.device)
     pos[:, 1] += WORLD_H * 3 / 8
-    eng.load_particles_from_array(pos.cpu().numpy())
+    add_all(eng, pos)
     eng.G = 1e-6
     eng.softening_length = 4 * CS                                 # smoothing length: 4 cells
     eng.set_pressure_model('isothermal')

@@ -95,9 +95,20 @@ def depths(history):
     return len(history._undo), len(history._redo)
 
 
+def add_all(eng, points):
+    """Add particles at rest at those of these (n, 2) world positions that are on the mesh, as a picture does."""
+    pos = torch.as_tensor(points, dtype=torch.float32, device=eng.device)
+    points = pos[eng.particles.inside(pos)].cpu().numpy()
+    while len(points):
+        outcome = eng.add_points(points, wait=True)
+        points = points[outcome.done:]
+        if outcome.reason:
+            break
+
+
 def dense_disk(eng, x, y, radius, count):
     """Add count particles at rest in a disk, whatever the potential: the brush paints crystals for Lennard-Jones."""
-    eng.load_particles_from_array(spawner.disk(count, x, y, radius, False, eng.device).cpu().numpy())
+    add_all(eng, spawner.disk(count, x, y, radius, False, eng.device))
 
 
 def force_params(**values):

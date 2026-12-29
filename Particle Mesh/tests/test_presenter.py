@@ -34,8 +34,7 @@ class RecordingCanvas:
         monkeypatch.setattr(ggui_present, "draw_host_image", lambda canvas, image: self.images.append(image.copy()))
         monkeypatch.setattr(ggui_present, "draw_host_lines", self._draw_lines)
 
-    def _draw_lines(self, canvas, vbo, width, color, per_vertex_color=False):
-        assert not per_vertex_color
+    def _draw_lines(self, canvas, vbo, width, color):
         self.lines.append((vbo.copy(), width, color))
         return True
 

@@ -14,7 +14,7 @@ from particle_mesh.render.arrows import VERTICES_PER_ARROW
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState
-from support import DEVICE, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W
+from support import DEVICE, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W, add_all
 from test_presenter import RecordingCanvas
 from test_tone import brightness
 
@@ -121,7 +121,7 @@ def test_things_are_drawn_where_the_cursor_put_them(make_engine, headless_canvas
 
 def test_the_arrows_stay_as_they_are_on_the_screen(make_engine):
     eng = make_engine(0)
-    eng.load_particles_from_array(np.array([[WORLD_W / 2, WORLD_H / 2]], dtype=np.float32))
+    add_all(eng, [[WORLD_W / 2, WORLD_H / 2]])
     eng.step(1e-6)
     camera, pixels = _camera(), torch.tensor([VIEW.screen_w, VIEW.screen_h], dtype=torch.float32)
     drawn, follower = [], _renderer(1)._arrows.range                    # the same scale for all

@@ -35,18 +35,17 @@ def draw_host_image(canvas: ti.ui.Canvas, image: np.ndarray) -> None:
         canvas.set_image(np.ascontiguousarray(image.view(np.uint8).reshape(*image.shape, 4)[..., :3]))
 
 
-def draw_host_lines(canvas: ti.ui.Canvas, vbo: np.ndarray, width: float, color: Color = (0.0, 0.0, 0.0),
-                    per_vertex_color: bool = False) -> bool:
+def draw_host_lines(canvas: ti.ui.Canvas, vbo: np.ndarray, width: float, color: Color = (0.0, 0.0, 0.0)) -> bool:
     """
-    Line segments (consecutive pairs of vertices, (n, VERTEX_STRIDE) float32), in one colour or in each vertex's own; width is
-    relative to the window height. The vertices go to PyCanvas.lines as host-mapped memory: what Canvas.lines does after
+    Line segments (consecutive pairs of vertices, (n, VERTEX_STRIDE) float32) in one colour; width is relative to the window
+    height. The vertices go to PyCanvas.lines as host-mapped memory: what Canvas.lines does after
     copying a field into such a buffer, minus that Taichi kernel and its Vulkan wait. Returns False when the PyCanvas
     attribute is missing (the caller then uses the public API).
     """
     py_canvas = _py_canvas(canvas, "lines")
     if py_canvas is None:
         return False
-    py_canvas.lines(get_field_info(vbo), get_field_info(None), per_vertex_color, color, width)
+    py_canvas.lines(get_field_info(vbo), get_field_info(None), False, color, width)
     return True
 
 

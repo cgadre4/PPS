@@ -8,6 +8,7 @@ import torch
 from particle_mesh.render.camera import CLOSEST_FIT, EASE_SECONDS, MARGIN, MAX_ZOOM, SimulationCamera
 from particle_mesh.render.viewport import EDGE, draw_mesh_edge
 from particle_mesh.view_state import ViewWindow
+from support import add_all
 
 W, H, WORLD = 1920, 1080, 8192.0
 
@@ -131,7 +132,7 @@ def test_the_extent_of_the_particles_leaves_out_the_outermost(make_engine, monke
     rng = np.random.default_rng(1)
     inside = rng.uniform((300, 500), (700, 600), (20_000, 2))
     far = rng.uniform((1, 1), (2, 2), (60, 2))
-    eng.load_particles_from_array(np.concatenate((inside, far)).astype(np.float32))
+    add_all(eng, np.concatenate((inside, far)))
     for sample in (200_000, 3000):
         monkeypatch.setattr("particle_mesh.physics.particles.EXTENT_SAMPLE", sample)
         assert eng.particles.extent().wait() == pytest.approx([304, 696, 501, 599], abs=4)

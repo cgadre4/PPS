@@ -8,7 +8,7 @@ from fakes import FakeClock, Hands
 from particle_mesh.physics import engine as engine_module
 from particle_mesh.runtime.device import Readback
 from particle_mesh.ui.session import FIRST_STEPS
-from support import DEVICE, SlowEvent, dense_disk, depths, make_session
+from support import DEVICE, SlowEvent, add_all, dense_disk, depths, make_session
 
 DT = 1e-3
 LMB, RMB = ti.ui.LMB, ti.ui.RMB
@@ -64,7 +64,7 @@ def test_what_does_not_fit_is_nothing_to_undo(app):
     assert left < 2000 and depths(session.history) == (1, 0)
     frame(LMB)
     frame()
-    session.engine.load_particles_from_array(np.full((2000, 2), 1000.0, dtype=np.float32))
+    add_all(session.engine, np.full((2000, 2), 1000.0))
     assert session.engine.num_active == 2000 and depths(session.history) == (2, 0)
     for _ in range(3):
         assert frame(LMB, LMB).startswith("Full: ")
@@ -118,22 +118,6 @@ def test_a_readback_does_not_wait():
 
 
 # ---- arrays of points
-
-def test_points_that_do_not_fit_are_thinned_out(app):
-    """A random choice, not the first of them."""
-    session, _ = app(n=0, solver="nbody", nbody_max_particles=1000)
-    engine = session.engine
-    y, x = np.mgrid[0:100, 0:100].reshape(2, -1)
-    points = np.stack((x * 10.0, y * 10.0), axis=1).astype(np.float32)
-    assert engine.load_particles_from_array(points[:500]) == (500, 500, "", None)
-    assert engine.load_particles_from_array(points).reason == "500 of 10 k points, thinned out to fit"
-    pos = engine.pos[500:1000]
-    assert float(pos[:, 1].min()) < 100.0 and float(pos[:, 1].max()) > 900.0
-    assert len(torch.unique(pos, dim=0)) == 500
-    assert engine.load_particles_from_array(points).reason == "Full: 1,000 of 1,000. Erase or clear to add more"
-    engine.clear()
-    assert engine.load_particles_from_array(points + 1e6).reason == "Outside the mesh"
-
 
 def test_points_in_pieces(app, monkeypatch):
     """Through one piece of memory, which is not touched before the device has read it."""
