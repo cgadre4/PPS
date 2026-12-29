@@ -131,7 +131,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `geometry.py`, `monitor.py`, `number_text.py`, `params.py`, `settings.py`, `view_state.py` | `GridSpec` and `ViewSpec`; how large the main monitor is; numbers as text, the only formatter; the parameter table; `Settings`; `ViewState` (what is shown and how) and `ViewWindow` (the part of the world on screen) |
 | `runtime/` | `bootstrap` (the only `ti.init`), `device` (`AsyncCounter`, `Readback`: device values without a wait), `upload_heap` |
 | `kernels/` | the `ParticleKernels` protocol and its two backends, the FFT convolution, grid operations, `launch` for every Taichi kernel |
-| `physics/engine.py`, `particles.py` | `SimulationEngine`: parameters, edits, `step`; `ParticleStore`: the arrays, sorting, parking |
+| `physics/engine.py`, `particles.py` | `SimulationEngine`: parameters, edits, `step`; `ParticleStore`: the arrays, sorting, parking; `SortSchedule` (`engine.sorting`): when it sorts |
 | `physics/pm_solver.py`, `kernel_build.py`, `potentials.py`, `nbody_solver.py`, `registry.py` | the two solvers, field kernels made in stages, crowding, the tables |
 | `physics/strokes.py`, `spawner.py`, `orbits.py`, `scenes.py`, `history.py`, `outcome.py` | what the brush adds, where, and how fast it turns; start scenes; undo; what came of a request |
 | `render/mesh_renderer.py` | `MeshRenderer.render_particles`: the whole picture, for both solvers |

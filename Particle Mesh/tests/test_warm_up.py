@@ -94,7 +94,7 @@ def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
     renderer.warm_up(eng, camera, colors, ViewState())
     assert eng.num_active == 2000 and torch.equal(eng.pos[:2000], before) and eng.step_count == 0
     done = set(compiled())
-    eng.sort_interval = 1
+    eng.sorting.interval = 1
     for potential, gas in (("gravity", "none"), ("coulomb", "isothermal"), ("lennard_jones", "polytropic")):
         eng.set_potential(potential)
         eng.set_pressure_model(gas)

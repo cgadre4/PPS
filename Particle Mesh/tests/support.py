@@ -92,7 +92,7 @@ def make_engine(n=0, solver='pm', settings=TEST_SETTINGS, device=None, **overrid
     values = {"initial_particles": n, "nbody_initial_particles": n, "start_scene": "rectangle", "solver": solver, **overrides}
     eng = SimulationEngine(dataclasses.replace(settings, **values), device)
     eng.uniform_gravity_mag = 0.0
-    eng.sort_interval = 0
+    eng.sorting.interval = 0
     return eng
 
 

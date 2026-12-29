@@ -294,7 +294,7 @@ class Scene:
     def edit_and_undo(self):
         """The first frame of a click, and undoing it. Restoring asks for a sort, which must not wait either."""
         self.history = getattr(self, "history", None) or History(self.eng, 2 ** 30)
-        self.eng.sort_interval = 50
+        self.eng.sorting.interval = 50
         self.history.record("paint")
         self.paint()
         self.history.undo()
@@ -309,12 +309,12 @@ class Scene:
     def sort_while_the_gpu_is_behind(self):
         """Three steps, a sort due in every one. Whatever was under way, one of them finishes or begins a sort and the last
         one finds a sort that the GPU has not even started."""
-        self.eng.sort_interval = 1
+        self.eng.sorting.interval = 1
         for _ in range(3):
             self.step()
 
     def draw_while_sorting(self):
-        self.eng.sort_interval = 1
+        self.eng.sorting.interval = 1
         self.draw()
 
     def spray(self, radius=200.0, seconds=0.1):
@@ -328,7 +328,7 @@ class Scene:
 
     def spray_while_sorting(self):
         """The slots of the stroke are corrected by every sort."""
-        self.eng.sort_interval = 1
+        self.eng.sorting.interval = 1
         for _ in range(3):
             self.spray()
 

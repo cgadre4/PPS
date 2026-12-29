@@ -230,7 +230,7 @@ def test_changes_on_purpose_start_it_again(run, change):
 
 @pytest.mark.parametrize("change", [
     lambda e: e.set_pressure_model(e.pressure_model), lambda e: e.set_potential(e.potential_type),
-    lambda e: e.particles.sort(), lambda e: e.set_param("sigma", e.sigma), lambda e: setattr(e, "sort_interval", 6)])
+    lambda e: e.particles.sort(), lambda e: e.set_param("sigma", e.sigma), lambda e: setattr(e.sorting, "interval", 6)])
 def test_other_changes_do_not(run, change):
     baseline = run.settle_down()
     change(run.engine)
@@ -241,16 +241,16 @@ def test_other_changes_do_not(run, change):
 def test_particles_that_leave(run):
     """They do not start it again, not even when a sort drops them. With too many of them gone there is no comparison."""
     engine = run.engine
-    engine.sort_interval = 6
+    engine.sorting.interval = 6
     engine.pos[:4, 0], engine.pos[:4, 1] = 20.0, torch.tensor([1000.0, 1100.0, 1200.0, 1300.0], device=DEVICE)
     engine.vel[:4] = 0.0
     baseline = run.settle_down()
     assert baseline.particles == 2000 and run.watch.left == 0
     first = engine.pos[:engine.num_active, 0].argmin()
     engine.vel[first, 0] = -1e5
-    sorts = engine._last_sort
+    sorts = engine.sorting.last
     run(14)
-    assert engine._last_sort > sorts + 6 and engine.num_active == 1999          # two sorts later
+    assert engine.sorting.last > sorts + 6 and engine.num_active == 1999          # two sorts later
     assert run.watch._baseline is baseline and run.watch.left == 1
     assert run.watch.drift is not None and run.watch.text.endswith(", 1 particle left")
     for _ in range(2):

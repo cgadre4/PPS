@@ -106,7 +106,7 @@ def test_undo_in_the_middle_of_a_sort(make_engine):
     """The sort that had begun belongs to other particles, and the next one comes at once."""
     engine = make_engine(3000)
     engine.precompute_kernel()
-    engine.sort_interval = 50
+    engine.sorting.interval = 50
     engine.step(DT)
     past = history(engine)
     past.record("paint")
@@ -116,7 +116,7 @@ def test_undo_in_the_middle_of_a_sort(make_engine):
     assert not engine.particles.sorting
     before = engine.pos[:3000, 0].double().sum()
     engine.step(1e-9)
-    assert engine._last_sort == engine.step_count - 1
+    assert engine.sorting.last == engine.step_count - 1
     engine.step(1e-9)
     engine.step(1e-9)
     assert float(engine.pos[:3000, 0].double().sum()) == pytest.approx(float(before), rel=1e-6)

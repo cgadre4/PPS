@@ -25,7 +25,7 @@ def _scene(make_engine, name, potential):
         eng = make_engine(TEST_SETTINGS.initial_particles)
     else:
         eng = make_engine(6000 if name == "nbody" else 0, "nbody" if name == "nbody" else "pm")
-    eng.sort_interval = TEST_SETTINGS.sort_interval
+    eng.sorting.interval = TEST_SETTINGS.sort_interval
     eng.set_potential(potential)
     if name == "brush":
         eng.add_disk(CX, CY, BRUSH_RADIUS, count=BRUSH_COUNT, vel_mult=1.0)
@@ -166,9 +166,9 @@ def test_painting_after_erasing_everything(make_engine, solver, start, count, so
     eng.set_potential("lennard_jones")
     eng.step(DT)
     eng.remove_particles(CX, CY, 2.0 * WORLD_W)
-    eng.sort_interval = int(sort)
+    eng.sorting.interval = int(sort)
     eng.step(DT)
-    eng.sort_interval = 0
+    eng.sorting.interval = 0
     assert _held(eng) == 1.0
     assert paint(eng) == pytest.approx(expected, rel=0.02)
 

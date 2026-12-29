@@ -150,7 +150,7 @@ def test_a_step_with_as_many_particles_as_fit(make_machine_engine):
     """100M on the desktop: every array in use to its last row, and a sort, which needs all the spare ones."""
     n = machine_settings().max_particles
     eng = make_machine_engine(n)
-    eng.sort_interval = 1
+    eng.sorting.interval = 1
     eng.precompute_kernel()
     last = eng.pos[n - 1].clone()
     for _ in range(2):

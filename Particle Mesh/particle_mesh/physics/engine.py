@@ -12,7 +12,7 @@ from particle_mesh.physics import registry, spawner
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.orbits import CHUNK, Disk, Orbits, StrokeOrbits, turn_with
 from particle_mesh.physics.outcome import NOTHING_THERE, OUTSIDE, Outcome, full
-from particle_mesh.physics.particles import ParticleStore, SavedParticles
+from particle_mesh.physics.particles import ParticleStore, SavedParticles, SortSchedule
 from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential
@@ -21,8 +21,6 @@ from particle_mesh.runtime.device import Readback, empty_cache, get_torch_device
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewWindow
 
-# Steps between clean-ups of particles that left the mesh, when no sort does it (SORT_INTERVAL 0)
-PARKED_CLEANUP_INTERVAL = 50
 # add_points() takes so many at once: 8 MB, which the CPU copies in less than a millisecond
 PIECE = 1_000_000
 
@@ -101,9 +99,7 @@ class SimulationEngine:
         self.start_scene = settings.start_scene     # what restart() brings back: a key of scenes.START_SCENES
         self._make_start()
 
-        # Re-sort particles by grid tile every N steps so CIC scatter/gather hit memory coherently (0 = off)
-        self.sort_interval = settings.sort_interval
-        self._last_sort = 0             # step_count when the last sort began; -inf: these particles never were, on this mesh
+        self.sorting = SortSchedule(settings.sort_interval)
         self.step_count = 0
         self.sim_time = 0.0             # seconds simulated so far
         # Opt-in multi-rate PM: rebuild the field (deposit + FFT) every FIELD_INTERVAL steps; 1 = every step
@@ -217,7 +213,7 @@ class SimulationEngine:
         self.grid = self.base_grid.coarsened(multiplier)
         self.grid_version += 1
         self.particles.regrid(self.grid)
-        self._last_sort = -math.inf             # their tiles are different ones now
+        self.sorting.forget_order()
         self._make_mesh()
         self.warm_up()
         self.precompute_kernel()
@@ -280,32 +276,6 @@ class SimulationEngine:
     def _parks(self):
         """Whether the steps park the particles that leave the mesh, so that parked ones are allowed in the arrays."""
         return self.solver_type == 'pm' and self.kernels.fused
-
-    def _tidy_particles(self):
-        """Sort when it is due, or at least drop the particles that have left the mesh. Never while new disks still
-        wait for their orbit speeds, because those are stored as index ranges. Call it once per step."""
-        if self.orbits.disks:
-            return
-        particles = self.particles
-        if self.sort_interval > 0:
-            if particles.sorting:
-                self._finish_sort()
-            elif self.step_count - self._last_sort >= self.sort_interval:
-                # The first sort on another mesh is worth waiting for: the order is of no use at all until then. Any
-                # other one is spread over two steps or more, half of its work in each, and never waits
-                first = self._last_sort == -math.inf
-                self._last_sort = self.step_count
-                particles.begin_sort()
-                if first or not self._parks:
-                    self._finish_sort(wait=True)
-        elif self.step_count % PARKED_CLEANUP_INTERVAL == 0 and self.live_count < self.num_active:
-            particles.drop_parked()
-
-    def _finish_sort(self, wait=False):
-        solver, particles = self.pm_solver, self.particles
-        density_is_current = solver.density_is_current(particles)
-        if particles.finish_sort(wait) and density_is_current:      # the order does not matter to the density
-            solver.stamp_density(particles)
 
     def warm_up(self) -> None:
         """Compile every kernel that a step can launch now, instead of in the first step that needs it."""
@@ -606,7 +576,7 @@ class SimulationEngine:
         generator = torch.Generator(self.device)
         generator.set_state(self._start)
         self._make_start(generator)
-        self._last_sort = self.step_count       # they are in order
+        self.sorting.restart(self.step_count)
 
     @property
     def snapshot_bytes(self) -> int:
@@ -630,11 +600,7 @@ class SimulationEngine:
         if snapshot.potential != self.potential_type:
             self.potential_type = snapshot.potential
             self.precompute_kernel()
-        self._sort_soon()
-
-    def _sort_soon(self):
-        """The particles are not in the order of the last sort any more: begin another one in the next step."""
-        self._last_sort = min(self._last_sort, self.step_count - self.sort_interval)
+        self.sorting.soon(self.step_count)
 
     def step(self, dt: float, window: ViewWindow | None = None) -> torch.Tensor | None:
         """
@@ -710,8 +676,11 @@ class SimulationEngine:
         self.vel[:n, 1] = (self.vel[:n, 1] + (ay + uniform[1]) * dt) * damping
         self.pos[:n].add_(self.vel[:n], alpha=dt)
 
+    def _tidy(self):
+        self.sorting.tidy(self.particles, self.step_count, bool(self.orbits.disks), self.pm_solver)
+
     def _step_pm(self, dt, damping, uniform, window):
-        self._tidy_particles()
+        self._tidy()
         if self.num_active == 0:        # all of them had been erased or had left the mesh
             self.crowding.reset()
             return None
@@ -729,5 +698,5 @@ class SimulationEngine:
         )
         self._field_dirty = False
         if held_up:
-            self._tidy_particles()      # the new disks were in the way: if there are some in every step, always
+            self._tidy()      # the new disks were in the way: if there are some in every step, always
         return counts

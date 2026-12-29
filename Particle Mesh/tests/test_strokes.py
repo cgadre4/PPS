@@ -149,7 +149,7 @@ def test_the_slots_survive_a_sort(make_engine, monkeypatch, split):
             pytest.skip("only with the fused kernels on CUDA a sort is split")
         monkeypatch.setattr(P, "record_event", lambda device: (torch.cuda.synchronize(), SlowEvent(2))[1])
     engine.precompute_kernel()
-    engine.sort_interval = 5
+    engine.sorting.interval = 5
     stroke = Stroke(engine, RADIUS, 1000, vel_mult=1.0)
     stroke.begin(CX, CY)
     orders, take = [], engine.particles._take

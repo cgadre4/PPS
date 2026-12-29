@@ -6,8 +6,8 @@ import torch
 
 from particle_mesh import kernels as K
 from particle_mesh.kernels.grid_ops import neg_gradient
-from particle_mesh.physics import engine as E
 from particle_mesh.physics import particles
+from particle_mesh.physics.particles import PARKED_CLEANUP_INTERVAL
 from particle_mesh.runtime import device
 from support import CS, DEVICE, WORLD_H, WORLD_W, SlowEvent, add_all, dense_disk
 
@@ -217,7 +217,7 @@ def _fresh_density(eng):
 def test_plain_steps_need_no_deposit(make_engine, monkeypatch):
     """Fused kernels leave the density of the moved particles behind. Sorting does not invalidate it."""
     eng = make_engine(20000)
-    eng.sort_interval = 3
+    eng.sorting.interval = 3
     eng.precompute_kernel()
     calls = _count_deposits(eng, monkeypatch)
     for _ in range(8):
@@ -299,7 +299,7 @@ def test_sort_is_due_not_scheduled(make_engine, monkeypatch):
     """A sort that comes due while spawned disks wait for their orbit speeds happens right after the step that sets them:
     painting without a pause must not put it off, and the sort must not invalidate the density."""
     eng = make_engine(1000)
-    eng.sort_interval = 4
+    eng.sorting.interval = 4
     eng.precompute_kernel()
     sorts, real = [], eng.particles.begin_sort
     monkeypatch.setattr(eng.particles, "begin_sort", lambda: (sorts.append(eng.step_count), real())[1])
@@ -371,7 +371,7 @@ def test_a_sort_is_spread_over_steps(make_engine, monkeypatch):
     if not eng.kernels.fused:
         pytest.skip("needs the fused kernels")
     monkeypatch.setattr(particles, "record_event", lambda device: (torch.cuda.synchronize(), SlowEvent(2))[1])
-    eng.sort_interval = 6
+    eng.sorting.interval = 6
     eng.precompute_kernel()
     eng.pos[:9, 0], eng.vel[:9, 0] = 0.5, torch.arange(9, device=DEVICE) * -60.0        # they leave one after the other
     sorting = []
@@ -396,7 +396,7 @@ def test_the_first_sort_on_a_mesh_is_waited_for(make_engine, monkeypatch):
     if not eng.kernels.fused:
         pytest.skip("needs the fused kernels")
     monkeypatch.setattr(particles, "record_event", lambda device: (torch.cuda.synchronize(), SlowEvent(2))[1])
-    eng.sort_interval = 50
+    eng.sorting.interval = 50
     eng.precompute_kernel()
     sorts, take = [], eng.particles._take
     monkeypatch.setattr(eng.particles, "_take", lambda order: sorts.append(1) or take(order))
@@ -491,7 +491,7 @@ def test_live_count_and_settle(make_engine):
     eng.vel[:10] = torch.tensor([-1000.0, 0.0])
     eng.step(1e-2)
     assert float(_fresh_density(eng).sum()) == pytest.approx(90, abs=1e-3)
-    for _ in range(E.PARKED_CLEANUP_INTERVAL - 1):              # up to just before the clean-up
+    for _ in range(PARKED_CLEANUP_INTERVAL - 1):              # up to just before the clean-up
         eng.step(1e-4)
         torch.zeros(1, device=eng.device).item()                # waits for the GPU, so the count can arrive
     assert eng.live_count == 90
@@ -505,7 +505,7 @@ def test_parked_particles_are_cleaned_up_without_sorting(make_engine):
     eng = make_engine(100)
     eng.precompute_kernel()
     eng.pos[0], eng.vel[0] = torch.tensor([1.0, CY]), torch.tensor([-1000.0, 0.0])
-    for _ in range(E.PARKED_CLEANUP_INTERVAL + 1):
+    for _ in range(PARKED_CLEANUP_INTERVAL + 1):
         eng.step(1e-3)
         torch.zeros(1, device=eng.device).item()                # let the escape count arrive
     assert eng.num_active == 99
