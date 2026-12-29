@@ -260,6 +260,10 @@ class Settings:
                 _parse_slider(name, triple)
             except ValueError as error:
                 problems.append(((f"sliders.{name}",), str(error)))
+        for section, known in (("sliders", PARAMS), ("nbody_sliders", self.sliders)):
+            for name in getattr(self, section):
+                if name not in known:
+                    problems.append(((f"{section}.{name}",), f"there is no such slider{_suggestion(name, known)}"))
         problems = problems or list(self._conflicts())      # those only make sense between valid values
         if problems:
             raise SettingsError(problems)

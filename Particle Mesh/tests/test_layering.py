@@ -5,6 +5,7 @@ Architecture rules for the particle_mesh package, checked statically (AST) so a 
 - in ui, only what draws the cards knows them and their widgets;
 - only physics.solver and the settings know which solver a name stands for: the others ask it what it has;
 - ti.init / ti.reset appear only in particle_mesh.runtime.bootstrap;
+- no file of the package is longer than MOST_LINES, and the engine has no more than MOST_METHODS;
 - public functions and methods have type hints, those that Taichi compiles excepted.
 """
 import ast
@@ -97,6 +98,22 @@ def test_the_tables_know_no_card(module, path):
         if parts[:2] == ["particle_mesh", "ui"]:
             assert parts[2] not in ("app_ui", "start_screen", "screens"), name
             assert parts[2] != "kit" or parts[3] not in WIDGETS, name
+
+
+MOST_LINES, MOST_METHODS = 450, 40         # what is new goes into a module of its own
+
+
+@pytest.mark.parametrize("module,path", MODULES, ids=[m for m, _ in MODULES])
+def test_no_file_is_too_long(module, path):
+    with open(path, encoding="utf-8") as file:
+        assert sum(1 for _ in file) <= MOST_LINES
+
+
+def test_the_engine_has_not_too_many_methods():
+    with open(dict(MODULES)["particle_mesh.physics.engine"], encoding="utf-8") as file:
+        tree = ast.parse(file.read())
+    engine, = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "SimulationEngine"]
+    assert 0 < sum(isinstance(node, ast.FunctionDef) for node in engine.body) <= MOST_METHODS
 
 
 def _public_functions(body):

@@ -1,5 +1,5 @@
 """
-What the two particle-kernel backends (taichi_impl, torch_impl) have in common: the interface the physics and the
+What the two particle-kernel backends (the taichi_ modules, torch_impl) have in common: the interface the physics and the
 renderers program against, and the convention for particles that left the mesh.
 
 Parking. The boundary is open: a particle that leaves the mesh is gone. Removing it at once would cost a GPU-to-CPU sync
@@ -74,7 +74,7 @@ class Particles(Protocol):
 
 
 class ParticleKernels(Protocol):
-    """The interface both backends implement (documentation; the backends are duck-typed)."""
+    """What both backends have (test_protocols.py checks it)."""
     name: str
     fused: bool     # advance() parks escapes, leaves the moved particles' density in `density` and draws `window`
 
@@ -88,23 +88,6 @@ class ParticleKernels(Protocol):
         whose other columns (the solver's FFT padding) are left alone. The Taichi backend needs it contiguous.
         tile: the particles are more or less sorted by tiles of this many cells (ParticleStore.tile), which a backend
         may use to go faster."""
-
-    def add_deposit(self, pos: torch.Tensor, mass: torch.Tensor, density: torch.Tensor, cell_size: float, grid_w: int) -> None:
-        """Fused backends only: add the deposit of these particles to density, which is laid out as for deposit()."""
-
-    def park_disk(self, particles: Particles, x: float, y: float, radius: float, density: torch.Tensor | None = None,
-                  lowest: float = 0.0) -> None:
-        """Fused backends only: park the live particles within radius of (x, y), and count them in particles.escaped.
-        density: their deposit, laid out as for deposit(). They are taken out of it, and what rounding leaves of such a
-        difference as well: cells that only they were in become 0, and none on the disk's rim stays below `lowest`."""
-
-    def set_orbits(self, particles: Particles, phi_pad: torch.Tensor, strength: float, where: slice | torch.Tensor,
-                   centre: tuple[float, float] | torch.Tensor, vel_mult: float, drift: tuple[float, float] = (0.0, 0.0),
-                   kick: float = 0.0) -> None:
-        """Fused backends only: give particles the speeds of physics.spawner.orbital_velocities in the field that advance()
-        would make of phi_pad and strength, plus the velocity `drift` and minus `kick` seconds of that field. where: a slice
-        with a start and a stop, or (m,) int64 slots with (m, 2) centres; slots below 0 and parked particles are left
-        alone."""
 
     def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
         """Set occupied[row, column] (int32) to something above 0 for every site of the lattice (see LATTICE_MARGIN; spacing:
@@ -139,3 +122,24 @@ class ParticleKernels(Protocol):
     def sort_keys(self, pos: torch.Tensor, n: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
         """int16 sort keys, ascending with the row-major index of the particle's tile, for at most 65536 tiles of side
         tile_size (world units). Parked particles get PARKED_KEY, which no live particle has."""
+
+
+class FusedKernels(ParticleKernels, Protocol):
+    """What a backend with `fused` has beyond that."""
+
+    def add_deposit(self, pos: torch.Tensor, mass: torch.Tensor, density: torch.Tensor, cell_size: float, grid_w: int) -> None:
+        """Add the deposit of these particles to density, which is laid out as for deposit()."""
+
+    def park_disk(self, particles: Particles, x: float, y: float, radius: float, density: torch.Tensor | None = None,
+                  lowest: float = 0.0) -> None:
+        """Park the live particles within radius of (x, y), and count them in particles.escaped.
+        density: their deposit, laid out as for deposit(). They are taken out of it, and what rounding leaves of such a
+        difference as well: cells that only they were in become 0, and none on the disk's rim stays below `lowest`."""
+
+    def set_orbits(self, particles: Particles, phi_pad: torch.Tensor, strength: float, where: slice | torch.Tensor,
+                   centre: tuple[float, float] | torch.Tensor, vel_mult: float, drift: tuple[float, float] = (0.0, 0.0),
+                   kick: float = 0.0) -> None:
+        """Give particles the speeds of physics.spawner.orbital_velocities in the field that advance()
+        would make of phi_pad and strength, plus the velocity `drift` and minus `kick` seconds of that field. where: a slice
+        with a start and a stop, or (m,) int64 slots with (m, 2) centres; slots below 0 and parked particles are left
+        alone."""

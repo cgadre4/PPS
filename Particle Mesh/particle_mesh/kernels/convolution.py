@@ -17,7 +17,7 @@ from particle_mesh.runtime.device import taichi_shares_memory
 
 
 class Convolution(Protocol):
-    """The interface of a field convolution (documentation; the implementations are duck-typed)."""
+    """The interface of a field convolution (test_protocols.py checks the implementations)."""
     name: str
 
     def set_kernel(self, kernel: torch.Tensor) -> None:

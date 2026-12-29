@@ -1,7 +1,7 @@
 """
 The interactions that can be selected, as a table: the force law of each and everything the rest of the program wants to
 know about it. The solvers, the engine, the renderers and the cards ask the table and test for no names. A new potential
-is a new row, plus a branch in taichi_impl.nbody_accel_kernel if none of the existing ones fits, and an icon of
+is a new row, plus a branch in taichi_nbody.nbody_accel_kernel if none of the existing ones fits, and an icon of
 ui.kit.icons if none of those does.
 """
 import math
@@ -42,7 +42,7 @@ class Potential:
     # The scalar in front of the force law for this many particles, applied to the field of the unit-strength law:
     # changing it needs no kernel rebuild
     strength: Callable[[ForceParams, int], float]
-    taichi_kind: int                                # the branch of taichi_impl.nbody_accel_kernel with the same law
+    taichi_kind: int                                # the branch of taichi_nbody.nbody_accel_kernel with the same law
     params: tuple[str, ...]                         # its own params.PARAMS; softening and force range are common to all
     thermal_speed: Callable[[ForceParams, int], float]  # rms speed of newly painted particles, at spawn velocity 1
     speed_scale: Callable[[ForceParams, int], float]    # a typical speed of a scene of this many particles

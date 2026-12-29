@@ -1,4 +1,4 @@
-"""The fused Taichi particle pass (kernels.taichi_impl) against the torch backend's separate passes, on one random state:
+"""The fused Taichi particle pass (kernels.taichi_particles) against the torch backend's separate passes, on one random state:
 gather, kick, drift, deposit for the next solve, splat, and parking of particles that leave the mesh."""
 import math
 
@@ -10,7 +10,7 @@ from particle_mesh import kernels as K
 from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights
 from particle_mesh.kernels.interface import PARKED, PARKED_KEY, Gas, Push
-from particle_mesh.kernels.taichi_impl import BLOCK
+from particle_mesh.kernels.taichi_grid import BLOCK
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.view_state import ViewWindow
 from support import DEVICE

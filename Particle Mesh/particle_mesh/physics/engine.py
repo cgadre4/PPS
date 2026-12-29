@@ -2,20 +2,19 @@ import functools
 import math
 from typing import NamedTuple
 
-import numpy as np
 import torch
 
 from particle_mesh.kernels import Push, make_backend
-from particle_mesh.kernels.interface import SUMS
-from particle_mesh.physics import registry, spawner
+from particle_mesh.physics import registry
 from particle_mesh.physics.editor import ParticleEditor
-from particle_mesh.physics.orbits import Orbits, StrokeOrbits, turn_with
+from particle_mesh.physics.orbits import Orbits
 from particle_mesh.physics.outcome import Outcome
 from particle_mesh.physics.particles import ParticleStore, SavedParticles, SortSchedule
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential, Pressure
 from particle_mesh.physics.scenes import START_SCENES, StartArea
 from particle_mesh.physics.solver import FieldSolver, Law, Solver, make_solver
+from particle_mesh.physics.warm_up import warm_up
 from particle_mesh.runtime.device import empty_cache, get_torch_device, random_state
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewWindow
@@ -246,29 +245,7 @@ class SimulationEngine:
 
     def warm_up(self) -> None:
         """Compile every kernel that a step can launch now, instead of in the first step that needs it."""
-        self.solver.warm_up(self.particles)
-        # torch loads the code of an operation when it is first used: here what only crowded potentials and their brush
-        # need (30 ms and more). The brush's pass over the particles belongs to it, also in N-body mode
-        crowding = Crowding(self.device)
-        crowding.update(torch.zeros((), device=self.device), 1.0)
-        crowding.reset()
-        scratch = ParticleStore(2, self.grid, self.device, self.kernels)
-        lattice = spawner.Lattice(self.grid.world_w, self.grid.world_h, self.grid.world_w)
-        places, free = spawner.lattice_places(lattice, np.zeros((2, 1), dtype=np.int64), scratch, self.kernels)
-        scratch.append_some(places, spawner.thermal_velocities(1, 1.0, self.device), self.editor.new_masses(1), free,
-                            self.solver.parks)
-        pixel = ViewWindow(0.0, 0.0, 1.0, 1, 1)
-        self.kernels.splat_view(scratch.pos, 1, pixel)          # N-body frames launch it, too
-        for what in SUMS:
-            self.kernels.splat_sums(scratch, pixel, what)
-        # The first stroke of the brush, and the first charges
-        for uniform in (True, False):
-            spawner.disk(2, 0.0, 0.0, 1.0, uniform, self.device, soft=not uniform)
-        self.editor.new_charges(1)
-        turn, stroke = turn_with(scratch, lambda where: scratch.vel[where].unbind(1)), StrokeOrbits(scratch, 1.0)
-        turn(slice(0, 1), (0.0, 0.0), 1.0, (1.0, 0.0), 0.0)
-        stroke.add(0, 1, spawner.along((0.0, 0.0), (1.0, 1.0), 1, self.device))
-        stroke.apply(turn, 1.0)
+        warm_up(self)
 
     def precompute_kernel(self) -> None:
         """Build the field kernel for the present parameters now, in one go (N-body has none). For the start, another

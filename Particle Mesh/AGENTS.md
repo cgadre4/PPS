@@ -32,7 +32,7 @@ This folder lives inside the `PPS` repo (`../`), which also holds `Ep1/` (unrela
 
 | To add | Edit | What follows by itself |
 |---|---|---|
-| a potential | a row of `physics/registry.POTENTIALS`, which names its icon, and the same law in `kernels/taichi_impl.nbody_accel_kernel` (`taichi_kind`; `test_nbody.py` compares them) | command, button, both solvers, the action test. Nothing else may test for a potential's name: ask `engine.potential` |
+| a potential | a row of `physics/registry.POTENTIALS`, which names its icon, and the same law in `kernels/taichi_nbody.nbody_accel_kernel` (`taichi_kind`; `test_nbody.py` compares them) | command, button, both solvers, the action test. Nothing else may test for a potential's name: ask `engine.potential` |
 | a gas model | a row of `physics/registry.GAS_MODELS` | command, button |
 | a parameter (slider) | a row of `params.PARAMS`, its `[min, max, default]` under `sliders` in `config.json`, the attribute on its owner (`engine`, `controls` or `view`), and its place: a slider in a section of `ui/screens/inspector.py`, or `params` of a tool. One of a force law gets its slider by itself and is also a field of `ForceParams`, and part of `ForceParams.unit` and `strength` if it only scales the force (any other makes another field kernel when it changes) | range check, start value, `session.param` and `set_param`, log scale, text. If its name or range depends on the force: a row of `ui/adapters.VARIANTS` |
 | a command | a row in `ui/commands.build()`, its key in `ui/keymap._KEYS`, its place on a card in `ui/screens/` or in a menu of `ui/menus.py` (`test_screens.py` fails without one) | the help, the tooltip, the notice when it is not possible, the action test. Its icon: `ui/adapters.ICONS` |
@@ -78,7 +78,7 @@ uv run python main.py              # from this folder; the same as python -m par
 | picture: tone, dots, exposure, colours, legend, potential, arrows | `test_tone`, `test_footprint`, `test_exposure`, `test_color_modes`, `test_legend`, `test_palettes`, `test_potential_view`, `test_render*`, `test_presenter`, `test_indexed_image` |
 | the user interface in the picture | `test_ui_tiles`, `test_compositor` (the shader against torch), `test_glass` |
 | input, camera, commands, cards, undo, pause | `test_screens`, `test_router`, `test_controls`, `test_tool_table`, `test_menus`, `test_adapters`, `test_camera`, `test_commands`, `test_resolution_controls`, `test_history`, `test_playback`, `test_win32`, `test_engine_commands`, `test_view_state` |
-| structure: layers, imports, settings, tables, meshes | `test_layering`, `test_imports`, `test_injection`, `test_settings`, `test_params`, `test_registry`, `test_geometry`, `test_multipliers` |
+| structure: layers, imports, settings, tables, meshes | `test_layering` (also: no file above 450 lines), `test_protocols`, `test_imports`, `test_injection`, `test_setup_env`, `test_settings`, `test_params`, `test_registry`, `test_geometry`, `test_multipliers` |
 | speed: nothing waits for the GPU or compiles late, the upload heap | `test_no_waits`, `test_warm_up`, `test_upload_heap`, `test_device` |
 
 ### Measuring
@@ -130,8 +130,9 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 |---|---|
 | `geometry.py`, `monitor.py`, `number_text.py`, `params.py`, `settings.py`, `view_state.py` | `GridSpec` and `ViewSpec`; how large the main monitor is; numbers as text, the only formatter; the parameter table; `Settings`; `ViewState` (what is shown and how) and `ViewWindow` (the part of the world on screen) |
 | `runtime/` | `bootstrap` (the only `ti.init`), `device` (`AsyncCounter`, `Readback`: device values without a wait), `upload_heap` |
-| `kernels/` | the `ParticleKernels` protocol and its two backends, the FFT convolution, grid operations, `launch` for every Taichi kernel |
+| `kernels/` | the protocols `ParticleKernels` and, for the fused backend, `FusedKernels`; the two backends (`taichi_particles`, `taichi_grid`, `taichi_nbody`; `torch_impl`), the FFT convolution, grid operations, `launch` for every Taichi kernel |
 | `physics/engine.py`, `particles.py` | `SimulationEngine`: parameters, undo states, `step`; `ParticleStore`: the arrays, sorting, parking; `SortSchedule` (`engine.sorting`): when it sorts |
+| `physics/warm_up.py` | what an engine compiles and loads before its first step |
 | `physics/editor.py` | `ParticleEditor` (`engine.editor`): everything that adds or removes some of the particles: `spawn`, `add_points`, `remove_particles`. Tests add disks with `support.add_disk` |
 | `physics/solver.py` | `Solver` and `FieldSolver`: what `engine.solver` can do, and what the views read from `engine.field`; `make_solver`, the only place that knows which solver a setting means. The others ask it: `has_field`, `has_gas`, `parks` (`test_layering.py`) |
 | `physics/pm_solver.py`, `kernel_build.py`, `potentials.py`, `nbody_solver.py`, `registry.py` | the two solvers, field kernels made in stages, crowding, the tables |
