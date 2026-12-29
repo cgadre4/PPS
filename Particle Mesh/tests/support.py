@@ -89,6 +89,12 @@ def make_session(engine, settings=TEST_SETTINGS, camera=None, renderer=None, pal
                    settings, **{"pictures": Pictures(scan=lambda folder: []), **options})
 
 
+def choose_force(session, kind):
+    """Another force law, without the few frames that building its field takes in the app."""
+    session.set_potential(kind)
+    session.finish_change()
+
+
 def depths(history):
     """How many levels there are to undo and to redo."""
     assert (history.can_undo, history.can_redo) == (bool(history._undo), bool(history._redo))

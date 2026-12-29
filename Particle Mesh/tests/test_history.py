@@ -223,6 +223,7 @@ def test_the_session_says_what_it_did(make_engine):
 
     def says(command):
         commands.run(session, command)
+        session.finish_change()
         return session.notices.current.text
     assert says("undo") == "Undo: nothing to undo" and says("redo") == "Redo: nothing to redo"
     engine.sim_time = 12.41
@@ -232,9 +233,9 @@ def test_the_session_says_what_it_did(make_engine):
     assert says("redo") == "Redone: clear" and says("restart") == "Started again" and engine.num_active == 1000
     commands.run(session, "potential.gravity")                  # the present one
     assert depths(history_) == (2, 0)
-    commands.run(session, "potential.coulomb")
+    says("potential.coulomb")
     assert depths(history_) == (3, 0)
-    commands.run(session, "undo")
+    says("undo")
     assert engine.potential_type == "gravity"
     engine.set_param("gravity", 2.0)
     assert says("scene.two_disks") == "Two galaxies" and engine.start_scene == "two_disks" and engine.G == 2.0

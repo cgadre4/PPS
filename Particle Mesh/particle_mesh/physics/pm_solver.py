@@ -113,6 +113,7 @@ class ParticleMeshSolver:
         self.kernel_version = 0
         self.kernel_params: ForceParams | None = None      # of the kernel in use: Potential.shape
         self._build: KernelBuild | None = None              # the next kernel, while it is being built
+        self._other: KernelBuild | None = None              # that of another potential: see prepare_kernel
 
         # Gas pressure
         self.gas = None                    # kernels.interface.Gas while pressure is on; kept by steps without a solve
@@ -151,10 +152,30 @@ class ParticleMeshSolver:
         self.field_valid = False
 
     def update_kernel(self, potential: Potential, params: ForceParams) -> None:
-        """Rebuild the convolution kernel at once, whatever is being built. The next solve does it by itself if the
-        potential or cic_deconvolve has changed, but not for a parameter of the force law's shape."""
+        """Replace the convolution kernel at once, whatever is being built, by a new one or by what prepare_kernel has made for
+        this. The next solve does it by itself if the potential or cic_deconvolve has changed, but not for a parameter of the
+        force law's shape."""
         self._build = None
-        self._use_kernel(self._new_build(potential, params))
+        build, self._other = self._other, None
+        if build is None or not build.is_for(potential, params, self._deconvolves(potential)):
+            build = None                        # its grids go before the others are made
+            build = self._new_build(potential, params)
+        self._use_kernel(build)
+
+    def prepare_kernel(self, potential: Potential, params: ForceParams) -> bool:
+        """
+        Build the kernel of a potential that is to be used soon, one stage per call, while the present one stays in use.
+        Returns whether update_kernel(potential, params) would be quick now. Meanwhile advance_kernel waits. For the potential
+        in use: forget about any other.
+        """
+        if self._kernel_is_current(potential):
+            self._other = None
+            return True
+        self._build = None
+        if self._other is None or not self._other.is_for(potential, params, self._deconvolves(potential)):
+            self._other = None
+            self._other = self._new_build(potential, params)
+        return self._other.advance()
 
     def advance_kernel(self, potential: Potential, params: ForceParams) -> bool:
         """
@@ -163,6 +184,8 @@ class ParticleMeshSolver:
         been replaced. Until then the old one stays in use. A change during a build waits for the next one, which takes
         the values of its first frame, so a dragged slider shows its effect every few frames.
         """
+        if self._other is not None:
+            return False
         if self._build is None and self._kernel_is_current(potential) and self.kernel_params != potential.shape(params):
             self._build = self._new_build(potential, params)
         if self._build is None or not self._build.advance():

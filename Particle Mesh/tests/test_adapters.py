@@ -11,7 +11,7 @@ from particle_mesh.ui.kit import icons
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.widgets.sliders import Slider
 from particle_mesh.ui.notices import Notices
-from support import make_session
+from support import choose_force, make_session
 
 
 @pytest.fixture
@@ -36,15 +36,15 @@ def test_the_spin_is_heat_where_nothing_turns(session):
     value = ParamValue(session, "spawn_velocity")
     value.set(-1.0)
     assert (value.label, value.get(), value.text(-1.0)) == ("Spin", -1.0, "-1 x orbit") and value.zero == 0.5
-    session.set_potential("lennard_jones")
+    choose_force(session, "lennard_jones")
     assert (value.label, value.get(), value.text(value.get())) == ("Heat", 1.0, "1") and value.zero is None
     assert (value.from_unit(0.0), value.from_unit(1.0), value.default) == (0.0, 2.0, 1.0)
     assert session.param("spawn_velocity") == -1.0
-    session.set_potential("gravity")
+    choose_force(session, "gravity")
     assert (value.label, value.get()) == ("Spin", -1.0)
-    session.set_potential("coulomb")
+    choose_force(session, "coulomb")
     value.set(0.5)
-    session.set_potential("harmonic")
+    choose_force(session, "harmonic")
     assert (value.label, value.get()) == ("Spin", 0.5)
 
 

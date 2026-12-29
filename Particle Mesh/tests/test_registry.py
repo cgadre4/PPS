@@ -57,12 +57,14 @@ def test_a_new_row_is_found_by_everything(dummy):
     engine = make_engine(2, settings=dummy)
     assert engine.dummy == 5.0
     # The settings offer it and show its parameter
-    settings = AppUi(make_session(engine, dummy)).inspector
+    session = make_session(engine, dummy)
+    settings = AppUi(session).inspector
     settings.refresh()
     kinds, = (widget for widget in settings.widgets if widget.key == "force.kind")
     tired, = (option for option in kinds.options if option.label == "Tired springs")
     kinds.draw(Ctx(NoPaint(), 1.0, 0, 0))
     tired.run()
+    session.finish_change()
     settings.refresh()
     slider, = (widget for widget in settings.widgets if widget.key == "dummy")
     slider.value.set(7.0)

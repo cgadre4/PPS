@@ -17,7 +17,7 @@ from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import PALETTES, Palettes
 from particle_mesh.ui import commands
 from particle_mesh.view_state import ViewState, ViewWindow
-from support import DEVICE, TEST_SETTINGS, make_session
+from support import DEVICE, TEST_SETTINGS, choose_force, make_session
 from test_tone import unpack
 
 WINDOW = ViewWindow(100.0, 50.0, 0.5, 160, 90)          # 320 x 180 world units
@@ -248,7 +248,7 @@ def test_the_automatic_mode_follows_the_potential_both_ways(make_engine, solver,
     session = make_session(make_engine(100, solver))
     seen = []
     for potential in ("gravity", "coulomb", "gravity", "lennard_jones", "coulomb", "harmonic"):
-        session.set_potential(potential)
+        choose_force(session, potential)
         seen.append(shown(session))
     assert seen == [usual, "charge", usual, usual, "charge", usual] and session.view.color_by == "auto"
 
@@ -260,11 +260,11 @@ def test_a_picked_mode_stays_unless_it_makes_no_sense(make_engine):
     assert session.notices.current.text == "Show: charge: only with charges (Coulomb)"
     commands.run(session, "color.direction")
     for potential in ("coulomb", "gravity"):
-        session.set_potential(potential)
+        choose_force(session, potential)
         assert shown(session) == "direction"
-    session.set_potential("coulomb")
+    choose_force(session, "coulomb")
     commands.run(session, "color.charge")
-    session.set_potential("gravity")
+    choose_force(session, "gravity")
     assert session.view.color_by == "auto" and session.notices.current.text == "Colours show the density (automatic)"
 
 
@@ -279,7 +279,7 @@ def test_the_key_goes_through_what_there_is(make_engine):
             seen.append(session.view.color_by)
         return seen
     assert around() == ["density", "speed", "direction", "spread", "auto"] and not session.view.show_potential
-    session.set_potential("coulomb")
+    choose_force(session, "coulomb")
     assert around() == list(MODES)
 
 

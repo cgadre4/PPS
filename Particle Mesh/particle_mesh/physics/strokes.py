@@ -3,8 +3,6 @@ Painting. What a brush adds depends on how long it is held and how far it moves,
 """
 import math
 
-import torch
-
 from particle_mesh.physics import spawner
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.orbits import StrokeOrbits
@@ -86,7 +84,7 @@ class Stroke:
         room = engine.free_slots(count)
         if room == 0:
             return Outcome(count, 0, full(engine.num_active, engine.capacity()))
-        centres = self._centres(room, x, y)
+        centres = spawner.along(self._at, (x, y), room, engine.device)
         pos = centres + spawner.disk(room, 0.0, 0.0, self.radius, engine.uniform_spawn, engine.device,
                                      soft=engine.potential.orbits)
         # What would lie outside the mesh is not wanted. Only looked for if the brush reaches over an edge
@@ -100,13 +98,6 @@ class Stroke:
                 centres = centres[wanted]       # the others have been left out instead of being parked
             engine.orbits.add_to_stroke(self._orbits, start, end, centres)
         return Outcome(count, end - start, "" if room == count else full(engine.num_active, engine.capacity()))
-
-    def _centres(self, count, x, y):
-        """A centre for each of `count` particles, evenly spread over the way of the brush."""
-        device = self.engine.device
-        t = (torch.arange(count, device=device) + torch.rand(count, device=device)).div_(count)
-        x0, y0 = self._at
-        return torch.stack((t * (x - x0) + x0, t * (y - y0) + y0), dim=1)
 
     def _add_places(self, x, y):
         engine = self.engine

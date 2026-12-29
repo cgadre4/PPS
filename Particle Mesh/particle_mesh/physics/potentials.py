@@ -138,19 +138,17 @@ class PotentialsManager:
             stop = min(j + chunk, end)
             along_x[j:stop] = torch.fft.rfft(self._interpolate(table, offsets[j:stop], dx_squared), dim=1).real
 
-    def transform_columns(self, along_x: torch.Tensor) -> torch.Tensor:
-        """The kernel from all the rows of sample_rows."""
-        s = self.isolated_size
-        half = s // 2 + 1
-        chunk = max(1, _SAMPLE_CHUNK // s)
-        kernel = torch.empty((s, half), device=self.device)                 # (ky, kx)
-        for i in range(0, half, chunk):
-            columns = along_x[:, i:i + chunk].t()
+    def transform_columns(self, along_x: torch.Tensor, kernel: torch.Tensor, start: int, end: int) -> None:
+        """Columns start:end of the (S, S//2 + 1) kernel, from all the rows of sample_rows."""
+        half = self.isolated_size // 2 + 1
+        chunk = max(1, _SAMPLE_CHUNK // self.isolated_size)
+        for i in range(start, end, chunk):
+            stop = min(i + chunk, end)
+            columns = along_x[:, i:stop].t()
             columns = torch.cat((columns, columns[:, 1:-1].flip(1)), dim=1)
             columns = torch.fft.rfft(columns, dim=1).real.t()
-            kernel[:half, i:i + chunk] = columns
-            kernel[half:, i:i + chunk] = columns[1:-1].flip(0)
-        return kernel
+            kernel[:half, i:stop] = columns
+            kernel[half:, i:stop] = columns[1:-1].flip(0)
 
     def get_uniform_gravity_forces(self, magnitude: float, angle_deg: float) -> tuple[float, float]:
         """

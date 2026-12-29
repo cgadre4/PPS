@@ -122,18 +122,18 @@ def test_what_cannot_be_run_says_why(session):
 @pytest.mark.parametrize("session", ["pm"], indirect=True)
 def test_another_force_does_not_close_the_potential_view(session):
     """Not even if the colours, which are not to be seen, stood for charges that are gone."""
-    for id_ in ("potential.coulomb", "color.charge", "view_potential", "potential.gravity"):
+    def run(id_):
         commands.run(session, id_)
+        session.finish_change()             # without the frames in which the field of a force is made
+    for id_ in ("potential.coulomb", "color.charge", "view_potential", "potential.gravity"):
+        run(id_)
     assert session.view.show_potential and session.view.color_by == "auto"
     assert not any("density" in notice.text for notice in session.notices.showing)
-    commands.run(session, "undo")
-    commands.run(session, "color.charge")
-    commands.run(session, "view_potential")
-    commands.run(session, "redo")
+    for id_ in ("undo", "color.charge", "view_potential", "redo"):
+        run(id_)
     assert session.view.show_potential and session.view.color_by == "auto"
-    commands.run(session, "undo")
-    commands.run(session, "color.charge")
-    commands.run(session, "potential.gravity")          # with the particles to be seen it says so
+    for id_ in ("undo", "color.charge", "potential.gravity"):       # with the particles to be seen it says so
+        run(id_)
     assert session.notices.current.text == "Colours show the density (automatic)"
 
 

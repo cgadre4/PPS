@@ -61,6 +61,15 @@ class History:
         return self._restore(self._redo, self._undo)
 
     @property
+    def undo_potential(self) -> str | None:
+        """The force law that undo() leads to."""
+        return self._undo[-1].snapshot.potential if self._undo else None
+
+    @property
+    def redo_potential(self) -> str | None:
+        return self._redo[-1].snapshot.potential if self._redo else None
+
+    @property
     def can_undo(self) -> bool:
         return bool(self._undo)
 

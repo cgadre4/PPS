@@ -6,6 +6,7 @@ import taichi as ti
 import torch
 
 from fakes import SCENE
+from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.ui import commands
 from particle_mesh.ui.kit.events import KeyPress
 from particle_mesh.ui.playback import SPEEDS, Playback, next_speed
@@ -155,7 +156,7 @@ def test_the_field_follows_the_sliders_while_paused(make_engine):
     engine.refresh(DT, need_field=True)
     assert torch.allclose(_field(engine), 2 * first, rtol=1e-5)
     engine.set_param("gravity_range", 100.0)                # needs another kernel, built in stages
-    for _ in range(5):
+    for _ in range(STAGES + 1):
         engine.refresh(DT, need_field=True)
     assert _field(engine).norm() < first.norm()
     assert torch.equal(engine.pos[:5000], pos)

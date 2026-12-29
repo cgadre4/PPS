@@ -10,7 +10,7 @@ from particle_mesh.kernels.convolution import make_convolution
 from particle_mesh.kernels.interface import SUMS
 from particle_mesh.physics import registry, spawner
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
-from particle_mesh.physics.orbits import CHUNK, Disk, Orbits, turn_with
+from particle_mesh.physics.orbits import CHUNK, Disk, Orbits, StrokeOrbits, turn_with
 from particle_mesh.physics.outcome import NOTHING_THERE, OUTSIDE, Outcome, full
 from particle_mesh.physics.particles import ParticleStore, SavedParticles
 from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
@@ -316,7 +316,9 @@ class SimulationEngine:
             self.nbody_solver.warm_up()
         # torch loads the code of an operation when it is first used: here what only crowded potentials and their brush
         # need (30 ms and more). The brush's pass over the particles belongs to it, also in N-body mode
-        Crowding(self.device).update(torch.zeros((), device=self.device), 1.0)
+        crowding = Crowding(self.device)
+        crowding.update(torch.zeros((), device=self.device), 1.0)
+        crowding.reset()
         scratch = ParticleStore(2, self.grid, self.device, self.kernels)
         lattice = spawner.Lattice(self.grid.world_w, self.grid.world_h, self.grid.world_w)
         places, free = spawner.lattice_places(lattice, np.zeros((2, 1), dtype=np.int64), scratch, self.kernels)
@@ -325,6 +327,14 @@ class SimulationEngine:
         self.kernels.splat_view(scratch.pos, 1, pixel)          # N-body frames launch it, too
         for what in SUMS:
             self.kernels.splat_sums(scratch, pixel, what)
+        # The first stroke of the brush, and the first charges
+        for uniform in (True, False):
+            spawner.disk(2, 0.0, 0.0, 1.0, uniform, self.device, soft=not uniform)
+        self._new_charges(1)
+        turn, stroke = turn_with(scratch, lambda where: scratch.vel[where].unbind(1)), StrokeOrbits(scratch, 1.0)
+        turn(slice(0, 1), (0.0, 0.0), 1.0, (1.0, 0.0), 0.0)
+        stroke.add(0, 1, spawner.along((0.0, 0.0), (1.0, 1.0), 1, self.device))
+        stroke.apply(turn, 1.0)
 
     def precompute_kernel(self) -> None:
         """Build the PM field kernel for the present parameters now, in one go (N-body has none). For the start, another
@@ -357,9 +367,15 @@ class SimulationEngine:
         """The selected interaction, as described by the table."""
         return registry.POTENTIALS[self.potential_type]
 
+    def prepare_potential(self, kind: str) -> bool:
+        """Call it once per frame, before set_potential() or a restore() that leads to another potential: it builds the field
+        kernel, a stage per call, and returns whether that is done. Both work without it, but then they take 20 ms. For the
+        active one: forget about any other."""
+        return self.solver_type != 'pm' or self.pm_solver.prepare_kernel(registry.POTENTIALS[kind], self.force_params)
+
     def set_potential(self, kind: str) -> None:
         """Switch to another interaction, a key of registry.POTENTIALS. Resets every particle's mass or charge (random
-        +/-1 charges for Coulomb, 1 otherwise) and rebuilds the kernel immediately. The active one again: nothing."""
+        +/-1 charges for Coulomb, 1 otherwise) and replaces the kernel immediately. The active one again: nothing."""
         if kind not in registry.POTENTIALS:
             raise ValueError(f"Unknown potential: {kind}")
         if kind == self.potential_type:
@@ -392,9 +408,13 @@ class SimulationEngine:
     def _new_masses(self, count, charge="mixed", generator=None):
         """Masses for newly spawned particles: 1, or, if the potential uses charges, one of registry.CHARGES."""
         if self.potential.uses_charge and charge == "mixed":
-            return torch.randint(0, 2, (count,), device=self.device, dtype=torch.int8, generator=generator) * 2 - 1
+            return self._new_charges(count, generator)
         sign = -1 if self.potential.uses_charge and charge == "-" else 1
         return torch.full((count,), sign, device=self.device, dtype=torch.int8)
+
+    def _new_charges(self, count, generator=None):
+        """As many of each sign, by chance."""
+        return torch.randint(0, 2, (count,), device=self.device, dtype=torch.int8, generator=generator) * 2 - 1
 
     @property
     def force_params(self) -> ForceParams:

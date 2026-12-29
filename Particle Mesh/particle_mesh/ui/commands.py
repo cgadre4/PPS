@@ -185,7 +185,7 @@ def _choices():
     for key, potential in registry.POTENTIALS.items():
         yield Command(f"potential.{key}", f"Force: {potential.label}", "Force", potential.help,
                       run=lambda s, key=key: s.set_potential(key),
-                      active=lambda s, key=key: s.engine.potential_type == key, short=potential.label)
+                      active=lambda s, key=key: s.force == key, short=potential.label)
     for key, model in registry.GAS_MODELS.items():
         yield Command(f"gas.{key}", f"Gas: {model.label}", "Gas", model.help,
                       run=lambda s, key=key: s.engine.set_pressure_model(key),
@@ -221,8 +221,8 @@ def build() -> Mapping[str, Command]:
         Command("faster", "Faster", "Time", "Larger time steps", lambda s: s.change_speed(faster=True)),
         Command("undo", "Undo", "Edit", "Back to before the last edit: painting, erasing, clearing, a picture, another force "
                 "or scene", Session.undo, refusal=_no_history("Nothing to undo"),
-                enabled=lambda s: s.history.can_undo or s.pictures.placement is not None),
-        Command("redo", "Redo", "Edit", "Undo the undo", Session.redo, enabled=lambda s: s.history.can_redo,
+                enabled=lambda s: s.can_undo),
+        Command("redo", "Redo", "Edit", "Undo the undo", Session.redo, enabled=lambda s: s.can_redo,
                 refusal=_no_history("Nothing to redo")),
         Command("clear", "Clear", "Edit", "Remove all particles", Session.clear),
         Command("restart", "Restart", "Edit", "The start scene again. The force and all settings stay", Session.restart),

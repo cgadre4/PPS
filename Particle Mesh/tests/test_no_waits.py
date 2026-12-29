@@ -9,6 +9,7 @@ import torch
 
 from particle_mesh import kernels as K
 from particle_mesh.physics.history import History
+from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.physics.strokes import Stroke
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
@@ -371,18 +372,33 @@ def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
 
 
 def test_no_stage_of_a_kernel_build_waits(make_machine_engine, queue_work):
-    """Every fourth step of a drag does the same stage (physics.kernel_build)."""
+    """The steps of a drag take turns with the stages (physics.kernel_build)."""
     scene = Scene(make_machine_engine(20000))
-    for _ in range(4):
+    for _ in range(STAGES):
         scene.drag_softening_with_pressure()
     version, waited = scene.eng.pm_solver.kernel_version, []
-    for _ in range(8):
+    for _ in range(2 * STAGES):
         torch.cuda.synchronize()
         event = queue_work()
         scene.drag_softening_with_pressure()
         waited.append(event.query())
     assert scene.eng.pm_solver.kernel_version == version + 2
-    assert not any(all(waited[stage::4]) for stage in range(4)), waited
+    assert not any(all(waited[stage::STAGES]) for stage in range(STAGES)), waited
+
+
+def test_another_force_does_not_wait(make_machine_engine, queue_work):
+    """Neither the stages of its kernel nor the frame in which it starts to act."""
+    eng, waited = Scene(make_machine_engine(20000)).eng, []
+    for kind in ("coulomb", "gravity"):
+        for _ in range(STAGES):
+            torch.cuda.synchronize()
+            event = queue_work()
+            if eng.prepare_potential(kind):
+                eng.snapshot()
+                eng.set_potential(kind)
+            waited.append(event.query())
+        assert eng.potential_type == kind
+    assert not any(all(waited[stage::STAGES]) for stage in range(STAGES)), waited
 
 
 @pytest.mark.parametrize("potential", ["gravity", "lennard_jones"])

@@ -12,6 +12,7 @@ from particle_mesh import kernels as K
 from particle_mesh.kernels import taichi_launch
 from particle_mesh.kernels.interface import SUMS
 from particle_mesh.physics.registry import POTENTIALS
+from particle_mesh.physics.strokes import Stroke
 from particle_mesh.render import footprint
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.ggui_window import join
@@ -117,6 +118,35 @@ class Operations(TorchDispatchMode):
     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
         self.names.add(str(func))
         return func(*args, **(kwargs or {}))
+
+
+@pytest.mark.parametrize("solver", ["pm", "nbody"])
+def test_the_first_stroke_has_no_operations_of_its_own(make_machine_engine, solver):
+    """Nor has the first change to charges. The first stroke of a session took 10 ms longer than the others."""
+    eng = make_machine_engine(3000, solver)
+    centre = eng.universe_w / 2, eng.universe_h / 2
+    with Operations() as warmed:
+        eng.warm_up()
+        eng.precompute_kernel()
+        for _ in range(3):
+            eng.step(1e-3)
+        eng.snapshot()                                  # before every edit
+    late = {}
+    for potential in ("gravity", "coulomb"):
+        for even in (False, True):
+            eng.uniform_spawn = even
+            with Operations() as used:
+                eng.set_potential(potential)
+                stroke = Stroke(eng, 100.0, 200, vel_mult=1.0, charge="mixed")
+                stroke.begin(*centre)
+                for _ in range(3):
+                    eng.step(1e-3)
+                    stroke.spray(centre[0] + 60.0, centre[1], 0.3)
+                stroke.end()
+                eng.step(1e-3)
+            late |= {name: (potential, even) for name in used.names - warmed.names}
+    late.pop("aten._local_scalar_dense.default", None)      # a count that has arrived is read, on the host
+    assert not late
 
 
 def test_no_view_has_operations_of_its_own(make_machine_engine):

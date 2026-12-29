@@ -69,6 +69,7 @@ from particle_mesh.app import build_app
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.kernels.interface import PARKED
 from particle_mesh.physics import registry
+from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.render.ui_tiles import TILE, UiTiles
 from particle_mesh.ui import app_ui, commands
 from particle_mesh.ui.adapters import ParamValue
@@ -417,9 +418,19 @@ def _aim(name):
     return (_reach(name) and _settle(name)) or (_reach(name) and _settle(name))
 
 
+def _until_the_force_acts(label):
+    """Another force waits for its field (Session._with_force). When it acts, the settings get other rows, and what is below
+    them moves."""
+    for _ in range(STAGES):
+        if SESSION._change is not None:
+            step(label)
+    expect(SESSION._change is None, f"{label}: the force that was chosen does not act")
+
+
 def press(label, *command_ids, frames=1):
     """Click the widgets of these commands, one after the other, and go on for some frames."""
     for id_ in command_ids:
+        _until_the_force_acts(label)
         found = _aim(id_)
         if found is None:
             expect(False, f"{label}: there is no widget for {id_}")
@@ -436,6 +447,7 @@ def press(label, *command_ids, frames=1):
             active = COMMANDS[id_].active
             expect(active is not None and active(SESSION), f"{label}: a click on the widget of {id_} did not run it")
         if id_.startswith(("potential.", "color.")):    # the legend follows two frames later, and it moves other things
+            _until_the_force_acts(label)
             step(label, 3)
     if frames > 1:
         step(label, frames - 1)
@@ -568,7 +580,7 @@ def wait_rebuild(label):
     (physics.kernel_build)."""
     def current():
         return ENG.pm_solver is None or ENG.pm_solver.kernel_params == ENG.potential.shape(ENG.force_params)
-    for _ in range(8):
+    for _ in range(2 * STAGES):
         if current():
             return
         step(label)
@@ -1216,7 +1228,7 @@ def _some_wheel():
 def _some_history():
     for _ in range(RNG.randint(1, 4)):
         id_ = RNG.choice(["undo", "undo", "redo"])
-        if COMMANDS[id_].enabled(SESSION):
+        if SESSION._change is None and COMMANDS[id_].enabled(SESSION):     # what waits may take away what there is to redo
             press(id_, id_, frames=RNG.randint(1, 2))
         else:
             tap(f"key of {id_}", 'u' if id_ == "undo" else 'y', *[CTRL] * (id_ == "redo"))

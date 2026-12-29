@@ -66,6 +66,8 @@ class Session:
         self.fps_caps = (*sorted({settings.fps_target, controls.fps_cap, *FPS_CAPS} - {0.0}), 0.0)     # 0: none
         self._arriving = None                   # how many places of a crystal were free, on its way from the GPU
         self._extent = None                     # where the particles are, on its way from the GPU, for fit()
+        self._change: tuple[str, Callable[[], None]] | None = None      # what waits for the field of a force: _with_force
+        self._force = ""                        # the force that the user has chosen, while it waits
         self.quit = False                       # the app ends after this frame
         self._clock = clock
         self._quit_asked = -math.inf            # when Esc last found nothing to cancel
@@ -176,17 +178,20 @@ class Session:
         self._arriving = outcome.arriving
 
     def look_for_answers(self, busy: bool = False) -> None:
-        """Call once per frame, for watch() and for the pictures. busy: a tool is at work."""
+        """Call once per frame, for watch(), another force and the pictures. busy: a tool is at work."""
         free = self._arriving.poll() if self._arriving is not None else None
         if free is not None:
             self._arriving = None
             if free == 0:
                 self.notices.say(NO_FREE_PLACE, "warning")
+        if self._change is not None and self.engine.prepare_potential(self._change[0]):
+            self.finish_change()
         self.pictures.follow(self.engine, self.record, self.notices, hold=busy)
 
     def record(self, edit: str) -> None:
         """Call before every change of the particles, with what it is about to do. If it cannot be undone, the user is
         told so, once."""
+        self.finish_change()                                # which was asked for before this edit
         self.pictures.finish(self.engine, self.notices)     # or the rest of it would belong to this edit
         self.edited = True
         worked, self._undo_works = self._undo_works, self.history.record(edit)
@@ -195,12 +200,51 @@ class Session:
             self.notices.say(f"Undo is off: {format_number(engine.num_active)} particles need "
                              f"{format_number(engine.snapshot_bytes, 2)}B", "warning")
 
+    def _with_force(self, kind: str | None, change: Callable[[], None]) -> None:
+        """
+        Run `change`, which leads to this force law. The field kernel of another one takes longer than a frame. So it is built
+        in stages first, about 80 ms in all, while the scene goes on with the present force. Any other edit meanwhile makes
+        the change happen at once: their order is that in which the user asked for them.
+        """
+        engine = self.engine
+        if kind is None or kind == engine.potential_type or not engine.solver.has_field:
+            change()
+        else:
+            self._change = kind, change
+
+    def finish_change(self) -> None:
+        """What still waits for its force law happens now."""
+        waiting, self._change, self._force = self._change, None, ""
+        if waiting is not None:
+            waiting[1]()
+
+    @property
+    def force(self) -> str:
+        """The force law that the user has chosen, a key of registry.POTENTIALS. The engine may follow some frames later."""
+        return self._force or self.engine.potential_type
+
+    @property
+    def can_undo(self) -> bool:
+        return bool(self._force) or self.history.can_undo or self.pictures.placement is not None
+
+    @property
+    def can_redo(self) -> bool:
+        return self.history.can_redo or (self._change is not None and not self._force)      # an undo that is on its way
+
     def undo(self) -> None:
+        if self._force:                 # chosen, but it does not act yet: this is all that there is to undo
+            self._forget_force()
+            self.notices.say("Undone: another force")
+            return
+        self.finish_change()
         if self.pictures.cancel():      # a picture that is not there yet: this is all that there is to undo
             self.notices.say(CANCELLED)
             return
         self.pictures.drop()
         self.end_drag()                 # or the button that is still down would go on
+        self._with_force(self.history.undo_potential, self._undo)
+
+    def _undo(self):
         done = self.history.undo()
         self.edited |= done is not None
         if done is None:
@@ -212,7 +256,11 @@ class Session:
         self._check_color_mode()
 
     def redo(self) -> None:
+        self.finish_change()
         self.end_drag()
+        self._with_force(self.history.redo_potential, self._redo)
+
+    def _redo(self):
         done = self.history.redo()
         self.notices.say("Nothing to redo" if done is None else f"Redone: {done.label}")
         self._check_color_mode()
@@ -239,12 +287,26 @@ class Session:
         self.notices.say("Started again" if scene is None else START_SCENES[scene].label)
 
     def set_potential(self, kind: str) -> None:
-        """Another force law. An edit, because it gives every particle a new mass or charge."""
-        if kind != self.engine.potential_type:
-            self.end_drag()
-            self.record("another force")
-            self.engine.set_potential(kind)
-            self._check_color_mode()
+        """Another force law, now or in a few frames (`force` says it at once). An edit, because it gives every particle a new
+        mass or charge."""
+        if self._force:                         # the one that still waits has never acted: this one takes its place
+            self._forget_force()
+        self.finish_change()
+        if kind == self.engine.potential_type:
+            return
+        self.end_drag()
+        self._with_force(kind, lambda: self._set_potential(kind))
+        if self._change is not None:
+            self._force = kind
+
+    def _forget_force(self):
+        self._change, self._force = None, ""
+        self.engine.prepare_potential(self.engine.potential_type)       # drops what has been built
+
+    def _set_potential(self, kind):
+        self.record("another force")
+        self.engine.set_potential(kind)
+        self._check_color_mode()
 
     # ------------------------------------------------------------------ what else takes more than an assignment
 
