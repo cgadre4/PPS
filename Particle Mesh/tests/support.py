@@ -10,6 +10,7 @@ import functools
 import math
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -54,15 +55,25 @@ class Beside:
     lists them in BESIDE. conftest.py starts them as soon as the tests are collected, and runs those of the module last."""
     _threads = ThreadPoolExecutor(max_workers=4)
 
-    def __init__(self, *args, timeout=600, **options):
-        """args: after the interpreter. options: of subprocess.run."""
-        self._run = functools.partial(subprocess.run, [sys.executable, *args], capture_output=True, text=True,
-                                      timeout=timeout, **options)
+    def __init__(self, *args, timeout=600, lane=None, **options):
+        """args: after the interpreter. lane: an executor of one thread, for processes that run one after the other.
+        options: of subprocess.run."""
+        self._command = functools.partial(subprocess.run, [sys.executable, *args], capture_output=True, text=True,
+                                          timeout=timeout, **options)
+        self._lane = lane or self._threads
         self._future = None
+        self.began = self.ended = None
+
+    def _run(self):
+        self.began = time.perf_counter()
+        try:
+            return self._command()
+        finally:
+            self.ended = time.perf_counter()
 
     def start(self):
         if self._future is None:
-            self._future = self._threads.submit(self._run)
+            self._future = self._lane.submit(self._run)
 
     @property
     def started(self) -> bool:

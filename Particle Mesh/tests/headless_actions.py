@@ -1190,7 +1190,7 @@ def leave():
 
 WALK_KEYS = [(keys, id_) for keys, id_ in GGUI_CHORDS if id_ not in ("quit", "cancel")]
 WALK_TAPS = [(keys, id_) for keys, id_ in CHORDS if id_ not in ("quit", "cancel")]
-WALK_MOST = 5_000_000       # more particles than this are cleared away, or the walk would take an hour
+WALK_MOST = 5_000_000 if PM else 12_000     # more particles than this are cleared away, or the walk would take an hour
 
 
 def _anywhere():
