@@ -389,6 +389,27 @@ def test_a_sort_is_spread_over_steps(make_engine, monkeypatch):
     assert eng.live_count == eng.num_active == alive == 5200 - 8
 
 
+def test_nobody_reads_the_unused_half_of_the_potential(make_engine, monkeypatch):
+    """A convolution need not write the columns beyond the mesh."""
+    eng = make_engine(2000)
+    eng.precompute_kernel()
+    solve, w = eng.solver.convolution.solve, eng.grid.width
+
+    def solve_only_the_mesh(row_pad):
+        phi = solve(row_pad)
+        phi[:, w:] = math.nan
+        return phi
+    monkeypatch.setattr(eng.solver.convolution, "solve", solve_only_the_mesh)
+    eng.set_pressure_model("isothermal")
+    n = eng.num_active
+    eng.pos[n - 3:n, 0] = WORLD_W - 0.01
+    eng.pos[n - 3:n, 1] = torch.tensor([CY, WORLD_H - 0.01, 0.01], device=DEVICE)
+    for _ in range(3):
+        add_disk(eng, WORLD_W - 60.0, CY, 50.0, count=100, vel_mult=1.0)
+        eng.step(1e-4)
+    assert torch.isfinite(eng.pos[:eng.num_active]).all() and torch.isfinite(eng.vel[:eng.num_active]).all()
+
+
 def test_many_particles_that_are_a_gas_are_sorted_more_often(make_engine, monkeypatch):
     monkeypatch.setattr(particles, "SORT_GAS_FROM", 1000)
     eng = make_engine(1000)

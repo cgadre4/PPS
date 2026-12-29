@@ -39,7 +39,8 @@ PM_KERNELS = {
     "splat_view_kernel": [()],
     "splat_sums_kernel": [(what,) for what in range(len(SUMS))],
     "tidy_disk_kernel": [()],
-    "column_conv": [()],                # on the 8192 mesh only
+    "column_conv": [()],                # these two on the 8192 mesh only
+    "inverse_rows": [()],
 }
 NBODY_KERNELS = {"nbody_accel_kernel": [(row.taichi_kind, row.uses_charge, screened) for row in POTENTIALS.values()
                                         for screened in (True, False)], "mark_occupied_kernel": [()],
@@ -74,7 +75,7 @@ def test_warm_up_compiles_every_kernel(make_machine_engine, compiled, solver):
     eng.warm_up()
     expected = dict(PM_KERNELS if solver == "pm" else NBODY_KERNELS)
     if solver == "pm" and eng.solver.convolution.name != "taichi":
-        del expected["column_conv"]
+        del expected["column_conv"], expected["inverse_rows"]
     kernels = taichi_kernels()
     assert compiled() == {(kernels[name], templates) for name, all_of_them in expected.items()
                           for templates in all_of_them}

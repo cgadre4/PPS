@@ -3,8 +3,8 @@ The field solve's free-space convolution: phi = kernel * density on an open mesh
 
 Every implementation takes the density in a row-padded (H, S) buffer whose columns >= W are zero, S = 2 * max(W, H), and
 returns a new contiguous (H, S) buffer of which only the columns < W are meaningful (the rest is circular-convolution
-garbage; cropping it would cost a copy, and Taichi kernels need the contiguous base tensor anyway). All transforms are
-unnormalised: the caller folds 1 / S^2 into the kernel.
+garbage or was never written; cropping it would cost a copy, and Taichi kernels need the contiguous base tensor anyway).
+All transforms are unnormalised: the caller folds 1 / S^2 into the kernel.
 """
 from typing import Protocol
 
@@ -63,9 +63,9 @@ class TorchConvolution:
 
 class TaichiConvolution:
     """
-    8192 x 8192 mesh on CUDA only: torch does the row transforms, one fused Taichi kernel the whole column half
-    (taichi_fft.column_conv), so the padded columns are never stored. The spectrum buffer is half the size of
-    TorchConvolution's, and the results agree to float32 rounding.
+    8192 x 8192 mesh on CUDA only: torch transforms the rows, one fused Taichi kernel does the whole column half
+    (taichi_fft.column_conv), so the padded columns are never stored, and another one transforms the rows back
+    (inverse_rows). The spectrum buffer is half the size of TorchConvolution's, and the results agree to float32 rounding.
     """
     name = "taichi"
 
@@ -90,16 +90,25 @@ class TaichiConvolution:
         launch(taichi_fft.column_conv, (rows.view(torch.int64), self._kernel, self._columns.view(torch.int64),
                                         self._twiddles), self._cols)
         del rows
-        return torch.fft.irfft(self._columns.t(), n=self._size, dim=1, norm="forward")
+        if not self.inverse_ready:
+            return torch.fft.irfft(self._columns.t(), n=self._size, dim=1, norm="forward")
+        phi = torch.empty((taichi_fft.ROWS, self._size), device=row_pad.device)
+        launch(taichi_fft.inverse_rows, (self._columns.view(torch.int64), phi.view(torch.int64), self._twiddles), len(phi))
+        return phi
+
+    @property
+    def inverse_ready(self) -> bool:
+        """Whether inverse_rows has been loaded. Until then torch transforms the rows back: 0.4 ms slower, but it is there."""
+        return is_compiled(taichi_fft.inverse_rows)
 
     def warm_up(self) -> None:
-        """Compile column_conv."""
-        if is_compiled(taichi_fft.column_conv):
-            return
-        print("[Kernels] Preparing the FFT kernel (about 20 s the first time on this machine)", flush=True)
+        """Compile both kernels."""
         columns = self._columns.view(torch.int64)
-        compile_kernel(taichi_fft.column_conv, (columns, torch.zeros((1, 1, 1), device=columns.device), columns,
-                                                self._twiddles))
+        if not is_compiled(taichi_fft.column_conv):
+            print("[Kernels] Preparing the FFT kernel (about 25 s the first time on this machine)", flush=True)
+            compile_kernel(taichi_fft.column_conv, (columns, torch.zeros((1, 1, 1), device=columns.device), columns,
+                                                    self._twiddles))
+        compile_kernel(taichi_fft.inverse_rows, (columns, columns, self._twiddles))
 
 
 def make_convolution(grid: GridSpec, device: torch.device, choice: str = "auto") -> Convolution:

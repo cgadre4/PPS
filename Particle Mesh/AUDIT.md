@@ -1000,3 +1000,16 @@ With a gas every particle also reads the grid of the pressure, so its place in t
 - The target was −1.0 ms, which the polytropic gas **missed** by 0.05, so only the isothermal one is sorted more often (`registry.GasModel.wants_order`). Setting that for the other, too, would bring what the table says.
 - Every 4 steps is worse than every 6 with both (+0.5 and +1.1 ms), every 8 too (+0.3).
 - With 50M the gain is 0.5 ms for the isothermal gas, with 25M and 16M there is none (−0.2 to +0.3): `particles.SORT_GAS_FROM`.
+
+### The rows of the field, transformed back by a kernel of our own
+
+`torch.fft.irfft` copies its input before it begins, because cuFFT overwrites it, and it fills the padded half of each row, which nobody reads. `taichi_fft.inverse_rows` does neither: a group of threads per row in shared memory, like `column_conv`, straight from the transposed spectrum. The GPU's time for the rows goes from 1.75 to 1.40 ms, for the whole solve from 6.3 to 5.6. The potential is the same within 1e-6 of its largest value.
+
+| Particles, 7 pairs | Median |
+|---|---|
+| 1M | 10.28 → 9.47 ms: −0.87 [−1.20, −0.44] |
+| 16M | −0.61 [−1.07, +0.44], 5 of 7 |
+| 100M, frames 60 to 160 | −0.40 [−1.18, +0.53], 6 of 7 |
+| 100M, frames 160 to 800 | −0.49 [−2.27, +0.62], 5 of 7 |
+
+- The kernel takes 7 s to compile once per machine, and then 0.7 s to load at every start. torch's way stays in `TaichiConvolution.solve` for as long as it is not there.

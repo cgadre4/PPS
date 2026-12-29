@@ -114,7 +114,7 @@ At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1
   - `UI_COMPOSITOR`: what puts the cards over the picture. `"auto"`: our window's shader, or torch (`render/compose.py`) where there is none, with another version of Taichi. `"torch"`: always torch.
   - `GLASS`: the picture shows through the cards, blurred (`render/glass.py`); otherwise they are darker and flat. `"auto"`: with CUDA and the mesh solver.
   - `HOLD_UPLOAD_HEAP`: without Resizable BAR, GGUI puts every image into a small CPU-visible GPU heap, which costs ~9 ms of a 4K frame. `build_app` fills that heap before the window exists, all but `LEAVE_FREE` (5 MiB; 3 and 7 are both worse, §13). Other programs cannot use it meanwhile.
-  - `FFT_KERNEL`: `"auto"` takes the fused Taichi column kernel for 8192² on CUDA. It compiles for ~20 s on a machine's first start, then loads in ~1 s.
+  - `FFT_KERNEL`: `"auto"` takes the fused Taichi column kernel for 8192² on CUDA. It compiles for ~25 s on a machine's first start, then loads in ~1 s.
   - `SORT_INTERVAL`: steps between sorts by tile (12 with CUDA, 50 otherwise); `SORT_INTERVAL_GAS` (6): the same for an isothermal gas of 50 million particles and more. `FIELD_INTERVAL`: steps that share one field (1). `UNDO_MEMORY_MB`: for undo and redo together, 17 bytes per particle and level.
   - `PHYSICS_CELL_MULTIPLIER` (1, 2, 4, 8) and `RENDER_CELL_MULTIPLIER` (1, 2, 4): start values; the section Resolution changes them. Lennard-Jones needs σ ≳ 20 cells.
   - `nbody_sliders`: start values of single sliders for `SOLVER: "nbody"`. The mass of a scene is its number of particles, so 8,000 need 100 times the G of a million to move as fast.
@@ -162,7 +162,7 @@ Pending resolution change → input (commands, camera, brush) → paint or erase
 
 ```
 density of the current positions is already in the padded buffer (left there by the previous pass)
-rfft rows -> column_conv (one Taichi kernel) -> irfft rows -> phi
+rfft rows -> column_conv (one Taichi kernel) -> inverse_rows (another) -> phi
 (gas: smooth the density into a grid of its own)
 one particle pass: gather from phi and that grid, kick, drift, park escapes, deposit for the next step, splat the view
 colour -> non-blocking copy to a host slot on a stream of its own; meanwhile the CPU hands the previous frame to GGUI
@@ -244,5 +244,5 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 - Scenes of a few 100,000 particles get darker beyond zoom 5 (to a quarter at zoom 32 for 200,000), because only single dots are left in view.
 - At 16M particles and more with gravity the gas is weaker than asked, because of the time step.
 - Below about two cells the mesh's force is too weak and its direction a few percent off.
-- The window does not react while kernels are compiled: ~20 s on a machine's first start.
+- The window does not react while kernels are compiled: ~25 s on a machine's first start.
 - The ends of `AUDIT.md` §12, §13, §14 and §16 list what else is known, and ideas for more speed.

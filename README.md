@@ -21,7 +21,7 @@ cd "Particle Mesh"
 uv run python main.py
 ```
 
-With an NVIDIA card, the first start takes about 20 s longer, while the GPU kernels are compiled.
+With an NVIDIA card, the first start takes about 25 s longer, while the GPU kernels are compiled.
 
 ## Particle Mesh
 

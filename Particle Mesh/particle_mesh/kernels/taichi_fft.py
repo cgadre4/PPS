@@ -1,5 +1,6 @@
 """
-The column half of the open-boundary convolution as one Taichi CUDA kernel, for the 8192 x 8192 mesh (padded side 16384).
+The open-boundary convolution of the 8192 x 8192 mesh (padded side 16384) as Taichi CUDA kernels: its column half
+(column_conv), and the transform of the rows back from it (inverse_rows). torch does the first transform of the rows.
 
 Between the row transforms, every spectrum column needs: zero-pad 8192 -> 16384, FFT, multiply by the real kernel,
 inverse FFT, keep the first 8192 values. column_conv does all of it per column inside one thread block, so the padded
@@ -20,7 +21,15 @@ What the speed depends on (3.3 ms for the 8193 columns on an RTX 5090):
 - Each warp loads one contiguous line of the twiddle table; one sparse 16384-entry table cost 3 ms.
 - Complex values are loaded as one int64 (tensor.view(torch.int64)), not as two float32.
 
-Compiling column_conv takes about 20 s once per machine (Taichi's offline cache), then about 1 s per process.
+inverse_rows makes 8192 real values of every row from two transforms of 4096 (1.4 ms). torch's inverse FFT needs 1.7, because
+it first copies its input, which lies the wrong way round, and computes the discarded half as well.
+- With w_n = exp(-2 pi i / n): the real row of length 16384 is a complex one of length 8192, z[t] = x[2 t] + i x[2 t + 1],
+  whose spectrum is Z[k] = X[k] + X*[8192 - k] + i w_16384^-k (X[k] - X*[8192 - k]) (unnormalised).
+- That is split by the parity of k, and only the first half of z is put together.
+- Both values that Z[k] needs are read once: their threads trade them through 32 KB of shared memory.
+
+Compiling column_conv takes about 20 s once per machine (Taichi's offline cache), then about 1 s per process; inverse_rows
+about 7 s and 0.7 s.
 """
 import math
 
@@ -38,22 +47,27 @@ _COLUMN_SHIFT = 8                  # log2(THREADS)
 _STAGE1 = SPLIT * THREADS
 _STAGE2 = _STAGE1 + 16 * THREADS
 _SPLIT_STEP = _STAGE2 + 256
+_ROW_STEP = _SPLIT_STEP + 16 * SPLIT
+_HALF_STEP = _ROW_STEP + 2 * THREADS
 
 _nd = ti.types.ndarray
 
 
 def twiddles(device: torch.device) -> torch.Tensor:
     """
-    All twiddle factors, packed complex64 -> int64, as four tables in the order the threads read them
+    All twiddle factors, packed complex64 -> int64, as six tables in the order the threads read them
     (w_n = exp(-2 pi i / n)): [q * THREADS + t] w_16384^(q t); [_STAGE1 + r * THREADS + t] w_4096^(r t);
-    [_STAGE2 + 16 r + j] w_256^(r j); [_SPLIT_STEP + 16 q + r] w_64^(q r).
+    [_STAGE2 + 16 r + j] w_256^(r j); [_SPLIT_STEP + 16 q + r] w_64^(q r); for the rows
+    [_ROW_STEP + q * THREADS + t] w_16384^(2 thread_freq[t] + q) and [_HALF_STEP + t] w_8192^t.
     """
     def products(rows, cols, n):
         i, j = (torch.arange(m, dtype=torch.float64) for m in (rows, cols))
         return torch.outer(i, j).flatten() / n
 
+    frequency = 2.0 * thread_freq(torch.device("cpu"))[:THREADS].double()
     angle = -2.0 * math.pi * torch.cat([products(SPLIT, THREADS, SIZE), products(16, THREADS, POINTS),
-                                        products(16, 16, 256), products(SPLIT, 16, 64)])
+                                        products(16, 16, 256), products(SPLIT, 16, 64),
+                                        frequency / SIZE, (frequency + 1.0) / SIZE, products(2, THREADS, ROWS)[THREADS:]])
     table = torch.stack((torch.cos(angle), torch.sin(angle)), 1).to(torch.float32)
     return torch.view_as_complex(table).to(device).view(torch.int64)
 
@@ -304,3 +318,64 @@ def column_conv(rows: _nd(), kernel: _nd(), out: _nd(), tw: _nd(), cols: ti.i32)
                     sums[at + 1] = b
                 if q > 0:
                     out[c, t + THREADS * (r + 16)] = pack(u, v)
+
+
+@ti.func
+def _w32(a, b, r: ti.template()):
+    """(a + i b) w_32^r"""
+    return cmul(a, b, ti.static(math.cos(math.pi / 16 * r)), ti.static(-math.sin(math.pi / 16 * r)))
+
+
+@ti.kernel
+def inverse_rows(columns: _nd(), out: _nd(), tw: _nd(), rows: ti.i32):
+    """
+    The unnormalised real inverse transform of every row, cropped to its first 8192 values: torch.fft.irfft(columns.t(),
+    n=16384, dim=1, norm="forward")[:, :8192]. columns: (8193, rows) complex64 viewed as int64, as column_conv leaves them.
+    out: (rows, 8192) pairs of float32 viewed as int64, of which the first 4096 are written. tw: twiddles(). CUDA only.
+    """
+    ti.loop_config(block_dim=THREADS)
+    for g in range(rows * THREADS):
+        shared = ti.simt.block.SharedArray((POINTS,), ti.f32)
+        half = ti.simt.block.SharedArray((2 * POINTS,), ti.f32)     # the spectrum at the k of one parity: re, im, ...
+        row = g >> _COLUMN_SHIFT
+        t = g & (THREADS - 1)
+        low = (t >> 4) | ((t & 15) << 4)                            # thread_freq of the value 0
+        even_r = ti.Vector([0.0] * 16)
+        even_i = ti.Vector([0.0] * 16)
+        for q in range(2):
+            re = ti.Vector([0.0] * 16)
+            im = ti.Vector([0.0] * 16)
+            for r in ti.static(range(16)):
+                m = low + THREADS * r                               # k = 2 m + q
+                a, b = unpack(columns[2 * m + q, row])
+                re[r] = a
+                im[r] = b
+                half[2 * m] = a
+                half[2 * m + 1] = b
+            ti.simt.block.sync()
+            last_r, last_i = unpack(columns[ROWS, row])
+            qr, qi = unpack(tw[_ROW_STEP + THREADS * q + t])
+            for r in ti.static(range(16)):
+                m = low + THREADS * r
+                mirror = (POINTS - m - q) & (POINTS - 1)            # 8192 - k is 2 mirror + q, but for k = 0
+                c = half[2 * mirror]
+                d = half[2 * mirror + 1]
+                if m + q == 0:
+                    c = last_r
+                    d = last_i
+                wr, wi = _w32(qr, qi, r)
+                u, v = cmul(re[r] - c, im[r] + d, wr, -wi)
+                a = re[r] + c - v
+                re[r] = a
+                im[r] = im[r] - d + u
+            ti.simt.block.sync()                                    # before `half` is written again
+            re, im = inv4096(re, im, t, tw, shared)
+            if q == 0:
+                even_r = re
+                even_i = im
+            else:
+                hr, hi = unpack(tw[_HALF_STEP + t])
+                for r in ti.static(range(16)):
+                    wr, wi = _w32(hr, hi, r)
+                    u, v = cmul(re[r], im[r], wr, -wi)
+                    out[row, t + THREADS * r] = pack(even_r[r] + u, even_i[r] + v)
