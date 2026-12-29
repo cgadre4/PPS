@@ -132,11 +132,13 @@ class GasModel:
     label: str
     help: str
     uses_gamma: bool = False
+    wants_order: bool = False       # SORT_INTERVAL_GAS is for it: 1.4 ms per frame less at 100 million (AUDIT §17)
 
 
 GAS_MODELS: Mapping[str, GasModel] = _table(
     GasModel("none", "None", "Cold dust: particles pass through each other"),
-    GasModel("isothermal", "Isothermal", "The gas keeps its temperature: pressure grows with the density"),
+    GasModel("isothermal", "Isothermal", "The gas keeps its temperature: pressure grows with the density",
+             wants_order=True),
     GasModel("polytropic", "Polytropic", "The gas heats up when it is compressed: pressure grows faster than the density",
              uses_gamma=True),
 )
@@ -157,3 +159,8 @@ class Pressure(NamedTuple):
     @property
     def active(self) -> bool:
         return self.model != 'none' and self.sound_speed > 0.0
+
+    @property
+    def wants_order(self) -> bool:
+        """Whether more frequent sorts pay (particles.SortSchedule)."""
+        return self.active and GAS_MODELS[self.model].wants_order

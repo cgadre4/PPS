@@ -21,6 +21,8 @@ from particle_mesh.runtime.device import AsyncCounter, Readback, const_tensor, h
 
 # Steps between clean-ups of particles that left the mesh, when no sort does it (SORT_INTERVAL 0)
 PARKED_CLEANUP_INTERVAL = 50
+# From this many particles on, SORT_INTERVAL_GAS pays: gas looks at a second grid, so the order counts for more
+SORT_GAS_FROM = 50_000_000
 MAX_TILES = 1 << 16         # sort keys are int16
 # finish_sort() waits for the GPU after having returned this often without success: the order gets worse with every step
 SORT_PATIENCE = 5
@@ -369,20 +371,26 @@ class DensityStamp(Protocol):
 class SortSchedule:
     """When the particles are sorted, so that the deposit and the gather hit the memory coherently."""
 
-    def __init__(self, interval: int):
+    def __init__(self, interval: int, gas_interval: int = 0):
         self.interval = interval        # steps from one sort to the next; 0: never
+        self.gas_interval = gas_interval        # the same for SORT_GAS_FROM particles and more that are a gas; 0: no other
         self.last = 0                   # the step in which the last sort began; -inf: never were they, on this mesh
 
-    def tidy(self, particles: ParticleStore, step: int, orbits_wait: bool, solver: DensityStamp) -> None:
+    def interval_for(self, count: int, gas: bool) -> int:
+        """Steps from one sort to the next, for so many particles. gas: whether they are one that
+        Pressure.wants_order."""
+        return min(self.interval, self.gas_interval) if gas and self.gas_interval and count >= SORT_GAS_FROM else self.interval
+
+    def tidy(self, particles: ParticleStore, step: int, orbits_wait: bool, solver: DensityStamp, gas: bool = False) -> None:
         """Sort when it is due, or at least drop the particles that have left the mesh. Never while new disks still wait for
         their orbit speeds (orbits_wait), because those are stored as index ranges. Call it once per step. solver: whose
-        density stays valid, as the order does not matter to it."""
+        density stays valid, as the order does not matter to it. gas: see interval_for."""
         if orbits_wait:
             return
         if self.interval > 0:
             if particles.sorting:
                 self._finish(particles, solver)
-            elif step - self.last >= self.interval:
+            elif step - self.last >= self.interval_for(particles.num_active, gas):
                 # The first sort on another mesh is worth waiting for: the order is of no use at all until then. Any
                 # other one is spread over two steps or more, half of its work in each, and never waits
                 first = self.last == -math.inf

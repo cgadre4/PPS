@@ -238,6 +238,8 @@ class Settings:
     nbody_kernel: str = option("auto", "simulation", "NBODY_KERNEL", choices=("auto", "torch", "taichi"), cast=_lower)
     fft_kernel: str = option("auto", "simulation", "FFT_KERNEL", choices=("auto", "torch", "taichi"), cast=_lower)
     sort_interval: int = option(50, "simulation", "SORT_INTERVAL", low=0)           # steps; 0: never
+    # Of an isothermal gas of 50 million particles and more (particles.SORT_GAS_FROM), if that is less; 0: no other
+    sort_interval_gas: int = option(6, "simulation", "SORT_INTERVAL_GAS", low=0)
     field_interval: int = option(1, "simulation", "FIELD_INTERVAL", low=1)          # steps
     cic_deconvolve: bool = option(True, "simulation", "CIC_DECONVOLVE")
     undo_memory_mb: int = option(4096, "simulation", "UNDO_MEMORY_MB", low=0)       # of the device; 0: no undo

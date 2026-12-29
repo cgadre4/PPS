@@ -389,6 +389,22 @@ def test_a_sort_is_spread_over_steps(make_engine, monkeypatch):
     assert eng.live_count == eng.num_active == alive == 5200 - 8
 
 
+def test_many_particles_that_are_a_gas_are_sorted_more_often(make_engine, monkeypatch):
+    monkeypatch.setattr(particles, "SORT_GAS_FROM", 1000)
+    eng = make_engine(1000)
+    eng.sorting = particles.SortSchedule(6, 3)
+    begun, begin = [], eng.particles.begin_sort
+    monkeypatch.setattr(eng.particles, "begin_sort", lambda: (begun.append(eng.step_count), begin()))
+    for model in ("none", "polytropic", "isothermal"):
+        eng.set_pressure_model(model)
+        for _ in range(12):
+            eng.step(1e-4)
+    assert begun == [6, 12, 18, 24, 27, 30, 33]
+    assert eng.sorting.interval_for(999, True) == eng.sorting.interval_for(1000, False) == 6
+    # Neither makes them sort who are not to be sorted at all, nor less often than the others
+    assert [particles.SortSchedule(*both).interval_for(1000, True) for both in ((0, 3), (6, 0), (2, 3))] == [0, 6, 2]
+
+
 @pytest.mark.skipif(DEVICE.type != "cuda", reason="only here a sort has an event to poll")
 def test_the_first_sort_on_a_mesh_is_waited_for(make_engine, monkeypatch):
     """No more than one step goes over particles in no order. A start scene is made in order, so it needs no sort at all."""

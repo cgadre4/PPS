@@ -420,14 +420,14 @@ class ParticleMeshSolver:
     def step(self, particles: ParticleStore, law: Law, push: Push, orbits: Orbits, window: ViewWindow | None, step: int,
              sorting: SortSchedule) -> torch.Tensor | None:
         held_up = bool(orbits.disks)
-        sorting.tidy(particles, step, held_up, self)
+        sorting.tidy(particles, step, held_up, self, law.gas.wants_order)
         counts = None
         if particles.num_active > 0:
             recompute = self._field_dirty or self.field_interval <= 1 or step % self.field_interval == 0
             self.prepare(particles, law, push.dt, orbits, recompute)
             counts = self._pass(particles, law, push, window)
             if held_up:                 # the new disks were in the way: if there are some in every step, always
-                sorting.tidy(particles, step, bool(orbits.disks), self)
+                sorting.tidy(particles, step, bool(orbits.disks), self, law.gas.wants_order)
         elif self.crowding is not None:         # all of them had been erased or had left the mesh
             self.crowding.reset()
         # The boundary is open: particles that drifted off the mesh are gone. A fused pass has parked them already. The next

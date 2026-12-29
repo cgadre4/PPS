@@ -93,7 +93,7 @@ class SimulationEngine:
         self.start_scene = settings.start_scene     # what restart() brings back: a key of scenes.START_SCENES
         self._make_start()
 
-        self.sorting = SortSchedule(settings.sort_interval)
+        self.sorting = SortSchedule(settings.sort_interval, settings.sort_interval_gas)
         self.step_count = 0
         self.sim_time = 0.0             # seconds simulated so far
 

@@ -981,3 +981,22 @@ Against `master` once more, 9 pairs, zoom 1 on both sides, on a day when the mac
 - **The quit question** is not asked when the window is closed with X or Alt+F4.
 - **The settings scroll** at 1280×720 even with three sections folded, and at 1920×1080 when all are open.
 - **Not tested:** the Intel Arc, a visible window, the file dialog of Windows, and input by hand.
+
+---
+
+## 17. Shorter frames, a second time (2026-12-29)
+
+Against `b1a01c1`, whole frames (`App.frame`) at 4K with the cards open, every run a process of its own, in alternating pairs. In brackets the smallest and the largest difference of a pair.
+
+### Sorting a gas more often
+
+With a gas every particle also reads the grid of the pressure, so its place in the memory counts for more. 100M, frames 160 to 400, `SORT_INTERVAL_GAS` 6 instead of 12:
+
+| Gas | Median | Slowest 1 % |
+|---|---|---|
+| isothermal, 7 pairs | 23.79 → 22.14 ms: −1.37 [−2.33, −0.37] | −3.98 [−4.97, −1.40] |
+| polytropic, 14 pairs | −0.95 [−1.66, −0.07] | −2.72 [−4.26, −1.41] |
+
+- The target was −1.0 ms, which the polytropic gas **missed** by 0.05, so only the isothermal one is sorted more often (`registry.GasModel.wants_order`). Setting that for the other, too, would bring what the table says.
+- Every 4 steps is worse than every 6 with both (+0.5 and +1.1 ms), every 8 too (+0.3).
+- With 50M the gain is 0.5 ms for the isothermal gas, with 25M and 16M there is none (−0.2 to +0.3): `particles.SORT_GAS_FROM`.
