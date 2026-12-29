@@ -616,7 +616,8 @@ def commands_by_key(chords=CHORDS):
     if SESSION.playback.paused:                     # by the key for a single step
         tap("go on", SPACE)
     expect(not SESSION.playback.paused, "Space did not let the simulation go on")
-    press("the usual colours and tool", "color.auto", "palette.ember", "tool.paint")
+    # The force first: with charges the automatic colours are those of the charge, and the palettes are grey
+    press("the usual force, colours and tool", "potential.gravity", "color.auto", "palette.ember", "tool.paint")
 
 
 def without_a_hook():
