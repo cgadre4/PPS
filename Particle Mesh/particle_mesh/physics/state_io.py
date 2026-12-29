@@ -25,6 +25,7 @@ from particle_mesh.physics.orbits import CHUNK
 from particle_mesh.physics.outcome import OUTSIDE, Outcome
 from particle_mesh.physics.registry import GAS_MODELS, POTENTIALS
 from particle_mesh.physics.scene_table import set_force
+from particle_mesh.settings import SOLVERS
 
 VERSION = 1
 SUFFIX = ".npz"
@@ -63,7 +64,7 @@ def collect(engine: SimulationEngine, view: Mapping[str, float | str]) -> SavedS
     tile, held, _ = engine.crowding.save()
     params = {key: float(getattr(engine, spec.attribute)) for key, spec in engine.settings.params.items()
               if spec.owner == "engine"}
-    return SavedState(VERSION, engine.potential_type, engine.pressure_model, params, engine.solver_type,
+    return SavedState(VERSION, engine.potential_type, engine.pressure_model, params, engine.solver.key,
                       (float(engine.universe_w), float(engine.universe_h)), float(engine.sim_time),
                       None if tile is None else (float(tile), float(held)), pos, vel, masses, dict(view))
 
@@ -191,7 +192,7 @@ def _read_meta(text: bytes) -> dict[str, Any]:
     if meta["version"] != VERSION:
         newer = "a newer" if meta["version"] > VERSION else "an unknown"
         raise StateError(f"The file was saved by {newer} version of this program")
-    for name, table in (("potential", POTENTIALS), ("gas", GAS_MODELS), ("solver", ("pm", "nbody"))):
+    for name, table in (("potential", POTENTIALS), ("gas", GAS_MODELS), ("solver", SOLVERS)):
         if not isinstance(meta.get(name), str) or meta[name] not in table:
             raise StateError(f"The file has an unknown {name}: {str(meta.get(name))[:40]!r}")
     params, view, world, crowding = (meta.get(name) for name in ("params", "view", "world", "crowding"))

@@ -69,7 +69,7 @@ def test_epsilon_scales_the_force_without_a_kernel_rebuild(make_engine, solver):
     eng = make_engine(2000, solver)
     eng.set_potential("lennard_jones")
     start = eng.pos[:2000].clone()
-    version = eng.pm_solver.kernel_version if solver == "pm" else None
+    version = eng.solver.kernel_version if solver == "pm" else None
     accelerations = []
     for epsilon in (1000.0, 2000.0):
         eng.epsilon = epsilon
@@ -80,7 +80,7 @@ def test_epsilon_scales_the_force_without_a_kernel_rebuild(make_engine, solver):
         accelerations.append(eng.vel[:2000].clone())
     assert torch.allclose(accelerations[1], 2.0 * accelerations[0], rtol=1e-3,
                           atol=1e-4 * float(accelerations[0].abs().max()))
-    assert solver == "nbody" or eng.pm_solver.kernel_version == version
+    assert solver == "nbody" or eng.solver.kernel_version == version
 
 
 # ---- the crowding
@@ -179,7 +179,7 @@ def test_a_sigma_drag_measures_the_scene_again(make_engine):
 
     def step():
         eng.step(1e-6)
-        return _held(eng), torch.stack(eng._field_at(slice(0, eng.num_active)))
+        return _held(eng), torch.stack(eng.solver.field_at(eng.particles, slice(0, eng.num_active)))
     held, force = step()
     for sigma in (200.0, 40.0):
         eng.sigma = sigma

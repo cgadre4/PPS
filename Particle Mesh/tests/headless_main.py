@@ -77,7 +77,7 @@ class ScriptedWindow(OffscreenWindow):
         app, = built
         print(json.dumps({
             "phase": self.phases.pop(0).name,
-            "solver": app.engine.solver_type,
+            "solver": app.engine.solver.key,
             "num_active": int(app.engine.num_active),
             "show_potential": bool(app.view.show_potential),
             "show_field": bool(app.view.show_field),

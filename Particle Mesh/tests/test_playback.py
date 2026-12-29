@@ -177,7 +177,7 @@ def test_the_gas_follows_the_sliders_while_paused(make_engine, backend):
         for _ in range(5):
             engine.refresh(DT, need_field=True)
         seen.append(_field(engine))
-        engine._field_dirty = True
+        engine.solver.changed()
         engine.refresh(DT, need_field=True)
         assert torch.allclose(_field(engine), seen[-1], rtol=1e-3, atol=1e-3 * float(seen[-1].abs().max()))
     assert all(not torch.equal(a, b) for a, b in zip(seen, seen[1:], strict=False))

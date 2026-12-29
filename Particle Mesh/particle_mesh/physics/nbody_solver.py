@@ -1,8 +1,12 @@
 import torch
 
-from particle_mesh.kernels import nbody_accel
+from particle_mesh.kernels import Push, nbody_accel
+from particle_mesh.physics.orbits import Orbits, turn_with
+from particle_mesh.physics.particles import ParticleStore, SortSchedule
 from particle_mesh.physics.potentials import Crowding
 from particle_mesh.physics.registry import POTENTIALS, ForceParams, Potential
+from particle_mesh.physics.solver import Law
+from particle_mesh.view_state import ViewWindow
 
 # Elements per (tile_rows x N) pairwise tensor. Memory is O(N * tile) instead of O(N^2) (AUDIT 3.5).
 TILE_ELEMENTS = 1 << 22
@@ -20,20 +24,27 @@ def own_tile_count(pos: torch.Tensor, sigma: float) -> torch.Tensor:
 
 
 class DirectNBodySolver:
-    has_field = False       # see ParticleMeshSolver
-    has_gas = False
+    """
+    A solver.Solver. O(N^2) work per step: with the fused Taichi kernel ~25k particles are interactive on the Arc B390 (10k ~5
+    ms, 20k ~8-10 ms, 40k ~30 ms); the tiled torch fallback is ~30-100x slower.
+    """
+    key = "nbody"
+    label = "Exact forces"
+    has_field = has_gas = parks = False
 
     def __init__(self, device: torch.device, crowding: Crowding | None = None, tile_elements: int = TILE_ELEMENTS,
-                 use_taichi: bool = True):
-        """crowding: potentials.Crowding, which the forces of crowded potentials are divided by; None: the plain pair law."""
+                 use_taichi: bool = True, capacity: int = 0):
+        """crowding: potentials.Crowding, which the forces of crowded potentials are divided by; None: the plain pair law.
+        capacity: for whom asks."""
         self.device = device
+        self.capacity = capacity
         self.crowding = crowding
         self.tile_elements = tile_elements
         # Fused Taichi kernel (AUDIT §8 F36) unless disabled; the tiled torch path is the fallback/reference
         self.use_taichi = use_taichi
 
-    def warm_up(self) -> None:
-        """Compile the kernel for every potential, with and without screening."""
+    def warm_up(self, particles: ParticleStore) -> None:
+        """The kernel for every potential, with and without screening."""
         if self.use_taichi:
             pos, masses = torch.zeros((1, 2), device=self.device), torch.ones(1, dtype=torch.int8, device=self.device)
             for potential in POTENTIALS.values():
@@ -89,3 +100,61 @@ class DirectNBodySolver:
             ax.mul_(m)
             ay.mul_(m)
         return ax, ay
+
+    # ------------------------------------------------------------------ what the engine asks for
+
+    def _solve_for(self, particles, law, orbits, dt=0.0):
+        """(ax, ay) of every particle, and the orbit speeds of those who wait for them. dt: of the step it is for."""
+        n = particles.num_active
+        ax, ay = self.solve(particles.pos[:n], particles.masses[:n], law.potential, law.params)
+        if orbits:
+            orbits.apply(turn_with(particles, lambda where: (ax[where], ay[where])), dt)
+        return ax, ay
+
+    def step(self, particles: ParticleStore, law: Law, push: Push, orbits: Orbits, window: ViewWindow | None, step: int,
+             sorting: SortSchedule) -> torch.Tensor | None:
+        """Those that have left the mesh may pull for a few steps more, because the wait would take a fifth of a frame."""
+        n, dt = particles.num_active, push.dt
+        ax, ay = self._solve_for(particles, law, orbits, dt)
+        pos, vel = particles.pos, particles.vel
+        vel[:n, 0] = (vel[:n, 0] + (ax + push.uniform[0]) * dt) * push.damping
+        vel[:n, 1] = (vel[:n, 1] + (ay + push.uniform[1]) * dt) * push.damping
+        pos[:n].add_(vel[:n], alpha=dt)
+        particles.drop_outside_soon()
+        return None
+
+    def refresh(self, particles: ParticleStore, law: Law, dt: float, orbits: Orbits, need_field: bool) -> None:
+        if orbits.due:
+            self._solve_for(particles, law, orbits, dt)
+
+    def apply_orbits(self, particles: ParticleStore, law: Law, orbits: Orbits) -> None:
+        self._solve_for(particles, law, orbits)
+
+    def settle(self, particles: ParticleStore) -> None:
+        particles.drop_outside()
+
+    def remove_disk(self, particles: ParticleStore, x: float, y: float, radius: float, charged: bool) -> int:
+        return particles.delete_disk(x, y, radius)
+
+    # It keeps nothing from one step to the next, and builds nothing
+
+    def rebuild(self, law: Law) -> None:
+        pass
+
+    def follow(self, law: Law) -> None:
+        pass
+
+    def prepare_potential(self, potential: Potential, params: ForceParams) -> bool:
+        return True
+
+    def changed(self) -> None:
+        pass
+
+    def is_current(self, particles: ParticleStore) -> bool:
+        return False
+
+    def added(self, particles: ParticleStore, start: int, end: int, was_current: bool) -> None:
+        pass
+
+    def release(self) -> None:
+        pass

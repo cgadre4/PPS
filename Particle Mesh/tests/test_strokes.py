@@ -136,7 +136,7 @@ def test_the_slots_survive_escapes(make_engine, solver, backend):
         left.append(engine.num_active)
     engine.settle()
     assert engine.num_active == pytest.approx(3000 - 150 + _marked(engine, stroke), abs=3)
-    if not engine._parks:
+    if not engine.solver.parks:
         assert sum(a > b for a, b in zip(left, left[1:], strict=False)) > (3 if solver == "nbody" else 5)
 
 
@@ -145,7 +145,7 @@ def test_the_slots_survive_a_sort(make_engine, monkeypatch, split):
     """Also one that began before the last particles were added, and one that drops parked ones."""
     engine = make_engine(3000)
     if split:
-        if not (engine._parks and DEVICE.type == "cuda"):
+        if not (engine.solver.parks and DEVICE.type == "cuda"):
             pytest.skip("only with the fused kernels on CUDA a sort is split")
         monkeypatch.setattr(P, "record_event", lambda device: (torch.cuda.synchronize(), SlowEvent(2))[1])
     engine.precompute_kernel()
@@ -175,13 +175,13 @@ def test_an_erased_particle_of_the_stroke_is_forgotten(make_engine):
     engine.settle()
     assert 0 < _marked(engine, stroke) < 1000
     first = engine.vel[0].clone()
-    engine.orbits.apply(engine._turn)
+    engine.orbits.apply(engine.solver.turn(engine.particles))
     assert torch.equal(engine.vel[0], first)            # which is where all lost slots point
 
 
 def test_parked_particles_stay_at_rest(make_engine):
     engine = make_engine(0)
-    if not engine._parks:
+    if not engine.solver.parks:
         pytest.skip("these kernels delete at once")
     engine.precompute_kernel()
     stroke = Stroke(engine, RADIUS, 2000, vel_mult=1.0)
@@ -239,7 +239,8 @@ def test_the_fused_kernel_turns_as_torch_does(make_engine, where):
         slots[::7] = -1
         args = slots, torch.rand((9000, 2), generator=generator, device=DEVICE) * 300.0 + CX, 1.3, (0.0, 0.0), 0.5 * DT
     found = []
-    for turn in (engine._turn, turn_with(engine.particles, engine._field_at)):
+    for turn in (engine.solver.turn(engine.particles),
+                 turn_with(engine.particles, lambda slots: engine.solver.field_at(engine.particles, slots))):
         engine.vel[:20000] = start
         turn(*args)
         found.append(engine.vel[:20000].clone())

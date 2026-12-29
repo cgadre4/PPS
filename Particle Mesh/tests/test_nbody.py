@@ -37,13 +37,16 @@ def test_the_kernels_refuse_what_they_do_not_know():
 
 def test_engine_uses_fused_kernel_by_default(make_engine):
     eng = make_engine(100, 'nbody')
-    assert eng.nbody_solver.use_taichi
+    assert eng.solver.use_taichi
 
 
 def test_nbody_mode_builds_nothing_of_the_pm_solver(make_engine, centre):
     """No field grids, no Fourier kernels, particle arrays of the N-body cap; and every command still works."""
     eng = make_engine(100, 'nbody')
-    assert eng.pm_solver is None and len(eng.pos) == eng.capacity() == TEST_SETTINGS.nbody_max_particles
+    assert not hasattr(eng.solver, "phi_pad") and not eng.solver.has_field
+    with pytest.raises(RuntimeError, match="no field"):
+        _ = eng.field
+    assert len(eng.pos) == eng.capacity() == TEST_SETTINGS.nbody_max_particles
     eng.warm_up()
     for potential in POTENTIALS:
         eng.set_potential(potential)

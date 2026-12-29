@@ -3,6 +3,7 @@ Architecture rules for the particle_mesh package, checked statically (AST) so a 
 - a module imports only from its own layer or lower ones (LAYERS);
 - only particle_mesh.kernels imports the Taichi kernel modules (taichi_*);
 - in ui, only what draws the cards knows them and their widgets;
+- only physics.solver and the settings know which solver a name stands for: the others ask it what it has;
 - ti.init / ti.reset appear only in particle_mesh.runtime.bootstrap;
 - public functions and methods have type hints, those that Taichi compiles excepted.
 """
@@ -69,6 +70,17 @@ def test_the_cards_know_only_the_tables(module, path):
         assert not name.startswith(("particle_mesh.kernels", "particle_mesh.runtime", "torch", "taichi")), name
         if name.startswith("particle_mesh.physics."):
             assert name.split(".")[2] in ("registry", "scenes"), name
+
+
+@pytest.mark.parametrize("module,path", [row for row in MODULES if row[0] not in ("particle_mesh.physics.solver",
+                                                                                  "particle_mesh.settings")],
+                         ids=lambda value: value if value.startswith("particle_mesh") else "")
+def test_nobody_asks_which_solver_it_is(module, path):
+    for node in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
+        if isinstance(node, ast.Compare):
+            compared = {part.value for part in ast.walk(node) if isinstance(part, ast.Constant)}
+            assert not compared & {"pm", "nbody"}, f"{module}, line {node.lineno}: ask engine.solver what it has"
+        assert getattr(node, "attr", getattr(node, "id", "")) != "solver_type", f"{module}, line {node.lineno}"
 
 
 WIDGETS = "ui", "panel", "widgets", "popovers", "floating", "surface", "painter"          # of particle_mesh.ui.kit

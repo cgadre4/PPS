@@ -6,17 +6,15 @@ import numpy as np
 import torch
 
 from particle_mesh.kernels import Push, make_backend
-from particle_mesh.kernels.convolution import make_convolution
 from particle_mesh.kernels.interface import SUMS
 from particle_mesh.physics import registry, spawner
-from particle_mesh.physics.nbody_solver import DirectNBodySolver
-from particle_mesh.physics.orbits import CHUNK, Disk, Orbits, StrokeOrbits, turn_with
+from particle_mesh.physics.orbits import Disk, Orbits, StrokeOrbits, turn_with
 from particle_mesh.physics.outcome import NOTHING_THERE, OUTSIDE, Outcome, full
 from particle_mesh.physics.particles import ParticleStore, SavedParticles, SortSchedule
-from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
-from particle_mesh.physics.registry import ForceParams, Potential
+from particle_mesh.physics.registry import ForceParams, Potential, Pressure
 from particle_mesh.physics.scenes import START_SCENES, StartArea
+from particle_mesh.physics.solver import FieldSolver, Law, Solver, make_solver
 from particle_mesh.runtime.device import Readback, empty_cache, get_torch_device, host_buffer, random_state, record_event
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewWindow
@@ -75,8 +73,6 @@ class SimulationEngine:
         self.grid_version = 0                   # counts the changes of the mesh, for caches that depend on it
         self.scene_version = 0                  # counts how often all particles were replaced at once: another scene to see
 
-        # Solver & Mode Settings
-        self.solver_type = settings.solver
         self.potential_type = 'gravity'     # a key of registry.POTENTIALS: see set_potential
         self.pressure_model = 'none'        # a key of registry.GAS_MODELS
 
@@ -88,11 +84,12 @@ class SimulationEngine:
         self.uniform_spawn = False
         self._points = self._points_sent = None     # for add_points: pinned memory, and the event of the copy out of it
 
-        # Particle State Tensors. Direct N-body is O(N^2) work per step: with the fused Taichi kernel ~25k is interactive
-        # on the Arc B390 (10k ~5 ms, 20k ~8-10 ms, 40k ~30 ms); the tiled torch fallback is ~30-100x slower.
         self.kernels = make_backend(self.device, settings.kernel_backend)
-        self.particles = ParticleStore(self.capacity(), self.grid, self.device, self.kernels,
-                                       sorts=self.solver_type == 'pm')
+        # What potentials with `crowded` (Lennard-Jones) divide their force by. Survives kernel rebuilds and, unless its
+        # tiles change, mesh changes; starts again when the potential is selected, sigma changes or the scene is empty
+        self.crowding = Crowding(self.device)
+        self._make_mesh()
+        self.particles = ParticleStore(self.capacity(), self.grid, self.device, self.kernels, sorts=self.solver.has_field)
 
         self.orbits = Orbits()                  # new particles that wait for the next field to get their orbit speeds
         self._start = random_state(self.device)         # for restart()
@@ -102,30 +99,16 @@ class SimulationEngine:
         self.sorting = SortSchedule(settings.sort_interval)
         self.step_count = 0
         self.sim_time = 0.0             # seconds simulated so far
-        # Opt-in multi-rate PM: rebuild the field (deposit + FFT) every FIELD_INTERVAL steps; 1 = every step
-        self.field_interval = settings.field_interval
-        self._field_dirty = True       # particles added/removed or kernel changed since the last field solve
-
-        # What potentials with `crowded` (Lennard-Jones) divide their force by. Survives kernel rebuilds and, unless its
-        # tiles change, mesh changes; starts again when the potential is selected, sigma changes or the scene is empty
-        self.crowding = Crowding(self.device)
-        # Direct N-body: fused Taichi kernel by default, tiled torch path if NBODY_KERNEL is "torch"
-        self.nbody_solver = DirectNBodySolver(
-            self.device, self.crowding, use_taichi=settings.nbody_kernel != "torch")
-        self._make_mesh()
 
     def _make_start(self, generator=None):
         """Fill the empty arrays with start_scene."""
-        settings = self.settings
-        n = settings.initial_particles
-        if self.solver_type == 'nbody':
-            n = min(settings.nbody_initial_particles, self.capacity())
+        settings, n = self.settings, self.settings.start_count
         area = StartArea(self.universe_w / 2.0, self.universe_h / 2.0, settings.width, settings.height,
                          functools.partial(self._circling_speed, n) if self.potential.orbits else None, generator)
         self.orbits.disks.extend(START_SCENES[self.start_scene].fill(self.pos[:n], self.vel[:n], area))
         self.masses[:n] = self._new_masses(n, generator=generator)
         self.particles.num_active = n
-        if self.solver_type == 'pm':            # in order from the start, or the first step would have to wait for a sort
+        if self.solver.has_field:               # in order from the start, or the first step would have to wait for a sort
             for start, end in [(disk.start, disk.end) for disk in self.orbits.disks] or [(0, n)]:
                 self.particles.sort_new(start, end)
 
@@ -140,23 +123,15 @@ class SimulationEngine:
     def _make_mesh(self):
         """Make everything that depends on self.grid, except the kernel (precompute_kernel)."""
         self.pot_manager = PotentialsManager(self.grid, self.device)
-        # None in N-body mode, where its grids (2 GB at 8192^2) would only take up memory
-        self.pm_solver = self._make_pm_solver() if self.solver_type == 'pm' else None
-
-    def _make_pm_solver(self):
-        # KERNEL_BACKEND "torch" asks for a run without Taichi kernels, so it also decides an "auto" FFT_KERNEL
-        fft_kernel = self.settings.fft_kernel
-        if fft_kernel == "auto" and self.kernels.name == "torch":
-            fft_kernel = "torch"
-        return ParticleMeshSolver(
-            self.grid, self.device, self.pot_manager, self.kernels, self.crowding,
-            cic_deconvolve=self.settings.cic_deconvolve,
-            convolution=make_convolution(self.grid, self.device, fft_kernel))
+        self.solver: Solver = make_solver(self.settings.solver, self.settings, self.grid, self.device, self.kernels,
+                                          self.crowding)
 
     @property
-    def solver(self) -> ParticleMeshSolver | DirectNBodySolver:
-        """The one in use. Ask it what there is to see and to set (has_field, has_gas), not solver_type."""
-        return self.nbody_solver if self.pm_solver is None else self.pm_solver
+    def field(self) -> FieldSolver:
+        """The solver, for whoever reads its field. Only while solver.has_field."""
+        if not self.solver.has_field:
+            raise RuntimeError(f"{self.solver.label}: there is no field on a mesh")
+        return self.solver
 
     @property
     def uniform_acceleration(self) -> tuple[float, float]:
@@ -202,7 +177,9 @@ class SimulationEngine:
             return "not enough memory" if isinstance(error, torch.OutOfMemoryError) else f"{type(error).__name__}: {error}"
 
     def _release_mesh(self):
-        self.pm_solver = self.pot_manager = None
+        if self.solver is not None:
+            self.solver.release()
+        self.solver = self.pot_manager = None
         self.kernels.release_buffers()
 
     def _use_mesh(self, multiplier):
@@ -267,23 +244,11 @@ class SimulationEngine:
         """Drop the particles that have left the mesh now rather than at the next sort, so that num_active is exact and
         every row of pos[:num_active] is on the mesh. Waits for the GPU: for tests, tools and exact counts."""
         self._flush_pending_orbits()        # dropping particles would invalidate their index ranges
-        if self.solver_type == 'nbody':
-            self.particles.drop_outside()
-        else:
-            self.particles.drop_parked()
-
-    @property
-    def _parks(self):
-        """Whether the steps park the particles that leave the mesh, so that parked ones are allowed in the arrays."""
-        return self.solver_type == 'pm' and self.kernels.fused
+        self.solver.settle(self.particles)
 
     def warm_up(self) -> None:
         """Compile every kernel that a step can launch now, instead of in the first step that needs it."""
-        if self.solver_type == 'pm':
-            self.pm_solver.convolution.warm_up()
-            self.kernels.warm_up(self.particles)
-        else:
-            self.nbody_solver.warm_up()
+        self.solver.warm_up(self.particles)
         # torch loads the code of an operation when it is first used: here what only crowded potentials and their brush
         # need (30 ms and more). The brush's pass over the particles belongs to it, also in N-body mode
         crowding = Crowding(self.device)
@@ -292,7 +257,7 @@ class SimulationEngine:
         scratch = ParticleStore(2, self.grid, self.device, self.kernels)
         lattice = spawner.Lattice(self.grid.world_w, self.grid.world_h, self.grid.world_w)
         places, free = spawner.lattice_places(lattice, np.zeros((2, 1), dtype=np.int64), scratch, self.kernels)
-        scratch.append_some(places, spawner.thermal_velocities(1, 1.0, self.device), self._new_masses(1), free, self._parks)
+        scratch.append_some(places, spawner.thermal_velocities(1, 1.0, self.device), self._new_masses(1), free, self.solver.parks)
         pixel = ViewWindow(0.0, 0.0, 1.0, 1, 1)
         self.kernels.splat_view(scratch.pos, 1, pixel)          # N-body frames launch it, too
         for what in SUMS:
@@ -307,16 +272,9 @@ class SimulationEngine:
         stroke.apply(turn, 1.0)
 
     def precompute_kernel(self) -> None:
-        """Build the PM field kernel for the present parameters now, in one go (N-body has none). For the start, another
+        """Build the field kernel for the present parameters now, in one go (N-body has none). For the start, another
         potential or another mesh; steps follow a parameter that changes by themselves."""
-        if self.solver_type == 'pm':
-            self._field_dirty = True
-            self.pm_solver.update_kernel(self.potential, self.force_params)
-
-    def _follow_parameters(self):
-        """One stage of building the next kernel, if the shape of the force law has changed. Call it once per frame."""
-        if self.solver_type == 'pm' and self.pm_solver.advance_kernel(self.potential, self.force_params):
-            self._field_dirty = True
+        self.solver.rebuild(self.law)
 
     # ------------------------------------------------------------------ commands (called by the GUI panel)
 
@@ -341,7 +299,7 @@ class SimulationEngine:
         """Call it once per frame, before set_potential() or a restore() that leads to another potential: it builds the field
         kernel, a stage per call, and returns whether that is done. Both work without it, but then they take 20 ms. For the
         active one: forget about any other."""
-        return self.solver_type != 'pm' or self.pm_solver.prepare_kernel(registry.POTENTIALS[kind], self.force_params)
+        return self.solver.prepare_potential(registry.POTENTIALS[kind], self.force_params)
 
     def set_potential(self, kind: str) -> None:
         """Switch to another interaction, a key of registry.POTENTIALS. Resets every particle's mass or charge (random
@@ -373,7 +331,7 @@ class SimulationEngine:
         """
         Maximum number of active particles for the current solver.
         """
-        return self.settings.nbody_capacity if self.solver_type == 'nbody' else self.settings.max_particles
+        return self.solver.capacity
 
     def _new_masses(self, count, charge="mixed", generator=None):
         """Masses for newly spawned particles: 1, or, if the potential uses charges, one of registry.CHARGES."""
@@ -394,38 +352,16 @@ class SimulationEngine:
                            softening_length=self.softening_length,
                            force_range=math.inf if off else self.gravity_range)
 
-    def _field_at(self, where):
-        """The PM field's acceleration (ax, ay) at some of the particles: a slice or a tensor of their slots. In pieces,
-        because the corners of the cells around 100 million would not fit into the memory."""
-        solver = self.pm_solver
-        parts = [solver.sample_forces(solver.corners(pos)) for pos in self.pos[where].split(CHUNK)]
-        return parts[0] if len(parts) == 1 else tuple(map(torch.cat, zip(*parts, strict=True)))
-
     @property
-    def _turn(self):
-        """What gives particles their orbit speeds in the PM field: an orbits.Turn."""
-        if self.kernels.fused:
-            return functools.partial(self.pm_solver.set_orbits, self.particles)
-        return turn_with(self.particles, self._field_at)
-
-    def _solve_nbody(self, dt=0.0):
-        """(ax, ay) of every particle, and the orbit speeds of those who wait for them. dt: of the step it is for."""
-        n = self.num_active
-        ax, ay = self.nbody_solver.solve(self.pos[:n], self.masses[:n], self.potential, self.force_params)
-        if self.orbits:
-            self.orbits.apply(turn_with(self.particles, lambda where: (ax[where], ay[where])), dt)
-        return ax, ay
+    def law(self) -> Law:
+        """The forces as they are set now."""
+        return Law(self.potential, self.force_params, self.pressure)
 
     def _flush_pending_orbits(self):
         """Give new disks their orbit speeds right now with a separate field evaluation. Only needed when particles are
         about to be reordered or erased before the next step (the normal path reuses the step's field)."""
-        if not self.orbits.disks:
-            return
-        if self.solver_type == 'nbody':
-            self._solve_nbody()
-        else:
-            self.pm_solver.solve_field(self.particles, self.potential, self.force_params)
-            self.orbits.apply(self._turn)
+        if self.orbits.disks:
+            self.solver.apply_orbits(self.particles, self.law, self.orbits)
 
     @property
     def is_full(self) -> bool:
@@ -490,16 +426,14 @@ class SimulationEngine:
 
     def _add(self, pos, vel, masses, wanted=None):
         """Append new particles, or, if `wanted` (a bool mask) is given, those of them. Returns their (start, end)."""
-        particles, solver = self.particles, self.pm_solver
-        current = self._parks and solver.density_is_current(particles)
+        particles, solver = self.particles, self.solver
+        current = solver.is_current(particles)
         if wanted is None:
             start, end = particles.append(pos, vel, masses)
         else:
-            start, end = particles.append_some(pos, vel, masses, wanted, park=self._parks)
+            start, end = particles.append_some(pos, vel, masses, wanted, park=solver.parks)
         if start < end:
-            self._field_dirty = True
-            if current:
-                solver.deposit_added(particles, start, end)
+            solver.added(particles, start, end, current)
         return start, end
 
     @property
@@ -519,16 +453,8 @@ class SimulationEngine:
         if not self.particles.reaches_mesh(world_x, world_y, world_radius):
             return Outcome(0, 0, OUTSIDE)
         self._flush_pending_orbits()   # a compaction would invalidate their index ranges, and parked ones have no speed
-        if self._parks:
-            self.pm_solver.park_disk(self.particles, world_x, world_y, world_radius, self.potential.uses_charge)
-            self._field_dirty = True
-            return Outcome(-1, -1)
-        before, p = self.num_active, self.pos[:self.num_active]
-        dx = p[:, 0] - float(world_x)
-        dy = p[:, 1] - float(world_y)
-        if self.particles.keep(dx.mul_(dx).add_(dy.mul_(dy)) > float(world_radius) ** 2):
-            self._field_dirty = True
-        return Outcome(before - self.num_active, before - self.num_active)
+        removed = self.solver.remove_disk(self.particles, world_x, world_y, world_radius, self.potential.uses_charge)
+        return Outcome(removed, removed)
 
     def expect_points(self) -> None:
         """Prepare for add_points(), whose first call would take longer otherwise."""
@@ -563,7 +489,7 @@ class SimulationEngine:
         self.crowding.reset()
         self.scene_version += 1
         self.sim_time = 0.0
-        self._field_dirty = True
+        self.solver.changed()
 
     def restart(self, scene: str | None = None) -> None:
         """Back to the start scene, with exactly the same particles, but the present force law and parameters. scene:
@@ -596,7 +522,7 @@ class SimulationEngine:
         self.crowding.restore(snapshot.crowding)
         self.scene_version += 1
         self.sim_time, self.start_scene = snapshot.sim_time, snapshot.start_scene
-        self._field_dirty = True
+        self.solver.changed()
         if snapshot.potential != self.potential_type:
             self.potential_type = snapshot.potential
             self.precompute_kernel()
@@ -609,34 +535,18 @@ class SimulationEngine:
         step's own particle pass could draw them (PM with fused kernels), else None: use kernels.splat_view then.
         """
         self.sim_time += dt
-        self._follow_parameters()
+        law = self.law
+        self.solver.follow(law)
         if self.num_active == 0:
             self.crowding.reset()
             return None
-
-        # Uniform background gravity, folded into the kick of either solver
-        uniform = self.uniform_acceleration
-        # Exponential friction decay: stays in (0, 1] for any friction * dt, so it never flips a velocity's sign
-        damping = math.exp(-self.friction * dt)
-
-        counts = None
-        if self.solver_type == 'nbody':
-            self._step_nbody(dt, damping, uniform)
-        else:
-            counts = self._step_pm(dt, damping, uniform, window)
+        # Exponential friction decay: stays in (0, 1] for any friction * dt, so it never flips a velocity's sign. The uniform
+        # field is folded into the kick of either solver
+        push = Push(dt, math.exp(-self.friction * dt), uniform=self.uniform_acceleration)
+        counts = self.solver.step(self.particles, law, push, self.orbits, window, self.step_count, self.sorting)
         self.step_count += 1
         if self.potential.crowded:
             self.crowding.poll()
-
-        # Open boundary: particles that drifted off the mesh are gone. The fused PM pass has parked them already. In N-body
-        # they may pull for a few steps more, because the wait would take a fifth of a frame. The mesh would take those
-        # beside it for particles on its edge
-        if self._parks:
-            self.particles.tick()
-        elif self.solver_type == 'nbody':
-            self.particles.drop_outside_soon()
-        elif self.particles.drop_outside():
-            self._field_dirty = True
         return counts
 
     def refresh(self, dt: float, need_field: bool = False) -> None:
@@ -646,57 +556,11 @@ class SimulationEngine:
         need_field, for the potential view and the force arrows, the field follows the particles and the parameters. dt:
         what step() would get; the gas depends on it.
         """
-        self._follow_parameters()
+        law = self.law
+        self.solver.follow(law)
         if self.num_active == 0:
             self.crowding.reset()
             return
-        if self.solver_type == 'nbody':
-            if self.orbits.due:
-                self._solve_nbody(dt)
-        elif need_field or self.orbits.due:
-            self._prepare_field(dt, self._field_dirty)
+        self.solver.refresh(self.particles, law, dt, self.orbits, need_field)
         if self.potential.crowded:
             self.crowding.poll()
-        if self._parks:
-            self.particles.tick()
-
-    def _prepare_field(self, dt, recompute):
-        self.pm_solver.prepare(self.particles, self.potential, self.force_params, self.pressure, dt, recompute,
-                               self._orbits_hook(dt))
-        self._field_dirty = False
-
-    def _orbits_hook(self, dt):
-        """before_gather for the solver, if there are speeds to set."""
-        return (lambda _solver: self.orbits.apply(self._turn, dt)) if self.orbits else None
-
-    def _step_nbody(self, dt, damping, uniform):
-        n = self.num_active
-        ax, ay = self._solve_nbody(dt)
-        self.vel[:n, 0] = (self.vel[:n, 0] + (ax + uniform[0]) * dt) * damping
-        self.vel[:n, 1] = (self.vel[:n, 1] + (ay + uniform[1]) * dt) * damping
-        self.pos[:n].add_(self.vel[:n], alpha=dt)
-
-    def _tidy(self):
-        self.sorting.tidy(self.particles, self.step_count, bool(self.orbits.disks), self.pm_solver)
-
-    def _step_pm(self, dt, damping, uniform, window):
-        self._tidy()
-        if self.num_active == 0:        # all of them had been erased or had left the mesh
-            self.crowding.reset()
-            return None
-        recompute = (self._field_dirty or self.field_interval <= 1 or self.step_count % self.field_interval == 0)
-        held_up = bool(self.orbits.disks)
-        counts = self.pm_solver.step(
-            self.particles,
-            self.potential,
-            self.force_params,
-            Push(dt, damping, uniform=uniform),
-            pressure=self.pressure,
-            recompute_field=recompute,
-            before_gather=self._orbits_hook(dt),
-            window=window
-        )
-        self._field_dirty = False
-        if held_up:
-            self._tidy()      # the new disks were in the way: if there are some in every step, always
-        return counts

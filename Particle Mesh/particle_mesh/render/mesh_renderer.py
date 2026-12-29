@@ -216,7 +216,7 @@ class MeshRenderer:
     def _potential_image(self, engine, camera, color_map, view):
         """The potential as a landscape, black beyond the mesh. The solver keeps phi per unit strength; rescaling the
         (small) viewport is cheaper than rescaling the whole grid."""
-        solver = engine.pm_solver
+        solver = engine.field
         phi = sample_view(solver.phi_scaled, self._view_grid_for(camera, engine))
         phi.mul_(solver.phi_unit * solver.strength)
         x, y = cells_on_mesh(self.window(camera), engine.universe_w, engine.universe_h)

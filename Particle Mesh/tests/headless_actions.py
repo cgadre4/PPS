@@ -265,7 +265,7 @@ def check(label):
             problems.append("non-finite positions")
         if not finite_vel:
             problems.append("non-finite velocities")
-        if not (_all_leave(inside) if ENG.solver_type == "nbody" else at_home):
+        if not (_all_leave(inside) if not ENG.solver.has_field else at_home):
             problems.append("particle outside the mesh (open boundary)")
         if dead != counted:
             problems.append(f"{dead} parked particles, but {counted} counted")
@@ -582,7 +582,7 @@ def wait_rebuild(label):
     """Frames until the kernel follows the parameters: enough for the one that is being built and the one after it
     (physics.kernel_build)."""
     def current():
-        return ENG.pm_solver is None or ENG.pm_solver.kernel_params == ENG.potential.shape(ENG.force_params)
+        return not ENG.solver.has_field or ENG.field.kernel_params == ENG.potential.shape(ENG.force_params)
     for _ in range(2 * STAGES):
         if current():
             return

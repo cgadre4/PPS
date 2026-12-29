@@ -140,3 +140,20 @@ GAS_MODELS: Mapping[str, GasModel] = _table(
     GasModel("polytropic", "Polytropic", "The gas heats up when it is compressed: pressure grows faster than the density",
              uses_gamma=True),
 )
+
+
+class Pressure(NamedTuple):
+    """Gas pressure settings. model: a key of GAS_MODELS. sound_speed: in units of the scene's typical speed
+    (Potential.speed_scale). gamma only counts for a model that uses it (1.4 = air, 1.67 = monatomic gas); for the others
+    it is 1."""
+    model: str = 'none'
+    sound_speed: float = 0.0
+    gamma: float = 1.0
+
+    @property
+    def exponent(self) -> float:
+        return self.gamma if GAS_MODELS[self.model].uses_gamma else 1.0
+
+    @property
+    def active(self) -> bool:
+        return self.model != 'none' and self.sound_speed > 0.0

@@ -84,7 +84,7 @@ def test_restart_is_the_same_scene(make_engine):
 
 def test_a_snapshot_with_parked_particles(make_engine):
     engine = make_engine(3000)
-    if not engine._parks:
+    if not engine.solver.parks:
         pytest.skip("these kernels delete at once")
     engine.precompute_kernel()
     engine.remove_particles(*CENTRE, 800.0)

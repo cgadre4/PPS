@@ -248,6 +248,13 @@ class ParticleStore:
         One sync. Returns whether anything was removed."""
         return self._compact(mask & self._live() if self.kernels.fused else mask)
 
+    def delete_disk(self, x: float, y: float, radius: float) -> int:
+        """Delete the particles within radius of (x, y), and the parked ones. One sync. Returns how many that were."""
+        before, pos = self.num_active, self.pos[:self.num_active]
+        dx, dy = pos[:, 0] - float(x), pos[:, 1] - float(y)
+        self.keep(dx.mul_(dx).add_(dy.mul_(dy)) > float(radius) ** 2)
+        return before - self.num_active
+
     def park_disk(self, x: float, y: float, radius: float, density: torch.Tensor | None = None, lowest: float = 0.0) -> None:
         """Delete the particles within radius of (x, y) without a sync and without moving the others: they are parked, as
         a fused pass does with escapes. Only for particles that such a pass advances. density, lowest: their deposit, to

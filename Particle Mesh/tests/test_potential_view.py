@@ -119,7 +119,7 @@ def test_the_colours_fit_every_potential(make_engine, potential):
         low, high = renderer._potential.range.values
         if engine.potential.uses_charge:
             low, high = _signed_ends(low, high)
-        shown = engine.pm_solver.phi[corner[1]:corner[1] + y.stop, corner[0]:corner[0] + x.stop]
+        shown = engine.solver.phi[corner[1]:corner[1] + y.stop, corner[0]:corner[0] + x.stop]
         at = ((shown - low) / (high - low)).reshape(-1).sort().values
         assert float(((at < 0.0) | (at > 1.0)).float().mean()) < 0.05
         first, last = (float(at.clamp(0.0, 1.0)[place]) for place in (len(at) // 100, -len(at) // 100))

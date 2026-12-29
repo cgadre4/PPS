@@ -124,7 +124,7 @@ def _phi_at(solver, corners):
 
 def _mesh_sums(engine, dt, stride, sums):
     """Add all but the count and the speeds to sums. From pieces, because the corners of 100 million cells are large."""
-    solver, damping, potential = engine.pm_solver, math.exp(-engine.friction * dt), engine.potential
+    solver, damping, potential = engine.field, math.exp(-engine.friction * dt), engine.potential
     ux, uy = engine.uniform_acceleration
     params = solver.kernel_params or potential.shape(engine.force_params)
     cell, reach = engine.grid.cell_size, engine.grid.isolated_size // 2 * engine.grid.cell_size

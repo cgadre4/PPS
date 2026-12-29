@@ -18,7 +18,7 @@ NBODY_SHARE = 20
 
 def disk_limit(engine: SimulationEngine) -> int | None:
     """The most particles in one disk of the brush. None: as many as one asks for."""
-    return max(1, engine.capacity() // NBODY_SHARE) if engine.solver_type == "nbody" else None
+    return None if engine.solver.has_field else max(1, engine.capacity() // NBODY_SHARE)
 
 
 class Stroke:

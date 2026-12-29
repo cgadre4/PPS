@@ -113,7 +113,7 @@ def test_pressure_smoothing_does_not_wrap(make_engine):
     eng.sound_speed = 30.0 / math.sqrt(eng.G * n)
     eng.precompute_kernel()
     eng.step(1e-6)
-    gas = eng.pm_solver.gas
+    gas = eng.solver.gas
     px, _ = pressure_acceleration(gas, *(torch.empty_like(gas.density) for _ in range(2)))
     assert float(px[:, :8].abs().max()) > 0
     assert float(px[:, -8:].abs().max()) <= 1e-4 * float(px[:, :8].abs().max())
@@ -170,8 +170,8 @@ def test_harmonic_springs_stay_attractive(make_engine):
 def test_isolated_kernel_is_square(make_engine):
     eng = make_engine(0)
     s = GRID.isolated_size
-    assert eng.pm_solver.effective_kernel(eng.potential, eng.force_params).shape == (s, s // 2 + 1)
-    assert eng.pm_solver.phi.shape == (GRID.height, GRID.width)
+    assert eng.solver.effective_kernel(eng.potential, eng.force_params).shape == (s, s // 2 + 1)
+    assert eng.solver.phi.shape == (GRID.height, GRID.width)
 
 
 def test_force_range_at_max_means_no_screening(make_engine):
@@ -252,7 +252,7 @@ def test_fft_padding_stays_zero(make_engine):
     """The padding of the persistent buffers is never written: after field solves, pressure and potential switches it
     is still exactly zero."""
     eng = make_engine(20000)
-    s = eng.pm_solver
+    s = eng.solver
     eng.set_pressure_model('isothermal')
     for potential in ('gravity', 'coulomb', 'lennard_jones', 'gravity'):
         eng.set_potential(potential)

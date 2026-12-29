@@ -138,7 +138,7 @@ def test_sorting_preserves_physics(make_engine):
     assert bool((keys[1:] >= keys[:-1]).all())
     a.step(0.01)
     b.step(0.01)
-    assert (a.pm_solver.density_grid - b.pm_solver.density_grid).abs().max() < 1e-3
+    assert (a.solver.density_grid - b.solver.density_grid).abs().max() < 1e-3
     ea = float(torch.sort(a.vel[:n].norm(dim=1))[0].sum())
     eb = float(torch.sort(b.vel[:n].norm(dim=1))[0].sum())
     assert ea == pytest.approx(eb, rel=1e-4)
@@ -156,5 +156,5 @@ def test_a_step_with_as_many_particles_as_fit(make_machine_engine):
     for _ in range(2):
         eng.step(1e-3)
     assert eng.num_active == n == int(eng.live_count) and not torch.equal(eng.pos[n - 1], last)
-    assert float(eng.pm_solver.density_grid.sum(dtype=torch.float64)) == pytest.approx(n, rel=1e-6)
+    assert float(eng.solver.density_grid.sum(dtype=torch.float64)) == pytest.approx(n, rel=1e-6)
     assert bool(torch.isfinite(eng.vel[:n]).all())

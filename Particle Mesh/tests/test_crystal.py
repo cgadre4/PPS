@@ -97,7 +97,7 @@ def test_a_fast_stroke_leaves_no_gap(make_engine):
 
 def test_blocked_places_are_parked_without_a_wait(make_engine):
     eng = _lj(make_engine)
-    if not eng._parks:
+    if not eng.solver.parks:
         pytest.skip("this backend filters them out")
     eng.add_disk(CX, CY, 150.0)
     first = eng.num_active

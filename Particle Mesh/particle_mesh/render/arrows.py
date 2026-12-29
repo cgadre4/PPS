@@ -115,7 +115,7 @@ class ForceArrows:
     def _sample_points(self, engine, window):
         """(solver.corners and gas_corners of the feet, (count,) mask of those with an arrow), cached while the camera,
         the mesh and the grid of the gas stay the same."""
-        solver = engine.pm_solver
+        solver = engine.field
         if self._free is None:
             self._free, self._samples_key = self._free_of(self._covered, engine.device), None
         key = window, engine.grid_version, solver.gas and solver.gas.cell_size
@@ -142,7 +142,7 @@ class ForceArrows:
             self._scene = engine.scene_version
             self.range.jump()
         corners, gas_corners, inside = self._sample_points(engine, window)
-        ax, ay = engine.pm_solver.sample_forces(corners, gas_corners)
+        ax, ay = engine.field.sample_forces(corners, gas_corners)
         uniform_x, uniform_y = engine.uniform_acceleration
         return self._lines(ax.add_(uniform_x).mul_(inside), ay.add_(uniform_y).mul_(inside), automatic)
 

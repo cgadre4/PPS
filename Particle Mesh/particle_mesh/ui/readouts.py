@@ -133,7 +133,7 @@ READOUTS: tuple[Readout, ...] = (
             detail=False),
     Readout("particles", "Particles", "How many there are, and how many there is room for", _particles),
     Readout("solver", "Solver", "Particle mesh: forces from a grid, for millions of particles. Exact forces: between all "
-            "pairs, for some thousands", lambda s: "Particle mesh" if s.engine.solver.has_field else "Exact forces"),
+            "pairs, for some thousands", lambda s: s.engine.solver.label),
     Readout("frame_rate", "Frame rate", "Frames per second, over the last half second", _frame_rate),
     Readout("frame_time", "Frame", "How long a frame takes, waiting for the frame rate limit included",
             lambda s: f"{1000.0 / s.fps:.1f} ms" if s.fps else ""),

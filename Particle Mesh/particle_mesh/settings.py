@@ -26,6 +26,7 @@ from particle_mesh.params import PARAMS, ParamSpec
 # config.json lives next to main.py, one level above this package
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.json')
 PROFILE_ENV = "PPS_PROFILE"
+SOLVERS = "pm", "nbody"
 
 
 class SettingsError(ValueError):
@@ -218,7 +219,7 @@ class Settings:
     glass: bool | str = option("auto", "display", "GLASS", choices=("auto", True, False), cast=_lower)
     hold_upload_heap: bool | str = option("auto", "display", "HOLD_UPLOAD_HEAP", choices=("auto", False), cast=_lower)
 
-    solver: str = option("pm", "simulation", "SOLVER", choices=("pm", "nbody"), cast=_lower)
+    solver: str = option("pm", "simulation", "SOLVER", choices=SOLVERS, cast=_lower)
     max_particles: int = option(4000000, "simulation", "MAX_PARTICLES", low=1)
     nbody_max_particles: int = option(25000, "simulation", "NBODY_MAX_PARTICLES", low=1)
     initial_particles: int = option(1000000, "simulation", "initial_particles", low=0)
@@ -300,6 +301,16 @@ class Settings:
     @property
     def nbody_capacity(self) -> int:
         return min(self.max_particles, self.nbody_max_particles)
+
+    @property
+    def capacity(self) -> int:
+        """The most particles with this solver."""
+        return self.nbody_capacity if self.solver == "nbody" else self.max_particles
+
+    @property
+    def start_count(self) -> int:
+        """How many particles there are at the start."""
+        return min(self.nbody_initial_particles, self.nbody_capacity) if self.solver == "nbody" else self.initial_particles
 
     @functools.cached_property
     def params(self) -> Mapping[str, ParamSpec]:

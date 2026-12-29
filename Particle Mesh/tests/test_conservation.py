@@ -83,7 +83,7 @@ def test_two_charges(make_engine, solver):
 def test_a_lone_particle_has_no_energy(make_engine, potential):
     """Its pull on itself is taken off: exactly, on average over its places in a cell."""
     engine, found = average(make_engine, "pm", [[0.0, 0.0]], [[0.0, 0.0]], None, potential)
-    solver = engine.pm_solver
+    solver = engine.solver
     own = 0.5 * solver.phi_unit * solver.strength * float(solver.phi_scaled.abs().max())
     assert abs(found.potential) < 2e-4 * own
 
@@ -129,8 +129,8 @@ def test_a_large_scene_is_only_sampled(make_engine, monkeypatch):
     """Every particle of 100 million would take the GPU an eighth of a second."""
     monkeypatch.setattr(conservation, "SAMPLED_FROM", 1000)
     engine, watch, looked = make_engine(4500), Conservation(), []
-    corners = engine.pm_solver.corners
-    monkeypatch.setattr(engine.pm_solver, "corners", lambda pos: looked.append(len(pos)) or corners(pos))
+    corners = engine.solver.corners
+    monkeypatch.setattr(engine.solver, "corners", lambda pos: looked.append(len(pos)) or corners(pos))
     for i in range(SETTLING_STEPS + 2):
         engine.step(DT)
         watch.update(engine, float(i))

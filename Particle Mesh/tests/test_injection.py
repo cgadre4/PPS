@@ -52,8 +52,8 @@ def test_the_app_is_as_big_as_its_settings(solver):
     assert len(engine.pos) == len(engine.masses) == engine.capacity() == capacity
     assert engine.num_active == min(2000, capacity)
     if solver == "pm":
-        assert engine.pm_solver.density_grid.shape == (512, 512)
-        assert engine.pm_solver.phi_pad.shape == (512, 1024)
+        assert engine.solver.density_grid.shape == (512, 512)
+        assert engine.solver.phi_pad.shape == (512, 1024)
     assert renderer.picture == ViewSpec(640, 360)
     assert (renderer._presenter.view_w, renderer._presenter.view_h) == (640, 360)
 
@@ -211,4 +211,4 @@ def test_only_the_app_loads_the_settings():
 def test_a_given_device_is_used():
     engine = make_engine(100, device=torch.device("cpu"), grid_w=64, grid_h=64, width=320, height=200)
     engine.step(0.01)
-    assert engine.pos.device == engine.pm_solver.phi_pad.device == torch.device("cpu")
+    assert engine.pos.device == engine.solver.phi_pad.device == torch.device("cpu")

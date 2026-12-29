@@ -6,7 +6,7 @@ import math
 import pytest
 import torch
 
-from particle_mesh.physics import engine as E
+from particle_mesh.physics import solver as SO
 from particle_mesh.render.arrows import ForceArrows
 from particle_mesh.view_state import ViewWindow
 from support import DEVICE, GRID, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W, dense_disk, machine_settings
@@ -42,7 +42,7 @@ def test_it_starts_with_the_configured_multiplier(make_engine):
     assert MULTIPLIERS == (1, 2, 4, 8)
     eng = make_engine(100, physics_multiplier=4)
     assert eng.physics_multiplier == 4 and eng.grid == GRID.coarsened(4) and eng.base_grid == GRID
-    assert eng.pm_solver.density_grid.shape == (GRID.height // 4, GRID.width // 4)
+    assert eng.solver.density_grid.shape == (GRID.height // 4, GRID.width // 4)
     eng.set_physics_multiplier(1)
     assert eng.grid == GRID
 
@@ -54,7 +54,7 @@ def test_everything_has_the_size_of_the_new_mesh(make_engine, backend):
     for version, m in enumerate((2, 4, 8, 1), start=1):
         eng.set_physics_multiplier(m)
         w, h = GRID.width // m, GRID.height // m
-        solver, particles = eng.pm_solver, eng.particles
+        solver, particles = eng.solver, eng.particles
         assert (eng.physics_multiplier, eng.grid_version) == (m, version)
         assert eng.grid == GRID.coarsened(m) == solver.grid == particles.grid
         assert (eng.universe_w, eng.universe_h, particles.size) == world
@@ -150,7 +150,7 @@ def test_steps_go_on_whatever_is_switched_on(make_engine, backend, potential):
         eng.set_physics_multiplier(m)
         for _ in range(3):                                  # not a multiple of field_interval
             eng.step(1e-3)
-        gas, grid = eng.pm_solver.gas, eng.grid
+        gas, grid = eng.solver.gas, eng.grid
         assert gas.density.shape == (grid.world_h / gas.cell_size, grid.world_w / gas.cell_size)
         assert gas.cell_size in {m * grid.cell_size for m in (1, 2, 4)}
         eng.settle()
@@ -181,7 +181,7 @@ def test_a_visit_to_a_coarse_mesh_does_not_weaken_lennard_jones(make_engine, bac
 
     def step():
         eng.step(1e-6)
-        return float(eng.crowding._held), torch.stack(eng._field_at(slice(0, eng.num_active)))
+        return float(eng.crowding._held), torch.stack(eng.solver.field_at(eng.particles, slice(0, eng.num_active)))
     held, force = step()
     eng.set_physics_multiplier(8)
     assert step()[0] > 10.0 * held
@@ -228,8 +228,8 @@ def test_the_old_mesh_goes_before_the_new_one_comes(make_machine_engine, monkeyp
     eng.step(1e-3)
 
     between = []
-    make = E.PotentialsManager
-    monkeypatch.setattr(E, "PotentialsManager", lambda *a: (between.append(_allocated() - arrays), make(*a))[1])
+    make = SO.PotentialsManager
+    monkeypatch.setattr(SO, "PotentialsManager", lambda *a: (between.append(_allocated() - arrays), make(*a))[1])
     eng.set_physics_multiplier(2)
     eng.step(1e-3)
     assert peak_above_particles(lambda: eng.set_physics_multiplier(1)) <= 1.05 * start
@@ -242,7 +242,7 @@ def test_running_out_of_memory_brings_the_old_mesh_back(make_engine, monkeypatch
     eng = make_engine(20000, kernel_backend=backend, sort_interval=1)
     eng.step(1e-3)
     before, memory = _state(eng), _allocated()
-    make, released, restored = E.make_convolution, [], []
+    make, released, restored = SO.make_convolution, [], []
 
     def fails_when_coarse(grid, device, choice):
         if grid == GRID:
@@ -251,10 +251,10 @@ def test_running_out_of_memory_brings_the_old_mesh_back(make_engine, monkeypatch
         released.append(_allocated())
         hog = torch.zeros(300 * MB, dtype=torch.int8, device=device)
         raise torch.OutOfMemoryError(f"no room for {hog.shape}")
-    monkeypatch.setattr(E, "make_convolution", fails_when_coarse)
+    monkeypatch.setattr(SO, "make_convolution", fails_when_coarse)
     assert eng.set_physics_multiplier(2) == (2, 1, "No 1024 x 1024 mesh: not enough memory", None)
     assert restored[0] <= released[0] + MB < memory         # nothing half-made is left when the old mesh comes back
-    assert eng.physics_multiplier == 1 and eng.grid == GRID == eng.particles.grid == eng.pm_solver.grid
+    assert eng.physics_multiplier == 1 and eng.grid == GRID == eng.particles.grid == eng.solver.grid
     assert _same_state(eng, before)
     eng.step(1e-3)                                          # which allocates the last buffers, as before
     assert abs(_allocated() - memory) <= MB
@@ -268,8 +268,8 @@ def test_an_fft_kernel_that_cannot_run_keeps_the_mesh(make_engine, monkeypatch):
     """Whatever keeps a mesh from being made: FFT_KERNEL "taichi" insists on one that exists for the finest mesh only."""
     eng = make_engine(1000)
     monkeypatch.setattr(eng, "settings", dataclasses.replace(eng.settings, fft_kernel="taichi"))
-    make = E.make_convolution
-    monkeypatch.setattr(E, "make_convolution",
+    make = SO.make_convolution
+    monkeypatch.setattr(SO, "make_convolution",
                         lambda grid, device, choice: make(grid, device, "auto" if grid == GRID else choice))
     outcome = eng.set_physics_multiplier(2)
     assert outcome.done == 1 and "FFT_KERNEL" in outcome.reason
@@ -283,7 +283,7 @@ def test_nbody_has_no_mesh_to_rebuild(make_engine):
     eng = make_engine(300, "nbody")
     before = _state(eng)
     eng.set_physics_multiplier(4)
-    assert eng.physics_multiplier == 4 and eng.pm_solver is None and _same_state(eng, before)
+    assert eng.physics_multiplier == 4 and not eng.solver.has_field and _same_state(eng, before)
     assert (eng.universe_w, eng.universe_h) == (WORLD_W, WORLD_H)
     eng.add_disk(WORLD_W / 2, WORLD_H / 2, 100.0, count=200, vel_mult=1.0)
     eng.step(1e-3)
@@ -293,22 +293,22 @@ def test_nbody_has_no_mesh_to_rebuild(make_engine):
 @pytest.mark.parametrize("multiplier", [3, 0, -1, 16, None])
 def test_only_offered_multipliers_are_accepted(make_engine, multiplier):
     eng = make_engine(10)
-    solver = eng.pm_solver
+    solver = eng.solver
     with pytest.raises(ValueError):
         eng.set_physics_multiplier(multiplier)
     eng.set_physics_multiplier(1)                           # the current one: nothing happens
-    assert eng.pm_solver is solver and eng.grid_version == 0
+    assert eng.solver is solver and eng.grid_version == 0
 
 
 @pytest.mark.machine
 def test_this_machines_mesh_on_every_level(make_machine_engine):
     """Each level has the convolution that is fastest there, and all of them give the same field a few cells away."""
     eng = make_machine_engine(2)
-    finest = eng.pm_solver.convolution.name
+    finest = eng.solver.convolution.name
     accelerations = []
     for m in (*machine_settings().base_grid.multipliers(), 1):
         eng.set_physics_multiplier(m)
-        assert eng.pm_solver.convolution.name == (finest if m == 1 else "torch")
+        assert eng.solver.convolution.name == (finest if m == 1 else "torch")
         eng.pos[:2] = torch.tensor([[2000.0, 4000.0], [6000.0, 4000.0]])
         eng.vel[:2] = 0.0
         eng.step(1e-3)

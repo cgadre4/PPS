@@ -20,7 +20,7 @@ def _gas_after_a_step(make_engine, n, model="isothermal", dt=DT, speed=0.5, **va
     for name, value in values.items():
         setattr(eng, name, value)
     eng.step(dt)
-    return eng, eng.pm_solver.gas
+    return eng, eng.solver.gas
 
 
 def _median_radius(eng):
@@ -46,10 +46,10 @@ def test_the_sound_speed_is_relative_to_the_scene(make_engine):
     """Half of sqrt(G N), squared; with springs half of 1000 sqrt(k)."""
     eng, gas = _gas_after_a_step(make_engine, 20000)
     assert gas.strength == pytest.approx(0.25 * eng.G * 20000)
-    assert eng.pm_solver.sound_speed == pytest.approx((math.sqrt(gas.strength),) * 2)
+    assert eng.solver.sound_speed == pytest.approx((math.sqrt(gas.strength),) * 2)
     eng.set_potential("harmonic")
     eng.step(DT)
-    assert eng.pm_solver.sound_speed[1] == pytest.approx(500.0 * math.sqrt(eng.spring_k))
+    assert eng.solver.sound_speed[1] == pytest.approx(500.0 * math.sqrt(eng.spring_k))
 
 
 @pytest.mark.parametrize("model,room", [("isothermal", 1.0), ("polytropic", 1.5)])
@@ -58,7 +58,7 @@ def test_a_fast_gas_is_smoothed_more(make_engine, model, room):
     for speed in (1.0, 2.0, 5.0):
         eng, gas = _gas_after_a_step(make_engine, 100000, model, speed=speed)
         travel = 1.5 * room * speed * math.sqrt(eng.G * 100000) * DT
-        length = eng.pm_solver._smoothing
+        length = eng.solver._smoothing
         assert max(travel, CS) * 0.9999 <= length <= max(travel, CS) * 2 ** 0.25 * 1.0001
         assert gas.strength == pytest.approx((speed * math.sqrt(eng.G * 100000)) ** 2)
         assert gas.cell_size == CS * smoothing_stride(length / CS, GRID.width, GRID.height)
@@ -66,12 +66,12 @@ def test_a_fast_gas_is_smoothed_more(make_engine, model, room):
 
 def test_a_gas_that_is_too_fast_for_the_step_is_slowed_down(make_engine):
     eng, gas = _gas_after_a_step(make_engine, 20000, speed=200.0)
-    used, wanted = eng.pm_solver.sound_speed
+    used, wanted = eng.solver.sound_speed
     assert wanted == pytest.approx(200.0 * math.sqrt(eng.G * 20000))
     assert used == pytest.approx(pm_solver.MAX_SMOOTHING * CS / (1.5 * DT)) and used < wanted
     assert gas.strength == pytest.approx(used ** 2)
     eng.step(DT / 100)
-    assert eng.pm_solver.sound_speed == pytest.approx((wanted, wanted))     # a shorter step allows it
+    assert eng.solver.sound_speed == pytest.approx((wanted, wanted))     # a shorter step allows it
 
 
 def test_a_polytropic_gas_stays_below_the_same_limit(make_engine):
@@ -79,7 +79,7 @@ def test_a_polytropic_gas_stays_below_the_same_limit(make_engine):
     for speed in (0.5, 2.0, 200.0):
         eng, gas = _gas_after_a_step(make_engine, 20000, "polytropic", speed=speed)
         fastest = math.sqrt(gas.gamma * gas.cap * gas.strength)
-        assert fastest == pytest.approx(eng.pm_solver._smoothing / (1.5 * DT))
+        assert fastest == pytest.approx(eng.solver._smoothing / (1.5 * DT))
         assert gas.reference == pytest.approx(8.0 * 20000 / (GRID.world_w * GRID.world_h))
 
 

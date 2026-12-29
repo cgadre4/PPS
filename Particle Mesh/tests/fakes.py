@@ -178,7 +178,7 @@ class Hands:
 
 class FakeEngine:
     def __init__(self, solver="pm"):
-        self.solver, self.solver_type = SimpleNamespace(has_field=solver == "pm"), solver
+        self.solver = SimpleNamespace(key=solver, has_field=solver == "pm")
         self.num_active = self.live_count = 0
         self.is_full = False
         self.potential = SimpleNamespace(crowded=False, signed=False)

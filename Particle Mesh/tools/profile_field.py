@@ -41,7 +41,7 @@ def main(argv=None):
     settings = C.scene_settings(args, solver="pm")
     n = C.particle_count(args.count, settings)
     eng = C.build_engine(n, args, settings)
-    print(f"{C.describe(args, settings)} particles={n:,d} convolution={eng.pm_solver.convolution.name}")
+    print(f"{C.describe(args, settings)} particles={n:,d} convolution={eng.solver.convolution.name}")
     if eng.device.type not in ("cuda", "xpu"):
         print("no GPU device: nothing to profile")
         return

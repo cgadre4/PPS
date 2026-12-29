@@ -68,11 +68,12 @@ def _session(**state):
     """A session of numbers only. state: those that differ, by the last part of their name."""
     values = {"live_count": 1234567, "sim_time": 12.345, "has_field": True, "sound_speed": (0.0, 0.0), "active": False,
               "crowded": False, "value": 1, "fps": 100.0, "speed": 1.0, "time_scale": 1.0, "fps_cap": 120.0,
-              "solver_type": "pm", **state}
+              "label": "Particle mesh", **state}
     engine = SimpleNamespace(
         live_count=values["live_count"], capacity=lambda: 10 ** 8, sim_time=values["sim_time"], physics_multiplier=2,
-        solver=SimpleNamespace(has_field=values["has_field"], has_gas=values["has_field"], sound_speed=values["sound_speed"]),
-        solver_type=values["solver_type"], grid=TEST_SETTINGS.grid, pressure=SimpleNamespace(active=values["active"]),
+        solver=SimpleNamespace(has_field=values["has_field"], has_gas=values["has_field"], label=values["label"],
+                               sound_speed=values["sound_speed"]),
+        grid=TEST_SETTINGS.grid, pressure=SimpleNamespace(active=values["active"]),
         potential=SimpleNamespace(crowded=values["crowded"]), crowding=SimpleNamespace(value=values["value"]),
         crystal_spacing=45.0)
     return SimpleNamespace(engine=engine, fps=values["fps"], speed=values["speed"], settings=TEST_SETTINGS,
@@ -86,7 +87,7 @@ CASES = [
     ("count", {}, "1.23 M", None),
     ("room", {}, "of 100 M", None),
     ("solver", {}, "Particle mesh", None),
-    ("solver", {"has_field": False}, "Exact forces", None),
+    ("solver", {"label": "Exact forces"}, "Exact forces", None),
     ("frame_rate", {}, "100.0 FPS (at most 120)", {"fps": 0.0}),
     ("frame_rate", {"fps_cap": 0.0}, "100.0 FPS (no limit)", {"fps": 0.0}),
     ("frame_time", {}, "10.0 ms", {"fps": 0.0}),
@@ -103,14 +104,14 @@ CASES = [
     ("sound_speed", {"active": True, "sound_speed": (30.0, 80.0)}, "Limited by the time step: 30 of 80 units/s",
      {"sound_speed": (30.0, 80.0)}),
     ("sound_speed", {"active": True, "sound_speed": (30.0, 80.0)}, None, {"has_field": False, "active": True}),
-    ("stamp", {"solver_type": "nbody"}, None, {}),
+    ("stamp", {"has_field": False}, None, {}),
     ("stamp", {"crowded": True}, None, {}),
 ]
 
 
 @pytest.mark.parametrize("key,shown,text,hidden", CASES)
 def test_a_readout(key, shown, text, hidden, monkeypatch):
-    monkeypatch.setattr("particle_mesh.ui.readouts.disk_limit", lambda engine: 5000 if engine.solver_type == "nbody" else None)
+    monkeypatch.setattr("particle_mesh.ui.readouts.disk_limit", lambda engine: None if engine.solver.has_field else 5000)
     readout, = [readout for readout in READOUTS if readout.key == key]
     said = readout.text(_session(**shown))
     assert said and (text is None or said == text)

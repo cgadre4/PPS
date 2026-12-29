@@ -163,7 +163,7 @@ def test_loading_replaces_everything():
         for name, value in wanted.items():
             assert getattr(engine, params[name].attribute) == pytest.approx(params[name].clamp(value))
         assert engine.scene_version > version and engine.sim_time == 0.0 and engine.num_active == 2000
-        assert engine.pm_solver.kernel_params == engine.potential.shape(engine.force_params)
+        assert engine.solver.kernel_params == engine.potential.shape(engine.force_params)
         engine.step(DT)
         version = engine.scene_version
 
@@ -178,7 +178,7 @@ def test_loading_does_not_wait_for_an_old_kernel():
         engine.set_param("gravity_range", 1e9)
         load_scene(engine, "rectangle", 500)
         for _ in range(6):
-            assert engine.pm_solver.kernel_params == engine.potential.shape(engine.force_params)
+            assert engine.solver.kernel_params == engine.potential.shape(engine.force_params)
             engine.step(DT)
 
 
@@ -190,10 +190,10 @@ def test_filling_changes_no_force(key, potential):
     engine.set_potential(potential)
     engine.set_param("gravity", 7.0)
     engine.set_pressure_model("isothermal")
-    before = engine.force_params, engine.pressure, engine.pm_solver.kernel_version
+    before = engine.force_params, engine.pressure, engine.solver.kernel_version
     outcome = fill_scene(engine, key, 2000)
     assert outcome.done == engine.num_active == 2000
-    assert (engine.force_params, engine.pressure, engine.pm_solver.kernel_version) == before
+    assert (engine.force_params, engine.pressure, engine.solver.kernel_version) == before
     assert engine.potential_type == potential and (engine.potential.orbits or not engine.orbits.disks)
     charges = engine.masses[:2000]
     assert set(charges.tolist()) == ({1, -1} if engine.potential.uses_charge else {1})
@@ -255,11 +255,11 @@ def test_a_tiny_scene(key, n):
 
 def test_how_many_fit():
     spec, atoms = SCENES["spiral"], SCENES[LATTICES[0]]
-    assert fitting_count(spec, 5_000_000, 4_000_000, "pm") == 4_000_000
-    assert fitting_count(spec, 2_000_000, 4_000_000, "pm") == 2_000_000
-    assert fitting_count(atoms, 5_000_000, 4_000_000, "pm") == atoms.counts[1]
+    assert fitting_count(spec, 5_000_000, 4_000_000) == 4_000_000
+    assert fitting_count(spec, 2_000_000, 4_000_000) == 2_000_000
+    assert fitting_count(atoms, 5_000_000, 4_000_000) == atoms.counts[1]
     without = [spec for spec in SCENES.values() if spec.nbody_count is None]
-    assert without and all(fitting_count(spec, 1000, 25_000, "nbody") == 0 for spec in without)
+    assert without and all(fitting_count(spec, 1000, 25_000, on_mesh=False) == 0 for spec in without)
 
 
 def test_what_does_not_fit_is_said():

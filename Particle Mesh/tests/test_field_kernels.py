@@ -44,7 +44,7 @@ def test_the_kernel_is_the_transform_of_the_whole_sampled_grid(potential, chunk,
 # ---- following a slider
 
 def _depth(eng):
-    return float(eng.pm_solver.phi.min())
+    return float(eng.solver.phi.min())
 
 
 def test_a_changed_parameter_acts_when_its_kernel_is_ready(make_engine, centre):
@@ -52,24 +52,24 @@ def test_a_changed_parameter_acts_when_its_kernel_is_ready(make_engine, centre):
     eng = make_engine(1)
     eng.precompute_kernel()
     eng.pos[0] = torch.tensor(centre)
-    before = eng.pm_solver.kernel_version
+    before = eng.solver.kernel_version
     eng.step(1e-4)
     depth = _depth(eng)
     eng.set_param("softening_length", 6.0)
     for _ in range(STAGES - 1):
         eng.step(1e-4)
-        assert eng.pm_solver.kernel_version == before and _depth(eng) == pytest.approx(depth, rel=1e-3)
+        assert eng.solver.kernel_version == before and _depth(eng) == pytest.approx(depth, rel=1e-3)
     eng.step(1e-4)
-    assert eng.pm_solver.kernel_version == before + 1 and eng.pm_solver.kernel_params.softening_length == 6.0
+    assert eng.solver.kernel_version == before + 1 and eng.solver.kernel_params.softening_length == 6.0
     assert _depth(eng) > depth + 1e-3 * abs(depth)          # the softer well is shallower
     for _ in range(STAGES + 2):
         eng.step(1e-4)
-    assert eng.pm_solver.kernel_version == before + 1       # and that was all
+    assert eng.solver.kernel_version == before + 1       # and that was all
 
 
 def _kernel(eng):
     """The one in use, as the convolution keeps it."""
-    return eng.pm_solver.convolution._kernel
+    return eng.solver.convolution._kernel
 
 
 @pytest.mark.parametrize("potential", ["gravity", "lennard_jones"])
@@ -83,28 +83,28 @@ def test_a_kernel_built_in_stages_is_the_same(make_engine, potential):
     for _ in range(STAGES):
         staged.step(1e-4)
     at_once.precompute_kernel()
-    assert staged.pm_solver.kernel_version == at_once.pm_solver.kernel_version
+    assert staged.solver.kernel_version == at_once.solver.kernel_version
     assert torch.equal(_kernel(staged), _kernel(at_once))
 
 
 def test_a_drag_ends_with_the_last_value(make_engine):
     eng = make_engine(1)
     eng.precompute_kernel()
-    before = eng.pm_solver.kernel_version
+    before = eng.solver.kernel_version
     for k in range(2 * STAGES + 2):
         eng.set_param("gravity_range", 100.0 + k)
         eng.step(1e-4)
-    assert eng.pm_solver.kernel_version == before + 2       # shown while it is dragged
+    assert eng.solver.kernel_version == before + 2       # shown while it is dragged
     for _ in range(2 * STAGES):
         eng.step(1e-4)
-    assert eng.pm_solver.kernel_params.force_range == 101.0 + 2 * STAGES
+    assert eng.solver.kernel_params.force_range == 101.0 + 2 * STAGES
     # Whatever the potential does not depend on needs no kernel
-    version = eng.pm_solver.kernel_version
+    version = eng.solver.kernel_version
     for key in ("sigma", "gravity", "epsilon", "friction"):
         eng.set_param(key, 7.0)
     for _ in range(STAGES + 1):
         eng.step(1e-4)
-    assert eng.pm_solver.kernel_version == version
+    assert eng.solver.kernel_version == version
 
 
 def test_another_potential_ends_a_build(make_engine):
@@ -112,9 +112,9 @@ def test_another_potential_ends_a_build(make_engine):
     eng.precompute_kernel()
     eng.set_param("softening_length", 9.0)
     eng.step(1e-4)
-    assert eng.pm_solver._build is not None
+    assert eng.solver._build is not None
     eng.set_potential("harmonic")
-    assert eng.pm_solver._build is None and eng.pm_solver.kernel_params == eng.potential.shape(eng.force_params)
+    assert eng.solver._build is None and eng.solver.kernel_params == eng.potential.shape(eng.force_params)
 
 
 def test_a_build_that_is_dropped_halfway_is_gone_at_once(make_engine):
@@ -126,7 +126,7 @@ def test_a_build_that_is_dropped_halfway_is_gone_at_once(make_engine):
         for end in (lambda: eng.set_potential("harmonic"), lambda: eng.set_physics_multiplier(2)):
             eng.set_param("softening_length", eng.softening_length + 1.0)
             eng.step(1e-4)
-            build = weakref.ref(eng.pm_solver._build)
+            build = weakref.ref(eng.solver._build)
             assert build() is not None
             end()
             assert build() is None
@@ -140,4 +140,4 @@ def test_an_empty_scene_follows_too(make_engine):
     eng.set_param("softening_length", 9.0)
     for _ in range(STAGES):
         eng.step(1e-4)
-    assert eng.pm_solver.kernel_params.softening_length == 9.0
+    assert eng.solver.kernel_params.softening_length == 9.0

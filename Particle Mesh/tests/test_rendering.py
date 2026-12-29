@@ -39,7 +39,7 @@ def test_view_grid_aligns_with_particle_view(make_engine, zoom, frac, cell):
     eng = make_engine()
     view = ViewSpec(VIEW.screen_w, VIEW.screen_h, cell)
     cs = eng.grid.cell_size
-    gh, gw = eng.pm_solver.density_grid.shape
+    gh, gw = eng.solver.density_grid.shape
     cam = SimulationCamera(view.screen_w, view.screen_h, eng.universe_w, eng.universe_h)
     if zoom != 1.0:
         cam.zoom_around_mouse(view.screen_w * 0.5, view.screen_h * 0.5, zoom)

@@ -126,4 +126,4 @@ def test_choice():
 @pytest.mark.machine
 def test_the_torch_backend_never_gets_the_taichi_fft():
     """KERNEL_BACKEND "torch" (for machines where Taichi cannot see torch's memory) covers the FFT too."""
-    assert make_engine(settings=machine_settings(), kernel_backend="torch").pm_solver.convolution.name == 'torch'
+    assert make_engine(settings=machine_settings(), kernel_backend="torch").solver.convolution.name == 'torch'

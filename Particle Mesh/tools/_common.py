@@ -44,7 +44,7 @@ def scene_settings(args, **values):
 
 def particle_count(text, settings):
     """A count argument such as 1e6, capped at what the solver may hold."""
-    return min(int(float(text)), settings.nbody_capacity if settings.solver == "nbody" else settings.max_particles)
+    return min(int(float(text)), settings.capacity)
 
 
 def build_engine(n, args, settings):
@@ -69,7 +69,7 @@ def field_solve(eng):
     """A function that does one PM field solve of the engine's particles and, with gas pressure on, smooths their number
     density. The particles are deposited by the first call only, except that Coulomb with pressure also needs their number
     density, which every call deposits."""
-    solver, potential, params = eng.pm_solver, eng.potential, eng.force_params
+    solver, potential, params = eng.field, eng.potential, eng.force_params
     dt = 1.0 / eng.settings.fps_target
 
     def solve():

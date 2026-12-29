@@ -359,7 +359,7 @@ class Scene:
     def drag_softening_with_pressure(self):
         self.eng.set_pressure_model("isothermal")
         self.eng.softening_length += 0.01
-        self.eng.pm_solver._smooth_key = None       # as if that were a new smoothing length every time
+        self.eng.solver._smooth_key = None       # as if that were a new smoothing length every time
         self.step()
 
 
@@ -390,13 +390,13 @@ def test_no_stage_of_a_kernel_build_waits(make_machine_engine, queue_work):
         start = time.perf_counter()
         scene.drag_softening_with_pressure()
         longest = max(longest, time.perf_counter() - start) if i >= STAGES else 0.0
-    version, waited = scene.eng.pm_solver.kernel_version, []
+    version, waited = scene.eng.solver.kernel_version, []
     for _ in range(2 * STAGES):
         torch.cuda.synchronize()
         event = queue_work(_load_for(longest))
         scene.drag_softening_with_pressure()
         waited.append(event.query())
-    assert scene.eng.pm_solver.kernel_version == version + 2
+    assert scene.eng.solver.kernel_version == version + 2
     assert not any(all(waited[stage::STAGES]) for stage in range(STAGES)), waited
 
 

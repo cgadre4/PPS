@@ -80,9 +80,10 @@ SCENES: Mapping[str, SceneSpec] = MappingProxyType({spec.key: spec for spec in (
 )})
 
 
-def fitting_count(spec: SceneSpec, wanted: int, capacity: int, solver: str) -> int:
-    """How many particles the scene gets if `wanted` are asked for. 0: it cannot be shown with this solver."""
-    if solver == "nbody" and spec.nbody_count is None:
+def fitting_count(spec: SceneSpec, wanted: int, capacity: int, on_mesh: bool = True) -> int:
+    """How many particles the scene gets if `wanted` are asked for. on_mesh: the solver has a field. 0: it cannot be shown with
+    this one."""
+    if not on_mesh and spec.nbody_count is None:
         return 0
     return max(0, min(wanted, capacity, spec.counts[1]))
 
@@ -90,13 +91,13 @@ def fitting_count(spec: SceneSpec, wanted: int, capacity: int, solver: str) -> i
 def _wanted(engine, spec, count):
     if count is not None:
         return count
-    return (spec.nbody_count or 0) if engine.solver_type == "nbody" else spec.counts[0]
+    return spec.counts[0] if engine.solver.has_field else spec.nbody_count or 0
 
 
 def _refusal(engine, spec, count):
     """The Outcome if the scene cannot be shown, else None."""
     wanted = _wanted(engine, spec, count)
-    if engine.solver_type == "nbody" and spec.nbody_count is None:
+    if not engine.solver.has_field and spec.nbody_count is None:
         return Outcome(wanted, 0, f"{spec.label} needs the particle mesh")
     return None
 
@@ -126,7 +127,7 @@ def fill_scene(engine: SimulationEngine, key: str, count: int | None = None, see
     if refusal is not None:
         return refusal
     wanted = _wanted(engine, spec, count)
-    n = fitting_count(spec, wanted, engine.capacity(), engine.solver_type)
+    n = fitting_count(spec, wanted, engine.capacity(), engine.solver.has_field)
     engine.clear()
     potential, params = engine.potential, engine.force_params
     area = SceneArea(engine.universe_w / 2.0, engine.universe_h / 2.0,
@@ -157,6 +158,6 @@ def load_scene(engine: SimulationEngine, key: str, count: int | None = None, see
     if refusal is not None:
         return refusal
     engine.clear()
-    n = fitting_count(spec, _wanted(engine, spec, count), engine.capacity(), engine.solver_type)
+    n = fitting_count(spec, _wanted(engine, spec, count), engine.capacity(), engine.solver.has_field)
     set_force(engine, spec.potential, spec.gas, spec.params(n))
     return fill_scene(engine, key, count, seed)

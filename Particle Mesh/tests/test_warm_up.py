@@ -73,7 +73,7 @@ def test_warm_up_compiles_every_kernel(make_machine_engine, compiled, solver):
     eng = make_machine_engine(100, solver)
     eng.warm_up()
     expected = dict(PM_KERNELS if solver == "pm" else NBODY_KERNELS)
-    if solver == "pm" and eng.pm_solver.convolution.name != "taichi":
+    if solver == "pm" and eng.solver.convolution.name != "taichi":
         del expected["column_conv"]
     kernels = taichi_kernels()
     assert compiled() == {(kernels[name], templates) for name, all_of_them in expected.items()

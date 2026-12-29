@@ -78,7 +78,7 @@ def test_the_kernel_is_the_right_one_at_once(make_engine):
     restore(engine, saved)
     for _ in range(6):
         engine.step(DT)
-        assert engine.pm_solver.kernel_params == engine.potential.shape(engine.force_params)
+        assert engine.solver.kernel_params == engine.potential.shape(engine.force_params)
 
 
 def test_it_comes_back_in_pieces(make_engine, monkeypatch):
