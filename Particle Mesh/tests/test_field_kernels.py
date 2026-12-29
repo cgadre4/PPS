@@ -8,7 +8,7 @@ import torch
 
 from particle_mesh.geometry import GridSpec
 from particle_mesh.physics import potentials
-from particle_mesh.physics.kernel_build import KernelBuild
+from particle_mesh.physics.kernel_build import STAGES, KernelBuild
 from particle_mesh.physics.potentials import PotentialsManager
 from particle_mesh.physics.registry import POTENTIALS
 from support import DEVICE, force_params
@@ -47,7 +47,7 @@ def _depth(eng):
     return float(eng.pm_solver.phi.min())
 
 
-def test_a_changed_parameter_acts_after_four_steps(make_engine, centre):
+def test_a_changed_parameter_acts_when_its_kernel_is_ready(make_engine, centre):
     """One stage of building the kernel per step; until the last one the old kernel stays in use."""
     eng = make_engine(1)
     eng.precompute_kernel()
@@ -56,13 +56,13 @@ def test_a_changed_parameter_acts_after_four_steps(make_engine, centre):
     eng.step(1e-4)
     depth = _depth(eng)
     eng.set_param("softening_length", 6.0)
-    for _ in range(3):
+    for _ in range(STAGES - 1):
         eng.step(1e-4)
         assert eng.pm_solver.kernel_version == before and _depth(eng) == pytest.approx(depth, rel=1e-3)
     eng.step(1e-4)
     assert eng.pm_solver.kernel_version == before + 1 and eng.pm_solver.kernel_params.softening_length == 6.0
     assert _depth(eng) > depth + 1e-3 * abs(depth)          # the softer well is shallower
-    for _ in range(6):
+    for _ in range(STAGES + 2):
         eng.step(1e-4)
     assert eng.pm_solver.kernel_version == before + 1       # and that was all
 
@@ -80,7 +80,7 @@ def test_a_kernel_built_in_stages_is_the_same(make_engine, potential):
         eng.precompute_kernel()
         eng.set_param("gravity_range", 700.0)
         eng.set_param("sigma", 90.0)
-    for _ in range(4):
+    for _ in range(STAGES):
         staged.step(1e-4)
     at_once.precompute_kernel()
     assert staged.pm_solver.kernel_version == at_once.pm_solver.kernel_version
@@ -91,18 +91,18 @@ def test_a_drag_ends_with_the_last_value(make_engine):
     eng = make_engine(1)
     eng.precompute_kernel()
     before = eng.pm_solver.kernel_version
-    for k in range(10):
+    for k in range(2 * STAGES + 2):
         eng.set_param("gravity_range", 100.0 + k)
         eng.step(1e-4)
     assert eng.pm_solver.kernel_version == before + 2       # shown while it is dragged
-    for _ in range(8):
+    for _ in range(2 * STAGES):
         eng.step(1e-4)
-    assert eng.pm_solver.kernel_params.force_range == 109.0
+    assert eng.pm_solver.kernel_params.force_range == 101.0 + 2 * STAGES
     # Whatever the potential does not depend on needs no kernel
     version = eng.pm_solver.kernel_version
     for key in ("sigma", "gravity", "epsilon", "friction"):
         eng.set_param(key, 7.0)
-    for _ in range(5):
+    for _ in range(STAGES + 1):
         eng.step(1e-4)
     assert eng.pm_solver.kernel_version == version
 
@@ -138,6 +138,6 @@ def test_an_empty_scene_follows_too(make_engine):
     eng = make_engine(0)
     eng.precompute_kernel()
     eng.set_param("softening_length", 9.0)
-    for _ in range(4):
+    for _ in range(STAGES):
         eng.step(1e-4)
     assert eng.pm_solver.kernel_params.softening_length == 9.0

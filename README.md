@@ -34,63 +34,84 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | ![Two galaxies after their first meeting](docs/galaxies.jpg) | ![The same a little later, coloured by direction](docs/direction.jpg) |
 | 16 million particles: two galaxies have fallen past each other | A little later, coloured by the direction of motion |
 | ![The potential with contour lines and force arrows](docs/potential.jpg) | ![8,000 particles with exact forces](docs/exact.jpg) |
-| Their potential with contour lines, and the forces | 8,000 particles with exact forces, coloured by speed |
+| The potential with contour lines, and the forces | 8,000 particles with exact forces, coloured by speed |
 
 ### Controls
 
 | Keys and mouse | What they do |
 |---|---|
-| Left button | **Paint**. Click: one disk of particles. Hold or drag: spray more (Spray rate, disks per second) |
-| Right button | **Erase**. All particles under the brush |
+| Left button | **Use the tool**, which is Paint at the start |
+| Right button | **Erase**. All particles under the brush, whatever the tool is |
 | Middle drag, Space + left drag | **Pan** |
-| Wheel, Ctrl + left drag, Up/Down | **Zoom**. The wheel zooms towards the cursor. Out until the whole world is in view |
-| Ctrl + right drag | **Brush size** |
+| Wheel | **Zoom to the pointer**. Out until the whole world is in view |
+| Ctrl + left drag, Up/Down | **Zoom evenly**. The drag about where it began, the keys about the pointer |
+| Ctrl + right drag | **Size of the brush**, or of the picture |
+| Shift + drag a slider | **Fine steps** |
+| Double click a slider | **Back to its default** |
+| Click its number | **Type a value** |
+| 1 | **Paint**. Click: one disk of particles. Hold or drag: spray more (Spray rate, disks per second) |
+| 2 | **Erase**. For the left button, too |
+| 3 | **Picture**. Click: a picture made of particles, more of them where it is brighter. Its settings are the file, how high it is on the screen, and particles per pixel |
+| 4 | **Move view**. The left button pans |
 | Space | **Pause**. Stop the time, or let it go on. You can paint and erase meanwhile |
 | N, . | **One step**. Pause, and go on by a single step |
 | -, J | **Slower**. Smaller time steps |
 | +, K | **Faster**. Larger time steps |
-| Ctrl+Z, U | **Undo**. Back to before the last edit: painting, erasing, an image, another force, clear, restart |
-| Ctrl+Y, Ctrl+Shift+Z, Y | **Redo**. Undo the undo |
+| Ctrl+Z, U | **Undo**. Back to before the last edit: painting, erasing, a picture, another force or scene, clear, restart |
+| Ctrl+Y, Ctrl+Shift+Z, Y | **Redo**. Bring back what was undone |
 | C | **Clear**. Remove all particles |
 | T | **Restart**. The start scene again. The force and all settings stay |
 | P | **Potential**. The potential of the field as a landscape with contour lines (particle mesh only) |
 | F | **Force arrows**. Where the particles are being pulled, and how hard (particle mesh only) |
-| V | **Show something else**. What the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the density with the particle mesh, the speed with the exact solver |
+| V | **Next colour mode**. What the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the density with the particle mesh, the speed with the exact solver |
 | E | **Automatic exposure**. The densest places are just below white, and the colours of the potential cover what is on the screen. Off: both stay as they are |
 | Left | **Previous colours**. Another palette |
 | Right | **Next colours**. Another palette |
 | G | **Fit**. Show all particles, as large as they can be |
-| R | **Reset View**. Back to the middle of the world, at zoom 1 |
-| M | **Panel**. Show or hide the panel. Twice puts it back at the left edge |
-| F1, H, ? | **Keys**. The list of all keys, in the panel |
-| Esc | **Cancel**. End a drag or close the help; twice in a row: quit |
-| Ctrl+Q | **Quit**. Close the program |
+| R | **Reset view**. The view of the start: all of the start scene, beside the panels |
+| M | **Show the panels**, or hide them for a view of the scene alone |
+| F1, H, ? | **Keys and mouse**. A list like this one |
+| Ctrl++ | **Larger buttons and texts**. In steps of 10 %, up to twice the usual size, as far as the window has room |
+| Ctrl+- | **Smaller buttons and texts**. In steps of 10 %, down to 75 % |
+| Ctrl+0 | **Usual size**. As `config.json` says |
+| Esc | **Cancel or close**. End a drag, or close what is open; twice in a row: quit |
+| Ctrl+Q | **Quit**. Close the program. If you have changed the scene, it asks once |
 
-The bar in the lower right corner shows the colours from the lowest to the highest value; the numbers are in the panel under
-VIEW. Everything else is in the panel, too: what the colours show, palettes, exposure and contrast, forces and their
-strength, time scale, drag, gas, spawning from an image, resolution and frame rate cap.
+Around the scene are:
+
+- at the top the scene to start from, undo, the time, and what is shown;
+- on the left the tools;
+- on the right the forces, gas, colours and resolution;
+- at the bottom the numbers of the simulation, the settings of the tool, and what the colours stand for. A click on the
+  numbers shows all of them.
+
+The frame rate cap and the size of buttons and texts are behind the three dots. In a small window, clear and restart are
+there, too.
+
+Rest the pointer on anything to read what it does. What does nothing at the moment is grey, and says why.
 
 What the brush paints depends on the force:
 
-- **Gravity, springs:** a disk that turns and holds its size (Spawn velocity 1).
-- **Coulomb:** positive charges, which push each other apart. The panel's Paint buttons switch to negative or mixed ones.
+- **Gravity, springs:** a disk with a soft edge that turns and holds its size (Spin 1).
+- **Coulomb:** positive charges, which push each other apart. The brush can switch to negative or mixed ones (behind its
+  three dots).
 - **Lennard-Jones:** a piece of crystal, about 40 particles with the default brush, wherever there is room. A held brush
   fills every place once.
 
 **Gas** pushes back when it is compressed. Its sound speed is relative to how fast things move in the scene, so 0.5 does
 something visible with a hundred thousand particles and with a hundred million. A sound that is too fast for the time step is
-slowed down, and the panel says so.
+slowed down, and a line under it says so.
 
 ### Resolution
 
-Two multipliers trade detail for speed. The panel's RESOLUTION buttons change them while the app runs; the particles
+Two multipliers trade detail for speed. The section Resolution changes them while the app runs; the particles
 stay where they are.
 
 - **Physics x1, x2, x4, x8** makes the cells of the physics mesh that many times as large. On the desktop that is
   8192 x 8192 cells at x1, 4096 x 4096 at x2, and so on, over the same world. It costs accuracy at short range: between
   particles less than about two cells apart, the force is too weak and points slightly wrong. Larger cells push that
-  distance out, so clumps come out softer; forces over longer distances stay the same. Lennard-Jones needs a sigma of
-  about 20 cells. The default sigma of 40 gives that up to x2 on the desktop, and only 10 cells at x1 on the laptop.
+  distance out, so clumps come out softer; forces over longer distances stay the same. Lennard-Jones needs an atom
+  size of about 20 cells. The default of 40 gives that up to x2 on the desktop, and only 10 cells at x1 on the laptop.
 - **Render x1, x2, x4** makes the cells of the picture that many screen pixels wide. It changes only what you see: the
   picture gets coarser. It is about as bright, a little brighter where there are few particles, and single ones look
   bigger. It works with the exact solver, too.
@@ -100,11 +121,11 @@ without a visible window, so the real ones may differ. 8.3 ms are 120 frames per
 
 | Physics | Render | 1 million | 100 million |
 |---|---|---|---|
-| x1 | x1 | 9.0 | 15.4 |
-| x1 | x2 | 8.5 | 15.0 |
-| x2 | x1 | 4.6 | 9.8 |
-| x2 | x2 | 4.2 | 9.0 |
-| x4 | x1 | 3.9 | 6.5 |
+| x1 | x1 | 8.9 | 12.7 |
+| x1 | x2 | 8.2 | 13.0 |
+| x2 | x1 | 4.9 | 8.1 |
+| x2 | x2 | 4.1 | 8.0 |
+| x4 | x1 | 4.5 | 6.6 |
 
 ### Settings
 
@@ -113,10 +134,14 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 
 | Key | Meaning |
 |---|---|
-| `display.WIDTH`, `HEIGHT` | window size in pixels |
+| `display.WIDTH`, `HEIGHT` | window size in pixels. `"auto"` is that of the main monitor |
+| `display.UI_SCALE` | how large buttons and texts are, 0.75 to 2. `1` suits the height of the window. Ctrl and + or - change it while the app runs |
+| `display.MOTION` | `false`: menus and messages appear at once instead of fading in, and the view jumps instead of gliding |
 | `display.FPS_TARGET` | one frame simulates 1/`FPS_TARGET` seconds |
 | `display.FPS_CAP` | most frames per second; `0` is no limit, `null` is the same as `FPS_TARGET`. Every frame simulates the same time, so above `FPS_TARGET` the simulation also runs faster |
 | `display.INDEXED_IMAGE` | `"auto"` hands the picture over as numbers of colours on NVIDIA cards, which saves about 1 ms of a 4K frame; `false` hands over the colours themselves. Both look the same |
+| `display.UI_COMPOSITOR` | `"auto"` lets the window draw the buttons over the picture; `"torch"` puts them together before, which takes about 1 ms longer at 4K |
+| `display.GLASS` | whether the picture shows through the cards, blurred. `"auto"`: on NVIDIA cards with the particle mesh |
 | `display.HOLD_UPLOAD_HEAP` | `"auto"` fills about 200 MB of GPU memory that slow down the picture's upload otherwise, which about halves the frame time at 4K with a few million particles. Only on NVIDIA cards under Windows without Resizable BAR. Other programs cannot use that memory meanwhile; `false` turns it off |
 | `display.POINT_SIZE` | radius of the smallest dot for a particle, in screen pixels. `"auto"`: 2 with up to 224,000 particles, less with more, single pixels from about 1.6 million on. Lennard-Jones atoms are larger |
 | `simulation.initial_particles`, `MAX_PARTICLES` | particles at the start, and at most |
@@ -130,11 +155,11 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 ### More
 
 `Particle Mesh/AGENTS.md` describes the architecture, the tests and the benchmark tools. `Particle Mesh/AUDIT.md` holds
-what was measured and tried.
+what was measured and tried, `docs/audit-early.md` the first audit of it.
 
 ```bash
 cd "Particle Mesh"
-uv run pytest              # about a minute
-uv run pytest -m actions   # two minutes: everything a user can do, and 1,500 random actions
+uv run pytest              # about 45 s on the desktop
+uv run pytest -m actions   # two and a half minutes: everything a user can do, and 1,500 random actions with each solver
 uv run ruff check
 ```

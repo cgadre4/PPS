@@ -1,8 +1,10 @@
 """Settings: config.json as one checked object. Every key is declared once, every problem is reported, and the per-machine
 profiles are merged over the base sections."""
 import copy
+import ctypes
 import dataclasses
 import json
+import sys
 
 import pytest
 
@@ -42,8 +44,9 @@ def test_the_shipped_file_loads(profile):
     merged = SM.apply_profile(SHIPPED, {SM.PROFILE_ENV: profile})[1]
     assert settings.profile == profile
     for name, option in OPTIONS.items():
-        if option.key in merged[option.section]:
-            assert getattr(settings, name) == merged[option.section][option.key], name
+        value = merged[option.section].get(option.key)
+        if value is not None and not (value == "auto" and name in ("width", "height")):
+            assert getattr(settings, name) == value, name
     assert dict(settings.sliders) == {name: tuple(triple) for name, triple in merged["sliders"].items()}
     assert list(settings.params) == list(PARAMS)
     assert all((p.low, p.high, p.default) == settings.sliders[name] and p.label == PARAMS[name].label
@@ -169,7 +172,7 @@ def test_the_fps_cap_may_be_null(value, stored):
     ("simulation", "TAICHI_BACKEND", "metal", 'must be one of null, "cuda", "vulkan", "opengl", "cpu", not "metal"'),
     ("display", "OVERLAP_FRAMES", 1, 'must be one of "auto", true, false, not 1'),
     ("display", "HOLD_UPLOAD_HEAP", True, 'must be one of "auto", false, not true'),
-    ("display", "ui_width", 1.2, "must be at most 1, not 1.2"),
+    ("display", "ui_width", 0.15, "removed; delete the line: the panels lie over the picture"),
     ("display", "FONT_SIZE", 16, "removed; delete the line"),
     ("simulation", "TORCH_COMPILE", False, "removed; delete the line"),
     ("simulation", "SOLVR", "pm", "unknown key; did you mean SOLVER?"),
@@ -337,3 +340,24 @@ def test_nbody_has_start_values_of_its_own(load):
         assert settings.param("gravity").high == 100.0
     assert _problems({"nbody_sliders": {"gravty": 1.0, "coulomb": "much"}}) == [
         "nbody_sliders.gravty: unknown key; did you mean gravity?", 'nbody_sliders.coulomb: must be a number, not "much"']
+
+
+def test_the_window_can_be_as_large_as_the_monitor(monkeypatch):
+    monkeypatch.setattr(SM.monitor, "main_monitor", lambda: (2560, 1440))
+    for profile in ("cuda", "xpu"):
+        settings = load_settings(environ={SM.PROFILE_ENV: profile})
+        assert (settings.width, settings.height) == (2560, 1440) and type(settings.width) is int
+    assert Settings.from_config({"display": {"HEIGHT": "Auto"}}).view == ViewSpec(2880, 1440)
+    monkeypatch.setattr(SM.monitor, "main_monitor", lambda: None)
+    assert Settings(width="auto", height="auto") == Settings()
+    assert _problems({"display": {"WIDTH": "large", "UI_SCALE": 3}}) == [
+        'display.WIDTH: must be a number or "auto", not "large"', "display.UI_SCALE: must be at most 2.0, not 3"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="asks Windows")
+def test_the_monitor_has_real_pixels():
+    """Without the scaling of the desktop, which Windows takes off for a process that does not know about it."""
+    assert ctypes.sizeof(SM.monitor._device_mode()) == 220                  # as in wingdi.h
+    size = SM.monitor.main_monitor()
+    metric = ctypes.WinDLL("user32").GetSystemMetrics
+    assert size is None or size[0] >= metric(0) and size[1] >= metric(1)

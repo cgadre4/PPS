@@ -2,16 +2,19 @@
   "display": {
     "WIDTH": 2880,
     "HEIGHT": 1800,
+    "UI_SCALE": 1.0,
+    "MOTION": true,
     "FPS_TARGET": 120.0,
     "FPS_CAP": null,
     "POINT_SIZE": "auto",
     "OVERLAP_FRAMES": "auto",
     "INDEXED_IMAGE": "auto",
+    "UI_COMPOSITOR": "auto",
+    "GLASS": "auto",
     "HOLD_UPLOAD_HEAP": "auto",
     "arrow_length_scale": 1,
     "arrow_head_size": 0.35,
-    "arrow_head_angle": 0.5,
-    "ui_width": 0.15
+    "arrow_head_angle": 0.5
   },
   "simulation": {
     "MAX_PARTICLES": 4000000,
@@ -88,6 +91,11 @@
       20.0,
       2.0
     ],
+    "picture_size": [
+      10.0,
+      100.0,
+      80.0
+    ],
     "exposure": [
       -4.0,
       4.0,
@@ -137,8 +145,8 @@
   "profiles": {
     "cuda": {
       "display": {
-        "WIDTH": 3840,
-        "HEIGHT": 2160
+        "WIDTH": "auto",
+        "HEIGHT": "auto"
       },
       "simulation": {
         "MAX_PARTICLES": 100000000,
@@ -149,6 +157,10 @@
       }
     },
     "xpu": {
+      "display": {
+        "WIDTH": "auto",
+        "HEIGHT": "auto"
+      },
       "simulation": {
         "UNDO_MEMORY_MB": 1024
       }

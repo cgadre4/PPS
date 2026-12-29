@@ -9,7 +9,7 @@ from particle_mesh.kernels.grid_ops import neg_gradient
 from particle_mesh.physics import engine as E
 from particle_mesh.physics import particles
 from particle_mesh.runtime import device
-from support import CS, DEVICE, WORLD_H, WORLD_W, SlowEvent, dense_disk
+from support import CS, DEVICE, WORLD_H, WORLD_W, SlowEvent, add_all, dense_disk
 
 
 def test_neg_gradient_matches_reference():
@@ -248,8 +248,8 @@ CHANGES = {
     "erase": lambda e: e.remove_particles(CX, CY, 300.0),
     "erase and refill to the same count": lambda e: (
         e.remove_particles(CX, CY, 300.0), e.settle(),
-        e.load_particles_from_array((torch.rand(20000 - e.num_active, 2) * 50 + 1000).numpy())),
-    "load an image": lambda e: e.load_particles_from_array((torch.rand(500, 2) * 100 + 900).numpy()),
+        add_all(e, torch.rand(20000 - e.num_active, 2) * 50 + 1000)),
+    "load an image": lambda e: add_all(e, torch.rand(500, 2) * 100 + 900),
     "shrink": lambda e: (e.settle(), setattr(e, "num_active", 5000)),
     "random charges": lambda e: e.set_potential("coulomb"),
     "sort": lambda e: e.particles.sort(),
@@ -445,7 +445,7 @@ def test_a_nearly_full_engine_reuses_the_slots_of_particles_that_left(make_engin
     monkeypatch.setattr(eng, "capacity", lambda: 1010)
     eng.pos[:400], eng.vel[:400] = torch.tensor([1.0, CY]), torch.tensor([-2000.0, 0.0])
     eng.step(1e-2)
-    eng.load_particles_from_array((torch.rand(300, 2) * 100 + 900).numpy())
+    add_all(eng, torch.rand(300, 2) * 100 + 900)
     eng.settle()
     assert eng.num_active == 900
     eng.add_disk(CX, CY, 100.0, count=300, vel_mult=1.0)

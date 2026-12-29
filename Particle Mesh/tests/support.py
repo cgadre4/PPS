@@ -8,6 +8,9 @@ the machine's own profile are marked `machine` and use machine_settings().
 import dataclasses
 import functools
 import math
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import torch
@@ -33,6 +36,27 @@ def machine_settings():
     return load_settings()
 
 
+class Beside:
+    """A Python process that runs while the other tests do: most of what it takes is starting. A module with such processes
+    lists them in BESIDE. conftest.py starts them as soon as the tests are collected, and runs those of the module last."""
+    _threads = ThreadPoolExecutor(max_workers=4)
+
+    def __init__(self, *args, timeout=600, **options):
+        """args: after the interpreter. options: of subprocess.run."""
+        self._run = functools.partial(subprocess.run, [sys.executable, *args], capture_output=True, text=True,
+                                      timeout=timeout, **options)
+        self._future = None
+
+    def start(self):
+        if self._future is None:
+            self._future = self._threads.submit(self._run)
+
+    def result(self) -> subprocess.CompletedProcess:
+        """Waits until it has ended."""
+        self.start()
+        return self._future.result()
+
+
 def make_engine(n=0, solver='pm', settings=TEST_SETTINGS, device=None, **overrides):
     """A deterministic engine with n particles, evenly over a rectangle: no uniform gravity, no sorting unless a test turns
     it on. overrides: fields of the settings to replace."""
@@ -44,24 +68,53 @@ def make_engine(n=0, solver='pm', settings=TEST_SETTINGS, device=None, **overrid
     return eng
 
 
+# The commands that no card and no menu has, and why
+NO_WIDGET = {"cancel": "Esc", "slower": "the slider of the time scale", "faster": "the slider of the time scale",
+             "color_by_next": "a key for what the choice shows at once", "palette_previous": "likewise",
+             "palette_next": "likewise"}
+
+
 def make_session(engine, settings=TEST_SETTINGS, camera=None, renderer=None, palettes=None, **options):
     """A ui.session.Session around an engine (or something like one), without a window. renderer: default, one that has a
-    picture and nothing else. options: of the Session; without images, its folder is empty and the file dialog a stand-in."""
+    picture and nothing else. options: of the Session; without pictures, none is on offer."""
     from particle_mesh.render.camera import SimulationCamera
-    from particle_mesh.ui.image_loader import Images
+    from particle_mesh.ui.pictures import Pictures
     from particle_mesh.ui.session import Session
     from particle_mesh.ui.state import Controls
     camera = camera or SimulationCamera(settings.width, settings.height, settings.grid.world_w, settings.grid.world_h)
     renderer = renderer or SimpleNamespace(picture=settings.view, render_multiplier=settings.render_multiplier,
-                                           legend=None)
+                                           scale=None, legend=None, frosted=False)
     palettes = palettes or SimpleNamespace(names=["one", "two", "three"], cycle=lambda index, step=1: (index + step) % 3)
     return Session(engine, camera, Controls.from_settings(settings), ViewState.from_settings(settings), palettes, renderer,
-                   settings, **{"images": Images(browse=lambda: ("C:/x/picked.png", "picked.png"), scan=lambda: []), **options})
+                   settings, **{"pictures": Pictures(scan=lambda folder: []), **options})
+
+
+def choose_force(session, kind):
+    """Another force law, without the few frames that building its field takes in the app."""
+    session.set_potential(kind)
+    session.finish_change()
+
+
+def depths(history):
+    """How many levels there are to undo and to redo."""
+    assert (history.can_undo, history.can_redo) == (bool(history._undo), bool(history._redo))
+    return len(history._undo), len(history._redo)
+
+
+def add_all(eng, points):
+    """Add particles at rest at those of these (n, 2) world positions that are on the mesh, as a picture does."""
+    pos = torch.as_tensor(points, dtype=torch.float32, device=eng.device)
+    points = pos[eng.particles.inside(pos)].cpu().numpy()
+    while len(points):
+        outcome = eng.add_points(points, wait=True)
+        points = points[outcome.done:]
+        if outcome.reason:
+            break
 
 
 def dense_disk(eng, x, y, radius, count):
     """Add count particles at rest in a disk, whatever the potential: the brush paints crystals for Lennard-Jones."""
-    eng.load_particles_from_array(spawner.disk(count, x, y, radius, False, eng.device).cpu().numpy())
+    add_all(eng, spawner.disk(count, x, y, radius, False, eng.device))
 
 
 def force_params(**values):
@@ -73,14 +126,6 @@ def force_params(**values):
 def force_law(potential, distance, params):
     """The acceleration towards a unit source, as an exact number."""
     return float(POTENTIALS[potential].attraction(params, torch.tensor(float(distance), dtype=torch.float64)))
-
-
-def without_legend(frame):
-    """A frame as a NumPy array, [x, y, colour], black where the legend is."""
-    frame = frame.copy()
-    width, height = frame.shape[:2]
-    frame[width - int(0.3 * height):, :int(0.045 * height)] = 0
-    return frame
 
 
 def lit_fraction(image):

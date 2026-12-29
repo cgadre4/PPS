@@ -9,7 +9,7 @@ from taichi.ui.staging_buffer import get_depth_ndarray
 
 from particle_mesh.render.ggui_window import Window
 
-SCENE = (0.6, 0.5)      # a cursor position over the scene, right of the panel
+SCENE = (0.6, 0.5)      # a cursor position over the scene, where no card is
 
 
 def drawing(window: GguiWindow) -> Callable[[], None]:
@@ -34,6 +34,7 @@ class OffscreenWindow:
         self._visible = visible
         self.read_back = read_back
         self._draw = drawing(self._window) if drawn and not visible else None
+        self.draw_every = 1         # GGUI draws the frames whose number this divides; the others are built and uploaded
         self.running = True
         self.held = set()
         self.cursor = SCENE
@@ -60,7 +61,7 @@ class OffscreenWindow:
             self._window.show()
         elif self.read_back:
             self.last_image = self._window.get_image_buffer_as_numpy()
-        elif self._draw is not None:
+        elif self._draw is not None and self.frames % self.draw_every == 0:
             self._draw()
         self.frames += 1
         self.shown()

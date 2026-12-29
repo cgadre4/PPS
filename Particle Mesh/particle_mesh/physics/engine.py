@@ -10,19 +10,21 @@ from particle_mesh.kernels.convolution import make_convolution
 from particle_mesh.kernels.interface import SUMS
 from particle_mesh.physics import registry, spawner
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
-from particle_mesh.physics.orbits import CHUNK, Disk, Orbits, turn_with
-from particle_mesh.physics.outcome import NOTHING_THERE, OUTSIDE, Outcome, full, short
+from particle_mesh.physics.orbits import CHUNK, Disk, Orbits, StrokeOrbits, turn_with
+from particle_mesh.physics.outcome import NOTHING_THERE, OUTSIDE, Outcome, full
 from particle_mesh.physics.particles import ParticleStore, SavedParticles
 from particle_mesh.physics.pm_solver import ParticleMeshSolver, Pressure
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential
 from particle_mesh.physics.scenes import START_SCENES, StartArea
-from particle_mesh.runtime.device import Readback, empty_cache, get_torch_device, random_state
+from particle_mesh.runtime.device import Readback, empty_cache, get_torch_device, host_buffer, random_state, record_event
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewWindow
 
 # Steps between clean-ups of particles that left the mesh, when no sort does it (SORT_INTERVAL 0)
 PARKED_CLEANUP_INTERVAL = 50
+# add_points() takes so many at once: 8 MB, which the CPU copies in less than a millisecond
+PIECE = 1_000_000
 
 
 class Snapshot(NamedTuple):
@@ -32,6 +34,7 @@ class Snapshot(NamedTuple):
     crowding: tuple
     disks: tuple                # those that still wait for their speeds: orbits.Disk
     sim_time: float
+    start_scene: str
 
     @property
     def nbytes(self) -> int:
@@ -85,6 +88,7 @@ class SimulationEngine:
         self.force_range_off = settings.param("gravity_range").high
 
         self.uniform_spawn = False
+        self._points = self._points_sent = None     # for add_points: pinned memory, and the event of the copy out of it
 
         # Particle State Tensors. Direct N-body is O(N^2) work per step: with the fused Taichi kernel ~25k is interactive
         # on the Arc B390 (10k ~5 ms, 20k ~8-10 ms, 40k ~30 ms); the tiled torch fallback is ~30-100x slower.
@@ -94,6 +98,7 @@ class SimulationEngine:
 
         self.orbits = Orbits()                  # new particles that wait for the next field to get their orbit speeds
         self._start = random_state(self.device)         # for restart()
+        self.start_scene = settings.start_scene     # what restart() brings back: a key of scenes.START_SCENES
         self._make_start()
 
         # Re-sort particles by grid tile every N steps so CIC scatter/gather hit memory coherently (0 = off)
@@ -114,14 +119,14 @@ class SimulationEngine:
         self._make_mesh()
 
     def _make_start(self, generator=None):
-        """Fill the empty arrays with the start scene (scenes.START_SCENES)."""
+        """Fill the empty arrays with start_scene."""
         settings = self.settings
         n = settings.initial_particles
         if self.solver_type == 'nbody':
             n = min(settings.nbody_initial_particles, self.capacity())
         area = StartArea(self.universe_w / 2.0, self.universe_h / 2.0, settings.width, settings.height,
                          functools.partial(self._circling_speed, n) if self.potential.orbits else None, generator)
-        self.orbits.disks.extend(START_SCENES[settings.start_scene](self.pos[:n], self.vel[:n], area))
+        self.orbits.disks.extend(START_SCENES[self.start_scene].fill(self.pos[:n], self.vel[:n], area))
         self.masses[:n] = self._new_masses(n, generator=generator)
         self.particles.num_active = n
         if self.solver_type == 'pm':            # in order from the start, or the first step would have to wait for a sort
@@ -311,7 +316,9 @@ class SimulationEngine:
             self.nbody_solver.warm_up()
         # torch loads the code of an operation when it is first used: here what only crowded potentials and their brush
         # need (30 ms and more). The brush's pass over the particles belongs to it, also in N-body mode
-        Crowding(self.device).update(torch.zeros((), device=self.device), 1.0)
+        crowding = Crowding(self.device)
+        crowding.update(torch.zeros((), device=self.device), 1.0)
+        crowding.reset()
         scratch = ParticleStore(2, self.grid, self.device, self.kernels)
         lattice = spawner.Lattice(self.grid.world_w, self.grid.world_h, self.grid.world_w)
         places, free = spawner.lattice_places(lattice, np.zeros((2, 1), dtype=np.int64), scratch, self.kernels)
@@ -320,6 +327,14 @@ class SimulationEngine:
         self.kernels.splat_view(scratch.pos, 1, pixel)          # N-body frames launch it, too
         for what in SUMS:
             self.kernels.splat_sums(scratch, pixel, what)
+        # The first stroke of the brush, and the first charges
+        for uniform in (True, False):
+            spawner.disk(2, 0.0, 0.0, 1.0, uniform, self.device, soft=not uniform)
+        self._new_charges(1)
+        turn, stroke = turn_with(scratch, lambda where: scratch.vel[where].unbind(1)), StrokeOrbits(scratch, 1.0)
+        turn(slice(0, 1), (0.0, 0.0), 1.0, (1.0, 0.0), 0.0)
+        stroke.add(0, 1, spawner.along((0.0, 0.0), (1.0, 1.0), 1, self.device))
+        stroke.apply(turn, 1.0)
 
     def precompute_kernel(self) -> None:
         """Build the PM field kernel for the present parameters now, in one go (N-body has none). For the start, another
@@ -352,9 +367,15 @@ class SimulationEngine:
         """The selected interaction, as described by the table."""
         return registry.POTENTIALS[self.potential_type]
 
+    def prepare_potential(self, kind: str) -> bool:
+        """Call it once per frame, before set_potential() or a restore() that leads to another potential: it builds the field
+        kernel, a stage per call, and returns whether that is done. Both work without it, but then they take 20 ms. For the
+        active one: forget about any other."""
+        return self.solver_type != 'pm' or self.pm_solver.prepare_kernel(registry.POTENTIALS[kind], self.force_params)
+
     def set_potential(self, kind: str) -> None:
         """Switch to another interaction, a key of registry.POTENTIALS. Resets every particle's mass or charge (random
-        +/-1 charges for Coulomb, 1 otherwise) and rebuilds the kernel immediately. The active one again: nothing."""
+        +/-1 charges for Coulomb, 1 otherwise) and replaces the kernel immediately. The active one again: nothing."""
         if kind not in registry.POTENTIALS:
             raise ValueError(f"Unknown potential: {kind}")
         if kind == self.potential_type:
@@ -387,9 +408,13 @@ class SimulationEngine:
     def _new_masses(self, count, charge="mixed", generator=None):
         """Masses for newly spawned particles: 1, or, if the potential uses charges, one of registry.CHARGES."""
         if self.potential.uses_charge and charge == "mixed":
-            return torch.randint(0, 2, (count,), device=self.device, dtype=torch.int8, generator=generator) * 2 - 1
+            return self._new_charges(count, generator)
         sign = -1 if self.potential.uses_charge and charge == "-" else 1
         return torch.full((count,), sign, device=self.device, dtype=torch.int8)
+
+    def _new_charges(self, count, generator=None):
+        """As many of each sign, by chance."""
+        return torch.randint(0, 2, (count,), device=self.device, dtype=torch.int8, generator=generator) * 2 - 1
 
     @property
     def force_params(self) -> ForceParams:
@@ -432,6 +457,11 @@ class SimulationEngine:
             self.pm_solver.solve_field(self.particles, self.potential, self.force_params)
             self.orbits.apply(self._turn)
 
+    @property
+    def is_full(self) -> bool:
+        """Whether there is no room for another particle, as far as it is known."""
+        return self.live_count >= self.capacity()
+
     def free_slots(self, wanted: int) -> int:
         """How many of `wanted` particles may be added. If not all, this first drops the ones that have left the mesh."""
         if self.num_active + wanted > self.capacity():
@@ -458,7 +488,7 @@ class SimulationEngine:
         room = self.free_slots(count)
         start = end = self.num_active
         if room > 0:
-            pos = spawner.disk(room, x, y, radius, self.uniform_spawn, self.device)
+            pos = spawner.disk(room, x, y, radius, self.uniform_spawn, self.device, soft=self.potential.orbits)
             # What would lie outside the mesh is not wanted. Only looked for if the brush reaches over an edge
             wanted = None if self.particles.contains_disk(x, y, radius) else self.particles.inside(pos)
             start, end = self.spawn(pos, vel_mult, charge, wanted)
@@ -530,24 +560,31 @@ class SimulationEngine:
             self._field_dirty = True
         return Outcome(before - self.num_active, before - self.num_active)
 
-    def load_particles_from_array(self, points: np.ndarray) -> Outcome:
-        """Add particles at rest at (n, 2) world positions. Those outside the mesh are left out. If the others do not all
-        fit, a random choice of them is added, so that they still show the whole picture."""
-        if len(points) == 0:
-            return Outcome(0, 0)
-        pos = torch.from_numpy(points).to(self.device)
-        pos = pos[self.particles.inside(pos)]
-        wanted = len(pos)
-        if wanted == 0:
-            return Outcome(len(points), 0, OUTSIDE)
+    def expect_points(self) -> None:
+        """Prepare for add_points(), whose first call would take longer otherwise."""
+        if self._points is None:
+            self._points = host_buffer((PIECE, 2), torch.float32)
+
+    def add_points(self, points: np.ndarray, wait: bool = False) -> Outcome:
+        """
+        Add particles at rest at the first PIECE of these (n, 2) float32 world positions, which all have to be on the mesh.
+        For many of them call it once per frame with the rest, `done` further on each time: it does not wait for the device,
+        and does nothing while that still reads the piece before. wait: rather wait for it.
+        """
+        self.expect_points()
+        if self._points_sent is not None and not self._points_sent.query():
+            if not wait:
+                return Outcome(len(points), 0)
+            self._points_sent.synchronize()
+        wanted = min(len(points), PIECE)
         room = self.free_slots(wanted)
-        if room == 0:
-            return Outcome(wanted, 0, full(self.num_active, self.capacity()))
-        if room < wanted:
-            pos = pos[torch.randperm(wanted, device=self.device)[:room]]
-        self._add(pos, torch.zeros_like(pos), self._new_masses(room))
-        return Outcome(wanted, room, "" if room == wanted else
-                       f"{short(room)} of {short(wanted)} points, thinned out to fit")
+        if room > 0:
+            host = self._points[:room]
+            np.copyto(host.numpy(), points[:room])
+            pos = host.to(self.device, non_blocking=True, copy=True)
+            self._points_sent = record_event(self.device)
+            self._add(pos, torch.zeros_like(pos), self._new_masses(room))
+        return Outcome(len(points), room, "" if room == wanted else full(self.num_active, self.capacity()))
 
     def clear(self) -> None:
         """Remove all particles, and start the time again."""
@@ -558,8 +595,13 @@ class SimulationEngine:
         self.sim_time = 0.0
         self._field_dirty = True
 
-    def restart(self) -> None:
-        """Back to the start scene, with exactly the same particles, but the present force law and parameters."""
+    def restart(self, scene: str | None = None) -> None:
+        """Back to the start scene, with exactly the same particles, but the present force law and parameters. scene:
+        another one, a key of scenes.START_SCENES, which is the start scene from now on."""
+        if scene is not None:
+            if scene not in START_SCENES:
+                raise ValueError(f"no start scene {scene!r}: use one of {list(START_SCENES)}")
+            self.start_scene = scene
         self.clear()
         generator = torch.Generator(self.device)
         generator.set_state(self._start)
@@ -574,7 +616,7 @@ class SimulationEngine:
     def snapshot(self) -> Snapshot:
         """A copy of everything that an edit can change, on the device. It does not wait for it, and changes nothing."""
         return Snapshot(self.particles.save(), self.potential_type, self.crowding.save(), tuple(self.orbits.disks),
-                        self.sim_time)
+                        self.sim_time, self.start_scene)
 
     def restore(self, snapshot: Snapshot) -> None:
         """Go back to a snapshot, exactly. The parameters and the mesh stay as they are."""
@@ -583,7 +625,7 @@ class SimulationEngine:
         self.orbits.disks.extend(snapshot.disks)
         self.crowding.restore(snapshot.crowding)
         self.scene_version += 1
-        self.sim_time = snapshot.sim_time
+        self.sim_time, self.start_scene = snapshot.sim_time, snapshot.start_scene
         self._field_dirty = True
         if snapshot.potential != self.potential_type:
             self.potential_type = snapshot.potential

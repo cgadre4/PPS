@@ -85,7 +85,8 @@ def print_status(engine: Any) -> None:
     print("=" * 65)
     print("                    HARDWARE & COMPUTE STATUS                     ")
     print("=" * 65)
-    print(f"  Taichi Backend:   {ti.lang.impl.current_cfg().arch} (GPU Accelerated)")
+    arch = ti.lang.impl.current_cfg().arch
+    print(f"  Taichi Backend:   {arch}{'' if arch == ti.cpu else ' (GPU Accelerated)'}")
     print(f"  PyTorch Device:   {engine.device}")
     print(f"  PyTorch Version:  {torch.__version__}")
     xpu_ok = hasattr(torch, "xpu") and torch.xpu.is_available()

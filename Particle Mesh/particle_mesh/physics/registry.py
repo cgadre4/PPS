@@ -1,7 +1,8 @@
 """
 The interactions that can be selected, as a table: the force law of each and everything the rest of the program wants to
-know about it. The solvers, the engine, the renderers and the panel ask the table and test for no names. A new potential
-is a new row, plus a branch in taichi_impl.nbody_accel_kernel if none of the existing ones fits.
+know about it. The solvers, the engine, the renderers and the cards ask the table and test for no names. A new potential
+is a new row, plus a branch in taichi_impl.nbody_accel_kernel if none of the existing ones fits, and an icon of
+ui.kit.icons if none of those does.
 """
 import math
 from collections.abc import Callable, Mapping
@@ -34,6 +35,7 @@ class Potential:
     key: str
     label: str
     help: str
+    icon: str                                       # of ui.kit.icons
     # Radial acceleration a(params, d) of a target towards a unit source at distance d (positive = pulled towards it).
     # Both solvers use it, the PM one through its kernel, so they agree by construction
     attraction: Callable[[ForceParams, torch.Tensor], torch.Tensor]
@@ -86,14 +88,14 @@ def _table(*rows):
 # In the order in which they are shown
 POTENTIALS: Mapping[str, Potential] = _table(
     Potential(
-        "gravity", "Gravity", "Every particle attracts every other one, as stars do",
+        "gravity", "Gravity", "Every particle attracts every other one, as stars do", "gravity",
         attraction=lambda p, d: _inverse_distance(p.gravity, p, d),
         strength=lambda p, n: p.gravity,
         taichi_kind=0, params=("gravity",), orbits=True,
         thermal_speed=lambda p, n: 0.0,
         speed_scale=lambda p, n: math.sqrt(p.gravity * n)),
     Potential(
-        "lennard_jones", "Lennard-Jones", "Atoms: they attract each other and repel when they touch",
+        "lennard_jones", "Lennard-Jones", "Atoms: they attract each other and repel when they touch", "lj",
         attraction=_lennard_jones,
         strength=lambda p, n: p.epsilon,
         # Its sampled kernel has a huge, steep core, and the boosted high frequencies would ring that out past sigma: on
@@ -102,14 +104,14 @@ POTENTIALS: Mapping[str, Potential] = _table(
         thermal_speed=lambda p, n: 0.3 * math.sqrt(p.epsilon),
         speed_scale=lambda p, n: math.sqrt(p.epsilon)),
     Potential(
-        "harmonic", "Mutual springs", "Every pair of particles is joined by a spring",
+        "harmonic", "Springs", "Every pair of particles is joined by a spring", "spring",
         attraction=_spring,
         strength=lambda p, n: p.spring_k / max(n, 1),       # mean field: the force per unit of the total mass
         taichi_kind=2, params=("spring_k",), orbits=True,
         thermal_speed=lambda p, n: 0.0,
         speed_scale=lambda p, n: math.sqrt(p.spring_k) * 1000.0),       # everything oscillates with frequency sqrt(k)
     Potential(
-        "coulomb", "Coulomb", "Electric charges: equal ones repel, opposite ones attract each other",
+        "coulomb", "Coulomb", "Electric charges: equal ones repel, opposite ones attract each other", "coulomb",
         attraction=lambda p, d: _inverse_distance(-p.coulomb, p, d),    # the solvers multiply by the target's charge
         strength=lambda p, n: p.coulomb,
         taichi_kind=1, params=("coulomb",), uses_charge=True, signed=True,

@@ -3,14 +3,12 @@ import numpy as np
 import pytest
 import taichi as ti
 import torch
-from PIL import Image
 
-from fakes import FakeClock, FakeWindow
+from fakes import FakeClock, Hands
+from particle_mesh.physics import engine as engine_module
 from particle_mesh.runtime.device import Readback
-from particle_mesh.ui.image_loader import ImageError, Images, load_image_particles
-from particle_mesh.ui.input import InputController
-from particle_mesh.ui.painter import Painter
-from support import DEVICE, WORLD_H, WORLD_W, dense_disk, make_session
+from particle_mesh.ui.session import FIRST_STEPS
+from support import DEVICE, SlowEvent, add_all, dense_disk, depths, make_session
 
 DT = 1e-3
 LMB, RMB = ti.ui.LMB, ti.ui.RMB
@@ -23,12 +21,10 @@ def app(make_engine):
     the notice."""
     def make(n=1000, solver="pm", **settings):
         session = make_session(make_engine(n, solver, **settings))
-        window = FakeWindow()
-        controller, painter = InputController(window, clock=FakeClock(1.0 / 120.0)), Painter(session)
+        hands = Hands(session, clock=FakeClock(1.0 / 120.0))
 
         def frame(*held):
-            window.held = set(held)
-            painter.frame(controller.process(session))
+            hands.frame(held)
             session.engine.step(DT)
             return session.notices.current.text if session.notices.current else None
         return session, frame
@@ -39,6 +35,13 @@ def app(make_engine):
 def test_what_works_needs_no_words(app, solver):
     session, frame = app(solver=solver)
     assert frame(LMB) is None and frame() is None and frame(RMB) is None
+
+
+def test_the_hint_for_beginners_goes_once_they_have_begun(app):
+    session, frame = app()
+    session.notices.say(FIRST_STEPS, seconds=99.0)
+    assert frame() == frame(ti.ui.MMB) == FIRST_STEPS               # to pan is not to use a tool
+    assert frame() == FIRST_STEPS and frame(RMB) is None
 
 
 def test_no_room_left(app):
@@ -58,18 +61,17 @@ def test_what_does_not_fit_is_nothing_to_undo(app):
     frame(RMB)
     frame()
     left = session.engine.num_active
-    assert left < 2000 and session.history.depths == (1, 0)
+    assert left < 2000 and depths(session.history) == (1, 0)
     frame(LMB)
     frame()
-    session.engine.load_particles_from_array(np.full((2000, 2), 1000.0, dtype=np.float32))
-    assert session.engine.num_active == 2000 and session.history.depths == (2, 0)
+    add_all(session.engine, np.full((2000, 2), 1000.0))
+    assert session.engine.num_active == 2000 and depths(session.history) == (2, 0)
     for _ in range(3):
         assert frame(LMB, LMB).startswith("Full: ")
         frame()
-        assert _spawn(session, np.full((5, 2), 1000.0, dtype=np.float32)).startswith("galaxy.png: Full: ")
-    assert session.history.depths == (2, 0)
+    assert depths(session.history) == (2, 0)
     session.undo()
-    assert session.history.depths == (1, 1) and session.engine.num_active == left
+    assert depths(session.history) == (1, 1) and session.engine.num_active == left
 
 
 @BOTH
@@ -79,13 +81,13 @@ def test_beside_the_mesh(app, solver):
     assert frame(LMB) == "Outside the mesh"
     session.notices.say("")
     frame()
-    assert frame(RMB) == "Outside the mesh" and session.history.depths == (0, 0)
+    assert frame(RMB) == "Outside the mesh" and depths(session.history) == (0, 0)
 
 
 @BOTH
 def test_nothing_to_erase(app, solver):
     session, frame = app(n=0, solver=solver)
-    assert frame(RMB) == "There are no particles" and session.history.depths == (0, 0)
+    assert frame(RMB) == "There are no particles" and depths(session.history) == (0, 0)
 
 
 @BOTH
@@ -99,7 +101,7 @@ def test_no_free_place_for_a_crystal(app, solver):
     frame(LMB)
     for _ in range(10):
         text = frame()
-    assert text == "No free room here: particles are closer than sigma. Clear first or lower sigma"
+    assert text == "No free room here: particles are closer than one atom size. Clear first, or lower the atom size"
     engine.clear()
     session.notices.say("")
     frame(LMB)
@@ -115,49 +117,20 @@ def test_a_readback_does_not_wait():
     assert value == 7
 
 
-# ---- images
+# ---- arrays of points
 
-def _spawn(session, points):
-    session.images = Images(scan=lambda: [], load=lambda *a: points)
-    session.spawn_image("folder/galaxy.png")
-    return session.notices.current.text
-
-
-def test_an_image_that_does_not_fit_is_thinned_out(app):
-    """A random choice, not its first rows."""
-    session, _ = app(n=0, solver="nbody", nbody_max_particles=1000)
-    y, x = np.mgrid[0:100, 0:100].reshape(2, -1)
-    points = np.stack((x * 10.0, y * 10.0), axis=1).astype(np.float32)
-    assert _spawn(session, points[:500]) == "galaxy.png: 500 particles"
-    assert _spawn(session, points) == "galaxy.png: 500 of 10,000 points, thinned out to fit"
-    pos = session.engine.pos[500:1000]
-    assert float(pos[:, 1].min()) < 100.0 and float(pos[:, 1].max()) > 900.0
-    assert len(torch.unique(pos, dim=0)) == 500
-    assert _spawn(session, points) == "galaxy.png: Full: 1,000 of 1,000. Erase or clear to add more"
-    assert _spawn(session, points[:0]) == "galaxy.png: no particles. It is too dark, or beside the mesh"
-    session.engine.clear()
-    assert _spawn(session, points + 1e6) == "galaxy.png: Outside the mesh"
-
-
-def test_a_broken_image(app, tmp_path):
-    session, _ = app()
-    session.images = Images(scan=lambda: [])
-    (tmp_path / "text.png").write_text("no picture")
-    Image.fromarray(np.random.randint(0, 255, (50, 50, 3), dtype=np.uint8)).save(tmp_path / "whole.png")
-    (tmp_path / "cut.png").write_bytes((tmp_path / "whole.png").read_bytes()[:3000])
-    for name, reason in (("text.png", "not a picture"), ("missing.png", "No such file"), ("cut.png", "truncated")):
-        session.spawn_image(str(tmp_path / name))
-        text = session.notices.current.text
-        assert text.startswith(f"{name} cannot be read: ") and reason in text
-        with pytest.raises(ImageError):
-            load_image_particles(str(tmp_path / name), 0.0, 0.0, 1.0, 1.0, 400, 300, WORLD_W, WORLD_H)
-    assert session.engine.num_active == 1000 and session.history.depths == (0, 0)
-
-
-def test_only_the_part_on_the_mesh_is_loaded(tmp_path):
-    path = tmp_path / "white.png"
-    Image.new("L", (40, 30), 255).save(path)
-    points = load_image_particles(str(path), -200.0, WORLD_H - 150.0, 1.0, 2.0, 400, 300, WORLD_W, WORLD_H)
-    assert len(points) == pytest.approx(200 * 150 * 2, rel=0.01) and points.dtype == np.float32
-    assert points.min() >= 0.0 and points[:, 0].max() < 200.0 and points[:, 1].max() < WORLD_H
-    assert points[:, 1].min() == pytest.approx(WORLD_H - 150.0, abs=1.0)
+def test_points_in_pieces(app, monkeypatch):
+    """Through one piece of memory, which is not touched before the device has read it."""
+    monkeypatch.setattr(engine_module, "PIECE", 400)
+    session, _ = app(n=0, max_particles=1000)
+    engine, points = session.engine, np.random.default_rng(0).random((1200, 2), np.float32) * 1000.0
+    assert engine.add_points(points) == (1200, 400, "", None)
+    engine._points_sent.synchronize()       # the stand-ins do not know when the copy has really been made
+    engine._points_sent = SlowEvent(1)
+    assert engine.add_points(points[400:]) == (800, 0, "", None) and engine.num_active == 400
+    assert engine.add_points(points[400:]).done == 400
+    engine._points_sent.synchronize()
+    engine._points_sent = slow = SlowEvent(9)
+    last = engine.add_points(points[800:], wait=True)
+    assert slow.waited and last == (400, 200, "Full: 1,000 of 1,000. Erase or clear to add more", None)
+    assert np.array_equal(engine.pos[:1000].cpu().numpy(), points[:1000]) and not engine.vel[:1000].any()

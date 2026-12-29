@@ -2,23 +2,25 @@
 The picture of the world, for both solvers: the particle density or the potential, with optional force arrows.
 """
 import dataclasses
-from typing import NamedTuple
+from collections.abc import Sequence
 
 import taichi as ti
 import torch
 
-from particle_mesh.geometry import RENDER_MULTIPLIERS
+from particle_mesh.geometry import RENDER_MULTIPLIERS, ViewSpec
 from particle_mesh.kernels.interface import ParticleKernels
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render import color_modes, footprint
 from particle_mesh.render.arrows import ForceArrows, strokes
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.colormap import ALPHA, MAX_COLORS
-from particle_mesh.render.density import DensityPicture
+from particle_mesh.render.colormap import ALPHA, MAX_COLORS, Indexed
+from particle_mesh.render.compose import UiPlane, blend
+from particle_mesh.render.density import DensityPicture, Picture
 from particle_mesh.render.frame_presenter import FramePresenter
-from particle_mesh.render.legend import EDGE_COLOR, Legend, LegendBar
-from particle_mesh.render.overlays import ERASE_COLOR, RING_COLOR, RingPainter
+from particle_mesh.render.glass import Glass
+from particle_mesh.render.legend import ColorScale, Legend
 from particle_mesh.render.potential import BLACK, PotentialPicture
+from particle_mesh.render.ui_tiles import UiTiles
 from particle_mesh.render.viewport import EDGE, build_view_grid, cells_on_mesh, draw_mesh_edge, sample_view
 from particle_mesh.runtime.device import const_tensor
 from particle_mesh.settings import Settings
@@ -29,43 +31,23 @@ EDGE_WIDTH = 2          # screen pixels of the outline of the mesh, on a screen 
 ATOM, FEW_ATOMS = 0.15, 100_000
 
 
-class Ring(NamedTuple):
-    """The brush."""
-    centre: tuple[float, float]     # in 0 to 1
-    radius: float                   # screen pixels
-    erasing: bool
-
-
-class _Marks(NamedTuple):
-    """What is drawn over a picture: packed colours, or in an Indexed one the numbers of these."""
-    outline: int
-    legend: int
-    ring: int
-    erasing: int
-
-
-def _packed(color):
-    return ALPHA + sum(round(part * 255.0) << 8 * i for i, part in enumerate(color))
-
-
-MARK_COLORS = _Marks(EDGE, EDGE_COLOR, _packed(RING_COLOR), _packed(ERASE_COLOR))
-MARK_NUMBERS = _Marks(*range(MAX_COLORS, MAX_COLORS + len(_Marks._fields)))     # the bar of the legend has those after them
-BAR = MAX_COLORS + len(_Marks._fields)
-
-
 class MeshRenderer:
-    def __init__(self, kernels: ParticleKernels, settings: Settings, overlap: bool = False, indexed: bool = False):
+    def __init__(self, kernels: ParticleKernels, settings: Settings, overlap: bool = False, shader: bool = False,
+                 indexed: bool = False, glass: bool = False):
         """kernels: the particle backend (its splat_view draws the frames whose step did not). overlap: show each frame
-        one frame late, so that the GPU computes the next one meanwhile (see FramePresenter). indexed: the window takes
-        pictures of numbers (ggui_window)."""
+        one frame late, so that the GPU computes the next one meanwhile (see FramePresenter). shader: the window has our
+        shader (ggui_window), which draws the user interface. Only with that: indexed: hand it the picture as numbers. glass:
+        the picture shows through the cards, blurred."""
         self.kernels = kernels
         self.settings = settings
         self.overlap = overlap
-        self.indexed = indexed
-        self._ring = RingPainter()
+        self.shader = shader
+        self.indexed = shader and indexed
+        self.frosted = shader and glass
         self._density = DensityPicture()
         self._potential = PotentialPicture()
-        self.legend: Legend | None = None       # what the colours of the last picture stand for, if that is known
+        self.scale: ColorScale | None = None    # what the colours of the last picture stand for, if that is known
+        self._covered: Sequence[tuple[float, float, float, float]] = ()
         self._use_picture(settings.view)
 
     def _use_picture(self, picture):
@@ -73,12 +55,27 @@ class MeshRenderer:
         dropped, so the next one shows itself."""
         self.picture = picture              # its size in render cells
         self._view_grid = self._view_grid_key = None
-        self._bar = LegendBar(picture)
         # Only where a cell is a pixel: GGUI would have to mix the colours of cells, and numbers cannot be mixed
-        self._numbers = self.indexed and picture.cell == 1 and picture.height % 2 == 0 and BAR + self._bar.length < 0xFFFF
-        self._bar_numbers = None
-        self._arrows = ForceArrows(picture, self.settings, avoid=self._bar.around)
-        self._presenter = FramePresenter(picture.width, picture.height, self.overlap, strokes(picture.screen_h))
+        self._numbers = self.indexed and picture.cell == 1 and picture.height % 2 == 0
+        self._glass = Glass(picture) if self.frosted else None
+        self._arrows = self._new_arrows()
+        self._presenter = FramePresenter(picture.width, picture.height, self.overlap, strokes(picture.screen_h),
+                                          self.shader)
+
+    def _new_arrows(self):
+        arrows = ForceArrows(self.picture, self.settings)
+        arrows.set_covered(self._covered)
+        return arrows
+
+    def set_covered(self, rects: Sequence[tuple[float, float, float, float]]) -> None:
+        """See ForceArrows.set_covered: where the cards are."""
+        self._covered = rects
+        self._arrows.set_covered(rects)
+
+    @property
+    def legend(self) -> Legend | None:
+        """The scale in words."""
+        return self.scale and self.scale.legend
 
     @property
     def render_multiplier(self) -> int:
@@ -104,14 +101,19 @@ class MeshRenderer:
         """Compute every kind of picture once, without drawing it: torch loads the code of each operation when it is first
         used, which would hold up the first frame that shows it."""
         self._density.warm_up(color_map, view)
-        self._presenter.warm_up(engine.device, self._numbers)
+        self._presenter.warm_up(engine.device)
+        blank = torch.zeros((8, 8), dtype=torch.int32, device=engine.device)
+        blank[:1] = EDGE                    # as draw_mesh_edge does
+        if self._glass is not None:
+            for image in blank, Indexed(blank, blank[0]):
+                Glass(ViewSpec(8, 8)).picture(image, None)
         if not engine.solver.has_field:
             return
         self._potential_image(engine, camera, color_map, view)
         PotentialPicture().warm_up(color_map)
         self._arrows.warm_up(engine, self.window(camera))
         # What they have just seen is not a picture to follow
-        self._potential, self._arrows = PotentialPicture(), ForceArrows(self.picture, self.settings, avoid=self._bar.around)
+        self._potential, self._arrows = PotentialPicture(), self._new_arrows()
         self._view_grid = self._view_grid_key = None        # 66 MB at 4K, for a view that may never be opened
 
     # ------------------------------------------------------------------ caches
@@ -128,80 +130,88 @@ class MeshRenderer:
 
     def render_particles(self, canvas: ti.ui.Canvas, engine: SimulationEngine, camera: SimulationCamera,
                          color_map: torch.Tensor, view: ViewState, counts: torch.Tensor | None = None,
-                         ring: Ring | None = None) -> None:
+                         ui: UiTiles | UiPlane | None = None) -> None:
         """
         Draws a whole frame: the particle density (or the potential view) and the optional force arrows. counts: the
         particles per render cell, if engine.step(dt, window) returned them (they are used up); otherwise they are
-        counted here. ring: the brush, where it is now, although the picture may be the one before; only if paints_ring.
+        counted here. ui: the user interface over it: UiTiles for our shader, UiPlane without.
         """
         image = self._image(engine, camera, color_map, view, counts)
         lines = None
         if view.show_field:
             lines = self._arrows.vertices(engine, self.window(camera), view.auto_exposure)
-        self._presenter.submit(image, lines)
-        self._presenter.present(canvas, ring and (lambda pixels: self._paint_ring(pixels, ring)))
+        self._show(canvas, image, lines, ui, self.window(camera), self._look(engine, color_map, view))
 
-    @property
-    def paints_ring(self) -> bool:
-        """Whether render_particles can draw the brush. In coarser pictures it would not be round."""
-        return self.picture.cell == 1
+    @staticmethod
+    def _look(engine, color_map, view):
+        """For Glass.picture."""
+        return (engine.scene_version, id(color_map), view.color_by, view.show_potential, view.auto_exposure, view.exposure,
+                view.contrast)
 
-    def _paint_ring(self, pixels, ring):
-        marks = MARK_NUMBERS if pixels.dtype == "uint16" else MARK_COLORS
-        color = marks.erasing if ring.erasing else marks.ring
-        return self._ring.paint(pixels, ring.centre, ring.radius, color & 0xFFFFFFFF)
+    def render_empty(self, canvas: ti.ui.Canvas, device: torch.device, ui: UiTiles | UiPlane | None = None) -> None:
+        """Draws a frame without particles. It has the kind of picture that the others have, or GGUI would need time for
+        another texture."""
+        self.scale = None
+        size = self.picture.width, self.picture.height
+        if self._numbers:
+            image = Indexed(torch.zeros(size, dtype=torch.int32, device=device),
+                            const_tensor((ALPHA,), device, torch.int32))
+        else:
+            image = torch.full(size, ALPHA, dtype=torch.int32, device=device)
+        self._show(canvas, image, None, ui)
 
-    def reset(self) -> None:
-        """Call for a frame without particles, so that the next one does not start with an old picture."""
-        self.legend = None
-        self._presenter.reset()
+    def _show(self, canvas, image, lines, ui, window=None, look=None):
+        self._submit(image, lines, ui, window, look)
+        self._presenter.present(canvas, ui if self.shader else None)
+
+    def _submit(self, image, lines, ui, window=None, look=None):
+        """Everything up to the window, which has to wait for the frame before."""
+        if isinstance(ui, UiPlane):
+            image, ui = blend(image, ui), None
+        glass = None if self._glass is None else self._glass.picture(image, window, look)
+        self._presenter.submit(image, lines, glass, ui)
 
     # Pictures are (picture.width, picture.height) on the sim device: GGUI's [x, y] layout
 
     def _image(self, engine, camera, color_map, view, counts=None):
-        """All but the arrows and the ring: the particles or the potential, the edge of the mesh and the legend. In packed
-        RGBA8, or as numbers if the window takes them and the colours are not too many."""
+        """All but the arrows and the user interface: the particles or the potential, and the edge of the mesh. In packed RGBA8,
+        or as numbers if the window takes them and the colours are not too many."""
         if view.show_potential:
-            picture, scale = self._potential_image(engine, camera, color_map, view), self._potential.scale
+            picture, self.scale = self._potential_image(engine, camera, color_map, view), self._potential.scale
         else:
-            picture, scale = self._density_image(counts, engine, camera, color_map, view), self._density.scale
-        self.legend = scale and scale.legend
-        bar = self._bar.colors(scale) if scale is not None else None
+            picture, self.scale = self._density_image(counts, engine, camera, color_map, view), self._density.scale
         numbers = self._numbers and len(picture.colors) <= MAX_COLORS
-        image, marks = (picture.index, MARK_NUMBERS) if numbers else (picture.image(), MARK_COLORS)
+        image = picture.index if numbers else picture.image()
         width = max(round(EDGE_WIDTH * self.picture.screen_h / 2160 / self.picture.cell), 1)
-        draw_mesh_edge(image, self.window(camera), engine.universe_w, engine.universe_h, width, marks.outline)
-        colors = const_tensor(tuple(MARK_COLORS), engine.device, torch.int32) if numbers else None
-        if bar is not None:
-            if numbers:
-                if self._bar_numbers is None:
-                    self._bar_numbers = torch.arange(BAR, BAR + len(bar), dtype=torch.int32, device=bar.device)
-                colors = torch.cat((colors, bar))
-            self._bar.draw(image, self._bar_numbers if numbers else bar, marks.legend)
-        return picture._replace(marks=colors) if numbers else image
+        draw_mesh_edge(image, self.window(camera), engine.universe_w, engine.universe_h, width,
+                       MAX_COLORS if numbers else EDGE)
+        return picture._replace(marks=const_tensor((EDGE,), engine.device, torch.int32)) if numbers else image
 
     def _density_image(self, counts, engine, camera, color_map, view):
         """The particles in colour. Overwrites counts; None: they are counted here."""
-        point = self.settings.point_size
+        point, size = self.settings.point_size, footprint.SPREAD
         if point == "auto":
             point = footprint.point_size(engine.live_count)
             if engine.potential.crowded and engine.live_count <= FEW_ATOMS:         # atoms that fill some of their place
-                point = max(point, ATOM * engine.sigma * camera.zoom)
-        window, sums, counted, crowd_cell = self.window(camera), None, False, 1
+                size = max(size, ATOM * engine.sigma)
+        window, sums, counted, crowd_cell = self.window(camera), None, False, 0
         mode = color_modes.in_use(view.color_by, engine.potential, engine.solver.has_field)
         if mode.sums:
-            if mode.crowd:          # as if they were spread over a window, like those of the start scenes
-                area = self.settings.width * self.settings.height
-                crowd_cell = color_modes.crowd_cell(mode, window, engine.live_count, area)
+            # As if they were spread over a window, like those of the start scenes
+            area, dot = self.settings.width * self.settings.height, footprint.dot(camera.zoom, point, size)[0]
+            crowd_cell = color_modes.crowd_cell(mode, window, engine.live_count, area, dot, self.picture.cell)
             stride = color_modes.stride(engine.num_active)
-            sums = self.kernels.splat_sums(engine.particles, color_modes.crowd_window(window, crowd_cell), mode.sums, stride)
-            counted = stride == 1 and not mode.crowd        # the last of the sums is what counts would be
-        if counts is None and not counted:
+            seen = color_modes.crowd_window(window, crowd_cell) if crowd_cell else window
+            sums = self.kernels.splat_sums(engine.particles, seen, mode.sums, stride)
+            counted = stride == 1 and not crowd_cell        # the last of the sums is what counts would be
+        if counted:
+            counts = None           # or they would be blurred twice, as counts and among the sums
+        elif counts is None:
             counts = self.kernels.splat_view(engine.pos, engine.num_active, window)
-        return self._density.draw(counts, window.scale, color_map, view, engine.scene_version,
-                                  point / self.picture.cell,        # dots are as large with any render cells
-                                  mode, sums, crowd_cell, self.picture.cell,
-                                  engine.live_count / (self.picture.screen_w * self.picture.screen_h))
+        picture = Picture(counts, window.scale, self.picture.cell, point, size,
+                          engine.live_count / (self.picture.screen_w * self.picture.screen_h),
+                          engine.scene_version, mode, sums, crowd_cell)
+        return self._density.draw(picture, color_map, view)
 
     def _potential_image(self, engine, camera, color_map, view):
         """The potential as a landscape, black beyond the mesh. The solver keeps phi per unit strength; rescaling the

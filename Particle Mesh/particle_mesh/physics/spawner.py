@@ -12,6 +12,7 @@ from particle_mesh.runtime.device import host_buffer
 
 # Where the force between two Lennard-Jones particles is zero, in sigma
 LJ_DISTANCE = 2.0 ** (1.0 / 6.0)
+SOFT_EDGE = 0.15
 # Largest displacement of a painted particle from its place, along each axis, in lattice spacings
 LATTICE_JITTER = 0.03
 # A place with a particle closer than this is taken, in lattice spacings: 0.8 sigma
@@ -19,10 +20,17 @@ OCCUPIED_REACH = 0.8 / LJ_DISTANCE
 
 
 def disk(count: int, world_x: float, world_y: float, world_radius: float, uniform: bool,
-         device: torch.device) -> torch.Tensor:
-    """Positions in a disk: evenly over its area, or (uniform False) denser towards the centre."""
+         device: torch.device, soft: bool = False) -> torch.Tensor:
+    """Positions in a disk: evenly over its area, or (uniform False) denser towards the centre. soft: that one fades out
+    towards its edge, over the outer SOFT_EDGE of its radius."""
     if uniform:
         r = torch.sqrt(torch.rand(count, device=device)) * world_radius
+    elif soft:
+        # As many at every radius up to the edge zone, and evenly fewer from there to none: the inverse of how many of
+        # them are further in. beyond: how many are further out
+        beyond = torch.rand(count, device=device) * (1.0 - 0.5 * SOFT_EDGE)
+        r = torch.where(beyond < 0.5 * SOFT_EDGE, 1.0 - torch.sqrt(2.0 * SOFT_EDGE * beyond),
+                        1.0 - 0.5 * SOFT_EDGE - beyond) * world_radius
     else:
         r = torch.rand(count, device=device) * world_radius
     theta = torch.rand(count, device=device) * 2 * math.pi
@@ -30,6 +38,13 @@ def disk(count: int, world_x: float, world_y: float, world_radius: float, unifor
     pos[:, 0] = world_x + r * torch.cos(theta)
     pos[:, 1] = world_y + r * torch.sin(theta)
     return pos
+
+
+def along(start: tuple[float, float], end: tuple[float, float], count: int, device: torch.device) -> torch.Tensor:
+    """(count, 2) points, evenly spread over the way from start to end."""
+    t = (torch.arange(count, device=device) + torch.rand(count, device=device)).div_(count)
+    (x0, y0), (x, y) = start, end
+    return torch.stack((t * (x - x0) + x0, t * (y - y0) + y0), dim=1)
 
 
 def crystal_count(radius: float, spacing: float) -> int:

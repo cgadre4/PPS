@@ -1,0 +1,203 @@
+"""
+The scene as the lowest layer of the user interface: what the mouse does on it. Zoom is the mouse wheel (towards the cursor),
+Ctrl+left drag, or the up/down arrows; the size of the brush is Ctrl+right drag; middle drag and Space+left drag pan. The
+left button uses the chosen tool (ui.tools), the right one always erases.
+"""
+import enum
+import math
+from collections.abc import Mapping, Sequence
+
+from particle_mesh.render.camera import EASE_SECONDS
+from particle_mesh.render.ui_tiles import Ring
+from particle_mesh.ui.adapters import ParamValue
+from particle_mesh.ui.kit import tokens
+from particle_mesh.ui.kit.events import KeyPress, PointerState
+from particle_mesh.ui.router import Input, Router
+from particle_mesh.ui.session import FIRST_STEPS, Session
+from particle_mesh.ui.tools import ERASER, TOOLS, Spot, Tool
+
+# Drag sensitivity: zoom / brush radius scale by exp(DRAG_RATE * vertical drag in window heights)
+DRAG_RATE = 5.0
+# Up/Down arrow zoom speed, ln(zoom factor) per second: 1.02x per frame at 120 FPS, now independent of the frame rate
+KEY_ZOOM_RATE = 120.0 * math.log(1.02)
+# Zoom factor per wheel notch, towards the cursor
+WHEEL_ZOOM_STEP = 1.2
+# By ui.tools.Tool.ring. "warning" is for a tool that adds particles, when it cannot
+RING_COLORS = {"accent": tokens.ACCENT[:3], "danger": tokens.DANGER[:3], "warning": tokens.WARN[:3]}
+TAG_GAP = 0.02                  # of the window's height, between the ring and the words under it
+# The buttons of a GestureTracker
+LEFT, RIGHT, MIDDLE = 0, 1, 2
+
+
+class Gesture(enum.Enum):
+    """What a mouse button that is held down in the scene does."""
+    PAN = enum.auto()
+    ZOOM = enum.auto()
+    SIZE = enum.auto()          # of the brush
+    TOOL = enum.auto()          # whatever the tool does
+
+
+class GestureTracker:
+    """The buttons and modifiers of the press decide what it is until that button is released."""
+
+    def __init__(self):
+        self.owner = None                       # the running Gesture, or None
+        self.button = None                      # which one started it: LEFT, RIGHT, MIDDLE or None
+        self._before = (False, False, False)    # the buttons in the previous frame
+
+    def update(self, lmb: bool, rmb: bool, mmb: bool, ctrl: bool, space: bool, pans: bool = False) -> bool:
+        """One frame of input. Returns True on the frame a gesture starts. ctrl, space and pans only count on that frame.
+        A button pressed while another gesture runs starts nothing, not even once that one has ended. pans: the left button
+        moves the view by itself."""
+        now, before = (lmb, rmb, mmb), self._before
+        self._before = now
+        if self.owner is not None:
+            if now[self.button]:
+                return False
+            self.owner = self.button = None
+        for button, (down, was_down) in enumerate(zip(now, before, strict=True)):
+            if down and not was_down:
+                self.button = button
+                self.owner = self._gesture(button, ctrl, space, pans)
+                return True
+        return False
+
+    def cancel(self) -> bool:
+        """End the drag although its button is still down; the next one needs a press of its own. Returns whether there
+        was one."""
+        if self.owner is None:
+            return False
+        self.owner = self.button = None
+        return True
+
+    @staticmethod
+    def _gesture(button, ctrl, space, pans):
+        left = button == LEFT
+        if button == MIDDLE or (left and space):
+            return Gesture.PAN
+        if ctrl:
+            return Gesture.ZOOM if left else Gesture.SIZE
+        return Gesture.PAN if left and pans else Gesture.TOOL
+
+
+class CanvasLayer:
+    def __init__(self, session: Session, tools: Mapping[str, Tool] = TOOLS):
+        self.session = session
+        self.tools = tools
+        self.gesture = GestureTracker()
+        self.ring: Ring | None = None                           # the brush in this frame
+        self.tag: tuple[str, float, float] | None = None        # words about it, and the place of their middle in pixels
+        self._state = self._before = PointerState(0.0, 0.0)     # in this frame, and in the one before
+        self._rests: tuple[float, float] | None = None          # where the mouse is that has not moved yet
+        self._moved = False
+        self._started = False                                   # a drag begins in this frame
+        self._anchor = (0.0, 0.0)                               # where the last one began
+        self._tool = self._chosen                               # of the drag that is going on, or was the last
+        self._use = None                                        # tools.ToolUse, once that tool has something to do
+        session.cancel_drag = self.cancel
+
+    @property
+    def _chosen(self):
+        return self.tools[self.session.controls.tool]
+
+    # ---- as a layer: only what has to happen before the commands of this frame
+
+    def hit(self, x: float, y: float, passing: bool = False) -> bool:
+        return True
+
+    def pressed_elsewhere(self) -> None:
+        pass
+
+    def pointer(self, state: PointerState, active: bool) -> None:
+        self._before, self._state = self._state, state
+        self._rests = self._rests or (state.x, state.y)
+        self._moved = self._moved or (state.x, state.y) != self._rests
+        self._started = self.gesture.update(state.left, state.right, state.middle, state.ctrl, state.space,
+                                            pans=self._chosen.use is None)
+        if self._use is not None and (self._started or self.gesture.owner is not Gesture.TOOL):
+            use, self._use = self._use, None
+            use.end()                           # before an undo, which brings back what the engine knew then
+        if self._started:
+            self._anchor = state.x, state.y
+            erases = self.gesture.button == RIGHT and self.gesture.owner is Gesture.TOOL
+            self._tool = self.tools[ERASER] if erases else self._chosen
+
+    def keys(self, presses: Sequence[KeyPress], text: str) -> Sequence[KeyPress]:
+        return presses
+
+    def takes_keys(self) -> bool:
+        return False
+
+    def cancel(self) -> bool:
+        """End the drag although its button is still down. Returns whether there was one."""
+        if self._use is not None:
+            use, self._use = self._use, None
+            use.cancel()
+        return self.gesture.cancel()
+
+    # ---- once per frame, after the router
+
+    def frame(self, frame: Input, router: Router) -> None:
+        """Move the camera, size the brush and use the tool."""
+        session, state = self.session, self._state
+        camera, gesture = session.camera, self.gesture.owner            # a command may have cancelled it
+        tool = self._tool if gesture in (Gesture.TOOL, Gesture.SIZE) else self._chosen
+        # The camera counts from below. The frame that starts a drag only latches where it did: there is no movement yet
+        x, y = state.x, camera.height - state.y
+        dx, dy = (0.0, 0.0) if self._started else (state.x - self._before.x, self._before.y - state.y)
+        growth = math.exp(dy / camera.height * DRAG_RATE)
+
+        # At a fixed rate per second
+        direction = router.free("up") - router.free("down")
+        if direction:
+            camera.zoom_around_mouse(x, y, math.exp(direction * KEY_ZOOM_RATE * frame.seconds))
+        if gesture is Gesture.PAN:
+            camera.pan(dx, dy)
+        elif gesture is Gesture.ZOOM and dy != 0.0:                     # held still it must not end a glide
+            camera.zoom_around_mouse(self._anchor[0], camera.height - self._anchor[1], growth)
+        elif gesture is Gesture.SIZE and tool.size is not None:
+            session.set_param(tool.size, session.param(tool.size) * growth)
+        if state.wheel:
+            camera.zoom_around_mouse(x, y, WHEEL_ZOOM_STEP ** state.wheel, EASE_SECONDS)
+        session.move_camera(frame.seconds)
+        session.look_for_answers(busy=self._use is not None)
+
+        size = session.param(tool.size) if tool.size is not None else 0.0
+        if gesture is Gesture.TOOL:
+            spot = Spot(*camera.screen_to_world(x, y), size / camera.zoom, (state.x, state.y), size)
+            self._go_on(spot if router.over(self) else None, frame.seconds)
+        self._show_brush(tool, gesture, size, router.over(self))
+
+    def _show_brush(self, tool, gesture, size, over_scene):
+        """The ring around the pointer, unless it would only be in the way: over the panels, while the view moves, and
+        before the mouse has been touched at all."""
+        self.ring = self.tag = None
+        camera, outline = self.session.camera, None
+        if tool.outline is not None:
+            outline = tool.outline(self.session)
+            if outline is None:
+                return
+        resizes = gesture is Gesture.SIZE and tool.size is not None
+        hidden = gesture in (Gesture.PAN, Gesture.ZOOM) or not (self._moved and over_scene)
+        stays = outline is not None and outline.at is not None
+        if tool.ring is None or (hidden and not resizes and not stays):
+            return
+        # It stays where a resize began, so that its size can be judged against the scene instead of chasing the cursor
+        x, y = self._anchor if resizes else (self._state.x, self._state.y)
+        if stays:
+            x, y = (outline.at[0] - camera.cam_x) * camera.zoom, camera.height - (outline.at[1] - camera.cam_y) * camera.zoom
+        refused = tool.adds is not None and (self.session.refused or self.session.engine.is_full)
+        half_width, half_height = (outline.width / 2, outline.height / 2) if outline else (size, 0.0)
+        self.ring = Ring((x, y), half_width, RING_COLORS["warning" if refused else tool.ring], half_height)
+        if resizes:
+            words = [ParamValue(self.session, tool.size).text(size), *([tool.adds(self.session)] if tool.adds else [])]
+            self.tag = ", ".join(words), x, y + (half_height or size) + TAG_GAP * camera.height
+
+    def _go_on(self, spot, seconds):
+        """The tool at work. It begins as soon as the pointer is over the scene, and rests while it is not."""
+        if self._use is not None:
+            self._use.move(spot, seconds)
+        elif spot is not None:
+            self.session.notices.withdraw(FIRST_STEPS)
+            self._use = self._tool.use(self.session)
+            self._use.begin(spot)

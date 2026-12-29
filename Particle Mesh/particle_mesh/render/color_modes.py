@@ -1,11 +1,12 @@
 """
 What the colours of the particles can stand for, as a table. A new mode is a new row here (and, if it needs other sums of
-the particles, a row in kernels.interface.SUMS); it gets its command and its place in the panel by itself.
+the particles, a row in kernels.interface.SUMS); it gets its command and its place on the screen by itself.
 
 In every mode the brightness of a place says how many particles there are, as in the density picture. All but "density"
 take the hue from what those particles have in common: a mean over the particles of a render cell, whose sums
 kernels.splat_sums makes. The hue is a row of a table of shades, the brightness its column.
 """
+import functools
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -22,8 +23,11 @@ from particle_mesh.view_state import ViewWindow
 
 AUTO = "auto"
 LEVELS = 256                    # brightnesses per hue: the sRGB grey with the same luminance
-HUES = MAX_COLORS // LEVELS     # rows of the modes with a single number
-ANGLES, FRESHNESS = 128, 16     # those of the directions: hues, and steps from grey to the full hue
+# No mode may have more rows: with more colours than there are numbers, a 4K picture has to be handed over as colours, which
+# is twice as much. Above 32 MiB GGUI's new memory for each picture sometimes takes over 100 ms
+HUES = MAX_COLORS // LEVELS
+# Those of the directions: hues, and steps from grey to the full hue. So few that they are dithered: see _flow_row
+ANGLES, FRESHNESS = 36, 7
 # More particles than this are not needed for a mean: of larger scenes only every so many-th is looked at
 MAX_SAMPLES = 25_000_000
 # The part of the palette that stands for the slowest to the fastest: its ends have hardly any hue
@@ -33,12 +37,19 @@ GREY = 0.3
 INSTEAD = next(palette for palette in PALETTES if palette.name == "Dusk")
 # The upper end is this much brighter than the lower one: dark yellow does not look like more than bright violet
 EMPHASIS = 1.5
+# A place turns white by at most this part, however many particles there are: a dense core would lose its hue otherwise
+WHITEST = 0.55
+# The part of SIGNED_HUES that is grey
+GREY_PART = 0.2
 # The brightness of the legend's bar
 BAR_LEVEL = 120
 # A flow has its full hue from this part of the scale's end on
 FULL_FLOW = 0.4
 
 LUMINANCE = 0.2126, 0.7152, 0.0722      # of linear red, green and blue
+
+
+SIGNS = "orange and blue stand for the two signs"
 
 
 @dataclass(frozen=True)
@@ -56,11 +67,15 @@ class ColorMode:
     # For the legend: what the ends of the scale are, given its upper end, in which unit, and the row at 0 to 1 between them
     ends: Callable[[float], tuple[float, float]] = lambda top: (0.0, top)
     unit: str = ""
+    scale: str = "linear"       # what is halfway along it, and how it is labelled: render.legend.Legend.scale
     bar: Callable[[torch.Tensor], torch.Tensor] = lambda at: at * (HUES - 1)
     unknown: int = HUES // 2    # the row of cells whose particles were all left out
     emphasis: float = 0.0       # how much brighter the last row is than the first, relative to it
     crowd: int = 0              # take the means over about this many particles, not over those of a single cell
+    near: int = 0               # take them over about three times this many screen pixels each way, unless dots are larger
+    share: float = 0.98         # the scale ends where the amount of this share of the lit cells does
     uses_charge: bool = False   # only for potentials that do
+    fixed: str = ""             # what its colours stand for, if they are the same with every palette
 
 
 def _constant(ramp):
@@ -68,9 +83,12 @@ def _constant(ramp):
     return lambda color_map: to_linear(const_tensor(tuple(map(tuple, ramp.tolist())), color_map.device, torch.float32) / 255.0)
 
 
-def _resized(ramp):
-    """HUES of the colours of a ramp."""
-    return ramp[np.linspace(0, len(ramp) - 1, HUES).round().astype(int)]
+def _signed(ramp):
+    """HUES colours of a ramp with two hues and a grey middle. The grey is one row, not a fifth of them, and the hues get
+    full sooner than linearly: where charges of both signs are mixed, most places are near the middle."""
+    at = np.linspace(-1.0, 1.0, HUES)
+    at = np.sign(at) * (GREY_PART + (1.0 - GREY_PART) * np.abs(at) ** 0.7)
+    return ramp[((at + 1.0) * (len(ramp) - 1) / 2.0).round().astype(int)]
 
 
 def _palette_hues(color_map):
@@ -94,17 +112,32 @@ def _hues_of(color_map):
 
 def _flow_hues(color_map):
     """For every direction FRESHNESS rows, from grey to the full hue, all with the same luminance."""
-    full = _constant(CYCLIC.ramp[::len(CYCLIC.ramp) // ANGLES])(color_map)[:, None]
+    at = np.arange(ANGLES) * len(CYCLIC.ramp) / ANGLES
+    full = _constant(CYCLIC.ramp[at.round().astype(int)])(color_map)[:, None]
     grey = full @ const_tensor(LUMINANCE, color_map.device, torch.float32)[:, None]
     fresh = torch.linspace(0.0, 1.0, FRESHNESS, device=color_map.device)[None, :, None]
     return (grey + (full - grey) * fresh).view(-1, 3)
 
 
+# The order in which 4 x 4 cells beside each other are rounded up, as the value gets larger: all of them spread evenly
+DITHER = (0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5)
+
+
+@functools.lru_cache(maxsize=1)
+def _dither(width, height, device):
+    """(width, height) numbers from -0.5 to 0.5 to add before rounding: then the mean over 4 x 4 cells is that of the exact
+    values. Kept, because it is the same in every frame."""
+    tile = const_tensor(DITHER, device, torch.float32)
+    return ((tile + 0.5) / 16.0 - 0.5).repeat(-(-width // 4), -(-height // 4))[:width, :height]
+
+
 def _flow_row(means, top):
+    """The dither is mirrored for how fresh the hue is, or both numbers would be rounded up in the same places."""
     x, y = means
-    angle = torch.atan2(y, x).mul_(ANGLES / (2.0 * torch.pi)).round_().remainder_(ANGLES)
-    fresh = torch.hypot(x, y).mul_((FRESHNESS - 1) / (FULL_FLOW * top)).clamp_(max=FRESHNESS - 1).round_()
-    return angle.mul_(FRESHNESS).add_(fresh)
+    dither = _dither(*x.shape, x.device)
+    angle = torch.atan2(y, x).mul_(ANGLES / (2.0 * torch.pi)).add_(dither).round_().remainder_(ANGLES)
+    fresh = torch.hypot(x, y).mul_((FRESHNESS - 1) / (FULL_FLOW * top)).clamp_(max=FRESHNESS - 1)
+    return angle.mul_(FRESHNESS).add_(fresh.add_(dither.flip(0)).round_().clamp_(0, FRESHNESS - 1))
 
 
 def _flow_bar(at):
@@ -123,19 +156,21 @@ def _table(*rows):
 
 # In the order in which they are shown
 MODES: Mapping[str, ColorMode] = _table(
-    ColorMode("density", "Density", "How many particles there are", unit="particles per pixel at zoom 1"),
+    ColorMode("density", "Density", "How many particles there are", unit="per px at zoom 1"),
     ColorMode("speed", "Speed", "How fast the particles are", "speed",
               amount=lambda means: means[0], row=lambda means, top: means[0] * ((HUES - 1) / top), hues=_palette_hues,
-              unit="units per second", emphasis=EMPHASIS),
+              unit="units/s", emphasis=EMPHASIS),
     ColorMode("direction", "Direction", "Where they move: a hue for every direction, grey where they do not agree or rest",
               "velocity", amount=lambda means: torch.hypot(*means), row=_flow_row, hues=_flow_hues,
-              ends=lambda top: (0.0, 360.0), unit="degrees, counterclockwise from the right", bar=_flow_bar, unknown=0),
+              ends=lambda top: (0.0, 360.0), unit="degrees", scale="directions", bar=_flow_bar, unknown=0,
+              fixed="every direction has its own"),
     ColorMode("spread", "Spread", "How different the velocities at one place are: the temperature of the crowd", "spread",
               amount=_spread, row=lambda means, top: _spread(means).mul_((HUES - 1) / top), hues=_palette_hues,
-              unit="units per second", emphasis=EMPHASIS, crowd=12),
-    ColorMode("charge", "Charge", "Orange: positive, blue: negative, grey: as many of both", "charge",
-              row=lambda means, top: (means[0] + 1.0).mul_((HUES - 1) / 2.0), hues=_constant(_resized(SIGNED_HUES.ramp)),
-              ends=lambda top: (-1.0, 1.0), unit="charge per particle", uses_charge=True),
+              unit="units/s", emphasis=EMPHASIS, crowd=12),
+    ColorMode("charge", "Charge", "Orange: more positive than negative, blue: the reverse, grey: as many of both", "charge",
+              amount=lambda means: means[0].abs(), row=lambda means, top: (means[0] / top + 1.0).mul_((HUES - 1) / 2.0),
+              hues=_constant(_signed(SIGNED_HUES.ramp)), ends=lambda top: (-top, top), unit="per particle",
+              near=6, share=0.95, uses_charge=True, fixed=SIGNS),
 )
 
 
@@ -156,9 +191,17 @@ def stride(count: int) -> int:
     return max(1, -(-count // MAX_SAMPLES))
 
 
-def crowd_cell(mode: ColorMode, window: ViewWindow, count: int, area: float) -> int:
-    """The side of a cell, in cells of the window, in which there are about mode.crowd of `count` particles that are strewn
-    over `area` world units squared; at most that of the whole window."""
+def crowd_cell(mode: ColorMode, window: ViewWindow, count: int, area: float, dot: float = 0.0, cell: int = 1) -> int:
+    """
+    The side of the cells for the means of a mode, in cells of the window (`cell` screen pixels wide); 0: those of the
+    window themselves. With mode.crowd about that many of `count` particles are in one, if they are strewn over `area` world
+    units squared; at most the whole window. With mode.near it is that many screen pixels, unless the dots of the particles
+    (dot: a standard deviation in screen pixels) are large enough to be neighbourhoods of their own.
+    """
+    if mode.near:
+        return max(1, round(mode.near / cell)) if 3.0 * dot < mode.near else 0
+    if not mode.crowd:
+        return 0
     size = round(math.sqrt(mode.crowd * area / max(count, 1)) * window.scale)
     return min(max(1, size), max(window.width, window.height))
 
@@ -172,8 +215,8 @@ def crowd_window(window: ViewWindow, size: int) -> ViewWindow:
 def shades(mode: ColorMode, color_map: torch.Tensor) -> torch.Tensor:
     """
     (rows * LEVELS,) packed colours: every hue of the mode with every luminance, those of the level times the emphasis. A
-    hue is darkened as it is, and lightened, once its strongest component is at its maximum, by adding white. So the
-    luminance is exact and nothing is cut off.
+    hue is darkened as it is, and lightened, once its strongest component is at its maximum, by adding white: more and more
+    slowly, up to WHITEST. So the luminance is exact up to there, brighter places stay brighter and nothing is cut off.
     """
     hue = mode.hues(color_map)
     hue = hue / hue.amax(dim=1, keepdim=True)
@@ -182,7 +225,9 @@ def shades(mode: ColorMode, color_map: torch.Tensor) -> torch.Tensor:
     gain = torch.linspace(1.0, 1.0 + mode.emphasis, len(hue), device=hue.device)[:, None]
     wanted = 1.0 - (1.0 - wanted) ** gain               # times the gain where it is dark, and never above white
     dark = hue[:, None] * (wanted / own)[..., None]
-    light = 1.0 - (1.0 - hue[:, None]) * ((1.0 - wanted) / (1.0 - own).clamp(min=1e-6))[..., None]
+    white = ((wanted - own) / (1.0 - own).clamp(min=1e-6)).clamp(min=0.0)
+    white = white / (1.0 + white * (1.0 / WHITEST - 1.0))
+    light = 1.0 - (1.0 - hue[:, None]) * (1.0 - white)[..., None]
     return pack(to_srgb(torch.where((wanted <= own)[..., None], dark, light)) * 255.0).view(-1)
 
 

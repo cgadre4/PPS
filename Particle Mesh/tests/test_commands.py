@@ -1,22 +1,22 @@
 """The tables of commands and keys: complete, without clashes, and every command works in both solvers."""
-import ast
 import copy
-import inspect
+import dataclasses
 import pathlib
-import re
 
 import pytest
 
-from fakes import FakeImGui
+from fakes import FakeEngine
 from particle_mesh.params import PARAMS
-from particle_mesh.physics import registry
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
-from particle_mesh.ui import commands, keymap, panel
+from particle_mesh.ui import commands, keymap, tools
+from particle_mesh.ui.adapters import CommandAction
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.input import GGUI_KEYS
 from particle_mesh.ui.keymap import GESTURES, KEYMAP, Chord
-from particle_mesh.ui.win32 import KEY_NAMES, KeyPress
+from particle_mesh.ui.kit.events import KeyPress
+from particle_mesh.ui.scale import fitting_scale
+from particle_mesh.ui.win32 import KEY_NAMES
 from support import TEST_SETTINGS, make_session
 
 
@@ -34,12 +34,15 @@ BOTH = pytest.mark.parametrize("session", ["pm", "nbody"], indirect=True)
 
 # ---- the tables
 
+# Commands whose keys GGUI does not know. Without the window hook they have their widgets
+HOOK_ONLY = {*(f"tool.{key}" for key in tools.TOOLS), "ui_scale.larger", "ui_scale.smaller", "ui_scale.reset"}
+
+
 def test_every_command_is_complete():
     for id_, command in COMMANDS.items():
         assert command.id == id_ and command.label and command.group and command.help and command.refusal, id_
     labels = [command.label for command in COMMANDS.values()]
-    assert len(set(labels)) == len(labels)              # ImGui tells its widgets apart by them
-    assert not any("#" in label for label in labels)
+    assert len(set(labels)) == len(labels)              # what a message or a tooltip says has to be clear
 
 
 def test_every_key_means_one_thing():
@@ -48,13 +51,13 @@ def test_every_key_means_one_thing():
     assert {id_ for _, id_ in KEYMAP} <= set(COMMANDS)
     names = {*KEY_NAMES.values(), "?"}
     assert all(chord.key in names for chord in chords)
-    assert not any(chord.key.isdigit() for chord in chords)         # kept for tools
+    assert all(id_.startswith("tool.") for chord, id_ in KEYMAP if chord.key.isdigit() and not chord.ctrl)
 
 
 def test_every_command_has_a_key_that_ggui_reports():
     """Without the window hook the others do nothing."""
     reachable = {id_ for chord, id_ in KEYMAP if chord.key in GGUI_KEYS.values()}
-    assert reachable == {id_ for _, id_ in KEYMAP}
+    assert reachable == {id_ for _, id_ in KEYMAP} - HOOK_ONLY
 
 
 def test_keys_that_are_held_run_a_command_once():
@@ -64,17 +67,21 @@ def test_keys_that_are_held_run_a_command_once():
 
 
 def test_the_help_lists_everything_once():
-    lines = keymap.help_lines()
-    assert ("Esc", "Cancel") in lines and ("F1, H, ?", "Keys") in lines and ("Ctrl+Q", "Quit") in lines
-    assert len(lines) == len(GESTURES) + len({id_ for _, id_ in KEYMAP}) == len({what for _, what in lines})
+    groups = keymap.help_groups()
+    assert list(groups) == ["Mouse", "Tools", "Time", "Edit", "View", "Program"] and groups["Mouse"] == list(GESTURES)
+    assert ("Esc", "Cancel or close") in groups["Program"] and ("Ctrl+Q", "Quit") in groups["Program"]
+    assert ("F1, H, ?", "Keys and mouse") in groups["Program"] and ("1", "Paint") in groups["Tools"]
+    lines = [line for rows in groups.values() for line in rows]
+    assert len(set(lines)) == len(lines) == len(GESTURES) + len({id_ for _, id_ in KEYMAP})
     assert keymap.chord_text(Chord("z", ctrl=True, shift=True)) == "Ctrl+Shift+Z"
     assert keymap.chord_text(Chord("plus", shift=True)) == "+" and keymap.shortcut("zoom_in") == ""
 
 
 def test_the_readme_lists_the_same_keys():
     readme = (pathlib.Path(__file__).parents[2] / "README.md").read_text(encoding="utf-8")
-    for keys, what in keymap.help_lines():
-        assert f"| {keys} | **{what}**" in readme
+    for rows in keymap.help_groups().values():
+        for keys, what in rows:
+            assert f"| {keys} | **{what}**" in readme
 
 
 # ---- running them
@@ -99,7 +106,7 @@ def test_every_command_does_or_says_something(session):
             session.move_camera(0.0)
         assert was_on or _state(session) != before, id_
         assert command.active is None or type(command.active(session)) is bool, id_
-        session.notices._newest = None
+        session.notices._kept.clear()
 
 
 @pytest.mark.parametrize("session", ["nbody"], indirect=True)
@@ -108,25 +115,25 @@ def test_what_cannot_be_run_says_why(session):
     assert not session.view.show_potential
     assert session.notices.current.text == "Potential: only with the mesh solver"
     commands.run(session, "charge.minus")
-    assert session.notices.current.text == "Paint: -: only with charges (Coulomb)"
+    assert session.notices.current.text == "Charge: -: only with charges (Coulomb)"
     assert session.controls.brush_charge == "+"
 
 
 @pytest.mark.parametrize("session", ["pm"], indirect=True)
 def test_another_force_does_not_close_the_potential_view(session):
     """Not even if the colours, which are not to be seen, stood for charges that are gone."""
-    for id_ in ("potential.coulomb", "color.charge", "view_potential", "potential.gravity"):
+    def run(id_):
         commands.run(session, id_)
+        session.finish_change()             # without the frames in which the field of a force is made
+    for id_ in ("potential.coulomb", "color.charge", "view_potential", "potential.gravity"):
+        run(id_)
     assert session.view.show_potential and session.view.color_by == "auto"
-    assert "density" not in session.notices.current.text
-    commands.run(session, "undo")
-    commands.run(session, "color.charge")
-    commands.run(session, "view_potential")
-    commands.run(session, "redo")
+    assert not any("density" in notice.text for notice in session.notices.showing)
+    for id_ in ("undo", "color.charge", "view_potential", "redo"):
+        run(id_)
     assert session.view.show_potential and session.view.color_by == "auto"
-    commands.run(session, "undo")
-    commands.run(session, "color.charge")
-    commands.run(session, "potential.gravity")          # with the particles to be seen it says so
+    for id_ in ("undo", "color.charge", "potential.gravity"):       # with the particles to be seen it says so
+        run(id_)
     assert session.notices.current.text == "Colours show the density (automatic)"
 
 
@@ -139,65 +146,44 @@ def test_the_session_reaches_every_parameter(session):
         assert session.param(key) == spec.high, key
 
 
-# ---- the panel
-
-class RecordingGui(FakeImGui):
-    """Counts widgets, and notes every label that is used twice in a frame."""
-
-    def __init__(self):
-        super().__init__({})
-        self.labels = []
-
-    def button(self, label):
-        self.labels.append(label)
-        return False
-
-    def checkbox(self, label, value):
-        self.labels.append(label)
-        assert type(value) is bool
-        return value
-
-    def slider_float(self, label, value, lo, hi):
-        self.labels.append(label.split("###")[-1])
-        return super().slider_float(label, value, lo, hi)
+def test_the_size_of_the_interface_goes_in_steps_of_ten_percent():
+    session = make_session(FakeEngine(), settings=dataclasses.replace(TEST_SETTINGS, width=3840, height=2160, ui_scale=0.96))
+    controls = session.controls
+    assert controls.ui_scale == 0.96
+    for id_, scale in (("larger", 1.0), ("larger", 1.1), ("smaller", 1.0), ("smaller", 0.9), ("smaller", 0.8), ("smaller", 0.75)):
+        commands.run(session, f"ui_scale.{id_}")
+        assert controls.ui_scale == pytest.approx(scale)
+        assert f"{scale:.0%}" in session.notices.current.text and f"UI_SCALE to {scale:g} in" in session.notices.current.text
+    commands.run(session, "ui_scale.smaller")
+    assert session.notices.current.text.endswith("it is as small as it can be") and controls.ui_scale == 0.75
+    commands.run(session, "ui_scale.reset")
+    assert controls.ui_scale == 0.96 and "config" not in session.notices.current.text
+    for _ in range(20):
+        commands.run(session, "ui_scale.larger")
+    assert controls.ui_scale == 2.0
+    small = make_session(FakeEngine(), settings=dataclasses.replace(TEST_SETTINGS, width=1280, height=720))
+    for _ in range(4):
+        commands.run(small, "ui_scale.larger")
+    assert small.controls.ui_scale == pytest.approx(1.2) and "no room" in small.notices.current.text
 
 
-@BOTH
-def test_every_section_draws_and_everything_is_somewhere(session):
-    """In some state of the panel there is a widget for every parameter of the engine and every choice."""
-    engine, seen = session.engine, set()
-    for potential in registry.POTENTIALS:
-        for model in registry.GAS_MODELS:
-            engine.potential_type, engine.pressure_model = potential, model
-            gui = RecordingGui()
-            panel.Panel().render(gui, session)
-            assert len(set(gui.labels)) == len(gui.labels)
-            seen |= set(gui.labels)
-    if engine.solver.has_field:
-        assert set(PARAMS) <= seen
-        assert {command.label for command in COMMANDS.values()} - seen == {"Panel", "Cancel", "Previous colours", "Next colours",
-                                                                               "Show something else"}
-    for section in panel.SECTIONS:
-        gui = RecordingGui()
-        if section.visible(session):
-            section.draw(gui, session)
-            assert gui.labels or gui.texts, section.title
+def test_a_smaller_size_is_seen_at_once():
+    """config.json may ask for more than the window has room for. The next step begins with what is on the screen."""
+    def window(width, height, scale):
+        return make_session(FakeEngine(), settings=dataclasses.replace(TEST_SETTINGS, width=width, height=height, ui_scale=scale))
+    session = window(1920, 1080, 2.0)
+    assert fitting_scale(1920, 1080, 1.8) == fitting_scale(1920, 1080, 2.0) > fitting_scale(1920, 1080, 1.7)
+    commands.run(session, "ui_scale.smaller")
+    assert session.controls.ui_scale == pytest.approx(1.7) and "170%" in session.notices.current.text
+    commands.run(session, "ui_scale.larger")
+    assert session.controls.ui_scale == pytest.approx(1.8)
+    tiny = window(548, 480, 1.0)
+    commands.run(tiny, "ui_scale.smaller")
+    assert tiny.controls.ui_scale == 1.0 and "too small" in tiny.notices.current.text
 
 
-# What the panel may call on the parts of a session, because it changes nothing
-READING = {"engine.capacity"}
-
-
-def test_the_panel_holds_no_logic():
-    """It sets nothing itself, not even through the images, and knows no potential by its name; its sections stay small."""
-    tree = ast.parse(inspect.getsource(panel))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute | ast.Subscript) and isinstance(node.ctx, ast.Store):
-            assert ast.unparse(node) == "self.sections"
-        if isinstance(node, ast.Call):
-            called = ast.unparse(node.func)
-            assert not re.search(r"\b(engine|controls|view|camera|images|playback|history)\.\w+$", called) or called in READING
-        if isinstance(node, ast.Constant):
-            assert node.value not in registry.POTENTIALS and node.value not in registry.GAS_MODELS, node.value
-        if isinstance(node, ast.ClassDef):
-            assert node.end_lineno - node.lineno < 40, node.name
+def test_undo_says_if_it_is_turned_off():
+    for memory, why in ((100.0, "nothing to undo"), (0.0, "turned off by UNDO_MEMORY_MB")):
+        session = make_session(FakeEngine(), settings=dataclasses.replace(TEST_SETTINGS, undo_memory_mb=memory))
+        commands.run(session, "undo")
+        assert why in session.notices.current.text and why in CommandAction(session, "undo").help.replace("Nothing", "nothing")

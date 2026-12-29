@@ -3,14 +3,13 @@ import json
 import math
 import os
 import re
-import subprocess
 import sys
 
 import pytest
 
 from conftest import PM_DIR
 from particle_mesh.settings import PROFILE_ENV
-from support import DEVICE
+from support import DEVICE, Beside
 
 FRAMES = ("bench_frame", "2e3", "--frames", "3", "--warmup", "2")
 RUNS = {
@@ -20,14 +19,16 @@ RUNS = {
     "multipliers": (*FRAMES, "--physics-multiplier", "2", "--render-multiplier", "4"),
     "profile": ("profile_field", "2e3", "--calls", "2"),
 }
+# One process for all, with the base profile
+TOOLS = Beside(os.path.join("tests", "headless_tools.py"), json.dumps(list(RUNS.values())), cwd=PM_DIR,
+               env={**os.environ, PROFILE_ENV: "base"})
+BESIDE = [TOOLS]
 
 
 @pytest.fixture(scope="session")
 def output():
-    """output(name): what that one of RUNS printed. They share one process, with the base profile; one that crashes takes
-    those after it with it."""
-    r = subprocess.run([sys.executable, os.path.join("tests", "headless_tools.py"), json.dumps(list(RUNS.values()))],
-                       cwd=PM_DIR, capture_output=True, text=True, timeout=300, env={**os.environ, PROFILE_ENV: "base"})
+    """output(name): what that one of RUNS printed. One that crashes takes those after it with it."""
+    r = TOOLS.result()
     printed = re.split(r"^=== \d+\n", r.stdout, flags=re.MULTILINE)[1:]
 
     def of(name):

@@ -1,35 +1,32 @@
-"""The panel's resolution and frame rate buttons, through the real App.frame: what is asked for is announced in one frame
+"""The choices of the resolution and the frame rate, through the real App.frame: what is asked for is announced in one frame
 and done in the next."""
 import dataclasses
 
 import pytest
 
-from fakes import FakeImGui, FakeWindow
+from fakes import FakeWindow
 from particle_mesh import app as A
 from particle_mesh.app import build_app
 from particle_mesh.geometry import ViewSpec
 from particle_mesh.physics.outcome import Outcome
+from particle_mesh.ui import commands
+from particle_mesh.ui.menus import frame_rates
 from support import GRID, TEST_SETTINGS
 from test_presenter import PublicCanvas
 
 SETTINGS = dataclasses.replace(TEST_SETTINGS, initial_particles=5000)
-NOTICE = "Preparing the mesh..."
 
 
 class Window(FakeWindow):
-    """A window that draws nothing, with a panel whose buttons a script presses."""
+    """A window that draws nothing."""
 
     def __init__(self, title, res, **kwargs):
         super().__init__()
         self.cursor = (0.6, 0.5)
-        self.canvas, self.gui, self.shown = PublicCanvas(), FakeImGui({}), 0
-        self.canvas.lines = self.canvas.triangles = lambda *args, **kwargs: None    # brush ring and "show panel" arrow
+        self.canvas, self.shown = PublicCanvas(), 0
 
     def get_canvas(self):
         return self.canvas
-
-    def get_gui(self):
-        return self.gui
 
     def show(self):
         self.shown += 1
@@ -37,14 +34,18 @@ class Window(FakeWindow):
 
 @pytest.fixture
 def start():
-    """start(**settings): an app, and a function that runs one frame of it and returns the panel's text."""
+    """start(**settings): an app, and a function that runs these commands and one frame, and returns the sizes that the
+    settings show."""
     def make(**overrides):
         app = build_app(dataclasses.replace(SETTINGS, **overrides), window_factory=Window)
 
-        def frame(*press):
-            app.window.gui.press, app.window.gui.texts = set(press), []
+        def frame(*ids):
+            for id_ in ids:
+                commands.run(app.session, id_)
             app.frame()
-            return app.window.gui.texts
+            app.app_ui._parts.readings._texts.clear()               # they are read again now and then
+            app.app_ui.inspector.refresh()
+            return tuple(widget.text() for widget in app.app_ui.inspector.widgets if widget.key.endswith(".size"))
         return app, frame
     return make
 
@@ -56,72 +57,64 @@ def _sizes(app):
 @pytest.mark.parametrize("kernels", ["auto", "torch"])
 def test_a_click_is_announced_before_it_blocks(start, kernels):
     app, frame = start(kernel_backend=kernels)
-    assert "Physics mesh 2048 x 2048, cell 4 (x1)" in frame() and "Render 2880 x 1800 (x1)" in frame()
-    assert NOTICE not in frame("Physics x4", "Render x2")           # the click: nothing happens yet
-    assert _sizes(app) == (1, 1)
-    assert NOTICE in frame() and _sizes(app) == (1, 1)              # the notice is on the screen...
-    texts = frame()                                                 # ... while this frame does it, first of all
+    assert frame() == ("2048 x 2048, cell 4 (x1)", "2880 x 1800 (x1)")
+    assert frame("physics.x4", "render.x2") == ("Preparing...", "Preparing...") and _sizes(app) == (1, 1)       # the click
+    texts = frame()                                                 # while that is on the screen, first of all in this frame
     assert _sizes(app) == (4, 2) and app.engine.grid == GRID.coarsened(4)
     assert app.mesh_renderer.picture == ViewSpec(2880, 1800, 2)
-    assert "Physics mesh 512 x 512, cell 16 (x4)" in texts and "Render 1440 x 900 (x2)" in texts and NOTICE not in texts
-    assert app.window.canvas.images[-1].shape[:2] == (1440, 900)
-    frame()
+    assert texts == ("512 x 512, cell 16 (x4)", "1440 x 900 (x2)")
+    assert app.window.canvas.images[-1].shape[:2] == (2880, 1800)       # the cards do not get coarser
     assert _sizes(app) == (4, 2) and app.engine.num_active == 5000
 
 
 def test_the_last_click_counts(start):
     app, frame = start()
-    frame("Physics x2")
-    frame("Physics x8", "Render x4")                # while the notice is drawn
+    commands.run(app.session, "physics.x2")
+    frame("physics.x8", "render.x4")
     frame()
     assert _sizes(app) == (8, 4)
-    frame("Physics x1")
-    frame()
+    frame("physics.x1")
     frame()
     assert _sizes(app) == (1, 4)
 
 
 def test_it_does_not_wait_for_a_hidden_panel(start):
     app, frame = start()
-    frame("Physics x2")
     app.controls.ui_open = False
-    frame()
+    frame("physics.x2")
     frame()
     assert _sizes(app) == (2, 1)
 
 
-def test_the_panel_says_why_a_mesh_cannot_be_had(start, monkeypatch):
+def test_it_says_why_a_mesh_cannot_be_had(start, monkeypatch):
     app, frame = start(physics_multiplier=2)
 
     monkeypatch.setattr(app.engine, "set_physics_multiplier",
                         lambda multiplier: Outcome(multiplier, 2, "No 2048 x 2048 mesh: not enough memory"))
-    frame("Physics x1", "Render x2")
+    frame("physics.x1", "render.x2")
     frame()
-    reason = "Not changed. No 2048 x 2048 mesh: not enough memory"
-    assert reason in frame() and reason in frame()
+    notice = app.session.notices.current
+    assert (notice.text, notice.level) == ("Not changed. No 2048 x 2048 mesh: not enough memory", "error")
     assert _sizes(app) == (2, 2)                    # the other request is granted all the same
     monkeypatch.undo()
-    frame("Physics x1")
+    frame("physics.x1")
     frame()
-    texts = frame()
-    assert reason not in texts and "Physics mesh 2048 x 2048" in texts and _sizes(app) == (1, 2)
+    assert app.session.notices.current.text == "Physics mesh 2048 x 2048" and _sizes(app) == (1, 2)
+
+
+def _offered(app, kind):
+    return [option.label for option in app.app_ui.ui.find(f"{kind}.cells").options if option.enabled()]
 
 
 def test_only_what_the_mesh_allows_is_offered(start):
     app, frame = start(grid_w=100, grid_h=200)
-    buttons = []
-    app.window.gui.checkbox = lambda label, value: buttons.append(label) or value
     frame()
-    assert [label for label in buttons if label.startswith("Physics")] == ["Physics x1", "Physics x2", "Physics x4"]
-    assert [label for label in buttons if label.startswith("Render")] == ["Render x1", "Render x2", "Render x4"]
+    assert (_offered(app, "physics"), _offered(app, "render")) == (["x1", "x2", "x4"], ["x1", "x2", "x4"])
 
 
 def test_nbody_has_only_render_cells(start):
     app, frame = start(solver="nbody", nbody_initial_particles=0)
-    buttons = []
-    app.window.gui.checkbox = lambda label, value: buttons.append(label) or value
-    assert not any("mesh" in line for line in frame())
-    assert [label for label in buttons if label.startswith(("Physics", "Render"))] == ["Render x1", "Render x2", "Render x4"]
+    assert len(frame()) == 1 and _offered(app, "render") == ["x1", "x2", "x4"]
 
 
 # ---------------------------------------------------------------------- the frame rate cap
@@ -172,13 +165,14 @@ def test_another_cap_starts_a_new_schedule(monkeypatch):
     assert lengths == pytest.approx([0.01, 0.01, 1e-3, 1e-3, 1e-3, 1e-3, 0.005, 0.005])
 
 
-@pytest.mark.parametrize("button,wait", [(None, 1 / 120), ("FPS cap: 240", 1 / 240), ("FPS cap: off", None),
-                                         ("FPS cap: 120", 1 / 120)])
-def test_the_cap_limits_the_frame_rate_but_not_the_time_step(start, monkeypatch, button, wait):
+@pytest.mark.parametrize("cap,wait", [(None, 1 / 120), (240.0, 1 / 240), (0.0, None), (120.0, 1 / 120)])
+def test_the_cap_limits_the_frame_rate_but_not_the_time_step(start, monkeypatch, cap, wait):
     app, frame = start()
     clock = Clock()
     monkeypatch.setattr(A, "time", clock)
-    frame(*([button] if button else []))
+    frame()
+    if cap is not None:
+        app.session.set_fps_cap(cap)
     steps = []
     step = app.engine.step
 
@@ -201,13 +195,12 @@ def test_only_the_caps_on_offer_can_be_set(start):
 
 
 @pytest.mark.parametrize("settings,offered,active", [
-    ({}, ["120", "240", "off"], 120.0), ({"fps_cap": 0.0}, ["120", "240", "off"], 0.0),
-    ({"fps_cap": 90.0, "fps_target": 60.0}, ["60", "90", "240", "off"], 90.0)])
+    ({}, ["At most 120 FPS", "At most 240 FPS", "No limit"], 120.0),
+    ({"fps_cap": 0.0}, ["At most 120 FPS", "At most 240 FPS", "No limit"], 0.0),
+    ({"fps_cap": 90.0, "fps_target": 60.0}, ["At most 60 FPS", "At most 90 FPS", "At most 240 FPS", "No limit"], 90.0)])
 def test_the_caps_on_offer(start, settings, offered, active):
-    app, frame = start(**settings)
+    app, _ = start(**settings)
     assert app.controls.fps_cap == active
-    buttons = []
-    app.window.gui.checkbox = lambda label, value: buttons.append(label) or value
-    text = f"(at most {active:g})" if active else "(no cap)"
-    assert any(line.startswith("FPS: ") and line.endswith(text) for line in frame())
-    assert [label for label in buttons if label.startswith("FPS")] == [f"FPS cap: {cap}" for cap in offered]
+    rows = frame_rates(app.session)
+    assert [row.label for row in rows] == offered
+    assert [row.label for row in rows if row.active()] == [f"At most {active:g} FPS" if active else "No limit"]

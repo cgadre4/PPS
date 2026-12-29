@@ -2,13 +2,20 @@
 import ast
 import dataclasses
 
+import numpy as np
 import pytest
 import torch
 
+from particle_mesh import app as A
 from particle_mesh.app import build_app
 from particle_mesh.geometry import GridSpec, ViewSpec
+from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.settings import ConfigError
+from particle_mesh.ui.kit.events import PointerState
+from particle_mesh.ui.router import Input
 from support import TEST_SETTINGS, make_engine
 from test_layering import MODULES
+from test_presenter import PublicCanvas
 
 SMALL = dataclasses.replace(TEST_SETTINGS, width=640, height=360, grid_w=512, grid_h=512, max_particles=5000,
                             nbody_max_particles=300, initial_particles=2000, nbody_initial_particles=2000,
@@ -16,16 +23,16 @@ SMALL = dataclasses.replace(TEST_SETTINGS, width=640, height=360, grid_w=512, gr
 
 
 class FakeWindow:
-    """Enough of a window to build an app around, but not to draw a frame. (GGUI allows one window per process.)"""
+    """Enough of a window to build an app around. (GGUI allows one window per process.)"""
 
     def __init__(self, title, res, **kwargs):
-        self.res = res
+        self.res, self.canvas, self.shown = res, PublicCanvas(), 0
 
     def get_canvas(self):
-        return None
+        return self.canvas
 
-    def get_gui(self):
-        return None
+    def show(self):
+        self.shown += 1
 
 
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
@@ -46,6 +53,12 @@ def test_the_app_is_as_big_as_its_settings(solver):
     assert (renderer._presenter.view_w, renderer._presenter.view_h) == (640, 360)
 
 
+@pytest.mark.parametrize("motion", [True, False])
+def test_the_app_moves_things_only_if_it_may(motion):
+    app = build_app(dataclasses.replace(SMALL, motion=motion), window_factory=FakeWindow)
+    assert app.camera.glides == app.app_ui.ui.moves == motion
+
+
 def test_the_app_starts_with_the_configured_cell_sizes():
     app = build_app(dataclasses.replace(SMALL, physics_multiplier=2, render_multiplier=4, fps_cap=0.0),
                     window_factory=FakeWindow)
@@ -53,6 +66,78 @@ def test_the_app_starts_with_the_configured_cell_sizes():
     assert app.mesh_renderer.picture == ViewSpec(640, 360, 4) and app.mesh_renderer._presenter.view_w == 160
     assert app.window.res == (640, 360) and app.controls.fps_cap == 0.0
     app.engine.step(1e-3, app.mesh_renderer.window(app.camera))
+
+
+@pytest.mark.parametrize("warm_up", [True, False])
+def test_the_window_says_what_it_waits_for(warm_up):
+    """Before anything is compiled."""
+    windows, seen = [], []
+
+    def window(*args, **kwargs):
+        windows.append(FakeWindow(*args, **kwargs))
+        return windows[0]
+
+    def engine(settings):
+        seen.extend((windows[0].shown, *windows[0].canvas.images))
+        return SimulationEngine(settings)
+    build_app(SMALL, window_factory=window, engine_factory=engine, warm_up=warm_up)
+    if not warm_up:
+        assert seen == [0]
+        return
+    shown, image = seen
+    lit = np.argwhere(image.max(axis=2) > 120)                          # of the texts on the card
+    assert shown == 1 and image.shape == (640, 360, 3) and len(lit) > 100
+    assert abs(lit.min(axis=0) + lit.max(axis=0) - (640, 360)).max() < 24 and not image[:100].any()
+
+
+def test_cards_of_another_size_wait_until_nobody_needs_the_old_ones():
+    app = build_app(dataclasses.replace(SMALL, width=1280, height=720), window_factory=FakeWindow)
+    app.app_ui.draw(app.interface, 0.0)
+    before, texture = app.app_ui, app.interface
+
+    def frames(first):
+        for i in range(first, first + 300):
+            app._change_ui_scale(i / 60.0)
+    app.router.process(Input(PointerState(640.0, 300.0, left=True)))
+    app.controls.ui_scale = 0.8
+    frames(1)
+    assert app.app_ui is before and app._next[0].complete, "the cards changed under a hand that is painting"
+    app.router.process(Input(PointerState(640.0, 300.0)))
+    before.ui.open_overlay()
+    frames(301)
+    assert app.app_ui is before
+    before.ui.close_overlay()
+    frames(601)
+    assert app.app_ui is not before and app.interface is not texture and app._next is None
+    assert app.app_ui.ui.scale == 0.8 and app.router._layers == (app.app_ui, app.canvas_layer)
+    app.controls.ui_scale = 1.0
+    app._change_ui_scale(20.0)
+    app.controls.ui_scale = 0.8                         # changed again before they were there
+    app._change_ui_scale(20.0)
+    assert app._next is None
+
+
+def test_the_first_frames_do_not_count_for_the_frame_rate(monkeypatch):
+    """They take most of a second, and "1 FPS" is the first thing one would read."""
+    app = build_app(SMALL, window_factory=FakeWindow)
+    clock = [100.0]
+    monkeypatch.setattr(A.time, "time", lambda: clock[0])
+    monkeypatch.setattr(app.reader, "read", lambda: Input(PointerState(-1.0, -1.0, time=clock[0])))
+    for seconds in (0.7, 0.7, 0.7, *[0.02] * 40):
+        app.frame()
+        assert app.session.fps == 0.0 or app.session.fps == pytest.approx(50.0, rel=0.05)
+        clock[0] += seconds
+    assert app.session.fps
+
+
+def test_a_mistake_in_the_configuration_needs_no_traceback(monkeypatch):
+    def load():
+        raise ConfigError(["display.WIDTH: 3 is not a width"])
+    monkeypatch.setattr(A, "load_settings", load)
+    with pytest.raises(SystemExit) as caught:
+        A.main()
+    # Python prints such a text to stderr and exits with code 1
+    assert caught.value.code == "config.json has 1 problem:\n  display.WIDTH: 3 is not a width"
 
 
 # Two meshes over worlds of different sizes, and other start counts: whatever they shared would show

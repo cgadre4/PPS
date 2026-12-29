@@ -1,20 +1,28 @@
 """Nothing a frame does may wait for the GPU: with overlapped presentation (render.frame_presenter) a single wait costs
 the whole overlap. Work is queued on the GPU, then the call has to return while that work still runs."""
 import dataclasses
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import torch
 
 from particle_mesh import kernels as K
 from particle_mesh.physics.history import History
+from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.physics.strokes import Stroke
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.color_modes import MODES
+from particle_mesh.render.compose import UiPlane
 from particle_mesh.render.follow import EVERY
+from particle_mesh.render.legend import LegendRamp
 from particle_mesh.render.palettes import Palettes
+from particle_mesh.render.ui_tiles import Ring, UiTiles
+from particle_mesh.ui.app_ui import AppUi
+from particle_mesh.ui.kit.events import PointerState
 from particle_mesh.view_state import ViewState
-from support import DEVICE
+from support import DEVICE, make_session
 
 # With the machine's settings: the field solve of the 8192 mesh is not the one of the smaller meshes
 pytestmark = [pytest.mark.machine,
@@ -66,12 +74,13 @@ class Scene:
         self.eng = eng
         eng.precompute_kernel()
         self.camera = SimulationCamera(eng.settings.width, eng.settings.height, eng.universe_w, eng.universe_h)
-        self.renderer = MR.MeshRenderer(eng.kernels, eng.settings, overlap=True, indexed=True)
+        self.renderer = MR.MeshRenderer(eng.kernels, eng.settings, overlap=True, shader=True, indexed=True, glass=True)
         self.palettes = Palettes(eng.device)
         self.palette = 0
         self.view = ViewState.from_settings(eng.settings)
         self.centre = eng.universe_w / 2, eng.universe_h / 2
         self.zoom_in = False
+        self.interface = None
 
     def step(self):
         return self.eng.step(1e-3, self.renderer.window(self.camera))
@@ -80,7 +89,65 @@ class Scene:
         """Everything of a density frame up to GGUI's hand-off, which has to wait for the frame before."""
         colors = self.palettes.get(self.palette)
         image = self.renderer._image(self.eng, self.camera, colors, self.view, self.step())
-        self.renderer._presenter.submit(image)
+        look = self.renderer._look(self.eng, colors, self.view)
+        self.renderer._submit(image, None, self.interface, self.renderer.window(self.camera), look)
+
+    def draw_with_torch(self):
+        """The interface too: a card that has changed, a layer, the brush."""
+        if self.renderer.shader:
+            self.renderer = MR.MeshRenderer(self.eng.kernels, self.eng.settings, overlap=True)
+            self.interface = UiPlane(self.camera.width, self.camera.height, self.eng.device)
+        self.draw_with_an_interface()
+
+    def draw_with_tiles(self):
+        """The same with the interface in the shader of the window."""
+        if self.interface is None:
+            self.interface = UiTiles(self.camera.width, self.camera.height, 1.0)
+            screen = np.zeros((self.camera.height, self.camera.width, 4), np.uint8)
+            self.interface.put(SimpleNamespace(x=0, y=0, pixels=screen))
+        self.draw_with_an_interface()
+
+    def draw_with_the_cards(self):
+        """The real ones, over glass: a slider moves, sections and cards come and go, there is something to tell, and a
+        button is lighting up."""
+        if not hasattr(self, "app_ui"):
+            session = make_session(self.eng, camera=self.camera, renderer=self.renderer, palettes=self.palettes)
+            self.app_ui, self.now = AppUi(session), 0.0
+            self.interface = UiTiles(self.camera.width, self.camera.height, self.app_ui.ui.scale)
+        controls, notices = self.app_ui.session.controls, self.app_ui.session.notices
+        controls.radius += 1.0
+        controls.ui_open = not controls.ui_open
+        notices.say("There is something to tell")
+        self.now += 1.0
+        self.app_ui.pointer(PointerState(*self.app_ui.ui.find("toggle_panel").centre(), time=self.now), True)
+        self.app_ui.draw(self.interface, self.now)
+        self.now += 0.02
+        self.app_ui.pointer(PointerState(0.0, 0.0, time=self.now), True)
+        self.app_ui.draw(self.interface, self.now)
+        self.draw()
+
+    def draw_with_cards_of_another_size(self):
+        """Those that take the place of the ones on the screen: another texture. They have been painted before that."""
+        self.draw_with_the_cards()
+        if not hasattr(self, "others"):
+            self.app_ui.session.controls.ui_scale = 1.2
+            app_ui = AppUi(self.app_ui.session, before=self.app_ui)
+            self.others = app_ui, UiTiles(self.camera.width, self.camera.height, app_ui.ui.scale)
+            while not app_ui.complete:
+                app_ui.draw(self.others[1], self.now)
+        (self.app_ui, self.interface), self.others = self.others, (self.app_ui, self.interface)
+        self.interface.make_room()
+        self.app_ui.begin()
+        self.draw_with_the_cards()
+
+    def draw_with_an_interface(self):
+        self.shade = 255 - getattr(self, "shade", 128)
+        part = SimpleNamespace(x=100, y=100, pixels=np.full((300, 200, 4), self.shade, np.uint8), of=(100, 100, 300, 400))
+        self.interface.put(part)
+        self.interface.show("menu", part)
+        self.interface.dim(0.5)
+        self.interface.ring(Ring((500.0, 600.0), 200.0, (122, 184, 255)))
+        self.draw()
 
     def zoom(self):
         self.zoom_in = not self.zoom_in
@@ -132,16 +199,25 @@ class Scene:
         self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0 if self.zoom_in else 2)
         self.zoom_in = not self.zoom_in
         for mode in MODES.values():
-            if mode.uses_charge:
-                continue
-            self.view.color_by = mode.key
-            for _ in range(EVERY + 1):
-                self.renderer._density_image(self.step(), self.eng, self.camera, self.palettes.get(0), self.view)
+            if not mode.uses_charge:
+                self.measure(mode.key)
+
+    def measure(self, mode):
+        self.view.color_by = mode
+        for _ in range(EVERY + 1):
+            self.renderer._density_image(self.step(), self.eng, self.camera, self.palettes.get(0), self.view)
 
     def draw_charges(self):
         if self.eng.potential_type != "coulomb":
             self.eng.set_potential("coulomb")
         self.draw()
+
+    def draw_a_crowd_of_charges(self):
+        """With means over neighbourhoods, as in a scene of many. Also the frame in which their scale is measured."""
+        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0)
+        if self.eng.potential_type != "coulomb":
+            self.eng.set_potential("coulomb")
+        self.measure("charge")
 
     def fit_and_draw_the_edge(self):
         self.eng.particles.extent()
@@ -150,6 +226,16 @@ class Scene:
 
     def zoom_with_arrows(self):
         self.zoom()
+        self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera))
+
+    def cover_the_arrows(self):
+        """A card appears or goes, and the legend asks for its colours, as it does with every new palette."""
+        self.covered = not getattr(self, "covered", False)
+        self.renderer.set_covered([(100.0, 100.0, 400.0, 300.0)] if self.covered else [])
+        self.palette = self.palettes.cycle(self.palette)
+        self.draw()
+        self.ramp = getattr(self, "ramp", None) or LegendRamp()
+        self.ramp.poll(self.renderer.scale)
         self.renderer._arrows.vertices(self.eng, self.renderer.window(self.camera))
 
     def measure_the_forces(self):
@@ -187,6 +273,13 @@ class Scene:
         self.eng.set_pressure_model("isothermal")
         self.eng.sound_speed *= 0.98
         self.eng.refresh(1e-3, need_field=True)
+
+    def add_a_picture(self):
+        """Two pieces of one. The second finds that the first is still being read, and leaves it at that."""
+        points = np.full((50_000, 2), 4000.0, np.float32)
+        for _ in range(2):
+            self.eng.add_points(points)
+        self.step()
 
     def edit_and_undo(self):
         """The first frame of a click, and undoing it. Restoring asks for a sort, which must not wait either."""
@@ -260,33 +353,52 @@ class Scene:
         self.step()
 
 
-@pytest.mark.parametrize("action", ["step", "draw", "zoom_and_draw", "zoom_deeper_and_draw", "fit_and_draw_the_edge",
-                                    "draw_without_dots", "change_palette_and_draw", "zoom_with_arrows", "measure_the_forces",
+@pytest.mark.parametrize("action", ["step", "draw", "draw_with_tiles", "draw_with_torch", "draw_with_the_cards",
+                                    "draw_with_cards_of_another_size",
+                                    "zoom_and_draw", "zoom_deeper_and_draw",
+                                    "fit_and_draw_the_edge", "draw_without_dots", "change_palette_and_draw",
+                                    "zoom_with_arrows", "cover_the_arrows", "measure_the_forces",
                                     "zoom_the_potential", "measure_the_potential",
                                     "measure_the_exposure", "draw_a_new_scene",
                                     "drag_the_exposure", "drag_the_exposure_zoomed_out",
-                                    "measure_every_color_mode", "draw_charges", "paint", "paint_charges", "erase",
+                                    "measure_every_color_mode", "draw_charges", "draw_a_crowd_of_charges",
+                                    "paint", "paint_charges", "erase",
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",
-                                    "edit_and_undo", "spray", "spray_while_sorting", "spray_over_the_edge"])
+                                    "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 
 
 def test_no_stage_of_a_kernel_build_waits(make_machine_engine, queue_work):
-    """Every fourth step of a drag does the same stage (physics.kernel_build)."""
+    """The steps of a drag take turns with the stages (physics.kernel_build)."""
     scene = Scene(make_machine_engine(20000))
-    for _ in range(4):
+    for _ in range(STAGES):
         scene.drag_softening_with_pressure()
     version, waited = scene.eng.pm_solver.kernel_version, []
-    for _ in range(8):
+    for _ in range(2 * STAGES):
         torch.cuda.synchronize()
         event = queue_work()
         scene.drag_softening_with_pressure()
         waited.append(event.query())
     assert scene.eng.pm_solver.kernel_version == version + 2
-    assert not any(all(waited[stage::4]) for stage in range(4)), waited
+    assert not any(all(waited[stage::STAGES]) for stage in range(STAGES)), waited
+
+
+def test_another_force_does_not_wait(make_machine_engine, queue_work):
+    """Neither the stages of its kernel nor the frame in which it starts to act."""
+    eng, waited = Scene(make_machine_engine(20000)).eng, []
+    for kind in ("coulomb", "gravity"):
+        for _ in range(STAGES):
+            torch.cuda.synchronize()
+            event = queue_work()
+            if eng.prepare_potential(kind):
+                eng.snapshot()
+                eng.set_potential(kind)
+            waited.append(event.query())
+        assert eng.potential_type == kind
+    assert not any(all(waited[stage::STAGES]) for stage in range(STAGES)), waited
 
 
 @pytest.mark.parametrize("potential", ["gravity", "lennard_jones"])

@@ -28,6 +28,7 @@ class SimulationCamera:
         # Always far enough to see all of the world
         self.min_zoom = min(MAX_ZOOM, SMALLEST_WORLD * fills_one, 0.95 * fills_both)
         self.max_zoom = MAX_ZOOM
+        self.glides = True          # False: it is at every goal at once
         self._goal = None           # (cam_x, cam_y, zoom) that it is gliding to, if it does
         self._start = None          # where from
         self._seconds = self._elapsed = 0.0
@@ -45,10 +46,15 @@ class SimulationCamera:
 
     # ------------------------------------------------------------------ moving
 
-    def reset(self, seconds: float = 0.0) -> None:
-        """Show the middle of the world at zoom 1, or all that there is of a mesh that is smaller than the window."""
-        self.go_to(self.universe_w / 2.0, self.universe_h / 2.0,
-                   max(1.0, self.width / self.universe_w, self.height / self.universe_h), seconds)
+    def reset(self, seconds: float = 0.0, show: tuple[float, float] = (0.0, 0.0)) -> None:
+        """Show the middle of the world at zoom 1, or all that there is of a mesh that is smaller than the window. show: so much
+        of it, (width, height) in world units, is to be in the free area, even if that takes a smaller zoom."""
+        zoom = max(1.0, self.width / self.universe_w, self.height / self.universe_h)
+        left, bottom, right, top = self.free_area
+        for pixels, size, all_of_it in (right - left, show[0], self.universe_w), (top - bottom, show[1], self.universe_h):
+            if size > 0.0:
+                zoom = min(zoom, pixels / min(size, all_of_it))
+        self.go_to(self.universe_w / 2.0, self.universe_h / 2.0, zoom, seconds)
 
     def fit(self, bounds: tuple[float, float, float, float], seconds: float = EASE_SECONDS) -> None:
         """Show this part of the world, (left, bottom, right, top), in the free area."""
@@ -113,7 +119,7 @@ class SimulationCamera:
     def _move(self, x, y, zoom, seconds):
         """Put the lower left corner of the view at (x, y), now or in so many seconds."""
         goal = self._on_world(x, y, zoom)
-        if seconds <= 0.0:
+        if seconds <= 0.0 or not self.glides:
             (self.cam_x, self.cam_y, self.zoom), self._goal = goal, None
         else:
             self._goal, self._start = goal, (self.cam_x, self.cam_y, self.zoom)

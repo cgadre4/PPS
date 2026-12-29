@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from particle_mesh.render import tone
-from particle_mesh.render.density import DensityPicture, scatter
+from particle_mesh.render.density import DensityPicture, Picture, scatter
 from particle_mesh.render.exposure import MIN_CHANGE, AutoExposure, Measured, _bright
 from particle_mesh.render.follow import EVERY
 from particle_mesh.render.palettes import Palettes
@@ -98,7 +98,7 @@ def test_a_new_scene_jumps(clock):
     density, colors, view = DensityPicture(clock), Palettes(DEVICE).get(0), ViewState()
     for scene, count in ((0, 10), (0, 1000), (1, 1000)):
         for _ in range(4):
-            density.draw(picture(count), 1.0, colors, view, scene)
+            density.draw(Picture(picture(count), 1.0, scene=scene), colors, view)
             if DEVICE.type == "cuda":
                 torch.cuda.synchronize()
         assert (density.exposure.top > 900.0) == (scene == 1)       # no time passes, so it cannot have followed
@@ -141,7 +141,7 @@ def test_a_collapse_neither_flickers_nor_pulses(make_engine, clock):
         if counts is None:
             counts = eng.kernels.splat_view(eng.pos, eng.num_active, window)
         clock.time += 1.0 / 120.0
-        light.append(brightness(density.draw(counts, 1.0, colors, view, eng.scene_version).image()).mean())
+        light.append(brightness(density.draw(Picture(counts, 1.0, scene=eng.scene_version), colors, view).image()).mean())
         tops.append(density.exposure.top)
     light = torch.stack(light).cpu()
     assert (light[1:] / light[:-1] - 1.0).abs().max() < 0.03

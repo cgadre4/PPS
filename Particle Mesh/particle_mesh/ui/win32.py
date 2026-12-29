@@ -1,19 +1,23 @@
 """
 Input that GGUI does not report, straight from the Windows message loop: the mouse wheel, every key press with its
-modifiers and repeats, and typed text. Taichi 1.7 GGUI (ti.ui.Window) only knows letters, arrows, Esc, Tab, Return,
-Backspace, Space and the modifiers, as keys that are down or not.
+modifiers and repeats, typed text, and that the window has lost the focus. Taichi 1.7 GGUI (ti.ui.Window) only knows
+letters, arrows, Esc, Tab, Return, Backspace, Space and the modifiers, as keys that are down or not.
 
 The window procedure of the GGUI (GLFW) window is subclassed (comctl32 SetWindowSubclass), and every message is still
-passed on to GLFW, and so to ImGui. The hook runs on the thread that pumps the window's messages (the main thread, inside
+passed on to GLFW. The hook runs on the thread that pumps the window's messages (the main thread, inside
 GGUI's event polling), so it only takes notes; ui.input reads them once per frame. Elsewhere, or if the window cannot be
-found, attach() returns None, and ui.input makes do with what GGUI reports.
+found, attach() returns None, and ui.input makes do with what GGUI reports. The file dialog is here, too.
 """
 import atexit
 import ctypes
 import os
 import sys
-from typing import NamedTuple
+from collections.abc import Sequence
 
+from particle_mesh.ui.kit.events import KeyPress
+
+WM_SETFOCUS = 0x0007
+WM_KILLFOCUS = 0x0008
 WM_KEYDOWN = 0x0100
 WM_CHAR = 0x0102
 WM_MOUSEWHEEL = 0x020A
@@ -36,14 +40,6 @@ KEY_NAMES = {
 }
 
 
-class KeyPress(NamedTuple):
-    """One key that went down. key: "a".."z", "0".."9" or another of KEY_NAMES' values, whatever the modifiers."""
-    key: str
-    ctrl: bool = False
-    shift: bool = False
-    repeat: bool = False        # the key is being held down
-
-
 class WindowHook:
     """Notes the wheel, the keys and the text that one window receives. Each take_*() returns what came since the last
     one."""
@@ -54,6 +50,7 @@ class WindowHook:
         self._notches = 0.0
         self._keys = []
         self._text = ""
+        self._focused, self._lost_focus = True, False
         self._attached = False
         comctl = ctypes.WinDLL("comctl32")
         lresult = ctypes.c_ssize_t
@@ -84,6 +81,9 @@ class WindowHook:
             character = chr(wparam & 0xFFFF)
             if character.isprintable() and len(self._text) < _MAX_PENDING:
                 self._text += character
+        elif msg in (WM_SETFOCUS, WM_KILLFOCUS):
+            self._focused = msg == WM_SETFOCUS
+            self._lost_focus |= not self._focused
         elif msg == WM_NCDESTROY:
             self.detach()
         return self._default(hwnd, msg, wparam, lparam)
@@ -98,8 +98,9 @@ class WindowHook:
             self._keys.append(KeyPress(name, self._down(VK_CONTROL), self._down(VK_SHIFT), bool(flags & WAS_DOWN)))
 
     def ctrl_held(self) -> bool:
-        """Whether either Ctrl key is down, as of the last message. Not for AltGr."""
-        return self._down(VK_CONTROL) and not self._down(VK_ALT)
+        """Whether either Ctrl key is down, as of the last message. Not for AltGr, and not in another window: this one hears
+        nothing of a key that comes up there."""
+        return self._focused and self._down(VK_CONTROL) and not self._down(VK_ALT)
 
     def attach(self) -> bool:
         self._attached = bool(self._set(self.hwnd, self._proc, _SUBCLASS_ID, 0))
@@ -113,10 +114,6 @@ class WindowHook:
             self._attached = False
             self._remove(self.hwnd, self._proc, _SUBCLASS_ID)
 
-    @property
-    def attached(self) -> bool:
-        return self._attached
-
     def take_wheel(self) -> float:
         """Wheel notches, positive = away from the user; fractional for high-resolution wheels and touchpads."""
         notches, self._notches = self._notches, 0.0
@@ -126,6 +123,11 @@ class WindowHook:
         """The keys that went down, in order. What is still down, and what was released, is for GGUI to say."""
         keys, self._keys = self._keys, []
         return keys
+
+    def take_focus_loss(self) -> bool:
+        """Whether the user has gone to another window. GLFW lets go of all keys and buttons then."""
+        lost, self._lost_focus = self._lost_focus, False
+        return lost
 
     def take_text(self) -> str:
         """The characters that were typed, as the keyboard layout has them."""
@@ -157,6 +159,56 @@ def find_window(title: str) -> int | None:
 
     user32.EnumWindows(enum_proc_type(visit), 0)
     return found[0] if found else None
+
+
+OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_FILEMUSTEXIST = 0x4, 0x8, 0x1000
+_COINIT_APARTMENTTHREADED = 0x2
+_MAX_PATH = 32_768              # characters
+
+
+def _open_file_name():
+    """OPENFILENAMEW of commdlg.h."""
+    from ctypes import wintypes as w
+
+    class OpenFileName(ctypes.Structure):
+        _fields_ = [("lStructSize", w.DWORD), ("hwndOwner", w.HWND), ("hInstance", w.HINSTANCE), ("lpstrFilter", w.LPCWSTR),
+                    ("lpstrCustomFilter", w.LPWSTR), ("nMaxCustFilter", w.DWORD), ("nFilterIndex", w.DWORD),
+                    ("lpstrFile", w.LPWSTR), ("nMaxFile", w.DWORD), ("lpstrFileTitle", w.LPWSTR), ("nMaxFileTitle", w.DWORD),
+                    ("lpstrInitialDir", w.LPCWSTR), ("lpstrTitle", w.LPCWSTR), ("Flags", w.DWORD), ("nFileOffset", w.WORD),
+                    ("nFileExtension", w.WORD), ("lpstrDefExt", w.LPCWSTR), ("lCustData", w.LPARAM),
+                    ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", w.LPCWSTR), ("pvReserved", ctypes.c_void_p),
+                    ("dwReserved", w.DWORD), ("FlagsEx", w.DWORD)]
+    return OpenFileName
+
+
+def ask_for_file(owner: int | None, title: str, kind: str, patterns: Sequence[str]) -> str | None:
+    """
+    The path of a file that the user picks in the dialog of Windows. None: the user has closed it. OSError if there is none.
+    owner: the window that takes no input meanwhile. kind, patterns: "Pictures", ("*.png", "*.jpg"). Runs until the dialog
+    is closed, so call it in a thread of its own: our window goes on with its frames, which also answers the messages that
+    the dialog sends to its owner.
+    """
+    if sys.platform != "win32":
+        raise OSError("only on Windows")
+    dialogs, com = ctypes.WinDLL("comdlg32"), ctypes.WinDLL("ole32")
+    structure, path = _open_file_name(), ctypes.create_unicode_buffer(_MAX_PATH)
+    filters = ctypes.create_unicode_buffer("\0".join((kind, ";".join(patterns), "All files", "*.*")) + "\0")
+    request = structure(lStructSize=ctypes.sizeof(structure), hwndOwner=owner, nFilterIndex=1, nMaxFile=_MAX_PATH,
+                        lpstrFilter=ctypes.cast(filters, ctypes.c_wchar_p), lpstrFile=ctypes.cast(path, ctypes.c_wchar_p),
+                        lpstrTitle=title, Flags=OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST)
+    dialogs.GetOpenFileNameW.argtypes = [ctypes.POINTER(structure)]
+    folder = os.getcwd()                        # OFN_NOCHANGEDIR does nothing for this dialog, says its documentation
+    started = com.CoInitializeEx(None, _COINIT_APARTMENTTHREADED) >= 0      # for the shell's extensions, which use COM
+    try:
+        if dialogs.GetOpenFileNameW(ctypes.byref(request)):
+            return path.value
+        if error := dialogs.CommDlgExtendedError():
+            raise OSError(f"Windows says 0x{error:04X}")
+        return None
+    finally:
+        if started:
+            com.CoUninitialize()
+        os.chdir(folder)
 
 
 def attach(title: str) -> WindowHook | None:

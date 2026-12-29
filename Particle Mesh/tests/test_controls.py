@@ -1,24 +1,17 @@
-"""InputController, KeyEdges and the camera behind them, driven by a scripted fake window (no GGUI)."""
+"""The input reader, the layers and the camera behind them, driven by a scripted fake window (no GGUI)."""
 import math
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import taichi as ti
 
-from fakes import CTRL, LMB, MMB, PANEL, RMB, SCENE, SPACE, FakeEngine, FakeWindow, H, W
+from fakes import CTRL, LMB, MMB, PANEL, RMB, SCENE, SPACE, FakeEngine, FakeHook, FakeWindow, H, Hands, ToolNotes, W
+from particle_mesh.physics.outcome import Outcome
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.ui.gestures import Gesture
-from particle_mesh.ui.input import (
-    COMMAND_KEYS,
-    HELD_KEYS,
-    KEY_ZOOM_RATE,
-    MAX_KEY_DT,
-    WHEEL_ZOOM_STEP,
-    InputController,
-    KeyEdges,
-)
-from particle_mesh.ui.win32 import KeyPress
+from particle_mesh.ui import commands
+from particle_mesh.ui.canvas_layer import KEY_ZOOM_RATE, RING_COLORS, WHEEL_ZOOM_STEP, Gesture
+from particle_mesh.ui.input import COMMAND_KEYS, HELD_KEYS, MAX_KEY_DT, InputReader, KeyEdges
+from particle_mesh.ui.kit.events import KeyPress
 from support import TEST_SETTINGS, WORLD_H, WORLD_W, make_session
 
 BRUSH = TEST_SETTINGS.param("brush_radius")
@@ -52,13 +45,15 @@ def test_pm_only_toggles_ignored_in_nbody(rig):
     assert not rig.view.show_potential and not rig.view.show_field
 
 
-def test_m_toggles_panel_and_arrow_click_reopens(rig):
-    rig.frame(held={'m'})
-    assert not rig.controls.ui_open
-    rig.frame(held=(), cursor=(0.02, 0.97))
-    assert not rig.controls.ui_open
-    assert not rig.frame(held={ti.ui.LMB}, cursor=(0.02, 0.97)).spawn   # the arrow is a UI element while it is there
-    assert rig.controls.ui_open
+def test_m_hides_the_panels_and_says_once_how_to_get_them_back(rig):
+    hint, notices = "Press M to show the panels", rig.session.notices
+    for is_open in (False, True, False):
+        rig.frame(held={'m'})
+        rig.frame()
+        assert rig.controls.ui_open == is_open
+        assert [notice.text for notice in notices.showing] == ([hint] if rig.clock.t < 4.0 else [])
+        rig.clock.t += 5.0
+    assert rig.frame(held={LMB}, cursor=PANEL).spawn        # it is not in the way any more
 
 
 def test_the_second_escape_quits(rig):
@@ -97,18 +92,39 @@ def test_escape_first_cancels_whatever_there_is(rig):
     assert escape()
 
 
-def test_help_that_cannot_be_seen_does_not_count(rig):
-    """M hid the panel, and the list with it."""
-    def tap(key):
-        rig.frame(held={key})
-        rig.frame()
-        return rig.controls.ui_open, rig.controls.help_open
-    assert tap("h") == (True, True) and tap("m") == (False, True)
-    assert tap("h") == (True, True) and tap("h") == (True, False)
-    tap("h")
-    tap("m")
-    tap(ti.ui.ESCAPE)
-    assert rig.session.notices.current.text == "Press Esc again to quit"
+def test_escape_warns_if_the_scene_is_not_saved(rig):
+    """It closed a painted scene without a word about that."""
+    session = rig.session
+    session.edited, session.engine.live_count = True, 10
+    session.cancel()
+    assert not session.quit and session.notices.current.text == "This scene is not saved. Press Esc again to quit"
+    session.cancel()
+    assert session.quit
+
+
+def test_quitting_asks_once_if_something_would_be_lost(rig):
+    session, now = rig.session, [100.0]
+    session._clock = lambda: now[0]
+
+    def quits():
+        session.quit = False
+        commands.run(session, "quit")
+        return session.quit
+    session.history.record, session.engine.restart = lambda edit: True, lambda scene: None
+    session.engine.num_active = session.engine.live_count = 10
+    assert quits()
+    session.record("paint")
+    assert not quits() and "not saved" in session.notices.current.text
+    now[0] += 7.0
+    assert not quits()
+    now[0] += 5.0
+    assert quits()
+    session.restart()
+    now[0] += 60.0
+    assert quits()                                  # it can be made again at any time
+    session.record("paint")
+    session.engine.num_active = session.engine.live_count = 0
+    assert quits()
 
 
 def test_ctrl_q_quits_and_q_does_not(rig):
@@ -119,91 +135,79 @@ def test_ctrl_q_quits_and_q_does_not(rig):
     assert rig.session.quit
 
 
-def test_what_is_typed_into_a_slider_runs_no_command(rig):
-    """ImGui opens a text field on Ctrl + click and sees the same keys as we do."""
-    def tap(key):
-        z = rig.camera.zoom
-        rig.frame(held={key})
-        rig.frame()
-        return rig.view.show_field or rig.session.quit or rig.camera.zoom != z or rig.session.notices.current is not None
-    rig.frame(held={ti.ui.CTRL})
-    rig.frame(held={ti.ui.CTRL, LMB}, cursor=PANEL)
+def test_what_a_panel_wants_runs_no_command(rig):
+    """While a number is being typed, for example."""
+    rig.hands.panel.wants_keys = True
+    rig.frame(held={"f", ti.ui.UP})
+    assert not rig.view.show_field and rig.camera.zoom == 1.0
+    rig.hands.panel.wants_keys = False
+    rig.frame(held={ti.ui.UP})
+    assert rig.camera.zoom == 1.0                   # held since then: it needs a press of its own
     rig.frame()
-    assert not any(map(tap, ("f", ti.ui.TAB, ti.ui.UP, ti.ui.RIGHT, ti.ui.RETURN)))
-    assert tap("f")                                 # Enter was the end of it
-    rig.view.show_field = False
-    rig.frame(held={ti.ui.CTRL, LMB}, cursor=PANEL)
-    rig.frame()
-    assert not tap(ti.ui.ESCAPE)                    # this one closed the text field
-    rig.frame(held={ti.ui.CTRL, LMB}, cursor=PANEL)
-    rig.frame()
-    rig.frame(held={LMB}, cursor=PANEL)             # so does a click anywhere
-    rig.frame()
-    assert tap("f")
-    rig.view.show_field = False
-    rig.frame(held={ti.ui.CTRL, LMB}, cursor=SCENE)     # a zoom drag, no text field
-    rig.frame()
-    assert tap("f")
-
-
-def test_tab_opens_a_text_field_only_while_the_panel_has_the_focus(rig):
-    """As in ImGui: after the panel appeared or was clicked, and not after a click on the scene."""
-    def typed():
-        for key in (ti.ui.TAB, "f"):
-            rig.frame(held={key})
-            rig.frame()
-        shown, rig.view.show_field = rig.view.show_field, False
-        rig.frame(held={ti.ui.RETURN})
-        rig.frame()
-        return not shown
-    assert typed() and typed()                      # it has it from the start
-    rig.frame(held={MMB}, cursor=SCENE)
-    rig.frame()
-    assert not typed()
-    rig.frame(held={LMB}, cursor=PANEL)
-    rig.frame()
-    assert typed()
-    for open_ in (False, True):
-        rig.frame(held={"m"}, cursor=SCENE)
-        rig.frame()
-        assert rig.controls.ui_open == open_ and typed() == open_
+    rig.frame(held={"f", ti.ui.UP})
+    assert rig.view.show_field and rig.camera.zoom > 1.0
 
 
 def test_the_right_ctrl_key_is_one_too():
     """GGUI only knows the left one."""
-    window, session = FakeWindow(), make_session(FakeEngine())
-    hook = SimpleNamespace(ctrl=True, keys=[], take_wheel=lambda: 0.0, take_text=lambda: "", ctrl_held=lambda: hook.ctrl)
-    hook.take_keys = lambda: hook.keys
-    controller = InputController(window, hook)
-    window.held, window.cursor = {LMB}, PANEL
-    controller.process(session)
-    hook.ctrl, hook.keys, window.held = False, [KeyPress("n")], set()
-    controller.process(session)
-    assert not session.playback.paused              # it was typed into the text field
-    hook.ctrl, hook.keys, window.held, window.cursor = True, [], {LMB}, SCENE
-    assert not controller.process(session).spawn and session.gesture.owner is Gesture.ZOOM
+    session, hook = make_session(FakeEngine()), FakeHook()
+    hands = Hands(session, hook, ToolNotes())
+    hook.ctrl = True
+    hands.frame({LMB}, PANEL)
+    state, active = hands.panel.seen
+    assert state.ctrl and state.left and active
+    hands.frame(())
+    assert not hands.frame({LMB}, SCENE).spawn and hands.canvas.gesture.owner is Gesture.ZOOM
 
 
 def test_a_hook_reports_every_key_once():
     """With one, no command key is read from GGUI as well."""
-    window, engine = FakeWindow(), FakeEngine()
-    hook = SimpleNamespace(keys=[], text="", take_wheel=lambda: 0.0, ctrl_held=lambda: False)
-    hook.take_keys = lambda: [hook.keys.pop(0) for _ in range(len(hook.keys))]
-    hook.take_text = lambda: hook.text
-    session, controller = make_session(engine), InputController(window, hook)
-    assert set(controller.keys.keys) == set(HELD_KEYS)
-    assert set(InputController(window).keys.keys) == set(HELD_KEYS) | set(COMMAND_KEYS)
-    window.held = {"f"}
+    session, hook = make_session(FakeEngine()), FakeHook()
+    hands = Hands(session, hook, ToolNotes())
+    assert set(hands.reader.keys.keys) == set(HELD_KEYS)
+    assert set(InputReader(FakeWindow(), W, H).keys.keys) == set(HELD_KEYS) | set(COMMAND_KEYS)
     hook.keys = [KeyPress("f"), KeyPress("f", repeat=True)]
-    controller.process(session)
-    controller.process(session)
+    hands.frame({"f"})
+    hands.frame()
     assert session.view.show_field                  # once
     hook.keys = [KeyPress("f", ctrl=True)]          # not a chord of ours
-    controller.process(session)
+    hands.frame()
     assert session.view.show_field and not session.controls.help_open
     hook.text = "?"
-    controller.process(session)
+    hands.frame()
     assert session.controls.help_open
+
+
+def test_the_reader_counts_from_above():
+    """And hands on what was typed, the wheel and that the window has lost the focus."""
+    hook, window = FakeHook(), FakeWindow()
+    window.cursor, window.held, window.events = (0.25, 0.9), {RMB, SPACE, ti.ui.UP}, ["something"]
+    hook.text, hook.notches, hook.lost_focus = "12", 2.0, True
+    ticks = iter((5.0, 5.02, 9.0))
+    reader = InputReader(window, W, H, hook, clock=lambda: next(ticks))
+    frame = reader.read()
+    assert frame.pointer == (250.0, pytest.approx(50.0), False, True, False, False, False, 2.0, 5.0, True)
+    assert frame[1:] == ((), "12", True, False, 1.0 / 120.0, True) and not window.events
+    frame = reader.read()
+    assert (frame.text, frame.pointer.wheel, frame.lost_focus) == ("", 0.0, False) and frame.seconds == pytest.approx(0.02)
+    assert reader.read().seconds == MAX_KEY_DT
+
+
+def test_a_window_that_loses_the_focus_lets_go(rig):
+    """Space was held for a moment, but that was no tap."""
+    session, hook = make_session(FakeEngine()), FakeHook()
+    hands = Hands(session, hook, ToolNotes())
+    hook.keys = [KeyPress("space")]
+    hands.frame({SPACE})
+    assert hands.frame({LMB, SPACE}, SCENE).spawn is False
+    hands.frame(())
+    hands.frame({LMB})
+    hook.keys = [KeyPress("space"), KeyPress("up")]
+    assert hands.frame({LMB, SPACE, ti.ui.UP}).spawn and hands.router.owner is hands.canvas and hands.router.free("up")
+    hook.lost_focus = True
+    assert not hands.frame({LMB, SPACE, ti.ui.UP}).spawn and hands.router.owner is None and not hands.router.free("up")
+    hands.frame(())
+    assert hands.canvas.gesture.owner is None and not session.playback.paused
 
 
 @pytest.mark.parametrize("pan_keys", [{ti.ui.SPACE, ti.ui.LMB}, {ti.ui.MMB}])
@@ -244,11 +248,64 @@ def test_ctrl_rmb_resizes_brush_with_clamp(rig):
 
 def test_brush_ring_stays_put_while_resizing(rig):
     """During a Ctrl+RMB resize the ring is drawn where the drag started, not at the moving cursor."""
-    assert rig.frame(cursor=(0.4, 0.5)).ring_norm == (0.4, 0.5)                       # follows the cursor
-    assert rig.frame(held={ti.ui.CTRL, ti.ui.RMB}, cursor=(0.6, 0.5)).ring_norm == (0.6, 0.5)
-    assert rig.frame(held={ti.ui.CTRL, ti.ui.RMB}, cursor=(0.62, 0.6)).ring_norm == (0.6, 0.5)
-    assert rig.frame(held={ti.ui.CTRL, ti.ui.RMB}, cursor=(0.7, 0.8)).ring_norm == (0.6, 0.5)
-    assert rig.frame(cursor=(0.7, 0.8)).ring_norm == (0.7, 0.8)                       # released: follows again
+    def ring(held, cursor):
+        rig.frame(held=held, cursor=cursor)
+        assert rig.hands.canvas.ring.radius == rig.controls.radius
+        x, y = rig.hands.canvas.ring.centre
+        return x / W, 1.0 - y / H
+    rig.frame()
+    assert ring((), (0.4, 0.5)) == pytest.approx((0.4, 0.5))                  # follows the cursor
+    assert ring({ti.ui.CTRL, ti.ui.RMB}, (0.6, 0.5)) == pytest.approx((0.6, 0.5))
+    assert ring({ti.ui.CTRL, ti.ui.RMB}, (0.62, 0.6)) == pytest.approx((0.6, 0.5))
+    assert ring({ti.ui.CTRL, ti.ui.RMB}, (0.7, 0.8)) == pytest.approx((0.6, 0.5))
+    assert ring((), (0.7, 0.8)) == pytest.approx((0.7, 0.8))                  # released: follows again
+
+
+def test_the_ring_is_there_only_where_the_brush_would_work(rig):
+    """Not before the mouse was moved, not over a panel, and not while the view moves."""
+    canvas = rig.hands.canvas
+
+    def there(*held, at=SCENE):
+        rig.frame(held=held, cursor=at)
+        return canvas.ring is not None
+    assert not there() and there(at=(0.4, 0.5)) and there()
+    assert not there(at=PANEL) and there(LMB, at=(0.6, 0.5)) and not there(LMB, at=PANEL) and there()
+    assert not there(MMB) and there() and not there(CTRL, LMB) and there()
+    assert there(CTRL, RMB) and there(CTRL, RMB, at=PANEL)          # it stays where the resize began
+
+
+def test_the_ring_warns_when_nothing_can_be_added(rig):
+    def color(*held):
+        rig.frame(held=held, cursor=(0.5, 0.4 + 0.1 * len(held)))
+        return next(name for name, value in RING_COLORS.items() if value == rig.hands.canvas.ring.color)
+    rig.frame()
+    assert color() == "accent"
+    rig.session.tell(Outcome(10, 0, "The brush is outside the mesh"))
+    rig.session.tell(Outcome(0, 0))                 # between two disks of a stroke
+    assert color() == "warning" and color(RMB) == "danger" and color() == "warning"
+    rig.clock.t += 5.0                              # nobody says so any more
+    assert color() == "accent"
+    rig.session.tell(Outcome(10, 0, "The brush is outside the mesh"))
+    rig.session.tell(Outcome(10, 10, ""))
+    assert color() == "accent"
+    rig.engine.is_full = True
+    assert color() == "warning"
+
+
+def test_a_resize_says_how_large_the_brush_is(rig):
+    """And what a click would add. Below the ring, where the pointer is not."""
+    canvas = rig.hands.canvas
+    rig.controls.radius, rig.controls.spawn_density = 100.0, 1.0
+    rig.frame()
+    rig.frame(cursor=(0.4, 0.5))
+    assert canvas.tag is None
+    rig.frame(held={CTRL, RMB})
+    assert canvas.tag == ("100 px, 31.4 k particles", 0.4 * W, pytest.approx(0.5 * H + 100.0 + 0.02 * H))
+    rig.frame()
+    assert canvas.tag is None
+    rig.controls.tool = "erase"
+    rig.frame(held={CTRL, RMB})
+    assert canvas.tag[0] == "100 px"
 
 
 def test_z_no_longer_steers_the_view(rig):
@@ -264,31 +321,23 @@ def test_spawn_and_erase_respect_panel(rig):
     intent = rig.frame(held={ti.ui.LMB}, cursor=(0.5, 0.5))
     assert intent.spawn and not intent.erase
     c = rig.controls
-    assert intent.spawn_count == max(1, int(math.pi * c.radius ** 2 * c.spawn_density))
-    assert intent.world_radius == pytest.approx(c.radius / rig.camera.zoom)
-    assert (intent.world_x, intent.world_y) == pytest.approx(rig.camera.screen_to_world(0.5 * W, 0.5 * H))
+    x, y = rig.camera.screen_to_world(0.5 * W, 0.5 * H)
+    assert intent.spot == (x, y, c.radius / rig.camera.zoom, (0.5 * W, 0.5 * H), c.radius)
     intent = rig.frame(held={ti.ui.RMB}, cursor=(0.5, 0.5))
     assert intent.erase and not intent.spawn
     rig.frame()
     assert not rig.frame(held={ti.ui.RMB, ti.ui.CTRL}, cursor=(0.5, 0.5)).erase      # Ctrl steers the brush size
 
 
-def test_a_stroke_knows_its_first_frame_and_its_end(rig):
-    """held: not the first frame of the press. The engine hears of the end of an erase stroke once."""
+def test_a_tool_knows_its_first_frame_and_its_end(rig):
     def frame(*buttons):
-        before = rig.engine.erased
-        intent = rig.frame(held=set(buttons), cursor=(0.5, 0.5))
-        return intent.spawn, intent.erase, intent.held, rig.engine.erased - before == 1
+        return rig.frame(held=set(buttons), cursor=(0.5, 0.5)).calls
     frame()
-    assert [frame(LMB) for _ in range(3)] == [(True, False, False, False), (True, False, True, False), (True, False, True, False)]
-    assert not frame()[3]
-    assert [frame(RMB) for _ in range(2)] == [(False, True, False, False), (False, True, True, False)]
-    assert frame()[3] and not frame()[3]
-    frame(RMB)
-    assert frame(LMB) == (True, False, False, True)         # one stroke right after the other
-    frame()
-    frame(RMB)
-    assert frame(RMB, ti.ui.ESCAPE) == (False, False, True, True) and not frame(RMB)[3] and not frame()[3]
+    assert [frame(LMB) for _ in range(3)] == [[("paint", "begin")], [("paint", "move")], [("paint", "move")]]
+    assert frame() == [("paint", "end")] and frame() == []
+    assert [frame(RMB) for _ in range(2)] == [[("erase", "begin")], [("erase", "move")]]
+    assert frame(LMB) == [("erase", "end"), ("paint", "begin")]         # one right after the other
+    assert frame(LMB, ti.ui.ESCAPE) == [("paint", "cancel")] and frame(LMB) == [] == frame()
 
 
 # ---- a gesture belongs to whoever got the press
@@ -332,13 +381,6 @@ def test_view_drags_that_start_on_the_panel_do_nothing(rig, held):
         intent = rig.frame(held=held, cursor=cursor)
         assert not intent.spawn and not intent.erase
     assert (cam.cam_x, cam.cam_y, cam.zoom, rig.controls.radius) == before
-
-
-def test_arrow_click_dragged_away_opens_the_panel_and_nothing_else(rig):
-    rig.controls.ui_open = False
-    for x in (0.02, 0.1, 0.5):
-        assert not rig.frame(held={LMB}, cursor=(x, 0.97)).spawn
-        assert rig.controls.ui_open
 
 
 def test_a_brush_drag_pauses_over_the_panel(rig):
@@ -432,22 +474,18 @@ def test_wheel_zooms_towards_the_cursor(rig):
     ref = SimulationCamera(W, H, 8192, 8192)
     under = ref.screen_to_world(0.7 * W, 0.3 * H)
     for _ in range(3):              # on the way there, too, the point under the cursor stays and the brush is where it is seen
-        intent = rig.frame(cursor=(0.7, 0.3), notches=2.0 if not rig.camera.gliding else 0.0)
+        spot = rig.frame(cursor=(0.7, 0.3), held={LMB}, notches=2.0 if not rig.camera.gliding else 0.0).spot
         assert rig.camera.gliding
         assert rig.camera.screen_to_world(0.7 * W, 0.3 * H) == pytest.approx(under)
-        assert (intent.world_x, intent.world_y) == rig.camera.screen_to_world(0.7 * W, 0.3 * H)
-        assert intent.world_radius == rig.controls.radius / rig.camera.zoom
+        assert spot[:2] == pytest.approx(rig.camera.screen_to_world(0.7 * W, 0.3 * H))
+        assert spot.radius == rig.controls.radius / rig.camera.zoom
     rig.settle()
-    intent = rig.frame()
     ref.zoom_around_mouse(0.7 * W, 0.3 * H, WHEEL_ZOOM_STEP ** 2)
     assert rig.camera.zoom == pytest.approx(ref.zoom)
     assert (rig.camera.cam_x, rig.camera.cam_y) == pytest.approx((ref.cam_x, ref.cam_y))
-    # the world point under the cursor stays put, and the brush maps through the new zoom
-    assert (intent.world_x, intent.world_y) == pytest.approx(rig.camera.screen_to_world(0.7 * W, 0.3 * H))
     rig.frame(cursor=(0.7, 0.3), notches=-2.0)
     rig.settle()
     assert rig.camera.zoom == pytest.approx(SimulationCamera(W, H, 8192, 8192).zoom)
-    assert not intent.spawn and not intent.erase
 
 
 @pytest.mark.parametrize("fps", [60.0, 240.0])
@@ -472,12 +510,12 @@ def test_a_drag_that_is_held_still_does_not_stop_a_reset(rig, held):
     rig.frame(held=held, cursor=SCENE)
     for _ in range(60):
         rig.frame(held={"r", *held} - {CTRL})         # which may be let go before the button
-    assert rig.camera.zoom == 1.0
+    assert rig.camera.zoom == pytest.approx(0.85)     # what the panel leaves of the window
 
 
 def test_wheel_over_the_panel_does_not_zoom(rig):
     z0 = rig.camera.zoom
-    rig.frame(cursor=(0.05, 0.5), notches=3.0)                     # over the panel: ImGui scrolls instead
+    rig.frame(cursor=(0.05, 0.5), notches=3.0)                     # over the panel, which may scroll
     rig.frame(cursor=(0.6, 0.5))                                   # the notches were consumed, not deferred
     assert rig.camera.zoom == z0
 
@@ -496,9 +534,22 @@ def test_r_resets_camera(rig):
     rig.frame(held={'r'})
     rig.settle()
     ref = SimulationCamera(W, H, 8192, 8192)
-    ref.free_area = (TEST_SETTINGS.ui_width * W, 0.0, W, H)         # beside the panel
-    ref.reset()
+    ref.free_area = (0.15 * W, 0.0, W, H)                           # beside the panel
+    ref.reset(show=(W, H))                                          # the even sheet fills a window
     assert (rig.camera.cam_x, rig.camera.cam_y, rig.camera.zoom) == (ref.cam_x, ref.cam_y, ref.zoom)
+
+
+def test_another_scene_is_shown_and_a_restart_leaves_the_view_alone(make_engine):
+    """Who watches a place start again does not want to look for it again."""
+    session = make_session(make_engine(1000))
+    camera = session.camera
+    camera.glides = False
+    camera.go_to(3000.0, 3000.0, 4.0)
+    before = camera.zoom, camera.cam_x, camera.cam_y
+    session.restart()
+    assert (camera.zoom, camera.cam_x, camera.cam_y) == before
+    session.restart("two_disks")
+    assert camera.zoom == 1.0 and camera.screen_to_world(*camera.middle) == pytest.approx((camera.universe_w / 2,) * 2)
 
 
 def test_fit_shows_all_particles(make_engine):

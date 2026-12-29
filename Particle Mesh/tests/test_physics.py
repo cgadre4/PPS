@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import torch
 
-from support import TEST_SETTINGS, WORLD_H, WORLD_W, machine_settings
+from support import TEST_SETTINGS, WORLD_H, WORLD_W, add_all, machine_settings
 
 UW, UH = WORLD_W, WORLD_H
 
@@ -95,7 +95,7 @@ def test_nbody_particle_cap(make_engine, centre):
     eng = make_engine(100, 'nbody')
     eng.add_disk(*centre, 200.0, count=10**6)
     assert eng.num_active == TEST_SETTINGS.nbody_max_particles
-    eng.load_particles_from_array(np.full((5000, 2), centre[0], dtype=np.float32))
+    add_all(eng, np.full((5000, 2), centre[0]))
     assert eng.num_active == TEST_SETTINGS.nbody_max_particles
     pm = make_engine(100, 'pm')
     pm.add_disk(*centre, 200.0, count=50000)

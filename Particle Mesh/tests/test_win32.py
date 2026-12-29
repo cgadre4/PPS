@@ -1,6 +1,7 @@
 """The window hook (ui/win32.py): Win32 window subclassing, exercised on a plain STATIC window made with ctypes. Also
 what stands in for its keys where there is no hook."""
 import ctypes
+import os
 import sys
 
 import pytest
@@ -8,7 +9,7 @@ import taichi as ti
 
 from particle_mesh.ui import win32 as WH
 from particle_mesh.ui.input import GGUI_KEYS, KeyEdges
-from particle_mesh.ui.win32 import KeyPress
+from particle_mesh.ui.kit.events import KeyPress
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="the hook is Windows-only")
 
@@ -52,7 +53,7 @@ def test_find_window_by_title_in_this_process(hwnd):
 @windows_only
 def test_hook_counts_notches_both_ways(hwnd):
     hook = WH.attach(TITLE)
-    assert hook is not None and hook.attached
+    assert hook is not None
     _wheel(hwnd, 120)
     _wheel(hwnd, 240)
     assert hook.take_wheel() == 3.0
@@ -62,12 +63,12 @@ def test_hook_counts_notches_both_ways(hwnd):
     assert hook.take_wheel() == -0.5
     hook.detach()
     _wheel(hwnd, 120)
-    assert hook.take_wheel() == 0.0 and not hook.attached
+    assert hook.take_wheel() == 0.0
 
 
 @windows_only
 def test_hook_passes_every_message_on(hwnd):
-    """The subclass must chain to the original window procedure (GLFW, and through it ImGui, in the app)."""
+    """The subclass must chain to the original window procedure (GLFW's, in the app)."""
     from ctypes import wintypes
     user32 = ctypes.WinDLL("user32")
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
@@ -88,9 +89,9 @@ def test_hook_detaches_when_the_window_is_destroyed():
     user32.CreateWindowExW.restype = wintypes.HWND
     h = user32.CreateWindowExW(0, "STATIC", TITLE + " 2", 0, 0, 0, 8, 8, None, None, None, None)
     hook = WH.attach(TITLE + " 2")
-    assert hook.attached
+    assert hook._attached
     user32.DestroyWindow(wintypes.HWND(h))
-    assert not hook.attached                        # WM_NCDESTROY removed the subclass
+    assert not hook._attached                       # WM_NCDESTROY removed the subclass
 
 
 def _press(hwnd, code, repeat=False):
@@ -159,6 +160,19 @@ def test_hook_collects_text(hwnd):
     hook.detach()
 
 
+@windows_only
+def test_hook_notes_that_the_focus_is_gone(hwnd, modifiers):
+    """The key that is held comes up in the other window, and this one never hears of it."""
+    hook = WH.attach(TITLE)
+    modifiers(WH.VK_CONTROL)
+    assert hook.ctrl_held() and not hook.take_focus_loss()
+    _send(hwnd, WH.WM_KILLFOCUS)
+    assert not hook.ctrl_held() and hook.take_focus_loss() and not hook.take_focus_loss()
+    _send(hwnd, WH.WM_SETFOCUS)
+    assert hook.ctrl_held() and not hook.take_focus_loss()
+    hook.detach()
+
+
 def test_without_a_hook_the_edges_of_the_keys_do():
     """The same names and modifiers, for everything that GGUI can report."""
     held = set()
@@ -175,3 +189,15 @@ def test_without_a_hook_the_edges_of_the_keys_do():
     assert presses(ti.ui.CTRL, ti.ui.SHIFT, "z", "y") == [KeyPress("y", ctrl=True, shift=True)]
     assert presses() == []
     assert {press.key for press in presses(*GGUI_KEYS)} == set(GGUI_KEYS.values()) <= set(WH.KEY_NAMES.values())
+
+
+@windows_only
+def test_a_file_dialog_that_does_not_open_is_an_error(monkeypatch):
+    """Windows takes the structure only at the size that commdlg.h gives it. (With the right one a dialog would open.)"""
+    folder, right = os.getcwd(), WH._open_file_name()
+    assert ctypes.sizeof(right) == (152 if ctypes.sizeof(ctypes.c_void_p) == 8 else 88)
+    wrong = type("Wrong", (right,), {"_fields_": [("more", ctypes.c_uint64)]})
+    monkeypatch.setattr(WH, "_open_file_name", lambda: wrong)
+    with pytest.raises(OSError, match="0x0001"):
+        WH.ask_for_file(None, "Choose", "Pictures", ("*.png",))
+    assert os.getcwd() == folder

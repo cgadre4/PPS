@@ -5,9 +5,11 @@ import numpy as np
 import pytest
 import torch
 
+from particle_mesh.physics.scenes import START_SCENES
 from particle_mesh.render.camera import CLOSEST_FIT, EASE_SECONDS, MARGIN, MAX_ZOOM, SimulationCamera
 from particle_mesh.render.viewport import EDGE, draw_mesh_edge
 from particle_mesh.view_state import ViewWindow
+from support import add_all
 
 W, H, WORLD = 1920, 1080, 8192.0
 
@@ -44,6 +46,15 @@ def test_the_point_under_the_cursor_stays_on_the_way(factor):
         assert cam.screen_to_world(300.0, 900.0) == pytest.approx(before.screen_to_world(300.0, 900.0))
         zooms.append(cam.zoom)
     assert zooms == sorted(zooms, reverse=factor < 1) and cam.zoom == pytest.approx(factor)
+
+
+def test_without_motion_it_is_there_at_once():
+    cam = SimulationCamera(1000, 600, 8192.0, 8192.0)
+    cam.glides = False
+    cam.zoom_around_mouse(100.0, 100.0, 2.0, seconds=1.0)
+    assert not cam.gliding and cam.zoom == 2.0
+    cam.go_to(1000.0, 1000.0, 4.0)
+    assert not cam.gliding and cam.zoom == 4.0
 
 
 def test_wheel_notches_add_up_while_it_glides():
@@ -117,12 +128,34 @@ def test_fit_puts_the_scene_beside_the_panel():
     assert cam.zoom == 1.0 and cam.screen_to_world(*cam.middle) == pytest.approx((WORLD / 2, WORLD / 2))
 
 
+@pytest.mark.parametrize("scene", START_SCENES)
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (3840, 2160)])
+def test_the_start_scene_lies_beside_the_panels(make_engine, scene, size):
+    """The disks lay partly under the settings."""
+    (width, height), area = size, (90.0, 80.0, size[0] - 390.0, size[1] - 70.0)
+    engine = make_engine(5000, start_scene=scene, width=width, height=height, max_particles=5000)
+    cam = SimulationCamera(width, height, 8192, 8192)
+    cam.universe_w, cam.universe_h = engine.universe_w, engine.universe_h
+    show = START_SCENES[scene].extent(width, height)
+    cam.reset(show=show)
+    assert cam.zoom == 1.0                              # nothing lies over the window
+    cam.free_area = area
+    cam.reset(show=show)
+    assert 0.6 < cam.zoom <= 1.0
+    (x0, y0), (x1, y1) = cam.screen_to_world(*area[:2]), cam.screen_to_world(*area[2:])
+    low, high = engine.pos[:5000].amin(dim=0).tolist(), engine.pos[:5000].amax(dim=0).tolist()
+    assert x0 - 1.0 <= low[0] and y0 - 1.0 <= low[1] and high[0] <= x1 + 1.0 and high[1] <= y1 + 1.0
+    # And no smaller than that needs
+    tight = min((x1 - x0) / (high[0] - low[0]), (y1 - y0) / (high[1] - low[1]))
+    assert cam.zoom == 1.0 or tight < 1.06
+
+
 def test_the_extent_of_the_particles_leaves_out_the_outermost(make_engine, monkeypatch):
     eng = make_engine()
     rng = np.random.default_rng(1)
     inside = rng.uniform((300, 500), (700, 600), (20_000, 2))
     far = rng.uniform((1, 1), (2, 2), (60, 2))
-    eng.load_particles_from_array(np.concatenate((inside, far)).astype(np.float32))
+    add_all(eng, np.concatenate((inside, far)))
     for sample in (200_000, 3000):
         monkeypatch.setattr("particle_mesh.physics.particles.EXTENT_SAMPLE", sample)
         assert eng.particles.extent().wait() == pytest.approx([304, 696, 501, 599], abs=4)

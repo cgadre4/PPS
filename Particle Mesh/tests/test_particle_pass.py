@@ -10,6 +10,7 @@ from particle_mesh import kernels as K
 from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights
 from particle_mesh.kernels.interface import PARKED, PARKED_KEY, Gas, Push
+from particle_mesh.kernels.taichi_impl import BLOCK
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.view_state import ViewWindow
 from support import DEVICE
@@ -92,21 +93,9 @@ def _reference(pos, vel, mass, phi, push, gas, tile=8, sort=True):
     return store, inside, density[:, :W], backend.splat_view(left, len(left), WINDOW).long()
 
 
-@pytest.mark.parametrize("block_local,device", FUSED)
-@pytest.mark.parametrize("tile", [8, 32])
-@pytest.mark.parametrize("gas", GASES)
-@pytest.mark.parametrize("use_charge", [False, True])
-@pytest.mark.parametrize("sort", [True, False], ids=["sorted", "unsorted"])
-def test_fused_pass_matches_the_torch_backend(block_local, device, tile, gas, use_charge, sort):
-    pos, vel, mass, phi, rho = _state()
-    push = Push(0.37, 0.9, use_charge, 1.6, (0.3, -0.2))
-    ref, inside, density, counts = _reference(pos, vel, mass, phi, push, _gas(rho, gas), tile, sort)
-    assert 0 < int((~inside).sum()) < N // 4                # some particles do leave
-
-    backend = K.TaichiBackend(block_local)
-    store = _store(backend, device, pos, vel, mass, tile, sort)
-    row_pad = torch.full((H, 2 * W), 7.0, device=device)    # the pass overwrites the mesh, never the padding
-    got = backend.advance(store, phi.to(device), row_pad, CS, push, _gas(rho, gas, device), WINDOW)
+def _assert_same_step(store, got, row_pad, reference):
+    """A step of the fused pass (counts, density with 7.0 in the padding) against _reference."""
+    ref, inside, density, counts = reference
     p, v = store.pos[:N].cpu(), store.vel[:N].cpu()
     # Same tolerances as the parity test of the separate passes (test_kernels)
     assert (v[inside] - ref.vel[:N][inside]).abs().max() < 1e-4
@@ -118,6 +107,47 @@ def test_fused_pass_matches_the_torch_backend(block_local, device, tile, gas, us
     # A particle within rounding of a render-cell border may fall on either side
     assert got.shape == (90, 70) and int((got.cpu().long() - counts).abs().sum()) <= 4
     assert torch.equal(store.masses[:N].cpu(), ref.masses[:N])
+
+
+@pytest.mark.parametrize("block_local,device", FUSED)
+@pytest.mark.parametrize("tile", [8, 32])
+@pytest.mark.parametrize("gas", GASES)
+@pytest.mark.parametrize("use_charge", [False, True])
+@pytest.mark.parametrize("sort", [True, False], ids=["sorted", "unsorted"])
+def test_fused_pass_matches_the_torch_backend(block_local, device, tile, gas, use_charge, sort):
+    pos, vel, mass, phi, rho = _state()
+    push = Push(0.37, 0.9, use_charge, 1.6, (0.3, -0.2))
+    reference = _reference(pos, vel, mass, phi, push, _gas(rho, gas), tile, sort)
+    assert 0 < int((~reference[1]).sum()) < N // 4          # some particles do leave
+
+    backend = K.TaichiBackend(block_local)
+    store = _store(backend, device, pos, vel, mass, tile, sort)
+    row_pad = torch.full((H, 2 * W), 7.0, device=device)    # the pass overwrites the mesh, never the padding
+    got = backend.advance(store, phi.to(device), row_pad, CS, push, _gas(rho, gas, device), WINDOW)
+    _assert_same_step(store, got, row_pad, reference)
+
+
+@pytest.mark.skipif(not ON_CUDA, reason="needs CUDA")
+@pytest.mark.parametrize("tile", [8, 32])
+@pytest.mark.parametrize("case", ["together", "its middle leaves", "half the other way"])
+def test_a_block_that_moves_far_takes_its_patch_along(case, tile):
+    """By 40 cells in one step, which is further than the patch reaches."""
+    pos, vel, mass, phi, _ = _state(edges=False)
+    order = _store(K.TorchBackend(), CPU, pos, vel, mass, tile)
+    pos, vel, mass = (t[:N].clone() for t in (order.pos, order.vel, order.masses))
+    place = torch.arange(N) % BLOCK
+    vel /= 3.0
+    vel[:, 0] += 40.0 * CS
+    if case == "its middle leaves":
+        vel[place == BLOCK // 2] = torch.tensor([0.0, -2.0 * UH])
+    elif case == "half the other way":
+        vel[place % 2 == 1, 0] *= -1.0
+    push = Push(1.0)
+    reference = _reference(pos, vel, mass, phi, push, None, tile, sort=False)
+    store = _store(K.TaichiBackend(True), DEVICE, pos, vel, mass, tile, sort=False)
+    row_pad = torch.full((H, 2 * W), 7.0, device=DEVICE)
+    got = store.kernels.advance(store, phi.to(DEVICE), row_pad, CS, push, None, WINDOW)
+    _assert_same_step(store, got, row_pad, reference)
 
 
 @pytest.mark.skipif(not ON_CUDA, reason="needs CUDA")

@@ -6,14 +6,13 @@ import pytest
 import taichi as ti
 import torch
 
-from fakes import FakeClock, FakeWindow
+from fakes import FakeClock, Hands
 from particle_mesh.kernels.interface import ALIVE_MIN
 from particle_mesh.physics import particles as P
+from particle_mesh.physics import spawner
 from particle_mesh.physics.orbits import turn_with
 from particle_mesh.physics.outcome import Outcome
 from particle_mesh.physics.strokes import NBODY_SHARE, Stroke
-from particle_mesh.ui.input import InputController
-from particle_mesh.ui.painter import Painter
 from support import DEVICE, WORLD_H, WORLD_W, SlowEvent, make_session
 
 DT = 1.0 / 120.0
@@ -30,13 +29,11 @@ def paint(make_engine):
     session. Without steps, as while paused."""
     def paint(held, fps, dx=0.0, **settings):
         session = make_session(make_engine(0, **settings))
-        window = FakeWindow()
-        controller, painter = InputController(window, clock=FakeClock(1.0 / fps)), Painter(session)
+        hands = Hands(session, clock=FakeClock(1.0 / fps))
         frames = round(held * fps) + 1
         for i in range(frames + 1):
-            window.held = {ti.ui.LMB} if i < frames else set()
-            window.cursor = 0.5 + dx * min(i, frames - 1) / max(1, frames - 1), 0.5
-            painter.frame(controller.process(session))
+            cursor = 0.5 + dx * min(i, frames - 1) / max(1, frames - 1), 0.5
+            hands.frame({ti.ui.LMB} if i < frames else (), cursor)
         session.disk = max(1, int(math.pi * session.controls.radius ** 2 * session.controls.spawn_density))
         return session
     return paint
@@ -289,3 +286,18 @@ def test_a_held_stroke_keeps_its_size(make_engine):
         engine.step(DT)
     assert engine.num_active == pytest.approx(70685 * 2.5, rel=0.01)
     assert float(_radii(engine, 0).median()) == pytest.approx(before, rel=0.03)
+
+
+def test_a_disk_that_turns_has_a_soft_edge(make_engine):
+    """As many particles at every radius, and evenly fewer over the outer 15 %."""
+    radii = spawner.disk(400_000, 0.0, 0.0, 1.0, False, DEVICE, soft=True).norm(dim=1)
+    counts = torch.histc(radii, 20, 0.0, 1.0).cpu() / 400_000 * 20 * (1.0 - 0.5 * spawner.SOFT_EDGE)
+    wanted = torch.ones(20)
+    wanted[17:] = torch.tensor([5.0, 3.0, 1.0]) / 6.0
+    assert float((counts - wanted).abs().max()) < 0.03 and float(radii.max()) <= 1.0
+    for potential, soft in (("gravity", True), ("coulomb", False)):
+        engine = make_engine(0)
+        engine.set_potential(potential)
+        engine.add_disk(4000.0, 4000.0, 100.0, 50_000)
+        outer = ((engine.pos[:50_000] - 4000.0).norm(dim=1) > 95.0).float().mean()
+        assert (float(outer) < 0.02) == soft

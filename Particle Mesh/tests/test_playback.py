@@ -6,10 +6,11 @@ import taichi as ti
 import torch
 
 from fakes import SCENE
+from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.ui import commands
-from particle_mesh.ui.gestures import Tap
+from particle_mesh.ui.kit.events import KeyPress
 from particle_mesh.ui.playback import SPEEDS, Playback, next_speed
-from particle_mesh.ui.win32 import KeyPress
+from particle_mesh.ui.router import Tap
 from particle_mesh.view_state import ViewWindow
 from support import TEST_SETTINGS, WORLD_H, WORLD_W, make_session
 from test_presenter import PublicCanvas, make_app
@@ -97,18 +98,6 @@ def test_space_pauses_when_it_is_let_go(rig):  # noqa: F811
     assert paused()
 
 
-def test_what_is_typed_into_a_slider_does_not_touch_the_time(rig):  # noqa: F811
-    rig.frame(held={ti.ui.CTRL}, cursor=(0.05, 0.5))
-    rig.frame(held={ti.ui.CTRL, LMB})
-    rig.frame()
-    for key in (SPACE, "j", "n", ti.ui.RETURN):
-        rig.frame(held={key})
-        rig.frame()
-    assert not rig.session.playback.paused and rig.session.param("time_scale") == 1.0
-    rig.frame(held={"j"})
-    assert rig.session.param("time_scale") == 0.5
-
-
 def test_the_keys_for_the_time():
     from particle_mesh.ui.keymap import command_for
     assert command_for(KeyPress("minus")) == "slower"
@@ -167,7 +156,7 @@ def test_the_field_follows_the_sliders_while_paused(make_engine):
     engine.refresh(DT, need_field=True)
     assert torch.allclose(_field(engine), 2 * first, rtol=1e-5)
     engine.set_param("gravity_range", 100.0)                # needs another kernel, built in stages
-    for _ in range(5):
+    for _ in range(STAGES + 1):
         engine.refresh(DT, need_field=True)
     assert _field(engine).norm() < first.norm()
     assert torch.equal(engine.pos[:5000], pos)

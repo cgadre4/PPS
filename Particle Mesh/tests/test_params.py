@@ -21,7 +21,7 @@ def test_the_scale_of_every_parameter(spec):
     assert [spec.to_unit(value) for value in values] == pytest.approx([k / 20 for k in range(21)])
     assert (spec.clamp(spec.low - 1.0), spec.clamp(spec.high + 1.0), spec.clamp(spec.default)) == (
         spec.low, spec.high, spec.default)
-    assert spec.label and not {"#"} & set(spec.label)           # ImGui gives ## a meaning
+    assert spec.label
 
 
 def test_a_log_scale_has_equal_ratios():
@@ -42,6 +42,17 @@ def test_the_top_end_can_have_a_word_of_its_own():
     spec = PARAMS["gravity_range"]
     assert spec.text(spec.high) == "off" and spec.text(8000.0) == "8 k units"
     assert spec.with_range(1.0, 500.0, 100.0).text(500.0) == "off"
+    assert spec.parse("Off ") == spec.high and PARAMS["friction"].parse("off") is None
+
+
+@EACH
+def test_what_a_slider_shows_can_be_typed(spec):
+    for value in (spec.low, spec.default, spec.high, spec.from_unit(0.37)):
+        assert spec.parse(spec.text(value)) == pytest.approx(value, rel=5e-3), spec.text(value)
+    assert spec.parse("much") is None and spec.parse("") is None
+    assert spec.parse(f"{spec.high * 2:g}") == pytest.approx(spec.high * 2)         # whoever sets it clamps it
+    assert (spec.zero is None) == (not spec.low < 0.0 < spec.high)
+    assert spec.zero is None or spec.from_unit(spec.zero) == pytest.approx(0.0, abs=1e-12)
 
 
 def test_every_parameter_starts_with_its_default(make_engine):

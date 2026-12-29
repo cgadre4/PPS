@@ -1,35 +1,45 @@
 """
 Composition root: builds the window, engine, renderer and UI, and runs the frame loop.
 
-Frame: another resolution, if asked for -> input, which runs the commands of keys -> brush spawn/erase -> engine.step(dt),
-or engine.refresh(dt) while paused -> render -> ImGui panel -> overlays -> window.show() -> FPS throttle (run() only).
+Frame: another resolution, if asked for -> input, which runs the commands of keys and buttons -> camera -> the tool ->
+engine.step(dt), or engine.refresh(dt) while paused -> the cards, which are painted while the GPU steps -> render, with the
+cards over the picture -> window.show() -> FPS throttle (run() only).
 dt = (1 / FPS_TARGET) * controls.time_scale, however many frames per second there are.
 """
+import functools
+import gc
+import sys
 import time
 from collections.abc import Callable
 
 import taichi as ti
+import torch
 
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.render.camera import SimulationCamera
+from particle_mesh.render.compose import UiPlane
 from particle_mesh.render.ggui_window import Window
-from particle_mesh.render.mesh_renderer import MeshRenderer, Ring
-from particle_mesh.render.overlays import BrushOverlay
+from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
+from particle_mesh.render.ui_tiles import UiTiles
 from particle_mesh.runtime import bootstrap
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.runtime.upload_heap import hold_upload_heap
-from particle_mesh.settings import Settings, load_settings
-from particle_mesh.ui import win32
-from particle_mesh.ui.input import InputController
-from particle_mesh.ui.painter import Painter
-from particle_mesh.ui.panel import Panel, forget_windows
-from particle_mesh.ui.session import Session
+from particle_mesh.settings import ConfigError, Settings, load_settings
+from particle_mesh.ui import keymap, win32
+from particle_mesh.ui.app_ui import AppUi
+from particle_mesh.ui.canvas_layer import CanvasLayer
+from particle_mesh.ui.input import InputReader
+from particle_mesh.ui.router import Router
+from particle_mesh.ui.scale import fitting_scale
+from particle_mesh.ui.session import FIRST_STEPS, Session
+from particle_mesh.ui.start_screen import show_start
 from particle_mesh.ui.state import Controls, ResolutionRequest
 from particle_mesh.view_state import ViewState
 
 WINDOW_TITLE = "PyTorch + Taichi Flexible Physical Sandbox"
 BACKGROUND = (0.0, 0.0, 0.0)         # as an empty place in a picture
+WARM_UP_FRAMES = 3                  # that do not count for the frame rate
 
 WindowFactory = Callable[..., ti.ui.Window]     # called like ti.ui.Window
 
@@ -57,11 +67,9 @@ class FrameLimiter:
 
 
 class App:
-    def __init__(self, window: ti.ui.Window, session: Session, controller: InputController, panel: Panel,
-                 brush: BrushOverlay):
+    def __init__(self, window: ti.ui.Window, session: Session, reader: InputReader):
         self.window = window
         self.canvas = window.get_canvas()
-        self.imgui = window.get_gui()
         self.session = session
         # The parts of the session that every frame needs
         self.engine = session.engine
@@ -70,19 +78,43 @@ class App:
         self.controls = session.controls
         self.view = session.view                # what is shown, and how
         self.mesh_renderer = session.renderer
-        self.controller = controller
-        self.painter = Painter(session)
-        self.panel = panel
-        self.brush = brush
+        self.reader = reader
+        self.canvas_layer, self.app_ui = CanvasLayer(session), AppUi(session)
+        self.interface = self._interface_for(self.app_ui)       # what the picture is shown with, where the cards go
+        self._next: tuple[AppUi, UiTiles | UiPlane] | None = None       # the same in another size, until all of it is painted
+        self.router = Router((self.app_ui, self.canvas_layer), functools.partial(keymap.run, session))
         self.hook = None                # ui.win32.WindowHook, set by build_app
         self.upload_heap = None         # runtime.upload_heap.UploadHeapHold, set by build_app
         self.frame_dt = 1.0 / session.settings.fps_target       # simulated seconds per frame at time scale 1
-        # For the readouts of FPS and speed, refreshed every 0.5 s
-        self._fps_frames, self._fps_simulated = 0, 0.0
+        # For the readouts of FPS and speed, refreshed every 0.5 s. The first frames do not count: much is made in them
+        self._fps_frames, self._fps_simulated = -1 - WARM_UP_FRAMES, 0.0
         self._fps_since = time.time()
 
+    def _interface_for(self, app_ui):
+        ui = app_ui.ui
+        return (UiTiles(ui.width, ui.height, ui.scale) if self.mesh_renderer.shader
+                else UiPlane(ui.width, ui.height, self.engine.device))
+
+    def _change_ui_scale(self, time):
+        """Cards of another size are made beside those on the screen, a little in every frame, and take their place when all
+        of them are there and nobody has a hand on the old ones."""
+        wanted, shown = self.controls.ui_scale, self.app_ui
+        if wanted != (self._next[0] if self._next else shown).scale:
+            self._next = None
+            if wanted != shown.scale:
+                app_ui = AppUi(self.session, before=shown)
+                self._next = app_ui, self._interface_for(app_ui)
+        elif self._next:
+            app_ui, interface = self._next
+            app_ui.draw(interface, time)
+            if app_ui.complete and self.router.owner is None and not shown.takes_keys():
+                interface.make_room()
+                self.router.replace(shown, app_ui)
+                app_ui.begin()
+                self.app_ui, self.interface, self._next = app_ui, interface, None
+
     def _change_resolution(self):
-        """Grant what the panel's resolution buttons asked for. The frame after the click only says that it is coming."""
+        """Grant what the buttons for the resolution asked for. The frame after the click only says that it is coming."""
         request = self.controls.resolution
         if not request.pending:
             return
@@ -107,15 +139,18 @@ class App:
         # FPS and speed, as measured over half a second
         self._fps_frames += 1
         now = time.time()
-        if now - self._fps_since >= 0.5:
+        if self._fps_frames <= 0:
+            self._fps_since, self._fps_simulated = now, 0.0
+        elif now - self._fps_since >= 0.5:
             self.session.fps = self._fps_frames / (now - self._fps_since)
             self.session.speed = self._fps_simulated / (now - self._fps_since)
             self._fps_frames, self._fps_simulated = 0, 0.0
             self._fps_since = now
 
         # Keys, camera and this frame's brush action
-        intent = self.controller.process(self.session)
-        self.painter.frame(intent)
+        frame = self.reader.read()
+        self.router.process(frame)
+        self.canvas_layer.frame(frame, self.router)
 
         dt = self.frame_dt * controls.time_scale
         counts = None
@@ -129,30 +164,24 @@ class App:
 
         canvas.set_background_color(BACKGROUND)
         active_map = self.palettes.get(view.palette)
-        ring = Ring(intent.ring_norm, controls.radius, intent.erase)
-        painted = engine.num_active > 0 and self.mesh_renderer.paints_ring
+        self.app_ui.draw(self.interface, frame.pointer.time, self.canvas_layer.tag)
+        self._change_ui_scale(frame.pointer.time)
+        self.interface.ring(self.canvas_layer.ring)
+        self.mesh_renderer.set_covered(self.app_ui.ui.covered())
         if engine.num_active > 0:
             # Density or potential view and force arrows; possibly those of the previous frame (FramePresenter)
             self.mesh_renderer.render_particles(canvas, engine, self.camera, active_map, view, counts,
-                                                ring if painted else None)
+                                                self.interface)
         else:
-            self.mesh_renderer.reset()
-
-        # The panel comes first: GGUI draws it on top of everything whatever the order, and the ring's upload can wait
-        # for the GPU to finish the last picture. While the panel is hidden there is an arrow that brings it back
-        panel_open = controls.ui_open
-        if panel_open:
-            self.panel.render(self.imgui, self.session, intent.panel_number)
-        if not painted:
-            self.brush.draw_ring(canvas, *ring[:2], self.camera.width, self.camera.height, erasing=ring.erasing)
-        if not panel_open:
-            self.brush.draw_arrow(canvas)
+            self.mesh_renderer.render_empty(canvas, engine.device, self.interface)
 
         if self.session.quit:
             self.window.running = False
         self.window.show()
 
     def run(self) -> None:
+        # What the libraries have made by now stays. Without this Python looks through all of it now and then: 80 ms
+        gc.freeze()
         limiter = FrameLimiter()
         try:
             while self.window.running:
@@ -178,11 +207,22 @@ def overlaps_frames(choice: bool | str, engine: SimulationEngine) -> bool:
     return choice
 
 
-def takes_indexed(choice: bool | str, window: ti.ui.Window) -> bool:
-    """Whether to give this window pictures of numbers instead of colours (display.INDEXED_IMAGE). "auto": where it was
+def uses_shader(choice: str, window: ti.ui.Window) -> bool:
+    """Whether the window's shader puts the user interface over the picture (display.UI_COMPOSITOR), and not torch. "auto" and
+    "shader": where the window has ours."""
+    return choice != "torch" and getattr(window, "has_shader", False)
+
+
+def hands_over_numbers(choice: bool | str, device: torch.device) -> bool:
+    """Whether to give our shader pictures of numbers instead of colours (display.INDEXED_IMAGE). "auto": where it was
     measured to pay off (AUDIT §14), on CUDA."""
-    wanted = get_torch_device().type == "cuda" if choice == "auto" else choice
-    return wanted and getattr(window, "takes_indexed", False)
+    return device.type == "cuda" if choice == "auto" else choice
+
+
+def has_glass(choice: bool | str, engine: SimulationEngine) -> bool:
+    """Whether the cards are frosted glass (display.GLASS) and not flat. "auto": with the mesh solver on CUDA. The exact one
+    makes so short a frame that it would show, and behind its cards there is little to see."""
+    return engine.device.type == "cuda" and engine.solver.has_field if choice == "auto" else choice
 
 
 def build_app(settings: Settings, window_factory: WindowFactory | None = None,
@@ -190,19 +230,20 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     """
     Wires the app together: everything it makes gets its sizes and start values from `settings`. Requires
     bootstrap.init_taichi() first (the engine reads the active arch).
-    window_factory: a window that takes pictures of numbers by default (ggui_window). engine_factory(settings) makes the
+    window_factory: by default a window with our shader (ggui_window). engine_factory(settings) makes the
     engine. warm_up: prepare everything a frame can need, so that no first use of anything stalls; False starts sooner, for
     tests.
     """
-    window_factory = window_factory or (ti.ui.Window if settings.indexed_image is False else Window)
     # Before the window, whose first uploads would otherwise go into that heap. Released by App.close, or at exit
     upload_heap = hold_upload_heap(settings.hold_upload_heap, get_torch_device())
     if upload_heap is not None:
         print(f"Upload heap: holding {upload_heap.held_bytes >> 20} MiB (display.HOLD_UPLOAD_HEAP)")
-    window = window_factory(WINDOW_TITLE, (settings.width, settings.height), vsync=False, pos=(0, 0))
+    window = (window_factory or Window)(WINDOW_TITLE, (settings.width, settings.height), vsync=False, pos=(0, 0))
     # Wheel, keys and text from the Windows message loop; None elsewhere or if the window isn't found
     hook = win32.attach(WINDOW_TITLE)
-    brush = BrushOverlay()
+    size, shader = (settings.width, settings.height), uses_shader(settings.ui_compositor, window)
+    if warm_up:
+        show_start(window, *size, fitting_scale(*size, settings.ui_scale), shader, get_torch_device())
 
     engine = engine_factory(settings)
     bootstrap.print_status(engine)
@@ -213,26 +254,32 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     palettes = Palettes(engine.device)      # on the sim device; view.palette is the active one
     view = ViewState.from_settings(settings)
     camera = SimulationCamera(settings.width, settings.height, engine.universe_w, engine.universe_h)
+    camera.glides = settings.motion
     mesh_renderer = MeshRenderer(engine.kernels, settings, overlap=overlaps_frames(settings.overlap_frames, engine),
-                                 indexed=takes_indexed(settings.indexed_image, window))
+                                 shader=shader,
+                                 indexed=hands_over_numbers(settings.indexed_image, engine.device),
+                                 glass=has_glass(settings.glass, engine))
     if warm_up:
         mesh_renderer.warm_up(engine, camera, palettes.get(view.palette), view)
     session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, settings)
-    session.reset_view(seconds=0.0)
-    app = App(window, session, InputController(window, hook), Panel(), brush)
+    app = App(window, session, InputReader(window, settings.width, settings.height, hook))
+    session.reset_view(seconds=0.0)         # only the app knows what its cards leave free
+    session.notices.say(FIRST_STEPS, seconds=12.0)
     app.hook = hook
+    session.pictures.loader.owner = hook.hwnd if hook is not None else None
     app.upload_heap = upload_heap
     return app
 
 
 def main(settings: Settings | None = None, window_factory: WindowFactory | None = None, warm_up: bool = True) -> App:
     """Run the app until its window closes. settings: default, this machine's (load_settings). warm_up: see build_app.
-    Returns the App."""
-    settings = settings or load_settings()
+    Returns the App. A mistake in the configuration ends the program with a message."""
+    try:
+        settings = settings or load_settings()
+    except ConfigError as error:
+        sys.exit(str(error))                # to stderr, with exit code 1
     bootstrap.configure_torch_env()
     bootstrap.init_taichi(settings.taichi_backend)
-    if window_factory is None:
-        forget_windows()
     app = build_app(settings, window_factory, warm_up=warm_up)
     app.run()
     return app

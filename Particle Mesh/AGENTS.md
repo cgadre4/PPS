@@ -20,25 +20,30 @@ Keep answers concise and to the point. Lead with the answer, use short bullets o
 
 ## What this is
 
-An interactive, GPU-accelerated 2D particle sandbox (gravity, Lennard-Jones, springs, Coulomb, gas pressure). PyTorch holds the particles, does the FFT and field math and builds every frame on the simulation device. Taichi provides the GGUI window, the ImGui panel and the image and vertex buffers; where it can share memory with PyTorch it also runs the particle kernels. The user keeps this foundation: no Triton, no `torch.compile`, no new dependencies.
+An interactive, GPU-accelerated 2D particle sandbox (gravity, Lennard-Jones, springs, Coulomb, gas pressure). PyTorch holds the particles, does the FFT and field math and builds every frame on the simulation device. Taichi provides the GGUI window and the image and vertex buffers; where it can share memory with PyTorch it also runs the particle kernels. The user keeps this foundation: no Triton, no `torch.compile`, no new dependencies.
 
 This folder lives inside the `PPS` repo (`../`), which also holds `Ep1/` (unrelated tutorial work). The uv project (`pyproject.toml`, `uv.lock`, `.venv`) is at the repo root. Which document has what:
 
 - `../README.md`: the user's side. Update it when controls, settings or the cost of the multipliers change.
-- `AUDIT.md`: what was measured, tried and rejected. §14 has the newest numbers, §15 how the simulation and the picture work in detail, with the reasons. Read the part about a module before you change it. §1–5 use the file names from before the package.
+- `AUDIT.md`: what was measured, tried and rejected. §16 has the newest numbers and the user interface, §15 how the simulation and the picture work in detail, with the reasons. Read the part about a module before you change it. §1–5 are in `../docs/audit-early.md`.
 - `mono_code/`: old single-file versions, for reference. Don't edit them unless asked.
 
 ## Tables: where to add things
 
 | To add | Edit | What follows by itself |
 |---|---|---|
-| a potential | a row of `physics/registry.POTENTIALS`, and the same law in `kernels/taichi_impl.nbody_accel_kernel` (`taichi_kind`; `test_nbody.py` compares them) | command, button, both solvers, the action test. Nothing else may test for a potential's name: ask `engine.potential` |
+| a potential | a row of `physics/registry.POTENTIALS`, which names its icon, and the same law in `kernels/taichi_impl.nbody_accel_kernel` (`taichi_kind`; `test_nbody.py` compares them) | command, button, both solvers, the action test. Nothing else may test for a potential's name: ask `engine.potential` |
 | a gas model | a row of `physics/registry.GAS_MODELS` | command, button |
-| a parameter (slider) | a row of `params.PARAMS`, its `[min, max, default]` under `sliders` in `config.json`, the attribute on its owner (`engine`, `controls` or `view`), and `param_slider(gui, session, key)` in a section of the panel. One of a force law is also a field of `ForceParams`, and part of `ForceParams.unit` and `strength` if it only scales the force (any other makes another field kernel when it changes) | range check, start value, `session.param` and `set_param`, log scale, text |
-| a command | a row in `ui/commands.build()`, its key in `ui/keymap.KEYMAP`, its place in a section of `ui/panel.py` | the help, the notice when it is not possible, the action test |
+| a parameter (slider) | a row of `params.PARAMS`, its `[min, max, default]` under `sliders` in `config.json`, the attribute on its owner (`engine`, `controls` or `view`), and its place: a slider in a section of `ui/screens/inspector.py`, or `params` of a tool. One of a force law gets its slider by itself and is also a field of `ForceParams`, and part of `ForceParams.unit` and `strength` if it only scales the force (any other makes another field kernel when it changes) | range check, start value, `session.param` and `set_param`, log scale, text. If its name or range depends on the force: a row of `ui/adapters.VARIANTS` |
+| a command | a row in `ui/commands.build()`, its key in `ui/keymap._KEYS`, its place on a card in `ui/screens/` or in a menu of `ui/menus.py` (`test_screens.py` fails without one) | the help, the tooltip, the notice when it is not possible, the action test. Its icon: `ui/adapters.ICONS` |
 | a colour mode | a row of `render/color_modes.MODES`; new sums over the cells also go into `kernels/interface.SUMS` and both backends | command, button, key V, legend, warm-up |
 | a palette | a row of `render/palettes.PALETTES` (knots in OKLCH) | command, button |
-| a start scene | a row of `physics/scenes.START_SCENES`, and its name in `settings.py` | |
+| a start scene | a row of `physics/scenes.START_SCENES`, and its name in `settings.py` | command, menu row |
+| a tool | a row of `ui/tools.TOOLS`, with a `ToolUse` that works from press to release. The rail has room for two more; make several of a kind the `choices` of one tool, or change the rail (`test_screens.py` fails) | command, key, help, ring |
+| a readout, or a warning inside a section | a row of `ui/readouts.READOUTS`, and its key in `NOTES` | its line on the card of all numbers, or in that section |
+| a menu row | the id of a command in `ui/menus.py`, or a `MenuRow` for what depends on files or settings | |
+| a card | a function in `ui/screens/` that returns a `Panel`, its place in `screens/layout.Places`, and a line in `AppUi._make`; `_follow` if it is not always there | drawing, input, the checks of `test_screens.py` at every size |
+| an icon | a row of `ui/kit/icons.ICONS`: lines, areas and dots in a square of 24 | every size of it |
 | a config key | a field of `Settings` with `option(...)`. One that is removed goes into `_REMOVED`, with what to use instead | check, error message |
 | a kernel, template argument or view | also `TaichiBackend.warm_up` or `MeshRenderer.warm_up`: `test_warm_up.py` fails otherwise | |
 | anything that runs inside a frame | also a case in `tests/test_no_waits.py` | |
@@ -57,11 +62,11 @@ uv run python main.py              # from this folder; the same as python -m par
 
 ### Tests
 
-`uv run pytest` from this folder: ~47 s on the desktop, all headless. Run it before and after any change, and `uv run ruff check`, which has to stay clean (don't run `ruff format`: it would rewrite every file). Public functions have type hints (`test_layering.py`); nothing checks that they are right.
+`uv run pytest` from this folder: ~45 s on the desktop, all headless. Run it before and after any change, and `uv run ruff check`, which has to stay clean (don't run `ruff format`: it would rewrite every file). Public functions have type hints (`test_layering.py`); nothing checks that they are right.
 
-- **Settings:** tests take settings, sizes and engines from `tests/support.py`: the **base** profile (2048² mesh) and the rectangle scene, whatever the machine. A window, a clock and an ImGui to script are in `tests/fakes.py`; the `rig` fixture is a whole user interface on them. Those marked `machine` use the machine's own. `PPS_PROFILE=xpu uv run pytest -m machine` (~14 s) repeats them with the laptop's settings.
-- **One subprocess per window:** GGUI allows one window per process. `test_smoke.py` (via `headless_main.py`) runs the whole app in phases, because starting it takes most of the time: a new one is a line in `PHASES`. `test_tools.py` runs both tools in `headless_tools.py`.
-- **`uv run pytest -m actions`** (~2 min, not part of the default run): `tests/headless_actions.py` drives the real panel, keys and mouse with both solvers: every command by key and by widget, every slider at both ends, a list of scenes, then 1,500 random actions. After every frame it checks particles, counts, camera and legend, and now and then the picture. It takes new rows of the tables by itself. Run it after changes to input, panel, camera, rendering or the step. `--seed N --walk N` for other walks, `--visible` for a real window, `--torch-kernels` with `PPS_PROFILE=xpu` for the laptop's path; `ACTIONS_TRACE=1` prints every step.
+- **Settings:** tests take settings, sizes and engines from `tests/support.py`: the **base** profile (2048² mesh) and the rectangle scene, whatever the machine. A window, a hook and a clock to script are in `tests/fakes.py`; the `rig` fixture is input and scene on them, with a plain rectangle for the cards, and `test_screens.py` has the real cards. Those marked `machine` use the machine's own. `PPS_PROFILE=xpu uv run pytest -m machine` (~14 s) repeats them with the laptop's settings.
+- **One subprocess per app:** GGUI allows one window at a time. The `headless_canvas` fixture and `test_compositor.py` make one per module and destroy it. `test_smoke.py` (via `headless_main.py`) runs the whole app in phases, because starting it takes most of the time: a new one is a line in `PHASES`. `test_tools.py` runs both tools in `headless_tools.py`. These processes run while the other tests do (`support.Beside`), and their own tests come last.
+- **`uv run pytest -m actions`** (~2.5 min, not part of the default run): `tests/headless_actions.py` is a hand on the mouse and the keys, with both solvers: every command by key and by widget, every menu row, slider and tool, a list of scenes, then 1,500 random actions. After every frame it checks particles, counts, camera, legend and cards, now and then the picture. It takes new rows of the tables by itself. Run it after changes to input, cards, camera, rendering or the step. `--seed N --walk N`: other walks; `--only walk` or `tour`; `--size 1280x720`; `--visible`: a real window; `--torch-kernels` with `PPS_PROFILE=xpu`: the laptop's path; `ACTIONS_TRACE=1` prints every step.
 - **Don't loosen a physics tolerance** to make a test pass.
 
 | Area | Tests |
@@ -69,8 +74,9 @@ uv run python main.py              # from this folder; the same as python -m par
 | physics against exact results, both solvers, all edges | `test_physics*`, `test_boundaries`, `test_nbody`, `test_convolution`, `test_deconvolution`, `test_field_kernels`, `test_potential_stability` |
 | kernels: torch against Taichi, sorting, parking | `test_kernels`, `test_particle_pass`, `test_particle_store`, `test_taichi_launch`, `test_step_paths` |
 | brush, crystals, scenes, gas, what is said when something fails | `test_strokes`, `test_crystal`, `test_scenes`, `test_gas`, `test_outcomes` |
-| picture: tone, dots, exposure, colours, legend, potential, arrows | `test_tone`, `test_footprint`, `test_exposure`, `test_color_modes`, `test_legend`, `test_palettes`, `test_potential_view`, `test_render*`, `test_presenter`, `test_overlays` |
-| input, camera, commands, panel, undo, pause | `test_controls`, `test_camera`, `test_commands`, `test_panel`, `test_resolution_controls`, `test_history`, `test_playback`, `test_win32`, `test_engine_commands`, `test_view_state` |
+| picture: tone, dots, exposure, colours, legend, potential, arrows | `test_tone`, `test_footprint`, `test_exposure`, `test_color_modes`, `test_legend`, `test_palettes`, `test_potential_view`, `test_render*`, `test_presenter`, `test_indexed_image` |
+| the user interface in the picture | `test_ui_tiles`, `test_compositor` (the shader against torch), `test_glass` |
+| input, camera, commands, cards, undo, pause | `test_screens`, `test_router`, `test_controls`, `test_tool_table`, `test_menus`, `test_adapters`, `test_camera`, `test_commands`, `test_resolution_controls`, `test_history`, `test_playback`, `test_win32`, `test_engine_commands`, `test_view_state` |
 | structure: layers, imports, settings, tables, meshes | `test_layering`, `test_imports`, `test_injection`, `test_settings`, `test_params`, `test_registry`, `test_geometry`, `test_multipliers` |
 | speed: nothing waits for the GPU or compiles late, the upload heap | `test_no_waits`, `test_warm_up`, `test_upload_heap`, `test_device` |
 
@@ -81,30 +87,35 @@ uv run python main.py              # from this folder; the same as python -m par
 - **Compare back to back**, alternating, against a copy of the other commit with that commit's own tools, never against numbers in a document: they vary by up to 1 ms from day to day, and more on the laptop when it is warm. At least 7 pairs for a difference below 3 %.
 - **Without a visible window** (`tools/_offscreen.py`): never call `window.show()`, it crashes. Read the image or the depth buffer every frame instead, or GGUI's work piles up until Level Zero runs out of resources. On a visible window don't read the image buffer outside `show()` (assertion abort).
 
-Milliseconds on the RTX 5090, 8192² mesh, 3840×2160, gravity, start rectangle, whole `App.frame` offscreen (`AUDIT.md` §14):
+Milliseconds on the RTX 5090, 8192² mesh, 3840×2160, gravity, start rectangle, whole `App.frame` offscreen with all cards (`AUDIT.md` §16):
 
 | Physics | Render | 1M | 100M |
 |---|---|---|---|
-| x1 | x1 | 9.0 | 15.4 |
-| x1 | x2 | 8.5 | 15.0 |
-| x2 | x1 | 4.6 | 9.8 |
-| x2 | x2 | 4.2 | 9.0 |
-| x4 | x1 | 3.9 | 6.5 |
+| x1 | x1 | 8.9 | 12.7 |
+| x1 | x2 | 8.2 | 13.0 |
+| x2 | x1 | 4.9 | 8.1 |
+| x2 | x2 | 4.1 | 8.0 |
+| x4 | x1 | 4.5 | 6.6 |
 
-At x1 the field solve is ~6 ms at any count; the particle pass is ~0.3 ms at 1M and most of the rest at 100M. With coarser meshes the hand-over of the 4K picture to GGUI is the limit. The Arc's numbers are in `AUDIT.md` §15 and older than the present picture.
+At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1M and most of the rest at 100M. With coarser meshes the hand-over of the 4K picture to GGUI is the limit. The Arc's numbers (`AUDIT.md` §15) are older than the present picture.
 
 ## Configuration (`config.json`)
 
 - `load_settings()` returns a frozen, checked `Settings`; only `app.py` calls it, there is no global one, and importing the package reads no file. For other values pass `dataclasses.replace(settings, ...)`. Anything wrong in the file, in any profile, raises one `ConfigError` that lists every problem.
-- **Profiles:** `profiles.<name>` overrides keys of the base sections. The name is `$PPS_PROFILE`, else the torch build's tag (`cuda`, `xpu`, `cpu`), read without importing torch. The base values are the laptop's: 2048² mesh with cells of 4 (an 8192-wide world), 2880×1800, at most 4M particles; that mesh fits its 16 MB last-level cache. `cuda` has an 8192² mesh with cells of 1 over the same world, 3840×2160, 100M.
+- **Profiles:** `profiles.<name>` overrides keys of the base sections. The name is `$PPS_PROFILE`, else the torch build's tag (`cuda`, `xpu`, `cpu`), read without importing torch. The base values are the laptop's: 2048² mesh with cells of 4 (an 8192-wide world), 2880×1800, at most 4M particles; that mesh fits its 16 MB last-level cache. `cuda` has an 8192² mesh with cells of 1 over the same world, 100M. Both machines take the size of the window from the monitor.
 - Keys that need an explanation:
+  - `WIDTH`, `HEIGHT`: a number, or `"auto"`: that of the main monitor (`monitor.py`), and the base value where that is not known. `Settings` holds the number.
+  - `UI_SCALE` (0.75 to 2): times the size that suits the height of the window, but no larger than everything fits (`ui/scale.fitting_scale`). What the user sets while the app runs is in `controls.ui_scale` and is not written to the file.
   - `FPS_TARGET`: a frame simulates 1/FPS_TARGET s at time scale 1, whatever the real rate. `FPS_CAP`: 0 is none, `null` the same as the target.
+  - `MOTION`: menus, messages and the help fade in within 0.12 s, and the colours of what the pointer is on change within 0.08 s (`ui/kit/tokens.Motion`); the camera glides. `false`: all of it at once.
   - `OVERLAP_FRAMES`: show each frame one late while the GPU computes the next. `"auto"`: with CUDA and the fused kernels, where it saves 0.9-1.6 ms (§13).
   - `INDEXED_IMAGE`: give the window 16-bit numbers and their colours instead of RGBA (`ggui_window`, §14). `"auto"`: with CUDA, where it saves 0.7-1.5 ms.
+  - `UI_COMPOSITOR`: what puts the cards over the picture. `"auto"`: our window's shader, or torch (`render/compose.py`) where there is none, with another version of Taichi. `"torch"`: always torch.
+  - `GLASS`: the picture shows through the cards, blurred (`render/glass.py`); otherwise they are darker and flat. `"auto"`: with CUDA and the mesh solver.
   - `HOLD_UPLOAD_HEAP`: without Resizable BAR, GGUI puts every image into a small CPU-visible GPU heap, which costs ~9 ms of a 4K frame. `build_app` fills that heap before the window exists, all but `LEAVE_FREE` (5 MiB; 3 and 7 are both worse, §13). Other programs cannot use it meanwhile.
   - `FFT_KERNEL`: `"auto"` takes the fused Taichi column kernel for 8192² on CUDA. It compiles for ~20 s on a machine's first start, then loads in ~1 s.
   - `SORT_INTERVAL`: steps between sorts by tile (12 with CUDA, 50 otherwise). `FIELD_INTERVAL`: steps that share one field (1). `UNDO_MEMORY_MB`: for undo and redo together, 17 bytes per particle and level.
-  - `PHYSICS_CELL_MULTIPLIER` (1, 2, 4, 8) and `RENDER_CELL_MULTIPLIER` (1, 2, 4): start values; the panel changes them. Lennard-Jones needs σ ≳ 20 cells.
+  - `PHYSICS_CELL_MULTIPLIER` (1, 2, 4, 8) and `RENDER_CELL_MULTIPLIER` (1, 2, 4): start values; the section Resolution changes them. Lennard-Jones needs σ ≳ 20 cells.
   - `nbody_sliders`: start values of single sliders for `SOLVER: "nbody"`. The mass of a scene is its number of particles, so 8,000 need 100 times the G of a million to move as fast.
   - `SOLVER`: `"pm"` or `"nbody"`, only at the start. N-body is O(N²): at most 25,000 particles; it starts with 8,000 so that there is room to paint. `NBODY_KERNEL: "torch"` is the reference, 30-100× slower.
 
@@ -112,11 +123,11 @@ At x1 the field solve is ~6 ms at any count; the particle pass is ~0.3 ms at 1M 
 
 ### Package (`particle_mesh/`)
 
-Layers, lowest first; a module imports only from its own or lower ones (`test_layering.py`): geometry → params → settings → view_state → runtime → kernels → physics → render → ui → app.
+Layers, lowest first; a module imports only from its own or lower ones, and in `ui` only what draws the cards knows them (`test_layering.py`): geometry → monitor → number_text → params → settings → view_state → runtime → kernels → physics → render → ui → app.
 
 | Module | Role |
 |---|---|
-| `geometry.py`, `params.py`, `settings.py`, `view_state.py` | `GridSpec` and `ViewSpec`; the parameter table; `Settings`; `ViewState` (what is shown and how) and `ViewWindow` (the part of the world on screen) |
+| `geometry.py`, `monitor.py`, `number_text.py`, `params.py`, `settings.py`, `view_state.py` | `GridSpec` and `ViewSpec`; how large the main monitor is; numbers as text, the only formatter; the parameter table; `Settings`; `ViewState` (what is shown and how) and `ViewWindow` (the part of the world on screen) |
 | `runtime/` | `bootstrap` (the only `ti.init`), `device` (`AsyncCounter`, `Readback`: device values without a wait), `upload_heap` |
 | `kernels/` | the `ParticleKernels` protocol and its two backends, the FFT convolution, grid operations, `launch` for every Taichi kernel |
 | `physics/engine.py`, `particles.py` | `SimulationEngine`: parameters, edits, `step`; `ParticleStore`: the arrays, sorting, parking |
@@ -124,18 +135,25 @@ Layers, lowest first; a module imports only from its own or lower ones (`test_la
 | `physics/strokes.py`, `spawner.py`, `orbits.py`, `scenes.py`, `history.py`, `outcome.py` | what the brush adds, where, and how fast it turns; start scenes; undo; what came of a request |
 | `render/mesh_renderer.py` | `MeshRenderer.render_particles`: the whole picture, for both solvers |
 | `render/density.py`, `tone.py`, `footprint.py`, `color_modes.py`, `exposure.py`, `follow.py`, `palettes.py`, `colormap.py` | from counts to colours: the curve, dots, hues, exposure |
-| `render/ggui_window.py` | the window with our shader for pictures of numbers, only for Taichi 1.7.4 |
-| `render/potential.py`, `arrows.py`, `legend.py`, `viewport.py`, `overlays.py`, `camera.py` | potential view, force arrows, legend bar, sampling the mesh, brush ring, camera |
+| `render/ggui_window.py`, `window_shader.py`, `spirv.py` | the window with our shader, only for Taichi 1.7.4: it looks up pictures of numbers and draws the user interface; how the image that it reads is laid out; the assembler |
+| `render/ui_tiles.py`, `glass.py`, `compose.py` | the cards for the shader, as tiles, and the blurred picture behind them; the same with torch, for other windows and as the reference of the tests |
+| `render/potential.py`, `arrows.py`, `legend.py`, `viewport.py`, `camera.py` | potential view, force arrows, legend, sampling the mesh, camera |
 | `render/frame_presenter.py`, `ggui_present.py` | from device image to window; the only use of Taichi's private canvas API |
-| `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `status.py` | everything the user can see, set and ask for, without a window |
-| `ui/input.py`, `gestures.py`, `painter.py`, `win32.py`, `panel.py`, `image_loader.py` | keys and mouse, who owns a drag, the brush, the window hook, the ImGui panel, images |
+| `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `readouts.py`, `menus.py` | everything the user can see, set and ask for, without a window |
+| `ui/scale.py` | how large the cards are in a window |
+| `ui/input.py`, `win32.py`, `router.py`, `canvas_layer.py` | what keys and mouse report, the window hook, which layer gets it, what the mouse does in the scene |
+| `ui/tools.py` | what the left button does, as a table: paint, erase, put a picture there, move the view. A `ToolUse` lasts from press to release and is one undo |
+| `ui/app_ui.py`, `screens/` | the cards on the screen as a layer of the router: what each holds, and where it is for every size of the window (`layout.py`; below 1600×900 and 1280×720 logical pixels some leave something out). For another UI scale `App` makes a second `AppUi`, paints it a little per frame, and then puts it in the place of the first. They read the tables through `ui/adapters.py` and hold no settings |
+| `ui/kit/` | our own widgets, painted with Pillow and NumPy: it knows nothing of the app |
+| `ui/start_screen.py` | the frame that stands while the kernels are compiled |
+| `ui/image_loader.py`, `pictures.py` | pictures that become particles: the thread that asks for a file, reads it and makes the points; and the picture in hand, whose points go into the scene in pieces, one per frame |
 | `app.py` | `build_app()`, `App.frame()` and `run()`, `main()` |
 
 Only `particle_mesh.kernels` imports the `taichi_*` modules. Importing never initialises Taichi: call `configure_torch_env()` and `init_taichi()` before you make an engine, and keep Taichi fields out of module scope.
 
 ### A frame (`App.frame`)
 
-Pending resolution change → input (commands, camera, brush) → paint or erase → `engine.step(dt, window)`, or `engine.refresh` while paused → `render_particles` (with the brush ring) → panel → `window.show()`. `App.run` adds the frame-rate cap. With the fused kernels, a step and its picture on the GPU are:
+Pending resolution change → input (commands, camera, brush) → paint or erase → `engine.step(dt, window)`, or `engine.refresh` while paused → `AppUi.draw`, which paints what has changed on the cards while the GPU steps → `render_particles`, with the cards and the brush ring → `window.show()`. `App.run` adds the frame-rate cap. With the fused kernels, a step and its picture on the GPU are:
 
 ```
 density of the current positions is already in the padded buffer (left there by the previous pass)
@@ -187,11 +205,11 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 
 **World:**
 - The boundary is open, the only one (the user's choice): what leaves the mesh is gone. Don't bring back wrapped FFTs or CIC indices, minimum images or unpadded smoothing. The CIC deconvolution stays, too.
-- One force law: every field kernel is the sampled potential of `Potential.attraction`, the N-body law, softening and screening included. G, the Coulomb constant, spring_k and ε only scale the field and act at once (`Potential.strength`). Range, softening and σ need a new kernel, built over four steps (`KernelBuild`); until then the old one stays in use.
+- One force law: every field kernel is the sampled potential of `Potential.attraction`, the N-body law, softening and screening included. G, the Coulomb constant, spring_k and ε only scale the field and act at once (`Potential.strength`). Range, softening and σ need a new kernel, built over seven steps (`KernelBuild`); until then the old one stays in use. Another force chosen by the user waits for its kernel, too (`Session.force`, `engine.prepare_potential`), and acts in one step when that is there. Any other edit makes it act at once first.
 - Anything cached that depends on the mesh has `engine.grid_version` in its key, never the solver, which would keep the old grids alive.
 - Friction is `exp(-friction·dt)`. Its default is 0: with any more, disks sink into themselves.
 - Lennard-Jones divides its force by the crowding, which only rises until the scene is erased or changed. That is why its brush paints crystals.
-- The gas's sound speed is relative to the scene's own speeds, and lowered where the time step is too long for it; the panel says so.
+- The gas's sound speed is relative to the scene's own speeds, and lowered where the time step is too long for it; its section says so.
 
 **Arrays:** grids are `[row=y, col=x]`; `density_grid` and `phi_scaled` are non-contiguous views, so Taichi gets the `(H, S)` buffers behind them. Pictures are `[x, y]`, packed RGBA8 int32, y = 0 at the bottom.
 
@@ -200,21 +218,26 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 - The viewport is measured in **render cells**, everything the user points at in screen pixels. Multiply a cell index by `view.cell` before you divide by the zoom, and test with multipliers 2 and 4: at 1 this kind of bug does not show.
 - A colour means particles per world unit squared, the same at every zoom and render multiplier; averages are taken in linear light. The more the densest places hold, the darker the middle of the ramp (`tone.DEEP`). The brightness is always the density, colour modes only add a hue. Few particles, or many from near by, are drawn as dots (a Gaussian blur of the counts). Those are brighter than their density says; the legend's numbers are not (`footprint.spread` returns the factor).
 - Exposure, colour scales and arrow lengths are measured on the picture, read back without a wait and followed smoothly. Whatever replaces all particles at once raises `engine.scene_version`, so that they jump instead.
-- Whoever changes a curve or a scale changes its `ColorScale` with it: `test_legend.py` compares bar and picture.
+- Whoever changes a curve or a scale changes its `ColorScale` with it: `test_legend.py` compares legend and picture.
 - Never write to an image after `FramePresenter.submit`: its copy is still running.
+
+- A picture that is handed to GGUI has to stay below 32 MiB: above that its staging buffer is made anew, and frames take over 100 ms. So a colour mode has at most `colormap.MAX_COLORS` colours, which go over as 16-bit numbers. With all cards a window of 5120×2880 is over it.
+- The driver holds up GGUI once, for 5 to 10 ms, after 210 to 250 submissions. `ggui_present.pass_the_stall` gets that over with under the start card.
+- The view of the start (`Session.reset_view`) shows all of `StartScene.extent` between the cards, so its zoom is below 1 with them (0.89 at 1920×1080). For a comparison of frame times set the zoom on both sides.
 
 **Input:**
 - A key and a button both run a command (`commands.run`). Presses come from the Win32 hook if there is one (`ui/win32.py`: wheel, all keys, modifiers, text), else from `KeyEdges`, never from both. GGUI itself knows only a-z, the arrows, Esc, Tab, Return, Backspace, Space, left Shift and left Ctrl, so every command with keys needs one of those.
-- A gesture belongs to its press: what was under the cursor and which modifiers were held when the button went down decide until it is released.
-- ImGui lets the user move the panel without telling us: `gestures.PanelGuard` makes it a new window in its old place after a press on its title bar or corner. A drag by its empty background goes unnoticed; M twice repairs that.
-- A mesh switch can block for a second, so the panel only leaves a `ResolutionRequest`: the next frame says so, and the one after does it.
-- Nothing fails silently: edits return an `Outcome` with a sentence for the user, and a command that is not possible says why.
+- `Router` gives every press to one layer: the cards (`AppUi`) or the scene (`CanvasLayer`). A drag belongs to its press: the layer under the cursor and the modifiers held when the button went down decide until all buttons are up. A layer that wants all keys (an open number field) gets the next press wherever it is, and a press in the scene takes the keys from the cards. A message is in the way of a press, but not of a drag. A held arrow key zooms only while `router.free` says that no layer wanted it; never look at the held state itself.
+- Painting a card takes time, so nothing on it is painted twice and no frame paints for more than `app_ui.BUDGET`: a new layout is painted in pieces while the old one stays, and only what changed is handed over. A widget says what it looks like in `look()`; whatever it draws must be part of that. Text that does not fit is cut, and `test_screens.py` fails for it.
+- A mesh switch can block for a second, so the buttons only leave a `ResolutionRequest`: the next frame says so, and the one after does it.
+- Nothing fails silently: edits return an `Outcome` with a sentence for the user, and a command that is not possible says why. A parameter that does nothing at the moment is a row of `adapters.IDLE` with the reason: its slider is grey.
 
 ## Known issues
 
 - Nothing of the present picture, brush and gas has run on the Intel Arc. Its path (torch kernels, serial frames) is tested on the desktop only. Frame times were never measured in a visible window.
-- N-body frames take 0.4 ms more at 4K than when they were drawn as circles (4.2 instead of 3.8 ms at 8,000 particles), because a whole picture is handed over.
-- In thin scenes that are drawn as dots, the default 1M scene among them, the picture gets darker between zoom 1 and 2 (3.5 times for an even patch).
+- With 8,000 bodies the cards take 0.4 ms more per frame than ImGui did, and 0.5 ms with 1M particles and physics x4: there the CPU is the limit (§16).
+- Scenes of a few 100,000 particles get darker beyond zoom 5 (to a quarter at zoom 32 for 200,000), because only single dots are left in view.
 - At 16M particles and more with gravity the gas is weaker than asked, because of the time step.
 - Below about two cells the mesh's force is too weak and its direction a few percent off.
-- The ends of `AUDIT.md` §12 to §14 list what else is known, and ideas for more speed.
+- The window does not react while kernels are compiled: ~20 s on a machine's first start.
+- The ends of `AUDIT.md` §12, §13, §14 and §16 list what else is known, and ideas for more speed.

@@ -135,7 +135,7 @@ def bench_frame(scene, frames, warmup):
 
 
 def bench_app(n, frames, settings, upload_heap):
-    """Milliseconds of every App.frame (input, step, render, overlays, ImGui panel) on an offscreen window."""
+    """Milliseconds of every App.frame (input, step, cards, render) on an offscreen window."""
     # Not read back: the frame is built and uploaded, but not drawn, which is where the measurement ends
     window = functools.partial(OffscreenWindow, read_back=False, drawn=False)
     app = build_app(dataclasses.replace(settings, initial_particles=n, nbody_initial_particles=n, start_scene="rectangle",

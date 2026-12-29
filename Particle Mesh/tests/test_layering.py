@@ -2,6 +2,7 @@
 Architecture rules for the particle_mesh package, checked statically (AST) so a violation fails fast:
 - a module imports only from its own layer or lower ones (LAYERS);
 - only particle_mesh.kernels imports the Taichi kernel modules (taichi_*);
+- in ui, only what draws the cards knows them and their widgets;
 - ti.init / ti.reset appear only in particle_mesh.runtime.bootstrap;
 - public functions and methods have type hints, those that Taichi compiles excepted.
 """
@@ -13,7 +14,9 @@ import pytest
 PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG_DIR = os.path.join(PM_DIR, "particle_mesh")
 # Lowest first. __main__ only starts the app
-LAYERS = ("geometry", "params", "settings", "view_state", "runtime", "kernels", "physics", "render", "ui", "app", "__main__")
+LAYERS = ("geometry", "monitor", "number_text", "params", "settings",
+          "view_state", "runtime", "kernels", "physics", "render", "ui", "app",
+          "__main__")
 
 
 def _package_modules():
@@ -56,6 +59,32 @@ def test_layering(module, path):
             if isinstance(node, ast.Attribute) and node.attr in ("init", "reset") \
                     and isinstance(node.value, ast.Name) and node.value.id == "ti":
                 pytest.fail(f"{module} calls ti.{node.attr} (only runtime.bootstrap may)")
+
+
+@pytest.mark.parametrize("module,path", [row for row in MODULES if row[0].startswith("particle_mesh.ui.screens")],
+                         ids=lambda value: value.rsplit(".", 1)[-1] if value.startswith("particle_mesh") else "")
+def test_the_cards_know_only_the_tables(module, path):
+    """What a card shows comes from a table or the session, never from what computes it."""
+    for name in _imports(ast.parse(open(path, encoding="utf-8").read())):
+        assert not name.startswith(("particle_mesh.kernels", "particle_mesh.runtime", "torch", "taichi")), name
+        if name.startswith("particle_mesh.physics."):
+            assert name.split(".")[2] in ("registry", "scenes"), name
+
+
+WIDGETS = "ui", "panel", "widgets", "popovers", "floating", "surface", "painter"          # of particle_mesh.ui.kit
+DRAWS = "app_ui", "start_screen", "screens", "kit"                                       # of particle_mesh.ui
+
+
+@pytest.mark.parametrize("module,path", [row for row in MODULES if row[0].startswith("particle_mesh.ui.")
+                                         and row[0].split(".")[2] not in DRAWS],
+                         ids=lambda value: value.rsplit(".", 1)[-1] if value.startswith("particle_mesh") else "")
+def test_the_tables_know_no_card(module, path):
+    """Keys, commands and scripts work without any."""
+    for name in _imports(ast.parse(open(path, encoding="utf-8").read())):
+        parts = name.split(".")
+        if parts[:2] == ["particle_mesh", "ui"]:
+            assert parts[2] not in ("app_ui", "start_screen", "screens"), name
+            assert parts[2] != "kit" or parts[3] not in WIDGETS, name
 
 
 def _public_functions(body):

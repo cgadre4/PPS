@@ -1,11 +1,14 @@
 """
 Building the field kernel of the PM solver in stages. On the 8192 mesh that takes 17 ms in all, too much for one frame, so
-while a parameter is being dragged every frame does one stage (4 to 6 ms) and the solves go on with the old kernel.
+while a parameter is being dragged, or another force has been chosen, every frame does one stage (2 to 3 ms) and the solves
+go on with the old kernel.
 """
 import torch
 
 from particle_mesh.physics.potentials import PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential
+
+STAGES = 7              # calls of KernelBuild.advance
 
 
 class KernelBuild:
@@ -18,6 +21,10 @@ class KernelBuild:
         self.potential, self.params, self.deconvolved = potential, params, max_gain is not None
         self.kernel: torch.Tensor | None = None
         self._stages = _stages(manager, potential, params, scale, max_gain)
+
+    def is_for(self, potential: Potential, params: ForceParams, deconvolved: bool) -> bool:
+        """Whether it makes the kernel of this force law, in its present shape."""
+        return (self.potential.key, self.params, self.deconvolved) == (potential.key, potential.shape(params), deconvolved)
 
     def advance(self) -> bool:
         """Do the next stage. Returns whether that was the last one."""
@@ -35,17 +42,20 @@ class KernelBuild:
 def _stages(manager, potential, params, scale, max_gain):
     """Yields None after each stage but the last, and then the kernel. Not a method: its frame would hold on to the
     KernelBuild, and one that is dropped halfway would keep its grids (0.5 GB at 8192^2) until Python looks for cycles."""
-    half = manager.isolated_size // 2 + 1
-    table = manager.radial_potential(potential, params)
+    size = manager.isolated_size
+    half = size // 2 + 1
+    table = manager.radial_potential(potential, params)         # takes the CPU as long as many rows take the GPU
     rows = torch.empty((half, half), device=manager.device)
-    manager.sample_rows(table, rows, 0, half // 2)
-    yield None
-    manager.sample_rows(table, rows, half // 2, half)
-    yield None
-    kernel = manager.transform_columns(rows)
+    for start, end in ((0, half // 6), (half // 6, half * 2 // 3), (half * 2 // 3, half)):
+        manager.sample_rows(table, rows, start, end)
+        yield None
+    kernel = torch.empty((size, half), device=manager.device)   # (ky, kx)
+    for start, end in ((0, half // 2), (half // 2, half)):
+        manager.transform_columns(rows, kernel, start, end)
+        yield None
     del rows
-    yield None
     kernel.mul_(scale)
     if max_gain is not None:
         manager.deconvolve(kernel, max_gain)
-    yield kernel
+    yield None
+    yield kernel                # by itself, because the convolution makes a copy of its own in this frame
