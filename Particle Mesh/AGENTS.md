@@ -205,7 +205,7 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 
 **World:**
 - The boundary is open, the only one (the user's choice): what leaves the mesh is gone. Don't bring back wrapped FFTs or CIC indices, minimum images or unpadded smoothing. The CIC deconvolution stays, too.
-- One force law: every field kernel is the sampled potential of `Potential.attraction`, the N-body law, softening and screening included. G, the Coulomb constant, spring_k and ε only scale the field and act at once (`Potential.strength`). Range, softening and σ need a new kernel, built over four steps (`KernelBuild`); until then the old one stays in use.
+- One force law: every field kernel is the sampled potential of `Potential.attraction`, the N-body law, softening and screening included. G, the Coulomb constant, spring_k and ε only scale the field and act at once (`Potential.strength`). Range, softening and σ need a new kernel, built over seven steps (`KernelBuild`); until then the old one stays in use. Another force chosen by the user waits for its kernel, too (`Session.force`, `engine.prepare_potential`), and acts in one step when that is there. Any other edit makes it act at once first.
 - Anything cached that depends on the mesh has `engine.grid_version` in its key, never the solver, which would keep the old grids alive.
 - Friction is `exp(-friction·dt)`. Its default is 0: with any more, disks sink into themselves.
 - Lennard-Jones divides its force by the crowding, which only rises until the scene is erased or changed. That is why its brush paints crystals.
@@ -221,12 +221,16 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 - Whoever changes a curve or a scale changes its `ColorScale` with it: `test_legend.py` compares legend and picture.
 - Never write to an image after `FramePresenter.submit`: its copy is still running.
 
+- A picture that is handed to GGUI has to stay below 32 MiB: above that its staging buffer is made anew, and frames take over 100 ms. So a colour mode has at most `colormap.MAX_COLORS` colours, which go over as 16-bit numbers. With all cards a window of 5120×2880 is over it.
+- The driver holds up GGUI once, for 5 to 10 ms, after 210 to 250 submissions. `ggui_present.pass_the_stall` gets that over with under the start card.
+- The view of the start (`Session.reset_view`) shows all of `StartScene.extent` between the cards, so its zoom is below 1 with them (0.89 at 1920×1080). For a comparison of frame times set the zoom on both sides.
+
 **Input:**
 - A key and a button both run a command (`commands.run`). Presses come from the Win32 hook if there is one (`ui/win32.py`: wheel, all keys, modifiers, text), else from `KeyEdges`, never from both. GGUI itself knows only a-z, the arrows, Esc, Tab, Return, Backspace, Space, left Shift and left Ctrl, so every command with keys needs one of those.
 - `Router` gives every press to one layer: the cards (`AppUi`) or the scene (`CanvasLayer`). A drag belongs to its press: the layer under the cursor and the modifiers held when the button went down decide until all buttons are up. A layer that wants all keys (an open number field) gets the next press wherever it is, and a press in the scene takes the keys from the cards. A message is in the way of a press, but not of a drag. A held arrow key zooms only while `router.free` says that no layer wanted it; never look at the held state itself.
 - Painting a card takes time, so nothing on it is painted twice and no frame paints for more than `app_ui.BUDGET`: a new layout is painted in pieces while the old one stays, and only what changed is handed over. A widget says what it looks like in `look()`; whatever it draws must be part of that. Text that does not fit is cut, and `test_screens.py` fails for it.
 - A mesh switch can block for a second, so the buttons only leave a `ResolutionRequest`: the next frame says so, and the one after does it.
-- Nothing fails silently: edits return an `Outcome` with a sentence for the user, and a command that is not possible says why.
+- Nothing fails silently: edits return an `Outcome` with a sentence for the user, and a command that is not possible says why. A parameter that does nothing at the moment is a row of `adapters.IDLE` with the reason: its slider is grey.
 
 ## Known issues
 

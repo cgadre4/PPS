@@ -812,7 +812,7 @@ Against the branch itself:
 | The exposure is dragged, which changes the picture, its glass and the legend, too | +0.90 [+0.77, +0.99] / +1.29 [+1.24, +1.53] | ≤ +0.6: **missed** |
 | Menu, tooltip or help open, both | −0.09 to +0.11 | ≤ +0.6: met |
 
-Peak memory is that of `master` (torch: 6.14 GB at 1M, 8.62 GB at 100M). The first frame of the scene comes 5.0 to 5.2 s after the start (4.8 s; target 5.1: met by the median, 5.05). The suite takes 45 to 49 s (2,059 tests), the actions 144 to 162 s.
+Peak memory is that of `master` (torch: 6.14 GB at 1M, 8.62 GB at 100M). The first frame of the scene comes 5.0 to 5.2 s after the start (4.8 s; target 5.1: met by the median, 5.05). The suite takes 45 to 54 s (2,109 tests at the end), the actions 144 to 170 s.
 
 ### Faster steps
 
@@ -860,7 +860,7 @@ What they cost over the panel is in the table of the results.
 
 - **While nothing is done** the cards take turns: each is asked in one of 4 frames whether it shows something else now. To ask all of them in every frame took 0.15 ms, now it is 0.09. Within one run, open cards cost 0.06 ms more than hidden ones with 8,000 bodies, so most of the 0.36 are not explained by what the cards do.
 - **A change of the layout** is painted within 2 ms per frame, what the click itself took included, and shows when all of it is ready: after 20 to 60 ms, and 60 to 300 after a change of the force (the longer times probably because the legend is read again only every 0.25 s). A card behind it stays as it was until then. The interface then takes 2 to 5 ms in a frame. The target was no frame more than 4 ms over the median. Menus, folds, messages and the overlay keep it at 1M (2.9 at most). With 8,000 bodies menus, messages and the overlay do (3.1 to 3.6), but a fold takes 4.1 to 5.1 and all panels at once 4.5 when they come and 6.0 when they go: **missed**. All panels come and go piece by piece, over 15 to 22 frames, see the end.
-- **A change of the force** misses it with the mesh solver: one frame is 18 to 23 ms longer, and was up to 27 in earlier runs. 9 to 13 ms of that are the CPU's part of the new kernel, made by the same code as in `master`, about 5 are waited for when the picture is shown, and the rest is the interface. With N-body the first change to Coulomb, which gives out charges, is 9 ms over, the others 4 to 7.
+- **A change of the force** missed it with the mesh solver by far, see "After the second review". With N-body the first change to Coulomb, which gives out charges, is 9 ms over, the others 4 to 7.
 - **Menu, messages and overlay** are at their full strength 127 to 143 ms after the click at 1M (target 150), of which 120 are the fade.
 
 ### The first seconds
@@ -937,17 +937,47 @@ The window gets one image of 32-bit texels, two 16-bit colour numbers in each, a
 | More gain instead of larger dots for zooming in | The middle of a dot is at the end of the curve already. |
 | Painting a card in the frame of its click | 17 to 23 ms for the settings, 32 for the help. In pieces, no frame takes 4 ms more than the median at 1M. |
 
+### After the second review
+
+What a second review of speed and interface found, and what became of it. Differences are those of alternating pairs of runs.
+
+| | Before | Now |
+|---|---|---|
+| The slow frame near frame 80 (12 pairs, 1M) | 11 of 12 runs, 11 to 14 ms | 0 of 12 |
+| Colour mode "Direction" at 4K: time over the usual frame after the switch (5 pairs) | 501 to 984 ms, frames over 100 ms | 38 to 166 ms, none over 100 ms |
+| the same, a frame at 1M / 100M / N-body, 8,000 | 13.6 / 23.3 / 9.4 ms | 12.1 / 21.9 / 6.0 ms |
+| Another force, undo and redo of it, 1M: the worst frame over the usual one (3 pairs) | +6 to +13 ms | mostly +3 to +7, the first of a session +8 to +10 |
+| The softening is dragged, 1M: a frame over the usual one | +4.5 to +4.8 ms | +2.2 to +2.6 ms |
+| The first stroke of the brush, N-body, 8,000 (4 pairs) | +10.7 to +12.8 ms | +0.7 to +1.4 ms |
+| the same with the mesh, 1M | +4.8 to +6.4 ms | +3.0 to +3.7, once +9.0 |
+
+- **The slow frame** is a stall in the driver after 210 to 250 submissions to the graphics queue, whatever is in them. The start card now makes 256 tiny ones, about 40 ms.
+- **"Direction"** had 524,288 colours, so its picture went over as colours, more than 32 MiB at 4K. It has 36 hues in 7 steps now and an ordered dither, which keeps the colours exact on average.
+- **Another force** is built in seven stages, one per frame, while the old one goes on.
+- **The view of the start** shows both galaxies between the cards. That costs no time: 9.12 against 9.43 ms at 1M (5 pairs), 14.25 against 14.47 at 100M (3), 5.16 against 5.14 with 8,000 bodies (8), medians of the runs, zoom 0.91 against 1.
+- **Far zoomed in** particles were squares with cut edges, because their disc was wider than the largest patch that is drawn for one. They are round at every zoom now.
+- **What does nothing is grey**, with the reason in its help: exposure and contrast in the potential view, density and spray rate for the Lennard-Jones crystal, palettes for fixed colours. For directions and charges that is not quite the whole truth: a palette makes their sparse places brighter or darker by 1 to 11 levels of 255 on average, against 46 to 83 with the density.
+- **Start-up** takes 0.08 s longer at 1M than before these changes (5 pairs) and 0.15 s with N-body. On the same day the first frame of the scene came after about 5.5 s, and after 5.0 s with `master`: the target of 5.1 s was **missed**.
+
+Against `master` once more, 9 pairs, zoom 1 on both sides, on a day when the machine was slower for both:
+
+| | `master` | Branch | Difference | Slowest of the 100 frames |
+|---|---|---|---|---|
+| 1M | 9.71 ms | 9.14 ms | −0.48 [−1.72, −0.25] | 18.7 → 12.3 ms |
+| 100M | 17.79 ms | 15.06 ms | −2.73 [−3.14, −2.48] | 24.8 → 22.3 ms |
+| N-body, 8,000 | 5.57 ms | 5.86 ms | +0.34 [−0.43, +1.39]: **missed** | 14.3 → 9.9 ms |
+
 ### What is left
 
 - **N-body with 8,000 particles** takes 0.36 ms more than with the ImGui panel and 1.1 ms more while a slider is dragged. There the CPU is what a frame waits for. Most of the 0.36 are not explained by what the cards do.
 - **1M with physics x4** takes 0.5 ms more than before, with x2 0.3 ms, see the table above.
 - **Hiding all panels at 4K** wipes them away from the top in bands, 300,000 pixels per frame, and for these 0.15 s force arrows lie over what is left. A way to empty tiles without looking at their pixels would do it in one frame.
 - **A slider that changes the picture** (exposure) costs 0.9 ms a frame at 1M while it is dragged.
-- **Another force** makes one frame 18 to 23 ms longer at 1M, see above.
-- **One frame of about 13 ms** once per session, near frame 80 (68 in `master`): GGUI takes 10 ms longer to accept the image (`ggui_present.draw_host_image`), always at the same frame, whatever the program does. What it does then has not been looked for in Taichi.
+- **The first change of the force** in a session still makes one frame 8 to 10 ms longer at 1M, because torch asks the driver for about 1 GB more. Reserving that at the start would cost everybody the memory.
+- **A window of 5120×2880** with all cards needs an image of more than 32 MiB, and then single frames take about 130 ms. Without the help in the atlas, and with less room to grow, it is 31.8 MiB, but opening the help would pass the limit again. The way out is an image for the interface of its own.
 - **Single particles** are faint at render x2 and x4 in dense scenes (contrast 2.4 and 1.4 at 1M and zoom 0.48).
 - **The rail of tools** has room for two more. A third lies over the card of the tool's settings at 1100×620, and at 3840×2160 with `UI_SCALE` 2. Tools that push particles should be the choices of one tool, as the ways to paint are, or the rail needs a second column.
 - **The help** lists the keys of the potential and the force arrows with the exact solver, too, which has neither.
 - **The quit question** is not asked when the window is closed with X or Alt+F4.
-- **The settings scroll** at 1920×1080 when all sections are open.
+- **The settings scroll** at 1280×720 even with three sections folded, and at 1920×1080 when all are open.
 - **Not tested:** the Intel Arc, a visible window, the file dialog of Windows, and input by hand.
