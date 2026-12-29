@@ -34,7 +34,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | ![Two galaxies after their first meeting](docs/galaxies.jpg) | ![The same a little later, coloured by direction](docs/direction.jpg) |
 | 16 million particles: two galaxies have fallen past each other | A little later, coloured by the direction of motion |
 | ![The potential with contour lines and force arrows](docs/potential.jpg) | ![8,000 particles with exact forces](docs/exact.jpg) |
-| Their potential with contour lines, and the forces | 8,000 particles with exact forces, coloured by speed |
+| The potential with contour lines, and the forces | 8,000 particles with exact forces, coloured by speed |
 
 ### Controls
 
@@ -74,10 +74,16 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Esc | **Cancel or close**. End a drag, or close what is open; twice in a row: quit |
 | Ctrl+Q | **Quit**. Close the program. If you have changed the scene, it asks once |
 
-Around the scene are, at the top, the scene to start from, undo, the time, and what is shown; on the left the tools; on the right the forces, gas, colours and resolution; and at the bottom the numbers of the
-simulation, the settings of the tool, and what the colours stand for. A click on the numbers shows all of them. The frame rate cap
-and the size of buttons and texts are behind the three dots. A small window leaves some of this out: clear and restart are
-behind the three dots then, too.
+Around the scene are:
+
+- at the top the scene to start from, undo, the time, and what is shown;
+- on the left the tools;
+- on the right the forces, gas, colours and resolution;
+- at the bottom the numbers of the simulation, the settings of the tool, and what the colours stand for. A click on the
+  numbers shows all of them.
+
+The frame rate cap and the size of buttons and texts are behind the three dots. In a small window, clear and restart are
+there, too.
 
 Drag a slider, or click its number to type one. A double click sets the default, and Shift makes a drag finer. Rest the
 pointer on anything to read what it does.
@@ -113,11 +119,11 @@ without a visible window, so the real ones may differ. 8.3 ms are 120 frames per
 
 | Physics | Render | 1 million | 100 million |
 |---|---|---|---|
-| x1 | x1 | 9.0 | 15.4 |
-| x1 | x2 | 8.5 | 15.0 |
-| x2 | x1 | 4.6 | 9.8 |
-| x2 | x2 | 4.2 | 9.0 |
-| x4 | x1 | 3.9 | 6.5 |
+| x1 | x1 | 8.9 | 12.7 |
+| x1 | x2 | 8.2 | 13.0 |
+| x2 | x1 | 4.9 | 8.1 |
+| x2 | x2 | 4.1 | 8.0 |
+| x4 | x1 | 4.5 | 6.6 |
 
 ### Settings
 
@@ -147,11 +153,11 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 ### More
 
 `Particle Mesh/AGENTS.md` describes the architecture, the tests and the benchmark tools. `Particle Mesh/AUDIT.md` holds
-what was measured and tried.
+what was measured and tried, `docs/audit-early.md` the first audit of it.
 
 ```bash
 cd "Particle Mesh"
-uv run pytest              # about a minute
-uv run pytest -m actions   # two minutes: everything a user can do, and 1,500 random actions
+uv run pytest              # about 45 s on the desktop
+uv run pytest -m actions   # two and a half minutes: everything a user can do, and 1,500 random actions with each solver
 uv run ruff check
 ```
