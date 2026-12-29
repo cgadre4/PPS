@@ -1,0 +1,322 @@
+"""Momentum and energy of the whole scene: against exact values, and what counts as a change made on purpose."""
+import itertools
+import math
+
+import numpy as np
+import pytest
+import torch
+
+from particle_mesh.physics import conservation
+from particle_mesh.physics.conservation import INTERVAL, SETTLING_STEPS, Conservation, measure, read
+from support import CS, DEVICE, WORLD_H, WORLD_W
+
+DT = 1.0 / 120.0
+CX, CY = WORLD_W / 2, WORLD_H / 2
+BOTH = pytest.mark.parametrize("solver", ["pm", "nbody"])
+
+
+def bodies(make_engine, solver, places, velocities, masses=None, potential="gravity", shift=(0.0, 0.0), **params):
+    """An engine with these particles, relative to the middle of the world plus `shift`, that has made one step."""
+    engine = make_engine(0, solver)
+    engine.set_potential(potential)
+    for key, value in params.items():
+        engine.set_param(key, value)
+    engine.precompute_kernel()
+    n = len(places)
+    engine.pos[:n] = torch.tensor(places, device=DEVICE) + torch.tensor([CX + shift[0], CY + shift[1]], device=DEVICE)
+    engine.vel[:n] = torch.tensor(velocities, device=DEVICE)
+    engine.masses[:n] = 1 if masses is None else torch.tensor(masses, dtype=torch.int8, device=DEVICE)
+    engine.num_active = n
+    engine.step(DT)
+    return engine
+
+
+def totals(engine, dt=DT, stride=1):
+    return read(measure(engine, dt, stride).wait())
+
+
+def end_of_table(engine):
+    """Where the potential is zero."""
+    return engine.grid.isolated_size // 2 * engine.grid.cell_size * math.sqrt(2.0)
+
+
+def average(make_engine, solver, *args, **values):
+    """The Totals of bodies() averaged over four places within a cell. On the mesh a particle's pull on itself is a quadratic
+    function of its place, along either axis, and these are the places that give the exact mean of one."""
+    found = []
+    for shift in itertools.product((-CS / math.sqrt(12.0), CS / math.sqrt(12.0)), repeat=2):
+        engine = bodies(make_engine, solver, *args, shift=shift, **values)
+        found.append(totals(engine))
+        if solver == "nbody":
+            break
+    return engine, found[0]._replace(potential=np.mean([one.potential for one in found]))
+
+
+@BOTH
+def test_two_bodies(make_engine, solver):
+    """At the start of the step: d = 400 apart, and half a step of their pull faster than they were made."""
+    g, d, soft = 50.0, 400.0, 1.5
+    engine, found = average(make_engine, solver, [[-200.0, 0.0], [200.0, 0.0]], [[0.0, 30.0], [0.0, -10.0]], gravity=g)
+    pull = g * d / (d * d + soft * soft)
+    assert found.particles == 2
+    assert found.momentum == pytest.approx((0.0, 20.0), abs=1e-3)
+    assert found.angular == pytest.approx(-200.0 * 30.0 - 200.0 * 10.0, rel=0.02)       # not exactly about the middle
+    speeds = [math.hypot(pull * DT / 2.0, v) for v in (30.0, 10.0)]
+    assert found.kinetic == pytest.approx(sum(v * v for v in speeds) / 2.0, rel=1e-4)
+    assert found.motion == pytest.approx(sum(speeds), rel=1e-4)
+    exact = g * 0.5 * math.log((d * d + soft * soft) / (end_of_table(engine) ** 2 + soft * soft))
+    assert found.potential == pytest.approx(exact, rel=1e-3)
+    assert (found.fastest, found.typical) == pytest.approx((10.0, 10.0), rel=0.01)        # of two, the lower one
+
+
+@BOTH
+def test_two_charges(make_engine, solver):
+    """Opposite charges attract each other, so together they have less energy than apart; equal ones have more."""
+    for sign in (1, -1):
+        engine, found = average(make_engine, solver, [[-200.0, 0.0], [200.0, 0.0]], [[0.0, 0.0]] * 2, [1, sign], "coulomb",
+                                coulomb=50.0)
+        assert found.potential == pytest.approx(sign * 50.0 * math.log(end_of_table(engine) / 400.0), rel=1e-3)
+        assert found.kinetic == pytest.approx((50.0 / 400.0 * DT / 2.0) ** 2, rel=0.01)
+
+
+@pytest.mark.parametrize("potential", ["gravity", "harmonic", "coulomb"])
+def test_a_lone_particle_has_no_energy(make_engine, potential):
+    """Its pull on itself is taken off: exactly, on average over its places in a cell."""
+    engine, found = average(make_engine, "pm", [[0.0, 0.0]], [[0.0, 0.0]], None, potential)
+    solver = engine.pm_solver
+    own = 0.5 * solver.phi_unit * solver.strength * float(solver.phi_scaled.abs().max())
+    assert abs(found.potential) < 2e-4 * own
+
+
+def test_the_solvers_agree(make_engine):
+    found = {}
+    for solver in ("pm", "nbody"):
+        engine = make_engine(3000, solver)
+        engine.set_param("gravity", 100.0)
+        engine.step(DT)
+        found[solver] = totals(engine)
+    pm, exact = found["pm"], found["nbody"]
+    assert pm.potential == pytest.approx(exact.potential, rel=1e-3)
+    assert pm.kinetic == pytest.approx(exact.kinetic, rel=0.02) and pm.typical == pytest.approx(exact.typical, rel=0.02)
+
+
+def test_every_third_particle_is_enough(make_engine):
+    engine = make_engine(100_000)
+    engine.step(DT)
+    some, everyone = totals(engine, stride=3), totals(engine)
+    assert some.particles == everyone.particles == 100_000
+    assert some.kinetic == pytest.approx(everyone.kinetic, rel=0.02)
+    assert some.potential == pytest.approx(everyone.potential, rel=0.02)
+
+
+@BOTH
+def test_a_collapse_keeps_momentum_and_energy(make_engine, solver):
+    engine = make_engine(20_000 if solver == "pm" else 2000, solver)
+    engine.set_param("gravity", 0.64e6 / engine.num_active)
+    engine.step(DT)
+    before, fastest = totals(engine), 0.0
+    for i in range(240):
+        engine.step(DT)
+        if i % 60 == 59:
+            now = totals(engine)
+            assert math.dist(now.momentum, before.momentum) < 0.01 * now.motion
+            assert abs(now.kinetic + now.potential - before.kinetic - before.potential) < 0.05 * now.kinetic
+            fastest = max(fastest, now.kinetic)
+    assert now.particles == engine.num_active and fastest > 100.0 * before.kinetic
+
+
+def test_a_large_scene_is_only_sampled(make_engine, monkeypatch):
+    """Every particle of 100 million would take the GPU an eighth of a second."""
+    monkeypatch.setattr(conservation, "SAMPLED_FROM", 1000)
+    engine, watch, looked = make_engine(4500), Conservation(), []
+    corners = engine.pm_solver.corners
+    monkeypatch.setattr(engine.pm_solver, "corners", lambda pos: looked.append(len(pos)) or corners(pos))
+    for i in range(SETTLING_STEPS + 2):
+        engine.step(DT)
+        watch.update(engine, float(i))
+    assert looked and set(looked) == {900}
+    assert watch.latest.particles == 4500
+    assert watch.latest.motion == pytest.approx(totals(engine).motion, rel=0.05)
+
+
+def test_an_empty_scene(make_engine):
+    engine = make_engine(0)
+    assert totals(engine) == (0, (0.0, 0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    watch = Conservation()
+    watch.update(engine, 0.0)
+    assert watch.latest is None and watch.drift is None and watch.left == 0 and watch.text == ""
+
+
+# ---- the baseline
+
+@pytest.fixture
+def run(make_engine):
+    """run(steps): lets a scene and its Conservation go on, a tenth of a second of the clock per step."""
+    class Run:
+        def __init__(self):
+            self.engine = make_engine(2000)
+            self.engine.set_param("gravity", 100.0)
+            self.watch, self.now = Conservation(), 0.0
+
+        def __call__(self, steps):
+            for _ in range(steps):
+                self.engine.step(DT)
+                self.now += 0.1
+                self.watch.update(self.engine, self.now)
+
+        def settle_down(self):
+            """Until there is a baseline and a later measurement."""
+            self(SETTLING_STEPS + 2 * round(INTERVAL / 0.1) + 2)
+            assert self.watch.drift is not None
+            return self.watch._baseline
+    return Run()
+
+
+def test_the_comparison(run):
+    baseline = run.settle_down()
+    assert baseline.particles == 2000 and run.watch.latest is not baseline and run.watch.left == 0
+    drift = run.watch.drift
+    assert abs(drift.energy) < 1.0 and drift.momentum < 0.5
+    assert run.watch.text == f"Energy {drift.energy:+.2f} %, momentum {drift.momentum:.2f} %"
+    run(10)
+    assert run.watch._baseline is baseline
+
+
+def test_it_measures_twice_a_second_and_not_while_nothing_moves(run, monkeypatch):
+    run.settle_down()
+    measured = []
+    monkeypatch.setattr(conservation, "_Measurement", lambda *a: measured.append(a) or pytest.fail("not now"))
+    run.watch._measured = run.now + 0.01        # less than INTERVAL ago from here on
+    run(4)
+    for _ in range(100):                        # paused
+        run.now += 1.0
+        run.watch.update(run.engine, run.now)
+    assert not measured
+
+
+CHANGES = {
+    "painting": lambda e, w: e.add_disk(CX, CY, 100.0, 50),
+    "erasing": lambda e, w: (e.remove_particles(CX, CY, 100.0), w.edited()),
+    "clear": lambda e, w: (e.clear(), e.add_disk(CX, CY, 500.0, 1000)),
+    "restore": lambda e, w: e.restore(e.snapshot()),
+    "another force": lambda e, w: e.set_potential("harmonic"),
+    "gravity": lambda e, w: e.set_param("gravity", 50.0),
+    "range": lambda e, w: e.set_param("gravity_range", 500.0),
+    "softening": lambda e, w: e.set_param("softening_length", 5.0),
+    "gas": lambda e, w: e.set_pressure_model("isothermal"),
+    "friction": lambda e, w: e.set_param("friction", 0.1),
+    "uniform field": lambda e, w: e.set_param("uniform_gravity_mag", 10.0),
+    "cells": lambda e, w: e.set_physics_multiplier(2),
+}
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_changes_on_purpose_start_it_again(run, change):
+    before = run.settle_down()
+    CHANGES[change](run.engine, run.watch)
+    run(1)
+    assert run.watch._baseline is None and run.watch.drift is None and run.watch.text == ""
+    run(SETTLING_STEPS - 1)
+    assert run.watch._baseline is None
+    run(2 * round(INTERVAL / 0.1) + 2)
+    assert run.watch._baseline not in (None, before)
+    drift = run.watch.drift
+    if change in ("gas", "friction", "uniform field"):
+        assert drift.energy is None and run.watch.text.startswith("Energy is not conserved: ")
+        assert (drift.momentum is None) == (change != "gas")
+    else:
+        assert abs(drift.energy) < 2.0 and drift.momentum < 1.0
+
+
+@pytest.mark.parametrize("change", [
+    lambda e: e.set_pressure_model(e.pressure_model), lambda e: e.set_potential(e.potential_type),
+    lambda e: e.particles.sort(), lambda e: e.set_param("sigma", e.sigma), lambda e: setattr(e, "sort_interval", 6)])
+def test_other_changes_do_not(run, change):
+    baseline = run.settle_down()
+    change(run.engine)
+    run(12)
+    assert run.watch._baseline is baseline
+
+
+def test_particles_that_leave(run):
+    """They do not start it again, not even when a sort drops them. With too many of them gone there is no comparison."""
+    engine = run.engine
+    engine.sort_interval = 6
+    engine.pos[:4, 0], engine.pos[:4, 1] = 20.0, torch.tensor([1000.0, 1100.0, 1200.0, 1300.0], device=DEVICE)
+    engine.vel[:4] = 0.0
+    baseline = run.settle_down()
+    assert baseline.particles == 2000 and run.watch.left == 0
+    first = engine.pos[:engine.num_active, 0].argmin()
+    engine.vel[first, 0] = -1e5
+    sorts = engine._last_sort
+    run(14)
+    assert engine._last_sort > sorts + 6 and engine.num_active == 1999          # two sorts later
+    assert run.watch._baseline is baseline and run.watch.left == 1
+    assert run.watch.drift is not None and run.watch.text.endswith(", 1 particle left")
+    for _ in range(2):
+        slot = engine.pos[:engine.num_active, 0].argmin()
+        engine.vel[slot, 0] = -1e5
+        run(14)
+    assert run.watch._baseline is baseline and run.watch.left == 3
+    assert run.watch.drift is None and run.watch.text == "3 particles left"
+
+
+@BOTH
+def test_crowded_atoms_have_no_energy_to_compare(make_engine, solver):
+    engine = make_engine(20_000 if solver == "pm" else 2000, solver)
+    engine.set_potential("lennard_jones")
+    if solver == "nbody":
+        engine.pos[:2000] = (engine.pos[:2000] - CX) * 0.2 + CX
+    engine.step(DT)
+    engine.step(DT)
+    assert engine.crowding.value > 1 and totals(engine).potential is None
+    engine.clear()
+    engine.add_disk(CX, CY, 300.0)
+    engine.step(DT)
+    engine.step(DT)
+    assert engine.crowding.value == 1 and totals(engine).potential < 0.0        # they hold on to each other
+    tile, _, seen = engine.crowding.save()
+    engine.crowding.restore((tile, torch.tensor(1.2, device=DEVICE), seen))     # a little is enough, though it rounds to 1
+    engine.step(DT)
+    assert engine.crowding.value == 1 and totals(engine).potential is None
+
+
+def test_an_update_never_waits(run, monkeypatch):
+    """As long as the values have not arrived, nothing else happens."""
+    class Slow:
+        made = []
+
+        def __init__(self, source):
+            self.source, self.ready = source.clone(), False
+            self.made.append(self)
+
+        def poll(self):
+            return self.source.tolist() if self.ready else None
+
+        def wait(self):
+            pytest.fail("waited for the GPU")
+    monkeypatch.setattr(conservation, "Readback", Slow)
+    run(40)
+    assert len(Slow.made) == 1 and run.watch.latest is None and run.watch.text == ""
+    Slow.made[0].ready = True
+    run(1)
+    assert run.watch.latest.particles == 2000 and len(Slow.made) == 2
+
+
+def test_the_pairs_are_summed_in_several_frames(make_engine, monkeypatch):
+    """A million of them, and the particles move on meanwhile: the sum is that of the first frame."""
+    monkeypatch.setattr(conservation, "PAIRS_PER_UPDATE", 100_000)
+    engine, watch = make_engine(1000, "nbody"), Conservation()
+    engine.set_param("gravity", 100.0)
+    for i in range(SETTLING_STEPS + 1):
+        engine.step(DT)
+        watch.update(engine, float(i))
+    expected, frames = totals(engine), 0
+    while watch.latest is None:
+        engine.step(DT)
+        watch.update(engine, 1000.0)
+        frames += 1
+        assert frames < 20
+    assert frames >= 10
+    assert watch.latest.potential == pytest.approx(expected.potential, rel=1e-6)
+    assert watch.latest.kinetic == pytest.approx(expected.kinetic, rel=1e-6)
