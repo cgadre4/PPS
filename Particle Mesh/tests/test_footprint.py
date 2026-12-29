@@ -1,4 +1,5 @@
 """The dots that stand for particles: as bright at every zoom, always to be seen, and the same with both solvers."""
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -95,6 +96,23 @@ def test_a_lone_particle_can_be_seen(palette, multiplier, zoom):
 def test_dots_shrink_with_the_number_of_particles():
     assert point_size(0) == point_size(1) == point_size(FEW) == MAX_POINT
     assert [point_size(n) for n in (500_000, 10 ** 6, 1_550_000, 1_600_000, 10 ** 8)] == [1.3, 0.7, 0.3, 0.0, 0.0]
+
+
+@pytest.mark.parametrize("point", [0.0, 0.7, MAX_POINT])
+def test_a_dot_stays_as_it_is_once_it_does_not_grow(point):
+    """It got brighter and brighter, until all of it was white: a square of 128 pixels at zoom 1000."""
+    def dot_at(zoom):
+        counts = torch.zeros((201, 201), dtype=torch.int32, device=DEVICE)
+        counts[100, 100] = 1
+        return spread(counts, zoom, point)
+    largest = next(zoom for zoom in range(1, 1000) if dot(float(zoom), point)[0] == MAX_SIGMA)
+    near, far = dot_at(1.02 * largest), dot_at(1000.0)
+    assert torch.allclose(near[0], far[0], rtol=0.05, atol=0.0)
+    density = 1000.0 ** 2 / (2.0 * math.pi * MAX_SIGMA ** 2)                # what the legend says of its middle
+    assert float(far[0].amax()) / far[1] == pytest.approx(density, rel=0.01)
+    # It is round: nothing at the edge of the square that the weights cover
+    edge = 100 + math.ceil(4.0 * MAX_SIGMA)
+    assert 0.0 <= float(far[0][edge].amax()) < 1e-4 * float(far[0].amax())
 
 
 @pytest.mark.parametrize("count", [50_000, 222_900, 400_000, 1_000_000, 1_580_000])

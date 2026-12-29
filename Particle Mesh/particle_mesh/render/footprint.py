@@ -34,7 +34,14 @@ def point_size(count: int) -> float:
 # Sizes of dots are multiples of this many pixels, so that these two find them again while the zoom glides. Making the
 # weights takes the CPU 0.05 ms, a third of what it needs for the whole density picture
 STEP = 0.05
-_weights = functools.lru_cache(maxsize=512)(gaussian_weights)
+
+
+@functools.lru_cache(maxsize=512)
+def _weights(sigma, device):
+    """gaussian_weights that begin and end at 0: the cut at the end of a bright dot would be seen, as a faint square."""
+    weights = gaussian_weights(sigma, device)
+    weights = weights - weights[0]
+    return weights / weights.sum()
 
 
 @functools.lru_cache(maxsize=512)
@@ -59,10 +66,15 @@ def dot(scale: float, point: float, spread: float = SPREAD) -> tuple[float, floa
     scale: screen pixels per world unit. point: the smallest dot at zoom 1, in screen pixels; 0: the picture is to show the
     density and nothing else. spread: the dot in world units, once it is larger than that.
     At zoom 1 a lone particle reaches 1 in its middle. The gain at other zooms follows from that, so that the light of a
-    place does not depend on the zoom: see GROWTH, FAINTER and AWAY.
+    place does not depend on the zoom: see GROWTH, FAINTER and AWAY. Once the dots do not grow any more, neither does the
+    gain: it would only make more and more of a dot white, up to the square that its weights are.
     """
     start = max(spread, point)
     sigma = _rounded(min(max(spread * scale, point * max(scale, 1.0) ** GROWTH), MAX_SIGMA))
+    largest = MAX_SIGMA / spread            # the zoom at which they are as large as they get
+    if point > 0.0:
+        largest = min(largest, max(MAX_SIGMA / point, 1.0) ** (1.0 / GROWTH))
+    scale = min(scale, largest)
     if point <= 0.0:
         return sigma, scale ** 2
     thinner = start * scale / sigma         # than at zoom 1, in the world
