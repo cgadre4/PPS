@@ -64,7 +64,7 @@ def _picture(session):
 
 def _crowding(session):
     engine = session.engine
-    divided = engine.potential.crowded and engine.crowding.value >= 2
+    divided = engine.live_count and engine.potential.crowded and engine.crowding.value >= 2
     return f"Dense scene: force divided by {engine.crowding.value}" if divided else ""
 
 

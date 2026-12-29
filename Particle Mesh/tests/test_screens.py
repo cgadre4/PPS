@@ -437,6 +437,7 @@ def test_a_note_lies_in_the_section_that_it_concerns(interface, monkeypatch):
     ui = interface()
     ui.session.engine.set_potential("lennard_jones")
     monkeypatch.setattr(ui.session.engine, "crowding", SimpleNamespace(value=8, reset=lambda: None))
+    monkeypatch.setattr(type(ui.session.engine), "live_count", 5)      # it says nothing in an empty world
     draw(ui, 2, seconds=1.0)
     keys = [widget.key for widget in ui.inspector.widgets]
     assert keys.index("friction") < keys.index("force.crowding") < keys.index("gas")

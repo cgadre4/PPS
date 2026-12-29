@@ -99,6 +99,7 @@ CASES = [
     ("mesh", {}, "2048 x 2048, cell 4 (x2)", {"has_field": False}),
     ("picture", {}, "2880 x 1800 (x1)", None),
     ("crowding", {"crowded": True, "value": 190}, "Dense scene: force divided by 190", {"crowded": True}),
+    ("crowding", {"crowded": True, "value": 190}, None, {"crowded": True, "value": 190, "live_count": 0}),
     ("sound_speed", {"active": True, "sound_speed": (30.0, 80.0)}, "Limited by the time step: 30 of 80 units/s",
      {"sound_speed": (30.0, 80.0)}),
     ("sound_speed", {"active": True, "sound_speed": (30.0, 80.0)}, None, {"has_field": False, "active": True}),
