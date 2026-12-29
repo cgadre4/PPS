@@ -349,13 +349,19 @@ class Session:
             return
         else:
             self._quit_asked = self._clock()
-            self.notices.say("Press Esc again to quit", "warning", QUIT_SECONDS)
+            unsaved = "This scene is not saved. " * self._would_be_lost
+            self.notices.say(f"{unsaved}Press Esc again to quit", "warning", QUIT_SECONDS)
             return
         self._quit_asked = -math.inf
 
+    @property
+    def _would_be_lost(self):
+        """Whether there is something that the user has made."""
+        return bool(self.edited and self.engine.live_count)
+
     def ask_to_quit(self) -> None:
         """End the app. If that would lose something that the user has made, only when asked for a second time."""
-        if self.edited and self.engine.live_count and self._clock() - self._loss_asked > LOSS_SECONDS:
+        if self._would_be_lost and self._clock() - self._loss_asked > LOSS_SECONDS:
             self._loss_asked = self._clock()
             self.notices.say("This scene is not saved. Quit again to close it", "warning", LOSS_SECONDS)
         else:

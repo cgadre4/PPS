@@ -84,7 +84,7 @@ def stamp(session: Session) -> str:
         limit = disk_limit(engine)
         return f"N-body: a disk is at most {limit:,} particles" if limit is not None else ""
     places = crystal_count(session.controls.radius / session.camera.zoom, engine.crystal_spacing)
-    return f"A stamp is a crystal of about {places} (whatever the density)"
+    return f"A stamp is a crystal of about {places}"
 
 
 def brush_count(session: Session) -> str:
@@ -112,7 +112,8 @@ def picture_count(session: Session) -> str:
 
 def zoom(session: Session) -> str:
     """How large the world is on the screen."""
-    return f"{session.camera.zoom * 100.0:.3g}%" if session.camera.zoom < 10.0 else f"{session.camera.zoom:.3g}x"
+    zoom = session.camera.zoom
+    return f"{zoom * 100.0:.3g}%" if zoom < 10.0 else f"{zoom:.3g}x" if zoom < 100.0 else f"{zoom:.0f}x"
 
 
 def measured_speed(session: Session) -> str:

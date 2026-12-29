@@ -447,7 +447,7 @@ def test_from_a_click_to_a_picture(place, tmp_path):
     p.click()
     assert p.pictures.placement is None                                     # the next one has not come yet
     wait_for(lambda: (p.frame(), p.pictures.loader.opening is None)[1])
-    assert p.said().startswith("missing.png cannot be read: ") and p.pictures.status == p.said()
+    assert p.said() == "missing.png cannot be read: No such file or directory" and p.pictures.status == p.said()
     p.click()
     assert p.pictures.placement is not None
     p.arrive()

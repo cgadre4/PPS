@@ -5,7 +5,8 @@ from fakes import FakeEngine
 from particle_mesh.params import PARAMS
 from particle_mesh.physics import registry
 from particle_mesh.runtime import bootstrap
-from particle_mesh.ui.adapters import ICONS, VARIANTS, CommandAction, ParamValue
+from particle_mesh.ui import commands
+from particle_mesh.ui.adapters import ICONS, IDLE, VARIANTS, CommandAction, ParamValue
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.kit import icons
 from particle_mesh.ui.kit.layout import Rect
@@ -22,7 +23,8 @@ def session(make_engine):
 @pytest.mark.parametrize("key", PARAMS)
 def test_a_parameter_as_a_value(session, key):
     value, spec = ParamValue(session, key), session.settings.param(key)
-    assert (value.label, value.help, value.default, value.zero) == (spec.label, spec.help, spec.default, spec.zero)
+    assert (value.label, value.default, value.zero) == (spec.label, spec.default, spec.zero)
+    assert value.help == (spec.help if value.enabled() else f"Only with gas pressure. {spec.help}")
     assert value.get() == spec.default and value.text(spec.high) == spec.text(spec.high)
     value.set(value.from_unit(0.3))
     assert session.param(key) == value.get() == spec.from_unit(0.3) and value.to_unit(value.get()) == pytest.approx(0.3)
@@ -49,13 +51,42 @@ def test_the_spin_is_heat_where_nothing_turns(session):
 
 
 def test_every_variant_belongs_to_a_parameter():
-    assert set(VARIANTS) <= set(PARAMS)
+    assert set(VARIANTS) | set(IDLE) <= set(PARAMS)
+
+
+def test_a_parameter_that_does_nothing_says_why(session):
+    def idle():
+        return {key for key in PARAMS if not ParamValue(session, key).enabled()}
+    assert idle() == {"sound_speed"}
+    session.engine.set_pressure_model("isothermal")
+    session.view.show_potential = True
+    assert idle() == {"exposure", "contrast"}
+    assert ParamValue(session, "exposure").help.startswith("Only for the picture of the particles. ")
+    session.view.show_potential = False
+    choose_force(session, "lennard_jones")
+    session.controls.tool = "paint"
+    assert idle() == {"spawn_density", "spawn_rate"}
+    assert ParamValue(session, "spawn_rate").help.startswith("Lennard-Jones particles are laid as a crystal")
+    session.controls.tool = "picture"                       # which has its density with every force
+    assert idle() == set()
+
+
+def test_the_buttons_say_what_the_next_press_does(session):
+    panels, undo = CommandAction(session, "toggle_panel"), CommandAction(session, "undo")
+    assert (session.controls.ui_open, panels.label) == (True, "Hide the panels")
+    panels.run()
+    assert (session.controls.ui_open, panels.label) == (False, "Show the panels")
+    assert undo.help == "Nothing to undo"                   # what it would do is of no interest then
+    session.engine.set_potential("coulomb")
+    commands.run(session, "color.direction")
+    palette = CommandAction(session, "palette.ember", short=True)
+    assert not palette.enabled() and palette.help.startswith("These colours are fixed: every direction has its own. ")
 
 
 def test_a_command_as_an_action(session):
     undo, arrows = CommandAction(session, "undo"), CommandAction(session, "arrows")
     assert (undo.label, undo.icon, undo.shortcut) == ("Undo", "undo", "Ctrl+Z, U")
-    assert not undo.enabled() and undo.help == f"Nothing to undo. {COMMANDS['undo'].help}" and not undo.active()
+    assert not undo.enabled() and undo.help == "Nothing to undo" and not undo.active()
     session.record("something")
     assert undo.enabled() and undo.help == COMMANDS["undo"].help
     undo.run()

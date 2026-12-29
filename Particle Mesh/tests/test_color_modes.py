@@ -268,6 +268,30 @@ def test_a_picked_mode_stays_unless_it_makes_no_sense(make_engine):
     assert session.view.color_by == "auto" and session.notices.current.text == "Colours show the density (automatic)"
 
 
+@pytest.mark.parametrize("potential", ["gravity", "coulomb"])
+@pytest.mark.parametrize("key", [*MODES, "potential"])
+def test_the_palettes_are_off_where_they_change_nothing(make_engine, potential, key):
+    """And only there. With the directions and the charges it only makes sparse places a little brighter or darker, and in a
+    potential of two signs not even that."""
+    if key == "charge" and potential != "coulomb":
+        pytest.skip("there are no charges")
+    session = make_session(make_engine(500))
+    engine, view = session.engine, session.view
+    engine.set_potential(potential)
+    engine.step(1e-4)
+    view.color_by, view.show_potential = (key, False) if key != "potential" else ("auto", True)
+    ice = [palette.name for palette in PALETTES].index("Ice")
+    ember, other = (MeshRenderer(engine.kernels, TEST_SETTINGS)._image(engine, session.camera, COLORS.get(i), view)
+                    for i in (0, ice))
+    ember, other = (torch.stack([image >> shift & 0xFF for shift in (0, 8, 16)]) for image in (ember, other))
+    lit = ember.amax(dim=0) > 8
+    changes = float((ember - other).abs().amax(dim=0)[lit].float().mean()) > 25.0       # of 255
+    assert changes == commands.COMMANDS["palette_next"].enabled(session)
+    commands.run(session, "palette_next")
+    assert (session.view.palette != 0) == changes
+    assert changes or session.notices.current.text.startswith("Next colours: these colours are fixed: ")
+
+
 def test_the_key_goes_through_what_there_is(make_engine):
     session = make_session(make_engine(100))
     session.view.show_potential = True

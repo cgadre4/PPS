@@ -46,6 +46,9 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Wheel | **Zoom to the pointer**. Out until the whole world is in view |
 | Ctrl + left drag, Up/Down | **Zoom evenly**. The drag about where it began, the keys about the pointer |
 | Ctrl + right drag | **Size of the brush**, or of the picture |
+| Shift + drag a slider | **Fine steps** |
+| Double click a slider | **Back to its default** |
+| Click its number | **Type a value** |
 | 1 | **Paint**. Click: one disk of particles. Hold or drag: spray more (Spray rate, disks per second) |
 | 2 | **Erase**. For the left button, too |
 | 3 | **Picture**. Click: a picture made of particles, more of them where it is brighter. Its settings are the file, how high it is on the screen, and particles per pixel |
@@ -55,7 +58,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | -, J | **Slower**. Smaller time steps |
 | +, K | **Faster**. Larger time steps |
 | Ctrl+Z, U | **Undo**. Back to before the last edit: painting, erasing, a picture, another force or scene, clear, restart |
-| Ctrl+Y, Ctrl+Shift+Z, Y | **Redo**. Undo the undo |
+| Ctrl+Y, Ctrl+Shift+Z, Y | **Redo**. Bring back what was undone |
 | C | **Clear**. Remove all particles |
 | T | **Restart**. The start scene again. The force and all settings stay |
 | P | **Potential**. The potential of the field as a landscape with contour lines (particle mesh only) |
@@ -85,8 +88,7 @@ Around the scene are:
 The frame rate cap and the size of buttons and texts are behind the three dots. In a small window, clear and restart are
 there, too.
 
-Drag a slider, or click its number to type one. A double click sets the default, and Shift makes a drag finer. Rest the
-pointer on anything to read what it does.
+Rest the pointer on anything to read what it does. What does nothing at the moment is grey, and says why.
 
 What the brush paints depends on the force:
 

@@ -104,7 +104,8 @@ def _brightness(path):
     except UnidentifiedImageError:
         raise ImageError("not a picture, or of an unknown kind") from None
     except (OSError, Image.DecompressionBombError) as error:        # missing, cut off, far too large
-        raise ImageError(str(error)) from None
+        # Without its number and the path, which only the texts of the system have
+        raise ImageError(getattr(error, "strerror", None) or str(error)) from None
     scale = min(LONGEST / max(picture.size), 1.0)
     width, height = (max(1, round(side * scale)) for side in picture.size)
     brightness = np.empty((height, width), np.float32)

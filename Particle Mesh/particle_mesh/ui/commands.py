@@ -41,6 +41,7 @@ class Command:
     active: Callable[[Session], bool] | None = None     # for switches and choices: whether it is on
     refusal: str | Callable[[Session], str] = "Not possible now"        # what the user is told if it is not enabled
     short: str = ""                                     # its name among others of its kind. "": the label
+    says_it_all: bool = False                           # the refusal: what the command would do is of no interest then
 
     def why_not(self, session: Session) -> str:
         """What the user is told while it is not enabled."""
@@ -95,6 +96,19 @@ def _change_palette(step):
         view.palette = palettes.cycle(view.palette, step)
         session.notices.say(f"Colours: {palettes.names[view.palette]}")
     return change
+
+
+def _fixed_colors(session):
+    """What the colours of the picture stand for, if they are the same with every palette. "": they are not."""
+    engine, view = session.engine, session.view
+    if view.show_potential:
+        return color_modes.SIGNS if engine.potential.signed else ""
+    return color_modes.in_use(view.color_by, engine.potential, engine.solver.has_field).fixed
+
+
+# For the commands that choose a palette
+_PALETTE = {"enabled": lambda session: not _fixed_colors(session),
+            "refusal": lambda session: f"These colours are fixed: {_fixed_colors(session)}"}
 
 
 def _color_mode_of(session, key):
@@ -173,7 +187,7 @@ def _choices():
     for index, palette in enumerate(PALETTES):
         yield Command(f"palette.{palette.name.lower()}", f"Colours: {palette.name}", "View",
                       "The colours from a few particles to many", run=lambda s, i=index: setattr(s.view, "palette", i),
-                      active=lambda s, i=index: s.view.palette == i, short=palette.name)
+                      active=lambda s, i=index: s.view.palette == i, short=palette.name, **_PALETTE)
     for key in (color_modes.AUTO, *color_modes.MODES):
         mode = color_modes.MODES.get(key)
         yield Command(f"color.{key}", f"Show: {mode.label.lower() if mode else 'automatic'}", "View",
@@ -221,9 +235,9 @@ def build() -> Mapping[str, Command]:
         Command("faster", "Faster", "Time", "Larger time steps", lambda s: s.change_speed(faster=True)),
         Command("undo", "Undo", "Edit", "Back to before the last edit: painting, erasing, clearing, a picture, another force "
                 "or scene", Session.undo, refusal=_no_history("Nothing to undo"),
-                enabled=lambda s: s.can_undo),
-        Command("redo", "Redo", "Edit", "Undo the undo", Session.redo, enabled=lambda s: s.can_redo,
-                refusal=_no_history("Nothing to redo")),
+                enabled=lambda s: s.can_undo, says_it_all=True),
+        Command("redo", "Redo", "Edit", "Bring back what was undone", Session.redo, enabled=lambda s: s.can_redo,
+                refusal=_no_history("Nothing to redo"), says_it_all=True),
         Command("clear", "Clear", "Edit", "Remove all particles", Session.clear),
         Command("restart", "Restart", "Edit", "The start scene again. The force and all settings stay", Session.restart),
         Command("view_density", "Particles", "View", "Show the particles, in the colours chosen for them", _show_density,
@@ -237,8 +251,8 @@ def build() -> Mapping[str, Command]:
                 **_flip("view", "auto_exposure")),
         Command("color_by_next", "Next colour mode", "View", "What the colours stand for: density, speed, direction, ...",
                 _next_color_mode),
-        Command("palette_previous", "Previous colours", "View", "Another palette", _change_palette(-1)),
-        Command("palette_next", "Next colours", "View", "Another palette", _change_palette(1)),
+        Command("palette_previous", "Previous colours", "View", "Another palette", _change_palette(-1), **_PALETTE),
+        Command("palette_next", "Next colours", "View", "Another palette", _change_palette(1), **_PALETTE),
         Command("reset_view", "Reset view", "View", "The view of the start: all of the start scene", _reset_view),
         Command("fit", "Fit", "View", "Show all particles, as large as they can be", lambda s: s.fit()),
         Command("zoom_in", "Zoom in", "View", "Closer to the middle of the picture",
@@ -248,7 +262,7 @@ def build() -> Mapping[str, Command]:
                 **_flip("engine", "uniform_spawn")),
         Command("image.browse", "Choose a picture...", "Picture", "Take a picture from any folder",
                 lambda s: s.pictures.choose(None)),
-        Command("toggle_panel", "Show the panels", "Program", "Hide them for a view of the scene alone",
+        Command("toggle_panel", "Show the panels", "Program", "Without them there is only the scene",
                 Session.toggle_panels, active=lambda s: s.controls.ui_open),
         Command("help", "Keys and mouse", "Program", "What every key and every button does",
                 **_flip("controls", "help_open")),

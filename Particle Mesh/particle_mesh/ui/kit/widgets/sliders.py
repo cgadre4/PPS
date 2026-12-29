@@ -24,7 +24,7 @@ class Slider(Widget):
     interactive = holds = True
 
     def __init__(self, key: str, rect: Rect, value: Value, *, enabled: Callable[[], bool] | None = None):
-        super().__init__(key, rect, Tip(value.label, value.help), enabled)
+        super().__init__(key, rect, enabled=enabled)
         self.value = value
         self._grip: tuple[float, float, bool] | None = None     # where the drag counts from: x, track position, Shift
         self._unit = 0.0                                        # track position of the running drag
@@ -32,6 +32,9 @@ class Slider(Widget):
 
     def state(self) -> Hashable:
         return self.value.get()
+
+    def tip(self) -> Tip:
+        return Tip(self.value.label, self.value.help)           # which may say why it does nothing at present
 
     def track(self) -> tuple[float, float, float]:
         """(left end, width, centre line)."""

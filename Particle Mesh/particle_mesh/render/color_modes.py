@@ -49,6 +49,9 @@ FULL_FLOW = 0.4
 LUMINANCE = 0.2126, 0.7152, 0.0722      # of linear red, green and blue
 
 
+SIGNS = "orange and blue stand for the two signs"
+
+
 @dataclass(frozen=True)
 class ColorMode:
     key: str
@@ -72,6 +75,7 @@ class ColorMode:
     near: int = 0               # take them over about three times this many screen pixels each way, unless dots are larger
     share: float = 0.98         # the scale ends where the amount of this share of the lit cells does
     uses_charge: bool = False   # only for potentials that do
+    fixed: str = ""             # what its colours stand for, if they are the same with every palette
 
 
 def _constant(ramp):
@@ -158,14 +162,15 @@ MODES: Mapping[str, ColorMode] = _table(
               unit="units/s", emphasis=EMPHASIS),
     ColorMode("direction", "Direction", "Where they move: a hue for every direction, grey where they do not agree or rest",
               "velocity", amount=lambda means: torch.hypot(*means), row=_flow_row, hues=_flow_hues,
-              ends=lambda top: (0.0, 360.0), unit="degrees", scale="directions", bar=_flow_bar, unknown=0),
+              ends=lambda top: (0.0, 360.0), unit="degrees", scale="directions", bar=_flow_bar, unknown=0,
+              fixed="every direction has its own"),
     ColorMode("spread", "Spread", "How different the velocities at one place are: the temperature of the crowd", "spread",
               amount=_spread, row=lambda means, top: _spread(means).mul_((HUES - 1) / top), hues=_palette_hues,
               unit="units/s", emphasis=EMPHASIS, crowd=12),
     ColorMode("charge", "Charge", "Orange: more positive than negative, blue: the reverse, grey: as many of both", "charge",
               amount=lambda means: means[0].abs(), row=lambda means, top: (means[0] / top + 1.0).mul_((HUES - 1) / 2.0),
               hues=_constant(_signed(SIGNED_HUES.ramp)), ends=lambda top: (-top, top), unit="per particle",
-              near=6, share=0.95, uses_charge=True),
+              near=6, share=0.95, uses_charge=True, fixed=SIGNS),
 )
 
 

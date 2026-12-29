@@ -6,13 +6,13 @@ from collections.abc import Callable, Iterable, Sequence
 from particle_mesh.ui.adapters import CommandAction, ParamValue
 from particle_mesh.ui.kit import fonts
 from particle_mesh.ui.kit import tokens as T
-from particle_mesh.ui.kit.layout import Row
+from particle_mesh.ui.kit.layout import Rect, Row
 from particle_mesh.ui.kit.model import DIVIDER, Action, heading
 from particle_mesh.ui.kit.ui import Ui
 from particle_mesh.ui.kit.widgets.base import Live, Widget, current
 from particle_mesh.ui.kit.widgets.buttons import IconButton
 from particle_mesh.ui.kit.widgets.readouts import Divider
-from particle_mesh.ui.kit.widgets.sliders import InlineSlider
+from particle_mesh.ui.kit.widgets.sliders import InlineSlider, Slider
 from particle_mesh.ui.menus import MenuGroup
 from particle_mesh.ui.readouts import Readings
 from particle_mesh.ui.session import Session
@@ -44,6 +44,11 @@ class Parts:
 
     def value(self, key: str) -> ParamValue:
         return ParamValue(self.session, key)
+
+    def slider(self, key: str, place: Rect) -> Slider:
+        """For a parameter. Grey while that does nothing."""
+        value = self.value(key)
+        return Slider(key, place, value, enabled=value.enabled)
 
     def reading(self, key: str) -> Callable[[], str]:
         """The text of a readout, for a widget that asks in every frame."""
@@ -128,4 +133,4 @@ def inline_slider(parts: Parts, row: Row, key: str, track: float, gap: float | N
     value = parts.value(key)
     number = parts.number_width(key) + 3
     width = parts.width(value.label, "label") + 14 + track + 10 + number
-    return InlineSlider(key, row.take(width, T.CTRL_H, gap=gap), value, number)
+    return InlineSlider(key, row.take(width, T.CTRL_H, gap=gap), value, number, enabled=value.enabled)

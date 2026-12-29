@@ -92,6 +92,16 @@ def test_escape_first_cancels_whatever_there_is(rig):
     assert escape()
 
 
+def test_escape_warns_if_the_scene_is_not_saved(rig):
+    """It closed a painted scene without a word about that."""
+    session = rig.session
+    session.edited, session.engine.live_count = True, 10
+    session.cancel()
+    assert not session.quit and session.notices.current.text == "This scene is not saved. Press Esc again to quit"
+    session.cancel()
+    assert session.quit
+
+
 def test_quitting_asks_once_if_something_would_be_lost(rig):
     session, now = rig.session, [100.0]
     session._clock = lambda: now[0]

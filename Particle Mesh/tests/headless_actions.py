@@ -703,6 +703,11 @@ def sliders_at_their_ends():
             press(f"{kind}: show the charge", "color.charge", frames=FRAMES)
             look(f"{kind}: show the charge")
         for key in (*potential.params, *shared):
+            if not ParamValue(SESSION, key).enabled():      # it is grey, and stays where it is
+                before = SESSION.param(key)
+                slide(f"{kind}: {key} is grey", **{key: "min"})
+                expect(SESSION.param(key) == before, f"{kind}: {key} is grey and could be moved")
+                continue
             for end in ("min", "max"):
                 expect(slide(f"{kind}: {key} {end}", **{key: end}), f"{kind}: there is no slider for {key}")
                 spec = ParamValue(SESSION, key).spec        # its range may depend on the force
@@ -711,7 +716,8 @@ def sliders_at_their_ends():
                 expect(abs(SESSION.param(key) - wanted) <= close, f"{kind}: {key} is {SESSION.param(key)} at its {end}")
                 wait_rebuild(f"{kind}: {key} {end} (rebuilt)")
                 paint(f"{kind}: {key} {end} + spawn")
-        for key in [key for key in (*potential.params, *shared) if key not in typed]:
+        for key in [key for key in (*potential.params, *shared)
+                    if key not in typed and ParamValue(SESSION, key).enabled()]:
             typed.add(key)
             _type_a_number(kind, key)
         defaults = dict.fromkeys((*potential.params, *shared), "default")

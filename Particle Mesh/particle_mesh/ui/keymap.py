@@ -60,6 +60,9 @@ GESTURES: tuple[tuple[str, str], ...] = (
     ("Wheel", "Zoom to the pointer"),
     ("Ctrl + left drag, Up/Down", "Zoom evenly"),
     ("Ctrl + right drag", "Size of the brush"),
+    ("Shift + drag a slider", "Fine steps"),
+    ("Double click a slider", "Back to its default"),
+    ("Click its number", "Type a value"),
 )
 
 _SHOWN = {"plus": "+", "minus": "-", "period": ".", "escape": "Esc"}

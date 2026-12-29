@@ -28,6 +28,24 @@ def _heat(session):
 VARIANTS: Mapping[str, Callable[[Session], ParamSpec | None]] = MappingProxyType({"spawn_velocity": _heat})
 
 
+def _crystal(session):
+    potential = session.engine.potential
+    laid = potential.crowded and session.controls.tool == "paint"       # a picture has its density with every force
+    return f"{potential.label} particles are laid as a crystal, spaced by the atom size" if laid else ""
+
+
+def _without_particles(session):
+    return "Only for the picture of the particles" if session.view.show_potential else ""
+
+
+# Why a parameter does nothing at present. "": it does something. Its slider is grey then and says so
+IDLE: Mapping[str, Callable[[Session], str]] = MappingProxyType({
+    "exposure": _without_particles, "contrast": _without_particles,
+    "spawn_density": _crystal, "spawn_rate": _crystal,
+    "sound_speed": lambda session: "Only with gas pressure" if session.engine.pressure_model == "none" else "",
+})
+
+
 class ParamValue:
     """A kit.model.Value: one row of params.PARAMS."""
 
@@ -35,6 +53,7 @@ class ParamValue:
         self.key = key
         self._session = session
         self._variant = VARIANTS.get(key, lambda session: None)
+        self._idle = IDLE.get(key, lambda session: "")
 
     @property
     def spec(self) -> ParamSpec:
@@ -46,7 +65,12 @@ class ParamValue:
 
     @property
     def help(self) -> str:
-        return self.spec.help
+        """What it does. If that is nothing now, first why."""
+        idle = self._idle(self._session)
+        return f"{idle}. {self.spec.help}" if idle else self.spec.help
+
+    def enabled(self) -> bool:
+        return not self._idle(self._session)
 
     @property
     def default(self) -> float:
@@ -89,7 +113,8 @@ ICONS: Mapping[str, str] = MappingProxyType({
 
 
 # The icon and the name of a switch whose button shows what the next press does, while it is on
-WHILE_ACTIVE: Mapping[str, tuple[str, str]] = MappingProxyType({"play_pause": ("play", "Go on")})
+WHILE_ACTIVE: Mapping[str, tuple[str, str]] = MappingProxyType({
+    "play_pause": ("play", "Go on"), "toggle_panel": ("panel", "Hide the panels")})
 
 
 class CommandAction:
@@ -116,7 +141,10 @@ class CommandAction:
     @property
     def help(self) -> str:
         """What it does. If it cannot be run now, first why not."""
-        return self._command.help if self.enabled() else f"{self._command.why_not(self._session)}. {self._command.help}"
+        if self.enabled():
+            return self._command.help
+        reason = self._command.why_not(self._session)
+        return reason if self._command.says_it_all else f"{reason}. {self._command.help}"
 
     @property
     def is_choice(self) -> bool:

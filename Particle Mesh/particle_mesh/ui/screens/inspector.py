@@ -13,7 +13,7 @@ from particle_mesh.ui.kit.widgets.base import Widget
 from particle_mesh.ui.kit.widgets.buttons import SectionHeader, Toggle
 from particle_mesh.ui.kit.widgets.choices import IconTiles, Segmented, Swatches
 from particle_mesh.ui.kit.widgets.readouts import Divider
-from particle_mesh.ui.kit.widgets.sliders import Dial, Slider
+from particle_mesh.ui.kit.widgets.sliders import Dial
 from particle_mesh.ui.kit.widgets.text import Text
 from particle_mesh.ui.screens.layout import INSPECTOR, PAD, Places
 from particle_mesh.ui.screens.parts import Parts
@@ -75,7 +75,7 @@ class _Sections:
 
     def _sliders(self, keys: Iterable[str]) -> None:
         for key in keys:
-            self.widgets.append(Slider(key, self.place.take(T.ROW, gap=2), self.parts.value(key)))
+            self.widgets.append(self.parts.slider(key, self.place.take(T.ROW, gap=2)))
 
     def _notes(self, section: str) -> None:
         """What holds the settings of this section back, if anything does."""
@@ -104,11 +104,9 @@ class _Sections:
     def _gas(self) -> None:
         kinds = [f"gas.{key}" for key in registry.GAS_MODELS]
         if self._header("gas", "Gas pressure", self._chosen(kinds)):
-            engine = self.session.engine
             self.widgets.append(Segmented("gas.kind", self.place.take(T.CTRL_H, gap=8), self.parts.options(kinds)))
-            self.widgets.append(Slider("sound_speed", self.place.take(T.ROW, gap=2), self.parts.value("sound_speed"),
-                                       enabled=lambda: engine.pressure_model != "none"))
-            if registry.GAS_MODELS[engine.pressure_model].uses_gamma:
+            self._sliders(("sound_speed",))
+            if registry.GAS_MODELS[self.session.engine.pressure_model].uses_gamma:
                 self._sliders(("polytropic_gamma",))
             self._notes("gas")
 
@@ -117,7 +115,7 @@ class _Sections:
         if self._header("field", "Uniform field", lambda: strength.text(strength.get()) if strength.get() else "Off"):
             dial, rest = self.place.take(DIAL, gap=4).split_left(DIAL, 18)
             self.widgets += [Dial("uniform_gravity_angle", dial, self.parts.value("uniform_gravity_angle")),
-                             Slider("uniform_gravity_mag", rest.split_top(T.ROW)[0], strength)]
+                             self.parts.slider("uniform_gravity_mag", rest.split_top(T.ROW)[0])]
 
     def _look(self) -> None:
         palettes = [f"palette.{palette.name.lower()}" for palette in PALETTES]

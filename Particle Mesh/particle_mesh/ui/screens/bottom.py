@@ -19,7 +19,6 @@ from particle_mesh.ui.kit.widgets.base import Widget
 from particle_mesh.ui.kit.widgets.buttons import Area, Button, Toggle
 from particle_mesh.ui.kit.widgets.choices import Segmented
 from particle_mesh.ui.kit.widgets.readouts import ColorBar, Divider, Figure, Glyph, Meter, Sparkline
-from particle_mesh.ui.kit.widgets.sliders import Slider
 from particle_mesh.ui.kit.widgets.text import Text
 from particle_mesh.ui.screens.layout import DOCK, PAD, STATUS, Places
 from particle_mesh.ui.screens.parts import OpenMenu, Parts, icon_buttons, inline_slider, line
@@ -177,7 +176,7 @@ class ToolOptions:
         column = Column(Rect(PAD, 12, OPTIONS - 2 * PAD, 0), 2)
         for item in self._rest:
             if isinstance(item, str):
-                widgets.append(Slider(item, column.take(T.ROW), parts.value(item)))
+                widgets.append(parts.slider(item, column.take(T.ROW)))
             elif len(item) == 1:
                 widgets.append(_single(item[0], column.take(34), parts.action(item[0])))
             else:
