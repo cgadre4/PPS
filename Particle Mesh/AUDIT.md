@@ -736,7 +736,7 @@ All image math runs in PyTorch on the simulation device; Taichi only receives fi
   - Brush size is Ctrl+right drag. Pan is middle drag or Space+left drag. `R` (Reset view) re-centres at zoom 1, `G` (Fit) shows all particles but the outermost 1 % on each side, both in the part of the window that the open panels leave free (`Session.free_area`). A gesture belongs to its press (`ui/canvas_layer.GestureTracker`): what was under the cursor and which modifiers were held when the button went down decide what it does until that button is released. So a slider drag that leaves its card never paints, and neither does releasing Ctrl or Space before the button. A brush drag pauses while the cursor is over a card.
 - **Keys:** a key press runs a command (`ui/keymap.KEYMAP` → `ui/commands.COMMANDS`), and so does every button and choice on the cards. Presses come from the window hook if there is one, otherwise from `KeyEdges`, never from both. GGUI's `is_pressed` knows a-z, the arrows, Esc, Tab, Return, Backspace, Space and the left Shift and Ctrl only, so every command that has keys needs one of those. What is held down (Ctrl, Space, Up, Down, the buttons) comes from `is_pressed`; only the hook knows the right Ctrl key.
   - **Esc** closes a number field, a menu or the help, ends the drag in the scene that is going on, or closes a card that was opened: one of them each time. If there is none it says "Press Esc again to quit", and only a second one within 2 s quits: nothing is saved. Ctrl+Q and Quit in the menu close the app at once, unless the scene was edited since it was made: then the first one says that it is not saved, and a second one within 6 s closes it.
-  - **Typing into a slider:** a click on its number, or Enter while it has the focus, opens a field. While that, a menu or the help is open, the router gives all keys to the cards.
+  - **Typing into a slider:** a click on its number, or Enter while it has the focus, opens a field. While that, a menu or the help is open, the router gives all keys to the cards, and the next press, too, wherever it is: it accepts the number or closes what is open, and paints nothing. The wheel still zooms. Any other press in the scene takes the keyboard from the cards.
 - **Camera** (`render/camera.py`): zoom-out stops where the mesh takes up half the view along the axis it fills first, or a little later on very wide screens, so that all of it is in view (`min_zoom`, 0.23 at 3840×2160 and an 8192 universe); zoom-in stops at `MAX_ZOOM` (1000: a world unit is then a quarter as wide as a 4K screen). The middle of the window stays on the world. Where the edge of the mesh is in view, `viewport.draw_mesh_edge` draws a faint line around it into the image.
   - A glide goes evenly in log2(zoom), with the corner moving in proportion to 1/zoom, so the point under the cursor stays. `CanvasLayer` moves the camera last (`Session.move_camera`), before it says where the brush is: brush, ring and picture of a frame always agree.
   - `fit` reads the extent of at most 200,000 particles back without waiting (`ParticleStore.extent`), so the view moves a few frames after the key. `zoom_around_mouse` ignores non-finite or non-positive factors.
@@ -812,7 +812,7 @@ Against the branch itself:
 | The exposure is dragged, which changes the picture, its glass and the legend, too | +0.90 [+0.77, +0.99] / +1.29 [+1.24, +1.53] | ≤ +0.6: **missed** |
 | Menu, tooltip or help open, both | −0.09 to +0.11 | ≤ +0.6: met |
 
-Peak memory is that of `master` (torch: 6.14 GB at 1M, 8.62 GB at 100M). The first frame of the scene comes 5.0 to 5.2 s after the start (4.8 s; target 5.1: met by the median, 5.05). The suite takes 45 s (2,023 tests), the actions 145 to 162 s.
+Peak memory is that of `master` (torch: 6.14 GB at 1M, 8.62 GB at 100M). The first frame of the scene comes 5.0 to 5.2 s after the start (4.8 s; target 5.1: met by the median, 5.05). The suite takes 45 to 49 s (2,059 tests), the actions 144 to 162 s.
 
 ### Faster steps
 
@@ -881,6 +881,15 @@ Looked at as pictures of the running app, at 3840×2160, 2880×1800 and 1920×10
 
 Painted disks that turn fade out over the outer 15 % of their radius. `test_strokes.py` holds unchanged: a disk keeps its median radius within 3 %.
 
+What a review of the code found afterwards, each with a test through the real cards, the router and the scene (`test_screens.py`, `test_pictures.py`):
+
+- A press in the scene did not reach an open number field, which kept all keys while the click painted. A slider or button that had the keyboard kept it: Space undid the last stroke instead of pausing.
+- A message under the brush stopped the stroke. Now it is in the way of a press only.
+- A message that ran out while the help was open was never seen. It is shown afterwards.
+- Esc closed the card of settings of a tool that has none, which nobody saw.
+- With a `UI_SCALE` that the window has no room for, Ctrl+- did nothing for up to three presses.
+- In the potential view one of the colours was marked, and a click on it did nothing.
+
 ### Pictures that become particles
 
 Choosing a file, reading it and making the points are jobs of one thread (`ui/image_loader.py`); before, the program stood still meanwhile. The points go to the device through one pinned buffer, at most a million per frame (8 MB, copied in under a millisecond). A picture is one level of the undo history, recorded when its first piece arrives. Undo or Esc before that only takes it back. An edit while it arrives adds the rest first, because otherwise the history would hold half a picture. If its points are ready while a tool is at work, they wait until the button is up: undoing the picture took the rest of the stroke with it.
@@ -937,6 +946,7 @@ The window gets one image of 32-bit texels, two 16-bit colour numbers in each, a
 - **Another force** makes one frame 18 to 23 ms longer at 1M, see above.
 - **One frame of about 13 ms** once per session, near frame 80 (68 in `master`): GGUI takes 10 ms longer to accept the image (`ggui_present.draw_host_image`), always at the same frame, whatever the program does. What it does then has not been looked for in Taichi.
 - **Single particles** are faint at render x2 and x4 in dense scenes (contrast 2.4 and 1.4 at 1M and zoom 0.48).
+- **The rail of tools** has room for two more. A third lies over the card of the tool's settings at 1100×620, and at 3840×2160 with `UI_SCALE` 2. Tools that push particles should be the choices of one tool, as the ways to paint are, or the rail needs a second column.
 - **The help** lists the keys of the potential and the force arrows with the exact solver, too, which has neither.
 - **The quit question** is not asked when the window is closed with X or Alt+F4.
 - **The settings scroll** at 1920×1080 when all sections are open.
