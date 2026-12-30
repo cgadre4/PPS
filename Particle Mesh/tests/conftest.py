@@ -35,10 +35,10 @@ QUICK = {"adapters", "camera", "commands", "controls", "emitters", "geometry", "
          "tool_table", "ui_kit", "ui_kit_gallery", "ui_kit_input", "ui_tiles", "win32"}
 
 # Those that compute many steps. That keeps the CPU busy and hardly the GPU, so they run on it in a second process. None of them
-# measures a time or the memory
-STEPS = {"boundaries", "conservation", "footprint", "gas", "kernels", "particle_pass", "physics", "physics_units",
+# measures a time or the memory, or has the mesh of this machine, which takes gigabytes
+STEPS = {"conservation", "footprint", "gas", "kernels", "particle_pass", "physics", "physics_units",
          "potential_stability", "scene_table", "scenes", "step_paths", "strokes"}
-# These measure whether the GPU is still busy. They come first, and STEPS begins after them
+# These measure whether the GPU is still busy. They come first, and no other process uses it before they are through
 UNDISTURBED = "no_waits"
 
 
@@ -65,17 +65,17 @@ def pytest_collection_modifyitems(config, items):
 def pytest_collection_finish(session):
     if not session.config.option.collectonly:
         for module in {item.module for item in session.items}:
-            for process in getattr(module, "BESIDE", ()):
+            for process in getattr(module, "AT_ONCE", ()):
                 process.start()
         gc.collect()
         gc.freeze()             # what is imported stays: no collection has to look at it again, which took 0.1 s each
 
 
 def pytest_runtest_setup(item):
-    """Start the processes for after UNDISTURBED (a module's AFTERWARDS), if tests of this run ask for them."""
+    """Start the processes of the modules, now that UNDISTURBED is through."""
     if item.module.__name__ != f"test_{UNDISTURBED}":
-        for module in {other.module for other in item.session.items if hasattr(other.module, "AFTERWARDS")}:
-            for process in module.AFTERWARDS:
+        for module in {other.module for other in item.session.items if hasattr(other.module, "BESIDE")}:
+            for process in module.BESIDE:
                 process.start()
 
 

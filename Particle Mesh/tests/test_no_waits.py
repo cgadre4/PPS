@@ -29,12 +29,12 @@ from support import DEVICE, add_disk, make_session
 pytestmark = [pytest.mark.machine,
               pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
                                  reason="frames overlap on CUDA with the fused kernels only")]
-LOAD_MS = 20.0, 80.0            # at least and at most
+LOAD_MS = 20.0, 80.0            # at least, and at most to begin with
 
 
 @pytest.fixture(scope="module")
 def queue_work():
-    """A function that queues about so many ms of GPU work, LOAD_MS at the most, and returns an event that completes with it."""
+    """A function that queues about so many ms of GPU work, and returns an event that completes with it."""
     a = torch.rand((4000, 4000), device=DEVICE)
     out = torch.empty_like(a)
     torch.mm(a, a, out=out)
@@ -47,7 +47,7 @@ def queue_work():
     each = start.elapsed_time(end) / 10
 
     def queue(ms=LOAD_MS[1]):
-        for _ in range(max(1, round(min(ms, LOAD_MS[1]) / each))):
+        for _ in range(max(1, round(ms / each))):
             torch.mm(a, a, out=out)
         event = torch.cuda.Event()
         event.record()
@@ -57,12 +57,13 @@ def queue_work():
 
 def _load_for(seconds):
     """So many ms of work that a call which takes this long by itself ends well before it."""
-    return max(LOAD_MS[0], 6e3 * seconds)
+    return min(max(LOAD_MS[0], 6e3 * seconds), LOAD_MS[1])
 
 
 def waits(call, queue_work):
     """Whether call() waits for the GPU. A stalled CPU looks the same, so only three waits out of three count. The GPU is kept
-    busy for several times as long as the call takes by itself."""
+    busy for several times as long as the call takes by itself, and each time twice as long: a call that waits always takes longer
+    than that, one that a busy computer slows down does not."""
     for _ in range(2):              # compile kernels and fill caches first
         torch.cuda.synchronize()
         start = time.perf_counter()
@@ -74,6 +75,7 @@ def waits(call, queue_work):
         call()
         if not event.query():
             return False
+        load *= 2.0
     return True
 
 

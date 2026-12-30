@@ -54,8 +54,9 @@ def machine_settings():
 
 class Beside:
     """A Python process that runs while the other tests do: most of what it takes is starting. A module with such processes
-    lists them in BESIDE. conftest.py starts them as soon as the tests are collected, and runs those of the module last."""
-    _threads = ThreadPoolExecutor(max_workers=4)
+    lists them in BESIDE. conftest.py starts them once those tests are through that nothing may disturb, or as soon as the tests
+    are collected if they are in AT_ONCE as well, and runs those of the module last."""
+    _threads = ThreadPoolExecutor(max_workers=5)
 
     def __init__(self, *args, timeout=600, lane=None, **options):
         """args: after the interpreter. lane: an executor of one thread, for processes that run one after the other.
