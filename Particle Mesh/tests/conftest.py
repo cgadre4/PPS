@@ -34,10 +34,13 @@ QUICK = {"adapters", "camera", "commands", "controls", "emitters", "geometry", "
          "protocols", "registry", "router", "screens", "settings", "setup_env", "start_screen", "taichi_launch", "tone",
          "tool_table", "ui_kit", "ui_kit_gallery", "ui_kit_input", "ui_tiles", "win32"}
 
-# Those that compute many steps. That keeps the CPU busy and hardly the GPU, so they run on it in a second process. None of them
-# measures a time or the memory, or has the mesh of this machine, which takes gigabytes
-STEPS = {"conservation", "footprint", "force_tools", "gas", "kernels", "particle_pass", "physics", "physics_units", "pins",
-         "potential_stability", "scene_table", "scenes", "step_guard", "step_paths", "strokes"}
+# Those that compute many steps. That keeps the CPU busy and hardly the GPU, so they run on it in two more processes. None of
+# them measures a time or the memory, or has the mesh of this machine, which takes gigabytes
+STEPS_APART = (
+    {"conservation", "exposure", "gas", "scene_table", "scenes"},
+    {"color_modes", "footprint", "force_tools", "indexed_image", "kernels", "particle_pass", "physics", "physics_units", "pins",
+     "potential_stability", "step_guard", "step_paths", "strokes"})
+STEPS = set.union(*STEPS_APART)
 # These measure whether the GPU is still busy. They come first, and no other process uses it before they are through
 UNDISTURBED = "no_waits"
 
@@ -82,9 +85,10 @@ def pytest_runtest_setup(item):
 def pytest_terminal_summary(terminalreporter):
     """What the tests said that ran aside."""
     module = sys.modules.get("test_quick")
-    if module is not None and module.QUICK.started and module.STEPS.started:
+    if module is not None and all(process.started for process in module.BESIDE):
         terminalreporter.write_line(f"The quick tests, on the CPU: {module.last_line(module.QUICK)}")
-        terminalreporter.write_line(f"Those of many steps: {module.last_line(module.STEPS)}")
+        for process in module.STEPS:
+            terminalreporter.write_line(f"Those of many steps: {module.last_line(process)}")
 
 
 @pytest.fixture

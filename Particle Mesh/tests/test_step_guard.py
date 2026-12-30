@@ -1,11 +1,12 @@
-"""The warning about a time step that is too long: silent where the energy is conserved, there where it is not."""
+"""The warning about a time step that is too long: silent where the energy is conserved, there where it is not. That
+it is silent in every scene is in test_scene_table.py, which computes them."""
 import pytest
 import torch
 
 from particle_mesh.physics import step_guard
 from particle_mesh.physics.conservation import measure
 from particle_mesh.physics.pins import Pin
-from particle_mesh.physics.scene_table import SCENES, SceneChoice, load_scene, refusal, suggested_count
+from particle_mesh.physics.scene_table import SCENES, SceneChoice, load_scene, suggested_count
 from particle_mesh.physics.step_guard import EVERY, MOST_OF_AN_ATOM, MOST_TURN, TOO_LARGE, StepGuard
 from support import DEVICE, WORLD_H, WORLD_W, add_disk, let_it_arrive
 
@@ -27,17 +28,6 @@ def follow(engine, guard, steps, dt=DT):
 def energy(engine, dt):
     found = measure(engine, dt)
     return found.kinetic + found.potential, found.kinetic
-
-
-@SOLVERS
-def test_it_is_silent_in_every_scene(make_engine, solver):
-    engine, guard = make_engine(0, solver), StepGuard()
-    for key, spec in SCENES.items():
-        if refusal(engine.solver, spec):
-            continue
-        load_scene(engine, SceneChoice(key, min(suggested_count(engine, spec), 20_000 if solver == "pm" else 2_000)))
-        assert not any(follow(engine, guard, 2 * EVERY + 3)), key
-        assert guard.fast > 0.0 and guard.pull > 0.0
 
 
 @SOLVERS
@@ -107,7 +97,8 @@ def test_those_that_have_left_do_not_count(make_engine, solver):
     engine = make_engine(400, solver)
     engine.vel[:400] = torch.tensor([1.0, 0.0], device=DEVICE)
     engine.pos[:100, 0], engine.vel[:100, 0] = WORLD_W - 1.0, 1e5
-    engine.step(DT)
-    engine.step(DT)
+    for _ in range(3):              # exact forces drop them once their number has arrived
+        engine.step(DT)
+        let_it_arrive()
     fast, pull = step_guard._look(engine).tolist()
     assert fast < 1e4 and pull < 1e6

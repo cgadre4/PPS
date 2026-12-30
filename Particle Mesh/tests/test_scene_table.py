@@ -22,10 +22,11 @@ from particle_mesh.physics.scene_table import (
     start_scene,
     suggested_count,
 )
+from particle_mesh.physics.step_guard import StepGuard
 from particle_mesh.render import color_modes
 from particle_mesh.render.palettes import PALETTES
 from particle_mesh.ui.kit.icons import ICONS
-from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, make_engine
+from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, let_it_arrive, make_engine
 
 DT = 1.0 / 120.0
 COUNT, NBODY_COUNT = 20_000, 2_000
@@ -59,12 +60,17 @@ def _median_radius(pos):
 @functools.cache
 def simulated(key, solver):
     """Two seconds of a scene: one run for all the checks."""
-    engine = _loaded(key, solver)
+    engine, guard = _loaded(key, solver), StepGuard()
     result = SimpleNamespace(spec=SCENES[key], count=engine.num_active, radius=[_median_radius(_live(engine)[0])])
     engine.step(DT)                         # which gives painted disks their speeds
     result.speed = float(_live(engine)[1].median())
+    result.said, result.turned = set(), 0.0
     for i in range(1, STEPS):
         engine.step(DT)
+        let_it_arrive()
+        guard.update(engine)
+        result.said.add(guard.too_large)
+        result.turned = max(result.turned, guard.turn, guard.way)
         if i == 60:
             result.crowding = engine.crowding.value
         if i % 40 == 0:
@@ -83,6 +89,12 @@ def test_a_scene_holds_together(key, solver):
     assert run.left >= 0.99 * run.count and run.finite
     # As fast as at the start, or as things under this force are
     assert any(0.2 < run.speed_after / speed < 5.0 for speed in (run.speed, run.scale) if speed > 0.0)
+
+
+@pytest.mark.parametrize("key,solver", CASES)
+def test_a_step_is_short_enough_for_a_scene(key, solver):
+    run = simulated(key, solver)
+    assert run.said == {""} and run.turned > 0.0
 
 
 @pytest.mark.parametrize("key,solver", [case for case in CASES if case[0] in LATTICES])

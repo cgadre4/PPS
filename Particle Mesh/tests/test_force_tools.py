@@ -1,4 +1,5 @@
 """The force tools: what each does to the particles under it, and the law that a kernel has to repeat."""
+import functools
 import math
 
 import pytest
@@ -182,6 +183,8 @@ def test_the_engine_holds_it_until_it_is_let_go(make_engine, solver, backend):
         engine.step(DT)
         engine.tool_force = NO_FORCE
         return engine.pos[:n].clone(), engine.vel[:n].clone()
+    # Torch adds up the density in any order, so its last digit differs when another program uses the GPU
+    same = functools.partial(torch.allclose, rtol=0.0, atol=1e-5 if backend == "torch" else 0.0)
     pos, vel = after(NO_FORCE)
     before = start.particles.pos[:n]
     for key in FORCE_TOOLS:
@@ -192,5 +195,5 @@ def test_the_engine_holds_it_until_it_is_let_go(make_engine, solver, backend):
         assert float((pushed - wanted).norm(dim=1).max()) < 1e-3 * float((wanted - vel).norm(dim=1).max())
         assert torch.allclose(moved, before + pushed * DT, atol=2e-3)
         idle = after(FORCE_TOOLS[key].make(*centre, 300.0, (900.0, -200.0), 0.0, SPEED))
-        assert torch.equal(idle[1], vel)
-    assert torch.equal(after(NO_FORCE)[1], vel) and torch.equal(after(NO_FORCE)[0], pos)
+        assert same(idle[1], vel)
+    assert same(after(NO_FORCE)[1], vel) and same(after(NO_FORCE)[0], pos)

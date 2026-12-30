@@ -90,7 +90,7 @@ class SimulationEngine:
         self.solver: Solver | None = None
         self.orbits = Orbits()                  # new particles that wait for the next field to get their orbit speeds
         self.step_count = 0
-        self._take_solver(settings)
+        self._take_solver(settings, new=True)
         self.sorting.restart(0)
 
         self.editor = ParticleEditor(self)      # adds and removes some
@@ -116,13 +116,15 @@ class SimulationEngine:
         self.scene_version += 1
         return problem or ""
 
-    def _take_solver(self, settings):
-        """Everything that one solver needs and the other does not. What there was goes first: that can be most of the memory."""
+    def _take_solver(self, settings, new=False):
+        """Everything that one solver needs and the other does not. What there was goes first: that can be most of the memory.
+        new: there was nothing yet, and an engine from before may have left memory that fits, which takes 0.1 s to get again."""
         self._release_mesh()
         self.particles = None
         self.orbits.forget()
         self.crowding.reset()
-        empty_cache(self.device)
+        if not new:
+            empty_cache(self.device)
         self.settings = settings
         self._make_mesh()
         self.particles = ParticleStore(self.capacity(), self.grid, self.device, self.kernels, sorts=self.solver.has_field)
