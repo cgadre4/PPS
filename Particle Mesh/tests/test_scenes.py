@@ -1,12 +1,13 @@
 """What the program starts with, and that a restart brings it back."""
+import dataclasses
 import math
 
 import pytest
 import torch
 
-from particle_mesh.physics import orbits, scenes
-from particle_mesh.physics.scenes import START_SCENES, StartArea
-from particle_mesh.settings import _OPTIONS
+from particle_mesh.physics import orbits, scene_builders
+from particle_mesh.physics.scene_table import SCENES, SceneChoice, fill_scene
+from particle_mesh.settings import _OPTIONS, MESH_SCENES
 from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, force_law
 
 DT = 1.0 / 120.0
@@ -14,6 +15,8 @@ WIDTH, HEIGHT = TEST_SETTINGS.width, TEST_SETTINGS.height
 CENTRES = torch.tensor([[WORLD_W / 2 + side * 0.234 * WIDTH, WORLD_H / 2 + side * 0.153 * HEIGHT] for side in (-1, 1)],
                        device=DEVICE)
 BOTH = pytest.mark.parametrize("solver", ["pm", "nbody"])
+START_SCENES = "two_disks", "rectangle"
+DEFAULTS = {key: spec.default for key, spec in TEST_SETTINGS.params.items()}
 
 
 @pytest.fixture
@@ -32,7 +35,7 @@ def _halves(engine):
 
 
 def test_the_settings_offer_every_scene():
-    assert _OPTIONS["start_scene"].choices == tuple(START_SCENES) and TEST_SETTINGS.start_scene == "two_disks"
+    assert _OPTIONS["start_scene"].choices == tuple(SCENES) and TEST_SETTINGS.start_scene == "two_disks"
 
 
 @BOTH
@@ -71,7 +74,7 @@ def test_the_start_holds_together(start, solver):
 def test_a_scene_can_be_larger_than_a_piece(start, monkeypatch):
     """Filled and turned in pieces, the scene is the same."""
     whole = start(5001)
-    monkeypatch.setattr(scenes, "CHUNK", 700)
+    monkeypatch.setattr(scene_builders, "CHUNK", 700)
     monkeypatch.setattr(orbits, "CHUNK", 700)
     pieces = start(5001)
     for engine in (whole, pieces):
@@ -99,17 +102,33 @@ def test_a_restart_brings_it_back(make_engine, solver, scene):
 
 
 @BOTH
-def test_another_scene_is_the_start_scene_from_then_on(make_engine, solver):
+def test_a_restart_brings_back_the_last_scene(make_engine, solver):
     engine = make_engine(5000, solver)
     other = make_engine(5000, solver, start_scene="two_disks")
-    engine.restart("two_disks")
-    assert torch.equal(engine.pos[:5000], other.pos[:5000]) and engine.start_scene == "two_disks"
+    fill_scene(engine, SceneChoice("two_disks", 5000))
+    assert torch.equal(engine.pos[:5000], other.pos[:5000]) and engine.scene == other.scene
     engine.step(DT)
     engine.restart()
     assert torch.equal(engine.pos[:5000], other.pos[:5000]) and len(engine.orbits.disks) == 2
-    with pytest.raises(ValueError, match="no start scene 'three'"):
-        engine.restart("three")
+    with pytest.raises(ValueError, match="no scene 'three'"):
+        fill_scene(engine, SceneChoice("three", 5000))
     assert engine.num_active == 5000
+
+
+def test_a_start_with_a_scene_that_needs_more(make_engine):
+    """It brings its force and its gas. The plain ones have what is configured."""
+    for key in ("star_cloud", "crystal", "two_disks"):
+        engine, spec = make_engine(3000, start_scene=key), SCENES[key]
+        assert (engine.potential_type, engine.pressure_model, engine.num_active) == (spec.potential, spec.gas, 3000)
+        assert engine.sound_speed == pytest.approx({**DEFAULTS, **spec.params(3000, 4.0)}["sound_speed"])
+        assert (engine.G == 0.64) is (key != "star_cloud")
+        engine.step(DT)
+
+
+def test_the_mesh_scenes_are_refused_without_a_mesh():
+    assert {key for key, spec in SCENES.items() if spec.nbody_count is None} == set(MESH_SCENES)
+    with pytest.raises(ValueError, match="needs the particle mesh"):
+        dataclasses.replace(TEST_SETTINGS, solver="nbody", start_scene="rain")
 
 
 @pytest.mark.parametrize("scene", START_SCENES)
@@ -149,13 +168,6 @@ def test_a_tiny_start(start, n, solver):
     engine = start(n, solver)
     engine.step(DT)
     assert engine.num_active == n and bool(torch.isfinite(engine.vel[:n]).all())
-
-
-def test_a_scene_stays_inside_its_area():
-    pos, vel = torch.empty((2, 1000, 2), device=DEVICE)
-    for scene in START_SCENES.values():
-        scene.fill(pos, vel, StartArea(100.0, 50.0, 200.0, 100.0, None))
-        assert float(pos.min()) >= 0.0 and float(pos[:, 0].max()) <= 200.0 and float(pos[:, 1].max()) <= 100.0
 
 
 def test_the_galaxies_of_nbody_meet(start):

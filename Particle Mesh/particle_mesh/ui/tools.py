@@ -158,7 +158,7 @@ class PictureUse:
         else:
             pictures.place(Placement((spot.x, spot.y), readouts.picture_size(session), session.camera.zoom,
                                      session.param("spawn_density"), (engine.universe_w, engine.universe_h),
-                                     int(np.random.randint(1 << 31))), session.notices)
+                                     int(np.random.randint(1 << 31)), session.controls.start_turning), session.notices)
 
     def move(self, spot: Spot | None, seconds: float) -> None:
         pass
@@ -194,8 +194,8 @@ TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
     Tool("erase", "Erase", "Remove all particles under the brush. The right button does this with every tool", "erase", "2",
          EraseUse, params=("brush_radius",), ring="danger"),
     Tool("picture", "Picture", "A click puts a picture there, made of particles: more of them where it is brighter", "image",
-         "3", PictureUse, params=("picture_size", "spawn_density"), choices=(("image.browse",),), size="picture_size",
-         note=lambda session: session.pictures.status, adds=readouts.picture_count, outline=_picture_outline,
+         "3", PictureUse, params=("picture_size", "spawn_density"), choices=(("image.browse",), ("start_turning",)),
+         size="picture_size", note=lambda session: session.pictures.status, adds=readouts.picture_count, outline=_picture_outline,
          menu=PICTURE_MENU, title=lambda session: session.pictures.title,
          chosen=lambda session: session.engine.editor.expect_points()),
     Tool("move", "Move view", "Drag the picture. With every other tool: middle drag, or Space and left drag", "hand", "4",

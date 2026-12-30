@@ -393,7 +393,7 @@ def _reach(name):
         tap("show the panels", 'm')
     if "details" in UI._parts.opened and name != "status":      # that card lies over others, and has lines of the same names
         _open("close the numbers", "status")
-    if name in ("picture_size", "image.browse") or name.startswith("image."):
+    if name in ("picture_size", "image.browse", "start_turning") or name.startswith("image."):
         if APP.controls.tool != "picture":
             press("picture", "tool.picture")
         if name == "image.browse" and (found := place_of(UI, name)):       # it has a button, too, where there is room
@@ -577,7 +577,7 @@ def finish():
         "commands_never_run": sorted(POSSIBLE - set(RAN)),
         "widgets_never_pressed": sorted(POSSIBLE - set(NO_WIDGET) - PRESSED),
         "sliders_never_set": sorted(set(SETTINGS.params) - (set() if PM else GAS_PARAMS) - SET),
-        "menu_rows_never_pressed": sorted(ON_MENUS - CLICKED),
+        "menu_rows_never_pressed": sorted(ON_MENUS - (set(COMMANDS) - POSSIBLE) - CLICKED),
     }), flush=True)
     sys.exit(0 if not FAILURES else 1)
 

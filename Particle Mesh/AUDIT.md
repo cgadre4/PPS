@@ -1140,3 +1140,13 @@ Ctrl+Z took back particles only, so a slider that had been pulled by mistake sta
 - **Order when a level comes back:** settings first, then the particles and their force, so that the field kernel is built once, for the right numbers.
 - **The brush is left out.** Otherwise Ctrl+Z after painting would first go through brush sizes.
 - "Reset all settings" is one level, too. The force, the scene and the view stay.
+
+### Twelve scenes
+
+`scenes.py` with its two start scenes went into `scene_table.py`. A scene brings its force, parameters, gas and colours, and loading one is a single level of undo that gives all of it back.
+
+- `load_scene` sets everything, `fill_scene` only the particles: for a restart, which keeps the present force and settings. The engine remembers a `SceneChoice` (key, count, seed), so a restart gives exactly the same particles. At the start of the program a scene that needs no other force or gas is filled with the configured settings.
+- **Loading time** with the real app, until the device has finished: 19 to 29 ms with 1M particles (the limit is 60) and 50 to 61 ms with 100M (150). At 1M none of the 60 frames after it takes 5 ms more than their median. Only when a scene with another force is loaded for the first time, one to four of them can, by up to 10 ms (once 20). At 100M the frames with a sort do, as they always do.
+- **Kept on the 8192 mesh** after 4 s at 1/60 s: at least 99 % of every scene, with its own count and with 100M. After 6 s 89 % of "Hot plasma" are left, which is meant to fly apart.
+- A picture can turn about its middle ("Start turning"). Its particles arrive in pieces, and those that are there get new speeds in every step until the last piece has come, or the first ones would be too slow for the weight of the whole.
+- The atlas of the interface has 1600 slots in reserve instead of 1300, because the menu of the scenes is the largest card now. That is 77 KB more per frame at scale 1.

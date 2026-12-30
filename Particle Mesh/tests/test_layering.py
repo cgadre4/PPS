@@ -70,7 +70,7 @@ def test_the_cards_know_only_the_tables(module, path):
     for name in _imports(ast.parse(open(path, encoding="utf-8").read())):
         assert not name.startswith(("particle_mesh.kernels", "particle_mesh.runtime", "torch", "taichi")), name
         if name.startswith("particle_mesh.physics."):
-            assert name.split(".")[2] in ("registry", "scenes"), name
+            assert name.split(".")[2] in ("registry", "scene_table"), name
 
 
 @pytest.mark.parametrize("module,path", [row for row in MODULES if row[0] not in ("particle_mesh.physics.solver",

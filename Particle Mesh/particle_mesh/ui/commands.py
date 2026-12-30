@@ -10,7 +10,7 @@ from types import MappingProxyType
 
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS
 from particle_mesh.physics import registry
-from particle_mesh.physics.scenes import START_SCENES
+from particle_mesh.physics.scene_table import SCENES, refusal
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import EASE_SECONDS
 from particle_mesh.render.palettes import PALETTES
@@ -181,9 +181,10 @@ def _choices():
         yield Command(f"tool.{key}", f"Tool: {tool.label.lower()}", "Tools", tool.help, run=_use_tool(tool),
                       active=lambda s, key=key: s.controls.tool == key, enabled=tool.enabled, refusal=tool.refusal,
                       short=tool.label)
-    for key, scene in START_SCENES.items():
-        yield Command(f"scene.{key}", scene.label, "Scene", f"{scene.help}. The force and all settings stay",
-                      run=lambda s, key=key: s.restart(key), active=lambda s, key=key: s.engine.start_scene == key)
+    for key, scene in SCENES.items():
+        yield Command(f"scene.{key}", scene.label, "Scene", scene.help, run=lambda s, key=key: s.load_scene(key),
+                      active=lambda s, key=key: s.engine.scene.key == key,
+                      enabled=lambda s, scene=scene: not refusal(s.engine.solver, scene), refusal=MESH_ONLY)
     for index, palette in enumerate(PALETTES):
         yield Command(f"palette.{palette.name.lower()}", f"Colours: {palette.name}", "View",
                       "The colours from a few particles to many",
@@ -240,7 +241,7 @@ def build() -> Mapping[str, Command]:
         Command("redo", "Redo", "Edit", "Bring back what was undone", Session.redo, enabled=lambda s: s.can_redo,
                 refusal=_no_history("Nothing to redo"), says_it_all=True),
         Command("clear", "Clear", "Edit", "Remove all particles", Session.clear),
-        Command("restart", "Restart", "Edit", "The start scene again. The force and all settings stay", Session.restart),
+        Command("restart", "Restart", "Edit", "The scene again as it began. The force and all settings stay", Session.restart),
         Command("settings.reset", "Reset all settings", "Edit", "Everything on the sliders, the gas, the colours and the size of "
                 "the panels as config.json says. The scene and its force stay", Session.reset_settings),
         Command("view_density", "Particles", "View", "Show the particles, in the colours chosen for them", _show_density,
@@ -256,13 +257,16 @@ def build() -> Mapping[str, Command]:
                 _next_color_mode),
         Command("palette_previous", "Previous colours", "View", "Another palette", _change_palette(-1), **_PALETTE),
         Command("palette_next", "Next colours", "View", "Another palette", _change_palette(1), **_PALETTE),
-        Command("reset_view", "Reset view", "View", "The view of the start: all of the start scene", _reset_view),
+        Command("reset_view", "Reset view", "View", "The view of the start: all of the scene", _reset_view),
         Command("fit", "Fit", "View", "Show all particles, as large as they can be", lambda s: s.fit()),
         Command("zoom_in", "Zoom in", "View", "Closer to the middle of the picture",
                 lambda s: s.zoom_by(ZOOM_STEP, EASE_SECONDS)),
         Command("zoom_out", "Zoom out", "View", "Further away", lambda s: s.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),
         Command("spawn_mode", "Even disks", "Brush", "Paint disks that are as dense at the edge as in the middle",
                 **_flip("engine", "uniform_spawn")),
+        Command("start_turning", "Start turning", "Picture", "The picture turns about its middle, as fast as its own weight asks "
+                "for", **_flip("controls", "start_turning"), enabled=lambda s: s.engine.potential.orbits,
+                refusal="Nothing turns under this force"),
         Command("image.browse", "Choose a picture...", "Picture", "Take a picture from any folder",
                 lambda s: s.pictures.choose(None)),
         Command("toggle_panel", "Show the panels", "Program", "Without them there is only the scene",

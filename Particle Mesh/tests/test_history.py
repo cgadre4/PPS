@@ -6,6 +6,7 @@ import torch
 
 from fakes import Hands
 from particle_mesh.physics.history import MAX_SNAPSHOTS, History
+from particle_mesh.physics.scene_table import SceneChoice, fill_scene
 from particle_mesh.ui import commands
 from support import WORLD_H, WORLD_W, add_disk, depths, make_session
 
@@ -18,7 +19,7 @@ def state(engine):
     """Everything about the particles, exactly."""
     n = engine.num_active
     return (engine.pos[:n].clone(), engine.vel[:n].clone(), engine.masses[:n].clone(), engine.particles.escaped.clone(),
-            torch.tensor([engine.live_count, engine.sim_time]), (engine.potential_type, engine.start_scene))
+            torch.tensor([engine.live_count, engine.sim_time]), (engine.potential_type, engine.scene))
 
 
 def same(a, b):
@@ -38,7 +39,7 @@ EDITS = {
     "lennard_jones": lambda engine: engine.set_potential("lennard_jones"),
     "clear": lambda engine: engine.clear(),
     "restart": lambda engine: engine.restart(),
-    "scene": lambda engine: engine.restart("two_disks"),
+    "scene": lambda engine: fill_scene(engine, SceneChoice("two_disks", 2000)),
 }
 
 
@@ -238,9 +239,9 @@ def test_the_session_says_what_it_did(make_engine):
     says("undo")
     assert engine.potential_type == "gravity"
     engine.set_param("gravity", 2.0)
-    assert says("scene.two_disks") == "Two galaxies" and engine.start_scene == "two_disks" and engine.G == 2.0
-    assert says("undo").startswith("Undone: scene") and engine.start_scene == "rectangle"
-    assert says("redo") == "Redone: scene" and engine.start_scene == "two_disks"
+    assert says("scene.two_disks") == "Two galaxies" and engine.scene.key == "two_disks" and engine.G == 0.64
+    assert says("undo").startswith("Undone: scene") and engine.scene.key == "rectangle" and engine.G == 2.0
+    assert says("redo") == "Redone: scene" and engine.scene.key == "two_disks" and engine.G == 0.64
 
 
 def test_undo_is_off_is_said_once(make_engine):

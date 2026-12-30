@@ -8,7 +8,7 @@ from types import MappingProxyType
 
 from particle_mesh.params import ParamSpec
 from particle_mesh.physics.registry import POTENTIALS
-from particle_mesh.physics.scenes import START_SCENES
+from particle_mesh.physics.scene_table import SCENES
 from particle_mesh.ui import commands, keymap
 from particle_mesh.ui.session import Session
 from particle_mesh.ui.tools import TOOLS
@@ -114,7 +114,7 @@ ICONS: Mapping[str, str] = MappingProxyType({
     "image.browse": "image", "toggle_panel": "panel", "help": "help", "cancel": "close", "quit": "quit",
     **{f"potential.{key}": potential.icon for key, potential in POTENTIALS.items()},
     **{f"tool.{key}": tool.icon for key, tool in TOOLS.items()},
-    **{f"scene.{key}": scene.icon for key, scene in START_SCENES.items()},
+    **{f"scene.{key}": scene.icon for key, scene in SCENES.items()},
 })
 
 

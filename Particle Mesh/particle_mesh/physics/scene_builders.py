@@ -13,7 +13,6 @@ from typing import NamedTuple
 import torch
 
 from particle_mesh.kernels.interface import ROW_HEIGHT
-from particle_mesh.physics import scenes
 from particle_mesh.physics.orbits import CHUNK, Disk
 from particle_mesh.physics.registry import ForceParams, Potential
 from particle_mesh.physics.spawner import LJ_DISTANCE
@@ -33,11 +32,20 @@ class SceneArea(NamedTuple):
     params: ForceParams
     strength: float             # Potential.strength for all particles
     speed: float                # Potential.speed_scale likewise
+    count: int                  # of particles
     generator: torch.Generator
 
     @property
     def centre(self) -> tuple[float, float]:
         return self.centre_x, self.centre_y
+
+    def circling_speed(self, distance: float) -> float:
+        """Of two bodies with half of all particles each that circle each other at this distance. 0: this potential has no
+        orbits, so nothing in a scene turns."""
+        if not self.potential.orbits:
+            return 0.0
+        pull = float(self.potential.attraction(self.params.unit(), torch.tensor(float(distance), dtype=torch.float64)))
+        return math.sqrt(max(0.0, pull * self.strength * self.count / 2 * distance / 2))
 
     def at(self, right: float, up: float) -> tuple[float, float]:
         """The point so many heights of the area from its middle."""
@@ -115,27 +123,48 @@ def _dome(pos: torch.Tensor, radius: float, centre: tuple[float, float], area: S
         _place(piece, (1.0 - u.sqrt_()).sqrt_().mul_(radius), angle.mul_(TURN), centre)
 
 
-def _start_area(area: SceneArea, count: int) -> scenes.StartArea:
-    def circling_speed(distance: float) -> float:
-        """Of two bodies with half of all particles each that circle each other at this distance."""
-        pull = float(area.potential.attraction(area.params.unit(), torch.tensor(float(distance), dtype=torch.float64)))
-        return math.sqrt(max(0.0, pull * area.strength * count / 2 * distance / 2))
-    return scenes.StartArea(area.centre_x, area.centre_y, area.width, area.height,
-                            circling_speed if area.potential.orbits else None, area.generator)
+def _almost_at_rest(vel: torch.Tensor, area: SceneArea) -> None:
+    vel.uniform_(generator=area.generator).sub_(0.5).mul_(10.0)
 
 
 # ---------------------------------------------------------------------- gravity
 
+# Two disks: radius and offset of their centres from the middle of the scene, in units of its height and (width, height)
+DISK_RADIUS = 0.324
+DISK_OFFSET = 0.234, 0.153
+# Their speed as a part of the one that would make them circle each other, and the direction of the lower left one's
+DISK_SPEED = 0.6
+DISK_HEADING = 0.34, 0.94
+
+
 def two_disks(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: SceneArea) -> list[Disk]:
-    disks = scenes.two_disks(pos, vel, _start_area(area, len(pos)))
+    """Two turning galaxies that fall past each other. Under a potential without orbits, two disks almost at rest."""
+    _almost_at_rest(vel, area)
+    offset_x, offset_y = DISK_OFFSET[0] * area.width, DISK_OFFSET[1] * area.height
+    speed = DISK_SPEED * area.circling_speed(2.0 * math.hypot(offset_x, offset_y))
+    half, disks = len(pos) // 2, []
+    for start, end, side in ((0, half, -1.0), (half, len(pos), 1.0)):       # the lower left one, the upper right one
+        centre = area.centre_x + side * offset_x, area.centre_y + side * offset_y
+        for piece, in _pieces(pos[start:end]):
+            piece.uniform_(generator=area.generator)            # denser towards the centre, like spawner.disk
+            _place(piece, piece[:, 0] * (DISK_RADIUS * area.height), piece[:, 1] * TURN, centre)
+        disks.append(Disk(start, end, centre, 1.0, (-side * speed * DISK_HEADING[0], -side * speed * DISK_HEADING[1])))
     _new_masses(masses, area)
-    return disks
+    return disks if area.potential.orbits else []
+
+
+def two_disks_extent(width: float, height: float) -> tuple[float, float]:
+    """How much of the world they take."""
+    return 2.0 * (DISK_OFFSET[0] * width + DISK_RADIUS * height), 2.0 * (DISK_OFFSET[1] + DISK_RADIUS) * height
 
 
 def rectangle(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: SceneArea) -> list[Disk]:
-    disks = scenes.rectangle(pos, vel, _start_area(area, len(pos)))
+    """Evenly over the whole area, almost at rest."""
+    pos[:, 0].uniform_(generator=area.generator).mul_(area.width).add_(area.centre_x - area.width / 2.0)
+    pos[:, 1].uniform_(generator=area.generator).mul_(area.height).add_(area.centre_y - area.height / 2.0)
+    _almost_at_rest(vel, area)
     _new_masses(masses, area)
-    return disks
+    return []
 
 
 # The spiral, lengths in heights of the area: its core has the density 1 / (1 + (r / CORE)^2)^2, cut where it holds
@@ -378,11 +407,10 @@ BLOB, BLOBS_AT, BLOB_TURN, BLOB_PASS = 0.22, (0.45, 0.12), 0.6, 0.5
 def springs(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: SceneArea) -> list[Disk]:
     half, disks = len(pos) // 2, []
     vel.zero_()
-    circling = _start_area(area, len(pos)).circling_speed
-    speed = BLOB_PASS * circling(2.0 * math.hypot(*BLOBS_AT) * area.height) if circling else 0.0
+    speed = BLOB_PASS * area.circling_speed(2.0 * math.hypot(*BLOBS_AT) * area.height)
     for start, end, side in ((0, half, -1.0), (half, len(pos), 1.0)):
         centre = area.at(side * BLOBS_AT[0], side * BLOBS_AT[1])
         _dome(pos[start:end], BLOB * area.height, centre, area)
         disks.append(Disk(start, end, centre, BLOB_TURN, (0.0, -side * speed)))
     _new_masses(masses, area)
-    return disks if circling else []
+    return disks if area.potential.orbits else []

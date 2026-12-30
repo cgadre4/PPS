@@ -10,7 +10,7 @@ from particle_mesh.number_text import format_number
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.history import History
 from particle_mesh.physics.outcome import NO_FREE_PLACE, Outcome
-from particle_mesh.physics.scenes import START_SCENES
+from particle_mesh.physics.scene_table import SCENES, SceneChoice, load_scene, refusal, suggested_count
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import EASE_SECONDS, SimulationCamera
 from particle_mesh.render.legend import Legend
@@ -30,7 +30,7 @@ from particle_mesh.view_state import ViewState
 QUIT_SECONDS = 2.0
 LOSS_SECONDS = 6.0              # the same for quitting in one step, which would lose an edited scene
 CANCELLED = "Picture cancelled"
-CLEARED = "Cleared. T brings the start scene back"
+CLEARED = "Cleared. T brings the scene back"
 HOW_TO_RETURN = "Press M to show the panels"
 FIRST_STEPS = "Drag to paint, right-drag to erase, wheel to zoom, F1 for all keys"      # until they have used a tool
 NO_PARTICLES = "There are no particles to show"
@@ -122,7 +122,7 @@ class Session:
         """Back to the middle of the world: at zoom 1, or so far away that the panels cover nothing of the start scene."""
         self._extent = None
         camera = self._aim()
-        camera.reset(seconds, START_SCENES[self.engine.start_scene].extent(camera.width, camera.height))
+        camera.reset(seconds, SCENES[self.engine.scene.key].extent(camera.width, camera.height))
 
     def fit(self) -> None:
         """Show all the particles, but for the outermost few, as soon as it is known where they are: some frames later."""
@@ -303,19 +303,37 @@ class Session:
         else:
             self.notices.say(CANCELLED if cancelled else "There are no particles")
 
-    def restart(self, scene: str | None = None) -> None:
-        """The start scene again, with the present force law and parameters. scene: another one, a key of START_SCENES, which is
-        then shown as at the start."""
+    def restart(self) -> None:
+        """The scene as it began, with the present force law and parameters."""
         self.end_drag()
         self.pictures.drop()
-        self.record("restart" if scene is None else "scene")
+        self.record("restart")
+        self.engine.restart()
+        self._made_a_scene("Started again")
+
+    def load_scene(self, key: str, count: int | None = None) -> None:
+        """Another scene, a key of scene_table.SCENES, with all that belongs to it: force, parameters, gas, colours and view.
+        One edit. count: of particles; default: what suits it."""
+        engine, spec = self.engine, SCENES[key]
+        if reason := refusal(engine.solver, spec):
+            self.notices.say(reason, "warning")
+            return
+        self.end_drag()
+        self.pictures.drop()
+        self.record("scene")
         with self.edits.together():
-            self.engine.restart(scene)
-            if scene is not None:
-                self.reset_view()
+            outcome = load_scene(engine, SceneChoice(key, suggested_count(engine.solver, spec) if count is None else count))
+            self.view.color_by = spec.color_by
+            if spec.palette:
+                self.edits.apply("palette", spec.palette)
+            self.reset_view()
+        self._made_a_scene(spec.label)
+        self.tell(outcome)
+
+    def _made_a_scene(self, text):
         self.edited = False
         self.notices.withdraw(CLEARED)
-        self.notices.say("Started again" if scene is None else START_SCENES[scene].label)
+        self.notices.say(text)
 
     def set_potential(self, kind: str) -> None:
         """Another force law, now or in a few frames (`force` says it at once). An edit, because it gives every particle a new

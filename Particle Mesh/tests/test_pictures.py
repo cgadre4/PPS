@@ -5,6 +5,7 @@ import time
 
 import numpy as np
 import pytest
+import torch
 from PIL import Image
 
 from fakes import CTRL, LMB, RMB, SCENE, Hands
@@ -16,7 +17,7 @@ from particle_mesh.ui.dialogs import NO_DIALOGS, Dialogs
 from particle_mesh.ui.image_loader import Failed, ImageError, ImageLoader, Placement, Points, SourceImage, points_of, read_image
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.readouts import picture_count, picture_size
-from support import TEST_SETTINGS, WORLD_H, WORLD_W, add_disk, depths, make_session
+from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_disk, depths, make_session
 
 WHITE = np.ones((40, 80), np.float32)
 SOON = 5.0                      # seconds within which a thread has to answer
@@ -382,6 +383,34 @@ def test_taken_back_before_it_arrives(place, command):
     for _ in range(5):
         p.frame()
     assert p.pictures.placement is None and p.engine.num_active == count
+
+
+def test_a_picture_that_turns(place):
+    """About its middle, and each particle as fast as the weight of all of it asks for: also those that came first."""
+    p = place(0)
+    commands.run(p.session, "start_turning")
+    p.click()
+    centre = torch.tensor(p.pictures.placement.centre, device=DEVICE)
+    wait_for(lambda: (p.frame(), p.engine.step(1e-6), p.pictures.placement is None)[2])
+    engine, count = p.engine, p.engine.num_active
+    engine.step(1e-6)
+    assert count > 10_000 and not engine.orbits.strokes             # all of it is over
+    away = engine.pos[:count] - centre
+    spin = (away[:, 1] * engine.vel[:count, 0] - away[:, 0] * engine.vel[:count, 1]) / away.norm(dim=1)      # clockwise
+    assert float((spin > 0.0).float().mean()) > 0.95
+    first, last = float(spin[:1000].median()), float(spin[count - 1000:].median())
+    assert first == pytest.approx(last, rel=0.1) and first > 0.0
+
+
+def test_a_picture_turns_only_where_that_means_something(place):
+    p = place(0)
+    commands.run(p.session, "start_turning")
+    p.session.set_potential("lennard_jones")
+    p.session.finish_change()
+    assert not commands.COMMANDS["start_turning"].enabled(p.session)
+    p.click()
+    p.arrive()
+    assert p.engine.num_active > 0 and not p.engine.orbits.strokes
 
 
 def test_undo_while_it_arrives(place):

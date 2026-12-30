@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from particle_mesh.number_text import format_number
-from particle_mesh.physics.scenes import START_SCENES
+from particle_mesh.physics.scene_table import SCENES
 from particle_mesh.physics.strokes import Stroke, disk_limit
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.image_loader import SourceImage
@@ -29,7 +29,7 @@ def _rows(menu, session):
 
 
 def test_the_scene_menu(make_engine):
-    assert _rows(SCENE_MENU, make_session(make_engine(0))) == {"Scenes": [f"scene.{key}" for key in START_SCENES]}
+    assert _rows(SCENE_MENU, make_session(make_engine(0))) == {"Scenes": [f"scene.{key}" for key in SCENES]}
 
 
 def test_the_menu_of_the_pictures(make_engine):
@@ -47,8 +47,8 @@ def test_the_menu_of_the_pictures(make_engine):
 
 
 def test_every_scene_has_a_picture_of_its_own():
-    assert all(scene.label and scene.help and scene.icon in ICONS for scene in START_SCENES.values())
-    assert len({scene.icon for scene in START_SCENES.values()}) == len(START_SCENES)
+    assert all(scene.label and scene.help and scene.icon in ICONS for scene in SCENES.values())
+    assert len({scene.icon for scene in SCENES.values()}) == len(SCENES)
 
 
 def test_the_other_menu(make_engine):

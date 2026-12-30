@@ -1,5 +1,5 @@
 """The cards at the upper edge: the scene, the time, and what is shown."""
-from particle_mesh.physics.scenes import START_SCENES
+from particle_mesh.physics.scene_table import SCENES
 from particle_mesh.ui import readouts
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import Tip
@@ -14,19 +14,19 @@ from particle_mesh.ui.menus import EDIT_MENU, MORE_MENU, SCENE_MENU
 from particle_mesh.ui.screens.layout import BAR, GAP, INSPECTOR, Places
 from particle_mesh.ui.screens.parts import BUTTON, OpenMenu, Parts, icon_buttons, inline_slider, line
 
-SPEED_TRACK = 112
+SPEED_TRACK, SHORT_SPEED_TRACK = 112, 96
 
 
 def scene_card(parts: Parts, places: Places) -> Panel:
     """The sign of the program, and its scene: the button opens the menu of them."""
     engine = parts.session.engine
-    names = max(parts.width(scene.label, "body") for scene in START_SCENES.values())
+    names = max(parts.width(scene.label, "body") for scene in SCENES.values())
     row = Row(Rect(12, 0, 0, BAR))
     widgets = [Glyph("logo", row.take(24, 24, gap=8), "logo", T.ACCENT, Tip("Particle Mesh")),
                Button("scene", row.take(names + 72, T.CTRL_H), OpenMenu(
-                   parts, "scene", lambda: START_SCENES[engine.start_scene].label,
-                   "Scenes to start from", SCENE_MENU,
-                   lambda: START_SCENES[engine.start_scene].icon), trailing="chevron")]
+                   parts, "scene", lambda: SCENES[engine.scene.key].label,
+                   "Another scene, with the force and the colours that belong to it", SCENE_MENU,
+                   lambda: SCENES[engine.scene.key].icon), trailing="chevron")]
     return Panel("scene", places.top_left(row.x + 8), widgets, color=parts.color)
 
 
@@ -40,7 +40,7 @@ def transport_card(parts: Parts, places: Places, scene: Panel) -> Panel:
                 IconButton("play_pause", row.take(BUTTON, BUTTON), parts.action("play_pause"), primary=True),
                 *icon_buttons(row, parts.action("single_step")), line(row, "transport.line2")]
     row.skip(6)                             # a text has no margin of its own, as the icons have
-    widgets.append(inline_slider(parts, row, "time_scale", SPEED_TRACK, gap=8))
+    widgets.append(inline_slider(parts, row, "time_scale", SPEED_TRACK if places.fair else SHORT_SPEED_TRACK, gap=8))
     if places.fair:
         widgets.append(Text("speed", row.take(64, 20), lambda: readouts.measured_speed(parts.session), "caption", T.TEXT_3,
                             "r", Tip("Measured speed", readouts.BY_KEY["time_step"].help)))

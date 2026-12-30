@@ -20,7 +20,8 @@ if TYPE_CHECKING:
 ONE_CHANGE = 0.5
 
 # What is no parameter of params.PARAMS, and what it is called
-OTHERS = {"gas": "Gas pressure", "even_disks": "Even disks", "brush_charge": "Charge of the brush", "color_by": "Colour by",
+OTHERS = {"gas": "Gas pressure", "even_disks": "Even disks", "brush_charge": "Charge of the brush",
+          "start_turning": "Start turning", "color_by": "Colour by",
           "palette": "Colours", "auto_exposure": "Automatic exposure", "fps_cap": "Frame rate cap",
           "ui_scale": "Size of the interface", "camera": "View"}
 # Some parameters have a name that only says enough below the title of their section
@@ -174,6 +175,7 @@ class Edits:
 # Where the session keeps what is no parameter
 _ATTRIBUTES: Mapping[str, tuple[str, str]] = {
     "gas": ("engine", "pressure_model"), "even_disks": ("engine", "uniform_spawn"), "brush_charge": ("controls", "brush_charge"),
+    "start_turning": ("controls", "start_turning"),
     "color_by": ("view", "color_by"), "auto_exposure": ("view", "auto_exposure"), "fps_cap": ("controls", "fps_cap"),
     "ui_scale": ("controls", "ui_scale")}
 

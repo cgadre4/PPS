@@ -38,7 +38,7 @@ This folder lives inside the `PPS` repo (`../`), which also holds `Ep1/` (unrela
 | a command | a row in `ui/commands.build()`, its key in `ui/keymap._KEYS`, its place on a card in `ui/screens/` or in a menu of `ui/menus.py` (`test_screens.py` fails without one) | the help, the tooltip, the notice when it is not possible, the action test. Its icon: `ui/adapters.ICONS` |
 | a colour mode | a row of `render/color_modes.MODES`; new sums over the cells also go into `kernels/interface.SUMS` and both backends | command, button, key V, legend, warm-up |
 | a palette | a row of `render/palettes.PALETTES` (knots in OKLCH) | command, button |
-| a start scene | a row of `physics/scenes.START_SCENES`, and its name in `settings.py` | command, menu row |
+| a scene | a row of `physics/scene_table.SCENES` with a builder in `scene_builders.py`, and its key in `settings.SCENE_KEYS` (`MESH_SCENES`, too, if N-body cannot show it) | command, menu row, the checks of `test_scene_table.py` with both solvers |
 | a tool | a row of `ui/tools.TOOLS`, with a `ToolUse` that works from press to release. The rail has room for two more; make several of a kind the `choices` of one tool, or change the rail (`test_screens.py` fails) | command, key, help, ring |
 | a readout, or a warning inside a section | a row of `ui/readouts.READOUTS`, and its key in `NOTES` | its line on the card of all numbers, or in that section |
 | a menu row | the id of a command in `ui/menus.py`, or a `MenuRow` for what depends on files or settings | |
@@ -136,7 +136,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `physics/editor.py` | `ParticleEditor` (`engine.editor`): everything that adds or removes some of the particles: `spawn`, `add_points`, `remove_particles`. Tests add disks with `support.add_disk` |
 | `physics/solver.py` | `Solver` and `FieldSolver`: what `engine.solver` can do, and what the views read from `engine.field`; `make_solver`, the only place that knows which solver a setting means. The others ask it: `has_field`, `has_gas`, `parks` (`test_layering.py`) |
 | `physics/pm_solver.py`, `gas_law.py`, `kernel_build.py`, `potentials.py`, `nbody_solver.py`, `registry.py` | the two solvers, field kernels made in stages, crowding, the tables |
-| `physics/strokes.py`, `spawner.py`, `orbits.py`, `scenes.py`, `history.py`, `outcome.py` | what the brush adds, where, and how fast it turns; start scenes; undo; what came of a request |
+| `physics/strokes.py`, `spawner.py`, `orbits.py`, `scene_table.py`, `scene_builders.py`, `history.py`, `outcome.py` | what the brush adds, where, and how fast it turns; the scenes: which there are and how they are loaded, how each is laid out; undo; what came of a request |
 | `render/mesh_renderer.py` | `MeshRenderer.render_particles`: the whole picture, for both solvers |
 | `render/density.py`, `tone.py`, `footprint.py`, `color_modes.py`, `exposure.py`, `follow.py`, `palettes.py`, `colormap.py` | from counts to colours: the curve, dots, hues, exposure |
 | `render/ggui_window.py`, `window_shader.py`, `spirv.py` | the window with our shader, only for Taichi 1.7.4: it looks up pictures of numbers and draws the user interface; how the image that it reads is laid out; the assembler |

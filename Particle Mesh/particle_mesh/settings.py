@@ -27,6 +27,9 @@ from particle_mesh.params import PARAMS, ParamSpec
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.json')
 PROFILE_ENV = "PPS_PROFILE"
 SOLVERS = "pm", "nbody"
+SCENE_KEYS = ("two_disks", "rectangle", "spiral", "collapse", "ring", "star_cloud", "charges", "plasma", "crystal", "melt",
+              "springs", "rain")
+MESH_SCENES = "rain",           # those of physics.scene_table.SCENES that need the mesh. SCENE_KEYS: all of them
 
 
 class SettingsError(ValueError):
@@ -224,7 +227,7 @@ class Settings:
     nbody_max_particles: int = option(25000, "simulation", "NBODY_MAX_PARTICLES", low=1)
     initial_particles: int = option(1000000, "simulation", "initial_particles", low=0)
     nbody_initial_particles: int = option(8000, "simulation", "NBODY_INITIAL_PARTICLES", low=0)     # at most as many as fit
-    start_scene: str = option("two_disks", "simulation", "START_SCENE", choices=("two_disks", "rectangle"), cast=_lower)
+    start_scene: str = option("two_disks", "simulation", "START_SCENE", choices=SCENE_KEYS, cast=_lower)
     # The mesh at multiplier 1. The multipliers make the cells of the mesh and of the picture larger (see grid and view);
     # both can be changed while the app runs
     grid_w: int = option(2048, "simulation", "PHYSICS_GRID_W", low=16)
@@ -275,6 +278,8 @@ class Settings:
         if self.initial_particles > self.max_particles:
             yield (("initial_particles", "max_particles"),
                    f"must be at most MAX_PARTICLES ({self.max_particles}), not {self.initial_particles}")
+        if self.solver == "nbody" and self.start_scene in MESH_SCENES:
+            yield ("start_scene", "solver"), f"{self.start_scene!r} needs the particle mesh"
         if self.physics_multiplier not in self.base_grid.multipliers():
             yield (("physics_multiplier", "grid_w", "grid_h"),
                    f"a {self.grid_w} x {self.grid_h} mesh cannot be coarsened by {self.physics_multiplier}")

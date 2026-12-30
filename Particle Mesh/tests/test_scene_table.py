@@ -7,9 +7,19 @@ import pytest
 import torch
 
 from particle_mesh.kernels.interface import ALIVE_MIN
-from particle_mesh.physics import orbits, scene_builders, scenes
+from particle_mesh.physics import orbits, scene_builders
 from particle_mesh.physics.registry import GAS_MODELS, POTENTIALS
-from particle_mesh.physics.scene_table import SCENES, fill_scene, fitting_count, load_scene
+from particle_mesh.physics.scene_table import (
+    COUNTS,
+    SCENES,
+    SceneChoice,
+    counts_on_offer,
+    fill_scene,
+    load_scene,
+    refusal,
+    scene_for,
+    suggested_count,
+)
 from particle_mesh.render import color_modes
 from particle_mesh.render.palettes import PALETTES
 from particle_mesh.ui.kit.icons import ICONS
@@ -28,7 +38,7 @@ def _loaded(key, solver="pm", count=None, seed=0):
     engine = make_engine(0, solver)
     if count is None:
         count = min(COUNT if solver == "pm" else NBODY_COUNT, SCENES[key].counts[1])
-    outcome = load_scene(engine, key, count, seed)
+    outcome = load_scene(engine, SceneChoice(key, count, seed))
     assert outcome == (count, count, "", None) and engine.num_active == count
     return engine
 
@@ -110,7 +120,7 @@ def test_the_parameters_are_real(key):
     """They exist, and a slider can show them. The smallest G is reached at 64 million particles."""
     spec, params = SCENES[key], TEST_SETTINGS.params
     for count in {1_000_000, *spec.counts, spec.nbody_count or 1_000_000}:
-        for name, value in spec.params(count).items():
+        for name, value in spec.params(count, 4.0).items():
             assert params[name].owner == "engine"
             assert params[name].low <= value <= params[name].high or (value < params[name].low and count > 60_000_000)
 
@@ -156,10 +166,10 @@ def test_loading_replaces_everything():
     engine.step(DT)
     version = engine.scene_version
     for key in ("rectangle", LATTICES[0], "spiral"):
-        load_scene(engine, key, 2000)
+        load_scene(engine, SceneChoice(key, 2000))
         spec, params = SCENES[key], engine.settings.params
         assert engine.potential_type == spec.potential and engine.pressure_model == spec.gas
-        wanted = {name: param.default for name, param in params.items() if param.owner == "engine"} | dict(spec.params(2000))
+        wanted = {name: param.default for name, param in params.items() if param.owner == "engine"} | dict(spec.params(2000, 4.0))
         for name, value in wanted.items():
             assert getattr(engine, params[name].attribute) == pytest.approx(params[name].clamp(value))
         assert engine.scene_version > version and engine.sim_time == 0.0 and engine.num_active == 2000
@@ -176,7 +186,7 @@ def test_loading_does_not_wait_for_an_old_kernel():
         for _ in range(steps):
             engine.step(DT)
         engine.set_param("gravity_range", 1e9)
-        load_scene(engine, "rectangle", 500)
+        load_scene(engine, SceneChoice("rectangle", 500))
         for _ in range(6):
             assert engine.solver.kernel_params == engine.potential.shape(engine.force_params)
             engine.step(DT)
@@ -191,29 +201,13 @@ def test_filling_changes_no_force(key, potential):
     engine.set_param("gravity", 7.0)
     engine.set_pressure_model("isothermal")
     before = engine.force_params, engine.pressure, engine.solver.kernel_version
-    outcome = fill_scene(engine, key, 2000)
+    outcome = fill_scene(engine, SceneChoice(key, 2000))
     assert outcome.done == engine.num_active == 2000
     assert (engine.force_params, engine.pressure, engine.solver.kernel_version) == before
     assert engine.potential_type == potential and (engine.potential.orbits or not engine.orbits.disks)
     charges = engine.masses[:2000]
     assert set(charges.tolist()) == ({1, -1} if engine.potential.uses_charge else {1})
     assert bool(torch.isfinite(engine.vel[:2000]).all())
-
-
-@pytest.mark.parametrize("key", ["two_disks", "rectangle"])
-def test_the_two_old_scenes_are_the_same_as_before(key):
-    engine = make_engine(0)
-    params, n = engine.force_params, 5001
-    area = scene_builders.SceneArea(
-        WORLD_W / 2, WORLD_H / 2, 2880.0, 1800.0, WORLD_W, WORLD_H, engine.potential, params,
-        engine.potential.strength(params, n), engine.potential.speed_scale(params, n), torch.Generator(DEVICE).manual_seed(3))
-    (pos, vel), (old_pos, old_vel) = torch.full((2, 2, n, 2), 7.0, device=DEVICE)
-    masses = torch.zeros(n, dtype=torch.int8, device=DEVICE)
-    disks = SCENES[key].build(pos, vel, masses, area)
-    old_area = scenes.StartArea(WORLD_W / 2, WORLD_H / 2, 2880.0, 1800.0, functools.partial(engine._circling_speed, n),
-                                torch.Generator(DEVICE).manual_seed(3))
-    assert getattr(scenes, key)(old_pos, old_vel, old_area) == disks and len(disks) == (2 if key == "two_disks" else 0)
-    assert torch.equal(pos, old_pos) and torch.equal(vel, old_vel) and bool((masses == 1).all())
 
 
 @EVERY
@@ -232,7 +226,7 @@ def test_a_scene_can_be_larger_than_a_piece(key, monkeypatch):
     if key in LATTICES:
         pytest.skip("too small to be made in pieces")
     whole = _loaded(key, count=20_000)
-    for module in (scene_builders, scenes, orbits):
+    for module in (scene_builders, orbits):
         monkeypatch.setattr(module, "CHUNK", 700)
     pieces = _loaded(key, count=20_000)
     radii = []
@@ -248,26 +242,17 @@ def test_a_scene_can_be_larger_than_a_piece(key, monkeypatch):
 @EVERY
 def test_a_tiny_scene(key, n):
     engine = make_engine(0)
-    load_scene(engine, key, n)
+    load_scene(engine, SceneChoice(key, n))
     engine.step(DT)
     assert engine.num_active == n and bool(torch.isfinite(engine.vel[:n]).all() and torch.isfinite(engine.pos[:n]).all())
 
 
-def test_how_many_fit():
-    spec, atoms = SCENES["spiral"], SCENES[LATTICES[0]]
-    assert fitting_count(spec, 5_000_000, 4_000_000) == 4_000_000
-    assert fitting_count(spec, 2_000_000, 4_000_000) == 2_000_000
-    assert fitting_count(atoms, 5_000_000, 4_000_000) == atoms.counts[1]
-    without = [spec for spec in SCENES.values() if spec.nbody_count is None]
-    assert without and all(fitting_count(spec, 1000, 25_000, on_mesh=False) == 0 for spec in without)
-
-
 def test_what_does_not_fit_is_said():
     engine = make_engine(0, max_particles=1000)
-    outcome = load_scene(engine, "spiral", 5000)
+    outcome = load_scene(engine, SceneChoice("spiral", 5000))
     assert outcome[:2] == (5000, 1000) and "1,000" in outcome.reason and engine.num_active == 1000
     atoms = SCENES[LATTICES[0]]
-    outcome = load_scene(make_engine(0), atoms.key, 10 * atoms.counts[1])
+    outcome = load_scene(make_engine(0), SceneChoice(atoms.key, 10 * atoms.counts[1]))
     assert outcome.done == atoms.counts[1] and outcome.reason == f"{atoms.label} has {atoms.counts[1]:,} particles at most"
 
 
@@ -278,7 +263,7 @@ def test_large_atoms_stay_on_the_mesh(key):
     engine.set_potential("lennard_jones")
     engine.set_param("sigma", 1e9)
     engine.precompute_kernel()
-    fill_scene(engine, key)
+    fill_scene(engine, SceneChoice(key, SCENES[key].counts[0]))
     count = engine.num_active
     assert bool(engine.particles.inside(engine.pos[:count]).all())
     for _ in range(30):
@@ -293,14 +278,32 @@ def test_a_scene_that_needs_the_mesh_leaves_everything_alone(load):
     engine.set_param("gravity", 5.0)
     version = engine.scene_version
     key = next(key for key, spec in SCENES.items() if spec.nbody_count is None)
-    outcome = load(engine, key)
-    assert outcome.done == 0 and SCENES[key].label in outcome.reason
+    scene = engine.scene
+    outcome = load(engine, SceneChoice(key, 500))
+    assert outcome.done == 0 and SCENES[key].label in outcome.reason and engine.scene == scene
     assert engine.num_active == 500 and engine.G == 5.0 and engine.scene_version == version
 
 
-def test_the_counts_without_a_wish():
-    engine = make_engine(0, "nbody")
-    assert load_scene(engine, "spiral").done == SCENES["spiral"].nbody_count
+def test_what_the_user_can_choose_from():
+    mesh, pairs = make_engine(0, max_particles=5_000_000).solver, make_engine(0, "nbody").solver
+    assert set(COUNTS) == {"pm", "nbody"}
+    assert counts_on_offer(mesh) == (1_000_000, 4_000_000)
+    assert counts_on_offer(pairs) == tuple(count for count in COUNTS["nbody"] if count <= pairs.capacity)
+    for spec in SCENES.values():
+        for solver in (mesh, pairs):
+            if refusal(solver, spec):
+                assert solver is pairs and spec.nbody_count is None
+            else:
+                assert 0 < suggested_count(solver, spec) <= solver.capacity
+    for potential in POTENTIALS:                    # every force has one, with either solver
+        for solver in (mesh, pairs):
+            spec = scene_for(potential, solver)
+            assert spec.potential == potential and not refusal(solver, spec)
+
+
+def test_the_same_choice_gives_the_same_scene():
+    one, two, other = (_loaded("spiral", count=3000, seed=seed).pos[:3000] for seed in (5, 5, 6))
+    assert torch.equal(one, two) and not torch.equal(one, other)
 
 
 def test_the_builders_have_no_loop_over_particles():

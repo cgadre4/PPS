@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import torch
 
-from particle_mesh.physics.scenes import START_SCENES
+from particle_mesh.physics.scene_table import SCENES
 from particle_mesh.render.camera import CLOSEST_FIT, EASE_SECONDS, MARGIN, MAX_ZOOM, SimulationCamera
 from particle_mesh.render.viewport import EDGE, draw_mesh_edge
 from particle_mesh.view_state import ViewWindow
@@ -128,7 +128,7 @@ def test_fit_puts_the_scene_beside_the_panel():
     assert cam.zoom == 1.0 and cam.screen_to_world(*cam.middle) == pytest.approx((WORLD / 2, WORLD / 2))
 
 
-@pytest.mark.parametrize("scene", START_SCENES)
+@pytest.mark.parametrize("scene", ["two_disks", "rectangle"])
 @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (3840, 2160)])
 def test_the_start_scene_lies_beside_the_panels(make_engine, scene, size):
     """The disks lay partly under the settings."""
@@ -136,7 +136,7 @@ def test_the_start_scene_lies_beside_the_panels(make_engine, scene, size):
     engine = make_engine(5000, start_scene=scene, width=width, height=height, max_particles=5000)
     cam = SimulationCamera(width, height, 8192, 8192)
     cam.universe_w, cam.universe_h = engine.universe_w, engine.universe_h
-    show = START_SCENES[scene].extent(width, height)
+    show = SCENES[scene].extent(width, height)
     cam.reset(show=show)
     assert cam.zoom == 1.0                              # nothing lies over the window
     cam.free_area = area

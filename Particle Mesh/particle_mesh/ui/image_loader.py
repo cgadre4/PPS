@@ -40,6 +40,7 @@ class Placement(NamedTuple):
     density: float                  # particles per screen pixel where the picture is white
     world: tuple[float, float]      # width and height
     seed: int
+    turning: bool = False           # it gets orbit speeds about its centre, if the potential has orbits
 
 
 class Points(NamedTuple):

@@ -12,8 +12,9 @@ from support import WORLD_H, WORLD_W, add_disk, depths, make_session
 DT = 1e-3
 # Another value for each setting
 OTHER = {**{key: spec.from_unit(0.7 if abs(spec.to_unit(spec.default) - 0.7) > 0.1 else 0.3) for key, spec in PARAMS.items()},
-         "gas": "polytropic", "even_disks": True, "brush_charge": "-", "color_by": "speed", "palette": "Ice",
-         "auto_exposure": False, "fps_cap": 240.0, "ui_scale": 1.2, "camera": (WORLD_W * 0.4, WORLD_H * 0.6, 1.7)}
+         "gas": "polytropic", "even_disks": True, "brush_charge": "-", "start_turning": True, "color_by": "speed",
+         "palette": "Ice", "auto_exposure": False, "fps_cap": 240.0, "ui_scale": 1.2,
+         "camera": (WORLD_W * 0.4, WORLD_H * 0.6, 1.7)}
 
 
 @pytest.fixture
@@ -125,19 +126,19 @@ def test_steps_that_follow_closely_are_one(session):
 def test_a_scene_comes_back_with_its_view(session):
     session.camera.go_to(WORLD_W * 0.3, WORLD_H * 0.3, 2.0, 0.0)
     states = [settings_of(session)]
-    session.restart("two_disks")
+    session.load_scene("star_cloud", 1000)
     states.append(settings_of(session))
-    commands.run(session, "palette.ice")
+    commands.run(session, "palette.aurora")
     session.edits.update()
     states.append(settings_of(session))
     for expected in states[1::-1]:
         session.undo()
         assert settings_of(session) == expected
-    assert session.engine.start_scene == "rectangle"
+    assert session.engine.scene.key == "rectangle"
     for expected in states[1:]:
         session.redo()
         assert settings_of(session) == expected
-    assert session.engine.start_scene == "two_disks"
+    assert session.engine.scene.key == "star_cloud"
 
 
 def test_painting_does_not_bring_the_view_back(session):

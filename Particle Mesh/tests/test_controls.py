@@ -110,7 +110,7 @@ def test_quitting_asks_once_if_something_would_be_lost(rig):
         session.quit = False
         commands.run(session, "quit")
         return session.quit
-    session.history.record, session.engine.restart = lambda edit: True, lambda scene: None
+    session.history.record, session.engine.restart = lambda edit: True, lambda: None
     session.engine.num_active = session.engine.live_count = 10
     assert quits()
     session.record("paint")
@@ -548,7 +548,7 @@ def test_another_scene_is_shown_and_a_restart_leaves_the_view_alone(make_engine)
     before = camera.zoom, camera.cam_x, camera.cam_y
     session.restart()
     assert (camera.zoom, camera.cam_x, camera.cam_y) == before
-    session.restart("two_disks")
+    session.load_scene("two_disks", 1000)
     assert camera.zoom == 1.0 and camera.screen_to_world(*camera.middle) == pytest.approx((camera.universe_w / 2,) * 2)
 
 

@@ -30,6 +30,7 @@ class Controls:
     fps_cap: float          # frames per second at most; 0: as many as possible
     tool: str = "paint"     # what the left button does in the scene: a key of ui.tools.TOOLS
     brush_charge: str = "+"  # what the brush paints under a potential that uses charges: one of registry.CHARGES
+    start_turning: bool = False     # a picture gets orbit speeds about its middle, if the potential has orbits
     ui_open: bool = True    # panel visible
     ui_scale: float = 1.0   # how large the panels are, relative to what suits the window
     help_open: bool = False     # the list of keys is shown

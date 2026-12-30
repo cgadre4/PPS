@@ -2,15 +2,18 @@
 The picture that the user has chosen, and what becomes of it when it is put into the scene. No frame waits for any of it:
 a thread reads the file and makes the points (ui.image_loader), and those go to the device in pieces, one per frame.
 """
+import functools
 import math
 import os
 from collections.abc import Callable
 from typing import NamedTuple
 
 import numpy as np
+import torch
 
 from particle_mesh.number_text import format_number
 from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.physics.orbits import StrokeOrbits
 from particle_mesh.physics.outcome import full
 from particle_mesh.ui.image_loader import Failed, ImageLoader, Placement, SourceImage, scan_images
 from particle_mesh.ui.notices import Notices
@@ -34,6 +37,8 @@ class Pictures:
         self._points: np.ndarray | None = None          # of _placed, once they are there
         self._begun = False                             # the history has the state from before them
         self._added = 0                                 # so many of them are in the scene
+        # They get their orbit speeds in every step until all of them are there. One call for each piece ends that
+        self._turning: list[Callable[[], None]] = []
 
     # ---- which picture
 
@@ -93,7 +98,9 @@ class Pictures:
     def drop(self) -> None:
         """Forget what has not arrived of a picture that is on its way."""
         self.loader.cancel()
-        self._placed, self._points, self._begun, self._added = None, None, False, 0
+        for end in self._turning:
+            end()
+        self._placed, self._points, self._begun, self._added, self._turning = None, None, False, 0, []
 
     def follow(self, engine: SimulationEngine, record: Callable[[str], None], notices: Notices, hold: bool = False) -> None:
         """Call once per frame. record: see Session.record. hold: another edit is going on. A picture that has become ready
@@ -137,6 +144,13 @@ class Pictures:
         points, name = self._points, self._placed.name
         outcome = engine.editor.add_points(points[self._added:], wait)
         self._added += outcome.done
+        if self._placed.placement.turning and engine.potential.orbits and outcome.done:
+            stroke = StrokeOrbits(engine.particles, 1.0)            # one for each piece: a stroke has a limit
+            centres = torch.empty((outcome.done, 2), device=engine.device)
+            for axis, middle in enumerate(self._placed.placement.centre):
+                centres[:, axis] = middle
+            engine.orbits.add_to_stroke(stroke, engine.num_active - outcome.done, engine.num_active, centres)
+            self._turning.append(functools.partial(engine.orbits.end_stroke, stroke))
         if outcome.reason:
             notices.say(f"{name}: {format_number(self._added)} of {format_number(len(points))} particles, thinned out to fit",
                         "warning")

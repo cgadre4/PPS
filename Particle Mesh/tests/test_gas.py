@@ -10,7 +10,7 @@ from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights, sa
 from particle_mesh.physics import gas_law, pm_solver
 from particle_mesh.physics.orbits import turn_with
 from particle_mesh.physics.registry import CALM_COUNT
-from particle_mesh.physics.scene_table import fill_scene, load_scene
+from particle_mesh.physics.scene_table import SceneChoice, fill_scene, load_scene
 from support import CS, DEVICE, GRID, TEST_SETTINGS, WORLD_H, WORLD_W, add_disk
 
 DT = 1.0 / 120.0
@@ -79,7 +79,7 @@ def test_a_painted_disk_keeps_its_size(make_engine, model, backend):
 @MODELS
 def test_the_start_scene_keeps_its_gas(make_engine, model):
     eng = make_engine(0)
-    fill_scene(eng, "two_disks", 1_000_000)
+    fill_scene(eng, SceneChoice("two_disks", 1_000_000))
     eng.set_pressure_model(model)
     for _ in range(720):
         eng.step(DT)
@@ -93,7 +93,7 @@ def test_the_gas_is_seen_in_the_even_sheet(make_engine):
     radius = {}
     for model in ("none", "isothermal", "polytropic"):
         eng = make_engine(0)
-        fill_scene(eng, "rectangle", 1_000_000)
+        fill_scene(eng, SceneChoice("rectangle", 1_000_000))
         eng.set_pressure_model(model)
         radius[model] = _radii(eng, 1.5, 1.5)[-1]
     assert min(radius["isothermal"], radius["polytropic"]) >= 1.05 * radius["none"]
@@ -101,7 +101,7 @@ def test_the_gas_is_seen_in_the_even_sheet(make_engine):
 
 def test_the_balanced_cloud_keeps_its_size(make_engine):
     eng = make_engine(0)
-    load_scene(eng, "star_cloud", 200_000)
+    load_scene(eng, SceneChoice("star_cloud", 200_000))
     radii = _radii(eng, 5.0)
     assert max(abs(r / radii[0] - 1.0) for r in radii) < 0.10
 

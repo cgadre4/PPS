@@ -57,10 +57,10 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | N, . | **One step**. Pause, and go on by a single step |
 | -, J | **Slower**. Smaller time steps |
 | +, K | **Faster**. Larger time steps |
-| Ctrl+Z, U | **Undo**. Back to before the last edit: painting, erasing, a picture, another force or scene, clear, restart |
+| Ctrl+Z, U | **Undo**. Back to before the last edit: painting, erasing, a picture, another force or scene, clear, restart. A changed setting comes back, too, and then nothing else moves |
 | Ctrl+Y, Ctrl+Shift+Z, Y | **Redo**. Bring back what was undone |
 | C | **Clear**. Remove all particles |
-| T | **Restart**. The start scene again. The force and all settings stay |
+| T | **Restart**. The scene again as it began. The force and all settings stay |
 | P | **Potential**. The potential of the field as a landscape with contour lines (particle mesh only) |
 | F | **Force arrows**. Where the particles are being pulled, and how hard (particle mesh only) |
 | V | **Next colour mode**. What the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the density with the particle mesh, the speed with the exact solver |
@@ -68,7 +68,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Left | **Previous colours**. Another palette |
 | Right | **Next colours**. Another palette |
 | G | **Fit**. Show all particles, as large as they can be |
-| R | **Reset view**. The view of the start: all of the start scene, beside the panels |
+| R | **Reset view**. The view of the start: all of the scene, beside the panels |
 | M | **Show the panels**, or hide them for a view of the scene alone |
 | F1, H, ? | **Keys and mouse**. A list like this one |
 | Ctrl++ | **Larger buttons and texts**. In steps of 10 %, up to twice the usual size, as far as the window has room |
@@ -79,7 +79,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 
 Around the scene are:
 
-- at the top the scene to start from, undo, the time, and what is shown;
+- at the top the scene, with a menu of twelve that each bring their own force and settings, undo, the time, and what is shown;
 - on the left the tools;
 - on the right the forces, gas, colours and resolution;
 - at the bottom the numbers of the simulation, the settings of the tool, and what the colours stand for. A click on the
@@ -145,7 +145,7 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 | `display.HOLD_UPLOAD_HEAP` | `"auto"` fills about 200 MB of GPU memory that slow down the picture's upload otherwise, which about halves the frame time at 4K with a few million particles. Only on NVIDIA cards under Windows without Resizable BAR. Other programs cannot use that memory meanwhile; `false` turns it off |
 | `display.POINT_SIZE` | radius of the smallest dot for a particle, in screen pixels. `"auto"`: 2 with up to 224,000 particles, less with more, single pixels from about 1.6 million on. Lennard-Jones atoms are larger |
 | `simulation.initial_particles`, `MAX_PARTICLES` | particles at the start, and at most |
-| `simulation.START_SCENE` | `"two_disks"` (two galaxies that fall past each other) or `"rectangle"` (evenly filled) |
+| `simulation.START_SCENE` | what the program begins with: `"two_disks"` (two galaxies that fall past each other), `"rectangle"` (evenly filled), `"spiral"`, `"collapse"`, `"ring"`, `"star_cloud"`, `"charges"`, `"plasma"`, `"crystal"`, `"melt"`, `"springs"` or, only with the particle mesh, `"rain"` |
 | `simulation.SOLVER` | `"pm"` (particle mesh) or `"nbody"` (exact, at most `NBODY_MAX_PARTICLES`; starts with `NBODY_INITIAL_PARTICLES`) |
 | `simulation.UNDO_MEMORY_MB` | GPU memory that undo may use; 100 million particles need 1700 per level. `0`: no undo |
 | `simulation.PHYSICS_CELL_MULTIPLIER`, `RENDER_CELL_MULTIPLIER` | the resolution at the start, see above |
