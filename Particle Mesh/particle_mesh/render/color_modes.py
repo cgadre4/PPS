@@ -28,6 +28,8 @@ LEVELS = 256                    # brightnesses per hue: the sRGB grey with the s
 HUES = MAX_COLORS // LEVELS
 # Those of the directions: hues, and steps from grey to the full hue. So few that they are dithered: see _flow_row
 ANGLES, FRESHNESS = 36, 7
+# Of a picture that is to have at most colormap.MOST colours: rows and brightnesses, dithered as well. See few_shades
+FEW_HUES, FEW_LEVELS = 25, 40
 # More particles than this are not needed for a mean: of larger scenes only every so many-th is looked at
 MAX_SAMPLES = 25_000_000
 # The part of the palette that stands for the slowest to the fastest: its ends have hardly any hue
@@ -75,6 +77,7 @@ class ColorMode:
     near: int = 0               # take them over about three times this many screen pixels each way, unless dots are larger
     share: float = 0.98         # the scale ends where the amount of this share of the lit cells does
     uses_charge: bool = False   # only for potentials that do
+    even: bool = True           # rows beside each other are alike, so fewer of them do: few_shades
     fixed: str = ""             # what its colours stand for, if they are the same with every palette
 
 
@@ -163,7 +166,7 @@ MODES: Mapping[str, ColorMode] = _table(
     ColorMode("direction", "Direction", "Where they move: a hue for every direction, grey where they do not agree or rest",
               "velocity", amount=lambda means: torch.hypot(*means), row=_flow_row, hues=_flow_hues,
               ends=lambda top: (0.0, 360.0), unit="degrees", scale="directions", bar=_flow_bar, unknown=0,
-              fixed="every direction has its own"),
+              even=False, fixed="every direction has its own"),
     ColorMode("spread", "Spread", "How different the velocities at one place are: the temperature of the crowd", "spread",
               amount=_spread, row=lambda means, top: _spread(means).mul_((HUES - 1) / top), hues=_palette_hues,
               unit="units/s", emphasis=EMPHASIS, crowd=12),
@@ -229,6 +232,23 @@ def shades(mode: ColorMode, color_map: torch.Tensor) -> torch.Tensor:
     white = white / (1.0 + white * (1.0 / WHITEST - 1.0))
     light = 1.0 - (1.0 - hue[:, None]) * (1.0 - white)[..., None]
     return pack(to_srgb(torch.where((wanted <= own)[..., None], dark, light)) * 255.0).view(-1)
+
+
+def few_shades(table: torch.Tensor) -> torch.Tensor:
+    """(FEW_HUES * FEW_LEVELS,) of the shades of an even mode, evenly in both directions, for few_numbers. A window takes three
+    numbers of so few in the place of two, and with few bodies a frame waits for just that."""
+    rows, levels = (torch.linspace(0, most - 1, few, device=table.device).round_().long()
+                    for most, few in ((len(table) // LEVELS, FEW_HUES), (LEVELS, FEW_LEVELS)))
+    return table[(rows[:, None] * LEVELS + levels).view(-1)]
+
+
+def few_numbers(rows: torch.Tensor, levels: torch.Tensor) -> torch.Tensor:
+    """The numbers in few_shades for the row and the brightness (0 to LEVELS - 1) of every cell. Dithered, so the mean over 4 x 4
+    cells is that of all the shades. Overwrites rows. What is black stays black."""
+    dither = _dither(*rows.shape, rows.device)
+    number = rows.mul_((FEW_HUES - 1) / (HUES - 1)).add_(dither.flip(0)).round_().clamp_(0, FEW_HUES - 1)
+    level = (levels * ((FEW_LEVELS - 1) / (LEVELS - 1))).add_(dither).round_().clamp_(0, FEW_LEVELS - 1)
+    return number.mul_(FEW_LEVELS).add_(level).int()
 
 
 def grey_map(color_map: torch.Tensor) -> torch.Tensor:

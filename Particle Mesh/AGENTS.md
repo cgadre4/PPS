@@ -110,7 +110,7 @@ At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1
   - `FPS_TARGET`: a frame simulates 1/FPS_TARGET s at time scale 1, whatever the real rate. `FPS_CAP`: 0 is none, `null` the same as the target.
   - `MOTION`: menus, messages and the help fade in within 0.12 s, and the colours of what the pointer is on change within 0.08 s (`ui/kit/tokens.Motion`); the camera glides. `false`: all of it at once.
   - `OVERLAP_FRAMES`: show each frame one late while the GPU computes the next. `"auto"`: with CUDA and the fused kernels, where it saves 0.9-1.6 ms (§13).
-  - `INDEXED_IMAGE`: give the window numbers and their colours instead of RGBA (`ggui_window`, §14), 10 bits each if at most 1,000 colours are different (density), else 16 (§17). `"auto"`: with CUDA, where it saves 0.7-1.5 ms.
+  - `INDEXED_IMAGE`: give the window numbers and their colours instead of RGBA (`ggui_window`, §14), 10 bits each if at most 1,000 colours are different (density) or few bodies are shown, else 16 (§17). `"auto"`: with CUDA, where it saves 0.7-1.5 ms.
   - `UI_COMPOSITOR`: what puts the cards over the picture. `"auto"`: our window's shader, or torch (`render/compose.py`) where there is none, with another version of Taichi. `"torch"`: always torch.
   - `GLASS`: the picture shows through the cards, blurred (`render/glass.py`); otherwise they are darker and flat. `"auto"`: with CUDA and the mesh solver.
   - `HOLD_UPLOAD_HEAP`: without Resizable BAR, GGUI puts every image into a small CPU-visible GPU heap, which costs ~9 ms of a 4K frame. `build_app` fills that heap before the window exists, all but `LEAVE_FREE` (5 MiB; 3 and 7 are both worse, §13). Other programs cannot use it meanwhile.

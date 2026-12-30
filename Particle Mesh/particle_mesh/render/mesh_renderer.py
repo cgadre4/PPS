@@ -219,7 +219,7 @@ class MeshRenderer:
             counts = self.kernels.splat_view(engine.pos, engine.num_active, window)
         picture = Picture(counts, window.scale, self.picture.cell, point, size,
                           engine.live_count / (self.picture.screen_w * self.picture.screen_h),
-                          engine.scene_version, mode, sums, crowd_cell)
+                          engine.scene_version, mode, sums, crowd_cell, self._numbers and not engine.solver.has_field)
         return self._density.draw(picture, color_map, view)
 
     def _potential_image(self, engine, camera, color_map, view):

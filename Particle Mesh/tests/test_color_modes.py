@@ -11,7 +11,7 @@ from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.color_modes import MODES
-from particle_mesh.render.colormap import to_linear
+from particle_mesh.render.colormap import MOST, to_linear
 from particle_mesh.render.density import DensityPicture, Picture, _enlarged
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import PALETTES, Palettes
@@ -113,6 +113,22 @@ def test_the_directions_are_exact_on_average():
         around = (hue - degrees + 180.0) % 360.0 - 180.0                    # 356 is next to 0
         assert abs(float(around.mean())) < 0.5
         assert float(fresh.mean()) / (color_modes.FRESHNESS - 1) == pytest.approx(share, abs=0.01)
+
+
+@pytest.mark.parametrize("mode", [mode for mode in HUES if mode.even], ids=lambda mode: mode.key)
+def test_few_shades_are_exact_on_average(mode):
+    """A window takes 1,000 of the 64,512 shades in less memory. The mean over 4 x 4 cells knows all of them."""
+    table = color_modes.shades(mode, COLORS.get(0))
+    few = color_modes.few_shades(table)
+    assert len(few) <= MOST and few[0] == table[0] and few[-1] == table[-1]
+    for row, level in ((0.0, 0), (30.0, 9), (126.0, 77), (200.5, 180), (251.0, 255)):
+        rows = torch.full((64, 32), row, device=DEVICE)
+        number = color_modes.few_numbers(rows, torch.full((64, 32), level, dtype=torch.int32, device=DEVICE))
+        assert 0 <= int(number.min()) and int(number.max()) < len(few)
+        mean = (number // color_modes.FEW_LEVELS).float().mean() * (color_modes.HUES - 1) / (color_modes.FEW_HUES - 1)
+        light = (number % color_modes.FEW_LEVELS).float().mean() * (color_modes.LEVELS - 1) / (color_modes.FEW_LEVELS - 1)
+        assert abs(float(mean) - row) < 0.7 and abs(float(light) - level) < 0.5
+        assert level or not unpack(few[number]).any()           # black stays black
 
 
 @pytest.mark.parametrize("window", [WINDOW, ViewWindow(100.0, 50.0, 2.0, 640, 360)], ids=["out", "in"])

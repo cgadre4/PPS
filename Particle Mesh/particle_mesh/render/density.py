@@ -12,7 +12,7 @@ import torch
 from particle_mesh.kernels.interface import SUMS
 from particle_mesh.render import color_modes, footprint, tone
 from particle_mesh.render.color_modes import ColorMode
-from particle_mesh.render.colormap import Indexed, compact
+from particle_mesh.render.colormap import Indexed, compact, numbered
 from particle_mesh.render.exposure import AutoExposure, Measured
 from particle_mesh.render.follow import Follower, quantile_above, thinned
 from particle_mesh.render.legend import ColorScale, Legend
@@ -31,6 +31,7 @@ class Picture(NamedTuple):
     mode: ColorMode = color_modes.MODES["density"]      # what the colours stand for
     sums: torch.Tensor | None = None    # what the mode needs for that (kernels.splat_sums)
     crowd_cell: int = 0             # how much larger the cells of the sums are (color_modes.crowd_cell). 0: the same cells
+    few: bool = False               # in at most colormap.MOST colours, if the mode can do that
 
 
 class DensityPicture:
@@ -53,7 +54,7 @@ class DensityPicture:
 
     def draw(self, picture: Picture, color_map: torch.Tensor, view: ViewState) -> Indexed:
         """The particles in the colours of a palette."""
-        counts, scale, cell, point, size, typical, scene, mode, sums, crowd_cell = picture
+        counts, scale, cell, point, size, typical, scene, mode, sums, crowd_cell, few = picture
         first = self._scene is None
         if scene != self._scene:
             self._scene = scene
@@ -82,7 +83,7 @@ class DensityPicture:
             table = self._table_for(tone.count_table, greys if hue else color_map, curve, share, least)
             image = tone.color_counts(counts, table, None if hue else self._few())
         if hue:
-            image = hue.color(image.image(), sums, crowd_cell, view.auto_exposure, wait=first)
+            image = hue.color(image.image(), sums, crowd_cell, view.auto_exposure, first, few and mode.even)
             self.scale = hue.scale
         else:
             self.scale = ColorScale(Legend(mode.label, mode.unit, 1.0 / excess, curve.top / excess, "log"),
@@ -101,7 +102,8 @@ class DensityPicture:
                 if mode.sums:       # with these numbers every mode has something to measure
                     sums = torch.arange(1.0, SUMS[mode.sums] + 1.0, device=color_map.device)[:, None, None].repeat(1, 8, 8)
                 density = DensityPicture()
-                density.draw(Picture(counts, scale, point=point, mode=mode, sums=sums, crowd_cell=crowd_cell), color_map, view)
+                density.draw(Picture(counts, scale, point=point, mode=mode, sums=sums, crowd_cell=crowd_cell, few=point > 0.0),
+                             color_map, view)
                 if density.scale is not None:
                     density.scale.colors(8)
             yield mode.label
@@ -138,6 +140,7 @@ class _HueScale:
         self.greys = color_modes.grey_map(color_map)
         self.end = end                      # Follower of the logarithm to base 2 of the end of the scale
         self._shades = color_modes.shades(mode, color_map)
+        self._few = None                    # few_shades and their Compact, once they are asked for
         self.scale = None if mode.amount else self._scale_to(1.0)
 
     def _scale_to(self, top):
@@ -148,9 +151,9 @@ class _HueScale:
         rows = self.mode.bar(torch.linspace(0.0, 1.0, length, device=self._shades.device)).round_().int()
         return self._shades[rows.mul_(color_modes.LEVELS).add_(color_modes.BAR_LEVEL)]
 
-    def color(self, image, sums, crowd_cell, automatic, wait):
+    def color(self, image, sums, crowd_cell, automatic, wait, few):
         """Give a grey image the hues for these sums (Picture.crowd_cell: how large their cells are). As long as the scale is
-        not known, that is that of `unknown`."""
+        not known, that is that of `unknown`. few: with few_shades."""
         mode, part = self.mode, thinned
         if crowd_cell:
             sums, part = torch.nn.functional.avg_pool2d(sums[None], 3, stride=1, padding=1)[0], lambda means: means
@@ -162,6 +165,8 @@ class _HueScale:
                 return quantile_above(amounts, 0.0, mode.share), lambda top: [math.log2(top)] if top > 0.0 else None
             known = self.end.follow(measure, automatic, wait)
             if known is None:
+                if few:
+                    return self._in_few(torch.full(image.shape, float(mode.unknown), device=image.device), image)
                 return Indexed((image & 0xFF).add_(mode.unknown * color_modes.LEVELS), self._shades)
             top = 2.0 ** known[0]
             self.scale = self._scale_to(top)
@@ -169,7 +174,15 @@ class _HueScale:
         rows = mode.row(means, top).nan_to_num_(mode.unknown).clamp_(0, last)
         if crowd_cell:
             rows = _enlarged(rows, crowd_cell, *image.shape)
+        if few:
+            return self._in_few(rows, image)
         return Indexed((image & 0xFF).add_(rows.round_().int(), alpha=color_modes.LEVELS), self._shades)
+
+    def _in_few(self, rows, image):
+        if self._few is None:
+            table = color_modes.few_shades(self._shades)
+            self._few = table, numbered(table)
+        return Indexed(color_modes.few_numbers(rows, image & 0xFF), self._few[0], compact=self._few[1])
 
 
 def _enlarged(picture, size, width, height):

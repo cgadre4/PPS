@@ -57,8 +57,8 @@ def test_what_the_settings_do():
 def pictures(make_engine):
     """pictures(view, zoom, **settings): the same frame of a renderer as it is given to a window that takes numbers, and to
     one that does not."""
-    def make(view, zoom=1.0, multiplier=1, potential="gravity", **settings):
-        eng = make_engine(20000)
+    def make(view, zoom=1.0, multiplier=1, potential="gravity", solver="pm", **settings):
+        eng = make_engine(20000, solver)
         eng.set_potential(potential)
         eng.step(1e-3)
         camera = SimulationCamera(VIEW.screen_w, VIEW.screen_h, WORLD_W, WORLD_H)
@@ -87,6 +87,19 @@ def test_numbers_and_colors_are_the_same_picture(pictures, key, zoom):
         assert isinstance(index, Indexed) and not isinstance(plain, Indexed)
         assert index.per_texel == (3 if key == "density" else 2)
         assert np.array_equal(colors_of(index), colors_of(plain))
+
+
+@pytest.mark.parametrize("key", ["auto", "speed", "spread", "direction"])
+def test_few_bodies_share_a_texel_by_threes(pictures, key):
+    """With them a frame waits for the picture to be handed over, so it is worth having fewer colours. Not for the directions,
+    whose hues are not in one line."""
+    index, plain = pictures(ViewState(color_by=key), solver="nbody")
+    assert index.per_texel == (2 if key == "direction" else 3)
+    exact, few = (torch.from_numpy(colors_of(picture)).to(DEVICE) for picture in (plain, index))
+    exact, few = (torch.stack([(picture >> shift & 255).float() for shift in (0, 8, 16)]) for picture in (exact, few))
+    assert (exact.amax(0) > 150).sum() > 1000 and not few[:, exact.amax(0) == 0].any()
+    exact, few = (torch.nn.functional.avg_pool2d(picture, 4) for picture in (exact, few))
+    assert (exact - few).abs().mean() < 0.5 and (exact - few).abs().max() < 12.0
 
 
 def test_coarse_cells_are_never_numbers(pictures):

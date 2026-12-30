@@ -57,6 +57,14 @@ def compact(colors: torch.Tensor) -> Compact:
     return Compact(torch.nn.functional.pad(rank.int(), (0, 1), value=SHORT_MARK), few)
 
 
+def numbered(colors: torch.Tensor) -> Compact:
+    """A table of at most MOST colours as it is."""
+    few = torch.nn.functional.pad(colors, (0, SHORT_COLORS - len(colors)))
+    rank = torch.arange(len(colors) + 1, dtype=torch.int32, device=colors.device)
+    rank[-1:] = SHORT_MARK
+    return Compact(rank, few)
+
+
 def gradient(norm: torch.Tensor, color_map: torch.Tensor) -> torch.Tensor:
     """The palette's colour at norm (0 to 1, any shape), interpolated -> (..., 3) float 0-255."""
     last = len(color_map) - 1

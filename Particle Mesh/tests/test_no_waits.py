@@ -433,6 +433,12 @@ def test_an_nbody_step_does_not_wait(make_machine_engine, queue_work, potential)
     assert eng.num_active == 5000
 
 
+def test_a_picture_of_few_bodies_does_not_wait(make_machine_engine, queue_work):
+    """It has fewer shades, see color_modes.few_shades."""
+    scene = Scene(make_machine_engine(5000, "nbody"))
+    assert scene.renderer._numbers and not waits(scene.draw, queue_work)
+
+
 def test_the_check_notices_a_wait(queue_work):
     x = torch.zeros(3, device=DEVICE)
     assert waits(lambda: x.sum().item(), queue_work)
