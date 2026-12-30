@@ -212,7 +212,7 @@ def test_sample_forces_matches_the_cic_gather(backend, gamma, stride):
     solver.phi_scaled = phi_pad[:, :w]
     solver.strength = 0.7
     if gamma is not None:
-        solver.gas = K.Gas(torch.rand(h // stride, w // stride, generator=g), stride * cs, 2.0, gamma, 0.2, 0.7, 1.1)
+        solver.gas_grid.gas = K.Gas(torch.rand(h // stride, w // stride, generator=g), stride * cs, 2.0, gamma, 0.2, 0.7, 1.1)
     edges = torch.tensor([[0.1, 20.0], [0.9, 20.2], [w * cs - 0.1, 31.0], [w * cs - 0.9, 30.0], [50.0, 0.1],
                           [50.3, h * cs - 0.1], [0.2, 0.3], [w * cs - 0.2, h * cs - 0.3], [w * cs - 0.2, 0.3]])
     x = torch.cat((edges, torch.rand(2000, 2, generator=g) * torch.tensor([w * cs, h * cs])))
@@ -261,5 +261,5 @@ def test_fft_padding_stays_zero(make_engine):
         assert not s._row_pad[:, s.grid.width:].any()
         if s.convolution.name == 'torch':
             assert not s.convolution._columns[:, s.grid.height:].any()
-    assert s._number is not None                                        # the Coulomb pressure path ran
+    assert s.gas_grid._number is not None                                        # the Coulomb pressure path ran
     assert s.density_grid.data_ptr() == s._row_pad.data_ptr()

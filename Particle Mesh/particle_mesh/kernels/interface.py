@@ -58,7 +58,7 @@ class Gas(NamedTuple):
     strength: float                 # the square of the sound speed, for an isothermal gas and at the reference density
     gamma: float = 1.0              # 1: isothermal, which only depends on the density's profile, not on its amplitude
     floor: float = 0.0              # the rho divided by is at least this, which keeps nearly empty cells finite
-    reference: float = 1.0
+    reference: float | torch.Tensor = 1.0       # or 0-dim, on the device
     cap: float = math.inf
 
 
@@ -137,10 +137,9 @@ class FusedKernels(ParticleKernels, Protocol):
         density: their deposit, laid out as for deposit(). They are taken out of it, and what rounding leaves of such a
         difference as well: cells that only they were in become 0, and none on the disk's rim stays below `lowest`."""
 
-    def set_orbits(self, particles: Particles, phi_pad: torch.Tensor, strength: float, where: slice | torch.Tensor,
-                   centre: tuple[float, float] | torch.Tensor, vel_mult: float, drift: tuple[float, float] = (0.0, 0.0),
-                   kick: float = 0.0) -> None:
-        """Give particles the speeds of physics.spawner.orbital_velocities in the field that advance()
-        would make of phi_pad and strength, plus the velocity `drift` and minus `kick` seconds of that field. where: a slice
-        with a start and a stop, or (m,) int64 slots with (m, 2) centres; slots below 0 and parked particles are left
-        alone."""
+    def set_orbits(self, particles: Particles, phi_pad: torch.Tensor, strength: float, gas: Gas | None,
+                   where: slice | torch.Tensor, centre: tuple[float, float] | torch.Tensor, vel_mult: float,
+                   drift: tuple[float, float] = (0.0, 0.0), kick: float = 0.0) -> None:
+        """Give particles the speeds of physics.spawner.orbital_velocities in the field that advance() would make of
+        phi_pad, strength and gas, plus the velocity `drift` and minus `kick` seconds of that field. where: a slice with a
+        start and a stop, or (m,) int64 slots with (m, 2) centres; slots below 0 and parked particles are left alone."""

@@ -30,6 +30,16 @@ class ForceParams(NamedTuple):
         return self._replace(gravity=1.0, coulomb=1.0, spring_k=1.0, epsilon=1.0)
 
 
+# A gas under gravity has as much sound as CALM_COUNT particles ask for, relative to its speeds. With more of them everything
+# is faster and more happens in the same time: a scene of 16 million would lose 4 % of its gas in six seconds
+CALM_COUNT = 1_000_000
+
+
+def calmer(faster: float) -> float:
+    """The part of its sound speed that a gas keeps when its scene is this many times as fast as with CALM_COUNT particles."""
+    return min(1.0, faster ** (-1.0 / 3.0))
+
+
 @dataclass(frozen=True)
 class Potential:
     key: str
@@ -56,6 +66,11 @@ class Potential:
         """What the Fourier kernel is built from: params with all strengths, and sigma if the law has none, set to 1. A
         kernel is up to date as long as this has not changed."""
         return params.unit() if "sigma" in self.params else params.unit()._replace(sigma=1.0)
+
+    def sound(self, params: ForceParams, sound_speed: float, count: int) -> float:
+        """The sound speed of a gas of this many particles in world units. sound_speed: relative to the typical speed."""
+        typical = self.speed_scale(params, count)
+        return sound_speed * typical * calmer(typical / self.speed_scale(params, CALM_COUNT)) if typical > 0.0 else 0.0
 
 
 def _softened(params, d):

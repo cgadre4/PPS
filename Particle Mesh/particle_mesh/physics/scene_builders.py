@@ -239,19 +239,21 @@ def star_cloud(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area:
     return []
 
 
-# The star that a jet falls on. A gas with P ~ rho^2 that its own gravity holds together has the density J0(BESSEL_ZERO r / R),
-# where R depends on the gas alone. With the reference density of pm_solver, 8 times the mean of the world, that is
-# STAR_RADIUS * sound_speed * the side of the world.
+# The star that a jet falls on. A gas with P = c^2 rho^2 / rho0 that its own gravity holds together has the density
+# J0(BESSEL_ZERO r / R) with c^2 = pi G rho0 R^2 / BESSEL_ZERO^2. rho0 is the mean density at the particles (gas_law): in units
+# of N / R^2 it is STAR_SHARE^2 BESSEL_ZERO^2 / (4 pi) for the star and (1 - STAR_SHARE)^2 / (width * length) for the jet.
 BESSEL_ZERO = 2.404825557695773         # the first one of J0
-STAR_RADIUS = BESSEL_ZERO / math.sqrt(8.0 * math.pi)
-STAR_SHARE, STAR_SOUND = 0.65, 0.4
+STAR_RADIUS = 0.192                     # sides of the world
+STAR_SHARE = 0.65
 # In radii of the star: width and length of the jet, and the gap between them. Its speed in that of the scene
-JET_WIDTH, JET_LENGTH, JET_GAP, JET_SPEED = 0.35, 0.7, 0.2, 0.5
+JET_WIDTH, JET_LENGTH, JET_GAP, JET_SPEED = 0.7, 0.8, 0.2, 0.5
+STAR_DENSITY = STAR_SHARE ** 2 * BESSEL_ZERO ** 2 / (4.0 * math.pi) + (1.0 - STAR_SHARE) ** 2 / (JET_WIDTH * JET_LENGTH)
+STAR_SOUND = math.sqrt(math.pi * STAR_DENSITY) / BESSEL_ZERO        # c / sqrt(G N)
 
 
 def rain(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: SceneArea) -> list[Disk]:
     star = int(STAR_SHARE * len(pos))
-    radius = STAR_RADIUS * STAR_SOUND * math.sqrt(area.world_w * area.world_h)
+    radius = STAR_RADIUS * math.sqrt(area.world_w * area.world_h)
     base = area.centre_x, area.centre_y - 0.5 * (JET_GAP + JET_LENGTH) * radius         # star and jet are in the middle
     x = torch.linspace(0.0, BESSEL_ZERO, 4096, device=pos.device)
     inside = x * torch.special.bessel_j1(x)             # the mass within x, as a table

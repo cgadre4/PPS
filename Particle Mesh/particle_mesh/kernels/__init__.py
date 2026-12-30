@@ -153,9 +153,10 @@ class TaichiBackend:
             yield "the eraser" if grid is None else "the eraser, and its field"
         self.sort_keys(parked.pos, 1, 1.0, 1, 1)
         yield "sorting"
-        for where, centre in ((slice(0, 1), (0.0, 0.0)), (torch.zeros(1, dtype=torch.int64, device=device), parked.pos)):
-            self.set_orbits(parked, phi, 1.0, where, centre, 1.0)
-            yield "orbits" if isinstance(where, slice) else "orbits of some"
+        for with_gas, (where, centre) in itertools.product((False, True), (
+                (slice(0, 1), (0.0, 0.0)), (torch.zeros(1, dtype=torch.int64, device=device), parked.pos))):
+            self.set_orbits(parked, phi, 1.0, Gas(cells(), 1.0, 1.0) if with_gas else None, where, centre, 1.0)
+            yield f"orbits{'' if isinstance(where, slice) else ' of some'}{', with gas' * with_gas}"
         smooth()
         yield "smoothing"
         for gamma, view in itertools.product((None, 1.0, 2.0), (window, None)):
@@ -198,18 +199,19 @@ class TaichiBackend:
             launch(taichi_grid.tidy_disk_kernel, (density,), len(rows),
                    (len(columns), rows.start, columns.start, float(x), float(y), radius - 1.5, float(lowest)))
 
-    def set_orbits(self, particles: Particles, phi_pad: torch.Tensor, strength: float, where: slice | torch.Tensor,
-                   centre: tuple[float, float] | torch.Tensor, vel_mult: float, drift: tuple[float, float] = (0.0, 0.0),
-                   kick: float = 0.0) -> None:
+    def set_orbits(self, particles: Particles, phi_pad: torch.Tensor, strength: float, gas: Gas | None,
+                   where: slice | torch.Tensor, centre: tuple[float, float] | torch.Tensor, vel_mult: float,
+                   drift: tuple[float, float] = (0.0, 0.0), kick: float = 0.0) -> None:
         grid, device, indexed = particles.grid, particles.pos.device, isinstance(where, torch.Tensor)
         if indexed:
             slots, centres, first, count, centre = where[:, None], centre, 0, len(where), (0.0, 0.0)
         else:
             slots, centres = self._dummy(torch.int64, device), self._dummy(torch.float32, device)
             first, count = where.start, where.stop - where.start
-        launch(taichi_particles.orbit_kernel, (particles.pos, particles.vel, phi_pad, slots, centres), count,
+        rho, pressure, gas_scalars = self._pressure(gas, device)
+        launch(taichi_particles.orbit_kernel, (particles.pos, particles.vel, phi_pad, slots, centres, rho, pressure), count,
                (first, grid.width, grid.height, float(grid.cell_size), float(strength), float(centre[0]), float(centre[1]),
-                float(vel_mult), float(drift[0]), float(drift[1]), float(kick)), (indexed,))
+                float(vel_mult), float(drift[0]), float(drift[1]), float(kick), *gas_scalars), (indexed, gas is not None))
 
     def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
         launch(taichi_particles.mark_occupied_kernel, (pos, occupied), n, (*occupied.shape, float(spacing), float(reach)))
@@ -234,18 +236,22 @@ class TaichiBackend:
             self._dummies[key] = torch.zeros((1, 1), dtype=dtype, device=device)
         return self._dummies[key]
 
+    def _pressure(self, gas, device):
+        """(density, pressure, scalars) of a Gas for a kernel. Without one, something in their place."""
+        if gas is None:
+            unused = self._dummy(torch.float32, device)
+            return unused, unused, (1, 1, 1.0, 0.0, 0.0)
+        # The pressure is a grid of its own, because a power for each of the 12 cells that a particle reads took 8 ms more at
+        # 100M particles
+        rho = gas.density
+        return rho, pressure_of(gas, rho), (rho.shape[1], rho.shape[0], 1.0 / gas.cell_size,
+                                            gas.strength / (2.0 * gas.cell_size), float(gas.floor))
+
     def advance(self, particles: Particles, phi_pad: torch.Tensor, density: torch.Tensor, cell_size: float, push: Push,
                 gas: Gas | None = None, window: ViewWindow | None = None) -> torch.Tensor | None:
         w, h, device = particles.grid.width, particles.grid.height, phi_pad.device
         density[:, :w].zero_()
-        rho = pressure = self._dummy(torch.float32, device)
-        gas_scalars = (1, 1, 1.0, 0.0, 0.0)
-        if gas is not None:
-            # The pressure is a grid of its own, because a power for each of the 12 cells that a particle reads took 8 ms
-            # more at 100M particles
-            rho, pressure = gas.density, pressure_of(gas, gas.density)
-            gas_scalars = (rho.shape[1], rho.shape[0], 1.0 / gas.cell_size, gas.strength / (2.0 * gas.cell_size),
-                           float(gas.floor))
+        rho, pressure, gas_scalars = self._pressure(gas, device)
         counts, view = self._dummy(torch.int32, device), (0.0, 0.0, 1.0, 1, 1)
         if window is not None:
             counts = torch.zeros((window.width, window.height), dtype=torch.int32, device=device)

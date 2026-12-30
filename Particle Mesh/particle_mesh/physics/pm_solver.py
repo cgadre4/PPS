@@ -21,19 +21,17 @@ from particle_mesh.kernels.convolution import Convolution, make_convolution
 from particle_mesh.kernels.grid_ops import (
     Corners,
     cic_corners,
-    gaussian_weights,
     own_block_count,
     sample_gradient,
     sample_pressure,
-    smoothing_stride,
 )
 from particle_mesh.kernels.interface import Gas, ParticleKernels, Push
-from particle_mesh.physics.gas_law import gas_law, smoothing_for
+from particle_mesh.physics.gas_law import GasGrid
 from particle_mesh.physics.kernel_build import KernelBuild, reserve_memory
 from particle_mesh.physics.orbits import CHUNK, Orbits, Turn, turn_with
 from particle_mesh.physics.particles import ParticleStore, SortSchedule
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
-from particle_mesh.physics.registry import ForceParams, Potential, Pressure
+from particle_mesh.physics.registry import ForceParams, Potential
 from particle_mesh.physics.solver import Law
 from particle_mesh.view_state import ViewWindow
 
@@ -41,8 +39,6 @@ from particle_mesh.view_state import ViewWindow
 # units per cell) that amplified aliasing into 8-12% force direction errors at 5-10 cells. Capped at 4x, the far
 # field stays within ~1% while the 2-cell force bias on the 8k mesh still halves (-14% -> -5%).
 CIC_DECONV_MAX_GAIN = 4.0
-# Gas pressure: the density used in the denominator is at least this many particles per cell
-PRESSURE_DENSITY_FLOOR = 0.05
 
 
 class ParticleMeshSolver:
@@ -95,12 +91,16 @@ class ParticleMeshSolver:
         self._build: KernelBuild | None = None              # the next kernel, while it is being built
         self._other: KernelBuild | None = None              # that of another potential: see prepare_potential
 
-        # Gas pressure
-        self.gas = None                    # kernels.interface.Gas while pressure is on; kept by steps without a solve
-        self._number = None                # Coulomb: |charge| deposit, on first use (density_grid holds the charge)
-        self._smooth_key = self._smooth_weights = None      # the weights for (standard deviation in cells, stride)
-        self._smoothing = 0.0              # smoothing length of self.gas, in world units
-        self.sound_speed = (0.0, 0.0)      # of the gas in the last step, in world units: (used, asked for)
+        self.gas_grid = GasGrid(grid, device, kernels)      # the pressure
+
+    @property
+    def gas(self) -> Gas | None:
+        """While pressure is on."""
+        return self.gas_grid.gas
+
+    @property
+    def sound_speed(self) -> tuple[float, float]:
+        return self.gas_grid.sound_speed
 
     @property
     def phi(self) -> torch.Tensor:
@@ -199,7 +199,7 @@ class ParticleMeshSolver:
         self.convolution.prepare_faster()
 
     def release(self) -> None:
-        self._row_pad = self.density_grid = self.phi_pad = self.phi_scaled = self.gas = self._number = None
+        self._row_pad = self.density_grid = self.phi_pad = self.phi_scaled = self.gas_grid = None
         self.convolution = self._build = self._other = None
 
     def _kernel_is_current(self, potential):
@@ -222,6 +222,7 @@ class ParticleMeshSolver:
 
     def changed(self) -> None:
         self._field_dirty = True
+        self.gas_grid.forget()
 
     def is_current(self, particles: ParticleStore) -> bool:
         return self.parks and self.density_is_current(particles)
@@ -255,32 +256,38 @@ class ParticleMeshSolver:
     # ------------------------------------------------------------------ orbits
 
     def turn(self, particles: ParticleStore) -> Turn:
-        """What gives particles their orbit speeds in the present field."""
+        """What gives particles their orbit speeds in the present field, against the pressure of the gas."""
+        gas = self.gas_grid.for_orbits()
         if self.kernels.fused:
-            return functools.partial(self._set_orbits, particles)
-        return turn_with(particles, functools.partial(self.field_at, particles))
+            return functools.partial(self.kernels.set_orbits, particles, self.phi_pad, self.strength, gas)
+        return turn_with(particles, functools.partial(self.field_at, particles, gas=gas))
 
-    def _set_orbits(self, particles, where, centre, vel_mult, drift, kick):
-        self.kernels.set_orbits(particles, self.phi_pad, self.strength, where, centre, vel_mult, drift, kick)
-
-    def field_at(self, particles: ParticleStore, where: slice | torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """The acceleration (ax, ay) at some of the particles: a slice or a tensor of their slots. In pieces, because the
-        corners of the cells around 100 million would not fit into the memory."""
-        parts = [self.sample_forces(self.corners(pos)) for pos in particles.pos[where].split(CHUNK)]
+    def field_at(self, particles: ParticleStore, where: slice | torch.Tensor,
+                 gas: Gas | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+        """The acceleration (ax, ay) at some of the particles: a slice or a tensor of their slots. With the pressure of a
+        gas, if there is one. In pieces, because the corners of the cells around 100 million would not fit into the memory."""
+        parts = []
+        for pos in particles.pos[where].split(CHUNK):
+            force = self.sample_forces(self.corners(pos))
+            if gas is not None:
+                force = tuple(map(torch.add, force, sample_pressure(gas, self._corners_on(gas, pos))))
+            parts.append(force)
         return parts[0] if len(parts) == 1 else tuple(map(torch.cat, zip(*parts, strict=True)))
 
     def apply_orbits(self, particles: ParticleStore, law: Law, orbits: Orbits) -> None:
         self.solve_field(particles, law.potential, law.params)
+        self.measure_gas(particles, law, self.gas_grid.dt)
         orbits.apply(self.turn(particles))
 
     # ------------------------------------------------------------------ the solve
 
     def _deposit(self, particles):
-        """Make density_grid that of the particles, unless it is already."""
+        """Make density_grid that of the particles, unless it is already. Returns the buffer that it is a part of."""
         if not self.density_is_current(particles):
             self.kernels.deposit(particles.pos, particles.masses, particles.num_active, self._row_pad, self.grid.cell_size,
                                  self.grid.width, particles.tile)
             self.stamp_density(particles)
+        return self._row_pad
 
     def solve_field(self, particles: ParticleStore, potential: Potential, params: ForceParams) -> None:
         """Solve for the field of the particles (physics.particles.ParticleStore) on the open mesh, depositing them
@@ -309,10 +316,12 @@ class ParticleMeshSolver:
 
     def gas_corners(self, positions: torch.Tensor) -> Corners | None:
         """The same for the grid of the gas, or None without gas. It may be kept while gas.cell_size stays the same."""
-        if self.gas is None:
-            return None
-        rows, columns = self.gas.density.shape
-        return cic_corners(positions, self.gas.cell_size, columns, rows)
+        return None if self.gas is None else self._corners_on(self.gas, positions)
+
+    @staticmethod
+    def _corners_on(gas, positions):
+        rows, columns = gas.density.shape
+        return cic_corners(positions, gas.cell_size, columns, rows)
 
     def sample_forces(self, corners: Corners, gas_corners: Corners | None = None) -> tuple[torch.Tensor, torch.Tensor]:
         """
@@ -327,80 +336,27 @@ class ParticleMeshSolver:
             ay.add_(py)
         return ax, ay
 
-    # ------------------------------------------------------------------ gas
-
-    def _speed_wanted(self, particles, potential, params, pressure):
-        return pressure.sound_speed * potential.speed_scale(params, particles.live_count)
-
-    def _gas_law(self, particles, potential, params, pressure, dt):
-        """The scalars of the Gas for the present smoothing length, which limits the sound speed. Sets sound_speed."""
-        wanted = self._speed_wanted(particles, potential, params, pressure)
-        law, used = gas_law(pressure, wanted, self._smoothing, dt, particles.live_count, self.grid)
-        self.sound_speed = used, wanted
-        return law._asdict()
-
-    def update_gas(self, particles: ParticleStore, potential: Potential, params: ForceParams, pressure: Pressure,
-                   dt: float) -> None:
-        """
-        Set self.gas for the particles as they are now and a step of dt: their number density, smoothed with a Gaussian
-        in real space, with zeros around the mesh, so that mass near one edge never leaks onto the other. A long smoothing
-        length gets a coarser grid. Reads density_grid, so it has to run after solve_field and before the particle pass
-        overwrites that.
-        """
-        self.gas = None                     # release the previous density before the next one is allocated
-        speed = self._speed_wanted(particles, potential, params, pressure) if pressure.active else 0.0
-        if speed <= 0.0:
-            return
-        number = self._row_pad
-        if potential.uses_charge:
-            # density_grid holds charge here; pressure acts on particles, so deposit |charge| separately
-            if self._number is None:
-                self._number = torch.zeros((self.grid.height, self.grid.width), device=self.device)
-            n = particles.num_active
-            self.kernels.deposit(particles.pos, particles.masses[:n].abs(), n, self._number, self.grid.cell_size,
-                                 self.grid.width, particles.tile)
-            number = self._number
-        cell = self.grid.cell_size
-        sigma = smoothing_for(params, pressure, speed, dt, cell)
-        stride = smoothing_stride(sigma, self.grid.width, self.grid.height)
-        if self._smooth_key != (sigma, stride):
-            # Applied once per axis, so 1 / cell_size here turns counts per cell into a density per unit area
-            self._smooth_weights = gaussian_weights(sigma, self.device, stride).div_(cell)
-            self._smooth_key = sigma, stride
-        self._smoothing = sigma * cell
-        density = self.kernels.smooth(number, self.grid.width, self._smooth_weights, stride)
-        self.gas = Gas(density, stride * cell, floor=PRESSURE_DENSITY_FLOOR / cell ** 2,
-                       **self._gas_law(particles, potential, params, pressure, dt))
-
-    def _follow_gas(self, particles, potential, params, pressure, dt):
-        """update_gas without a new field: the density is only smoothed again if there is none or its smoothing length has
-        changed, which the model, the sound speed and dt decide."""
-        cell, speed = self.grid.cell_size, 0.0
-        if pressure.active:
-            speed = self._speed_wanted(particles, potential, params, pressure)
-        if speed <= 0.0:
-            self.gas = None
-        elif self.gas is None or self._smoothing != smoothing_for(params, pressure, speed, dt, cell) * cell:
-            self._deposit(particles)
-            self.update_gas(particles, potential, params, pressure, dt)
-        else:
-            self.gas = self.gas._replace(**self._gas_law(particles, potential, params, pressure, dt))
+    def measure_gas(self, particles: ParticleStore, law: Law, dt: float) -> None:
+        """Set gas for the particles as they are now and a step of dt. Reads density_grid, so it has to run after solve_field
+        and before the particle pass overwrites that."""
+        self.gas_grid.measure(particles, *law, dt, self._row_pad)
 
     # ------------------------------------------------------------------ step
 
     def prepare(self, particles: ParticleStore, law: Law, dt: float, orbits: Orbits, recompute: bool) -> None:
-        """Everything of a step but the particle pass: the field, its strength and the gas. Moves no particle, so it is
-        also what shows a change of the parameters while the simulation is paused. recompute: solve for the field also if
-        there is one of this potential (multi-rate updates, AUDIT §8 F32). Those in orbits get their speeds from a new one."""
-        potential, params, gas = law
+        """Everything of a step but the particle pass: the field, its strength, the gas, and the orbits, which take all of
+        that. Moves no particle, so it is also what shows a change of the parameters while the simulation is paused.
+        recompute: solve for the field also if there is one of this potential (multi-rate updates, AUDIT §8 F32). Those in
+        orbits get their speeds from a new one."""
+        potential, params, _ = law
         if recompute or not self.field_valid or not self._kernel_is_current(potential):
             self.solve_field(particles, potential, params)
+            self.measure_gas(particles, law, dt)
             if orbits:
                 orbits.apply(self.turn(particles), dt)
-            self.update_gas(particles, potential, params, gas, dt)
         else:
             self.strength = potential.strength(params, particles.live_count)
-            self._follow_gas(particles, potential, params, gas, dt)
+            self.gas_grid.follow(particles, *law, dt, functools.partial(self._deposit, particles))
         self._field_dirty = False
 
     def refresh(self, particles: ParticleStore, law: Law, dt: float, orbits: Orbits, need_field: bool) -> None:

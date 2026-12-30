@@ -12,6 +12,7 @@ import torch
 from particle_mesh.physics import scene_builders as builders
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.outcome import Outcome, full
+from particle_mesh.physics.registry import CALM_COUNT, calmer
 from particle_mesh.physics.scene_builders import Builder, SceneArea
 
 
@@ -22,6 +23,13 @@ def _by_count(fixed: Mapping[str, float] | None = None, **scales: float) -> Call
 
 
 GRAVITY = 0.64e6            # G N: a million particles with the default G
+
+
+def _balanced(sound: float, gravity: float, **fixed: float) -> Callable[[int], Mapping[str, float]]:
+    """Gravity likewise, and the gas that holds a cloud of that size up with any number of particles. sound: its speed relative to
+    sqrt(G N)."""
+    return lambda count: {"sound_speed": sound / calmer(math.sqrt(max(count, 1) / CALM_COUNT)),
+                          "gravity": gravity / max(count, 1), **fixed}
 
 
 @dataclass(frozen=True)
@@ -60,7 +68,7 @@ SCENES: Mapping[str, SceneSpec] = MappingProxyType({spec.key: spec for spec in (
     SceneSpec("ring", "Ring", "A ring around a small core grows waves and throws arms inwards", "gravity", builders.ring,
               shuffled=True),
     SceneSpec("star_cloud", "Balanced gas cloud", "A slowly turning cloud whose pressure holds its own weight", "density",
-              builders.star_cloud, params=_by_count({"sound_speed": builders.CLOUD_SOUND}, gravity=GRAVITY),
+              builders.star_cloud, params=_balanced(builders.CLOUD_SOUND, GRAVITY),
               gas="isothermal", counts=(4_000_000, 100_000_000), palette="Ice"),
     SceneSpec("charges", "Charges mix", "Turning arms of positive and negative charge fall into each other", "coulomb",
               builders.charges, potential="coulomb", params=_by_count(coulomb=GRAVITY), color_by="charge"),
@@ -75,7 +83,7 @@ SCENES: Mapping[str, SceneSpec] = MappingProxyType({spec.key: spec for spec in (
     SceneSpec("springs", "Spring blobs", "Two turning blobs circle each other and fold themselves up", "spring", builders.springs,
               potential="harmonic", params=_by_count({"spring_k": 3.0, "gravity_range": 1500.0}), palette="Aurora"),
     SceneSpec("rain", "Gas under gravity", "A jet of gas falls on a star and splashes", "attract", builders.rain,
-              params=_by_count({"sound_speed": builders.STAR_SOUND, "polytropic_gamma": 2.0}, gravity=2.0 * GRAVITY),
+              params=_balanced(builders.STAR_SOUND, 2.0 * GRAVITY, polytropic_gamma=2.0),
               gas="polytropic", counts=(4_000_000, 100_000_000), nbody_count=None, span=2.6),
 )})
 

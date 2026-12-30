@@ -166,9 +166,11 @@ def park_disk_kernel(
 
 @ti.kernel
 def orbit_kernel(
-    pos: ndarray(), vel: ndarray(), phi: ndarray(), slots: ndarray(), centres: ndarray(), n: ti.i32, first: ti.i32,
-    grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, strength: ti.f32, centre_x: ti.f32, centre_y: ti.f32,
-    vel_mult: ti.f32, drift_x: ti.f32, drift_y: ti.f32, kick: ti.f32, indexed: ti.template()
+    pos: ndarray(), vel: ndarray(), phi: ndarray(), slots: ndarray(), centres: ndarray(), rho: ndarray(),
+    pressure: ndarray(), n: ti.i32, first: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, strength: ti.f32,
+    centre_x: ti.f32, centre_y: ti.f32, vel_mult: ti.f32, drift_x: ti.f32, drift_y: ti.f32, kick: ti.f32,
+    gas_w: ti.i32, gas_h: ti.i32, gas_inv_cell: ti.f32, gas_scale: ti.f32, gas_floor: ti.f32,
+    indexed: ti.template(), with_gas: ti.template()
 ):
     """interface.FusedKernels.set_orbits for the particles first, first + 1, ... around one centre, or, if indexed, for
     those in `slots` around one of `centres` each."""
@@ -189,6 +191,10 @@ def orbit_kernel(
                 ax, ay = gradient_at(phi, i0, j0, i1, j1, wx, wy, grid_w, grid_h)
                 ax *= strength
                 ay *= strength
+                if ti.static(with_gas):
+                    px, py = pressure_at(rho, pressure, x, y, gas_w, gas_h, gas_inv_cell, gas_scale, gas_floor)
+                    ax += px
+                    ay += py
                 # As physics.spawner.orbital_velocities: a speed of sqrt(r * inward acceleration), along (dy, -dx) / r
                 dx = x - cx
                 dy = y - cy

@@ -74,7 +74,7 @@ def field_solve(eng):
 
     def solve():
         solver.solve_field(eng.particles, potential, params)
-        solver.update_gas(eng.particles, potential, params, eng.pressure, dt)
+        solver.measure_gas(eng.particles, eng.law, dt)
     return solve
 
 
