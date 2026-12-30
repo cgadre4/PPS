@@ -159,7 +159,7 @@ class CanvasLayer:
             session.set_param(tool.size, session.param(tool.size) * growth)
         if state.wheel:
             camera.zoom_around_mouse(x, y, WHEEL_ZOOM_STEP ** state.wheel, EASE_SECONDS)
-        session.move_camera(frame.seconds)
+        session.sight.move(frame.seconds)
         session.look_for_answers(busy=self._use is not None)
 
         size = session.param(tool.size) if tool.size is not None else 0.0

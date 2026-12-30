@@ -87,7 +87,7 @@ def take_solver(session: "Session", kind: str) -> None:
     session.record("another solver")
     with session.edits.together():
         requested, done, reason, _ = switch(session.engine, kind)
-        session.check_view()
+        session.sight.check()
     if requested and not done:
         session.notices.say(reason, "warning", seconds=8.0)
         return

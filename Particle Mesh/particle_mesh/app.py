@@ -122,6 +122,7 @@ class App:
                 interface.make_room()
                 self.router.replace(shown, app_ui)
                 app_ui.begin()
+                self.session.sight.keep_start()
                 self.app_ui, self.interface, self._next = app_ui, interface, None
 
     def _change_resolution(self):
@@ -340,7 +341,7 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
         warming = itertools.chain(warming, mesh_renderer.warm_up(engine, camera, palettes.get(view.palette), view))
     session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, dialogs=dialogs)
     app = App(window, session, InputReader(window, settings.width, settings.height, hook))
-    session.reset_view(seconds=0.0)         # only the app knows what its cards leave free
+    session.sight.reset(seconds=0.0)         # only the app knows what its cards leave free
     session.notices.say(FIRST_STEPS, seconds=12.0)
     app.hook, app.warming = hook, warming
     session.pictures.loader.owner = hook.hwnd if hook is not None else None

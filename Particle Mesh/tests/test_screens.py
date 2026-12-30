@@ -18,11 +18,14 @@ from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.kit import fonts
 from particle_mesh.ui.kit.events import KeyPress, PointerState
+from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.ui import TURNS
 from particle_mesh.ui.kit.widgets.base import Ctx
 from particle_mesh.ui.menus import MORE_MENU, PICTURE_MENU, SCENE_MENU
 from particle_mesh.ui.pictures import Pictures
+from particle_mesh.ui.scale import fitting_scale
+from particle_mesh.ui.screens.layout import Places
 from particle_mesh.ui.session import FIRST_STEPS
 from particle_mesh.ui.tools import TOOLS
 from support import NO_WIDGET, TEST_SETTINGS, add_disk, make_engine, make_session
@@ -289,6 +292,16 @@ def test_the_settings_do_not_scroll_at_the_start(interface, solver, size):
         assert ui.inspector.scroll_limit > 0
 
 
+@pytest.mark.parametrize("size,columns", [((3840, 2160), (1, 1, 2)), ((2880, 1800), (1, 1, 2)), ((1920, 1080), (1, 2, 2)),
+                                          ((1600, 900), (1, 2, 2)), ((1280, 720), (2, 2, 2))])
+def test_the_tools_stand_in_two_columns_in_a_low_window(size, columns):
+    """With the interface in three sizes. Ten tools in three groups are what there is room for."""
+    def places(factor):
+        scale = fitting_scale(*size, factor)
+        return Places.of(Rect(0, 0, size[0] / scale, size[1] / scale))
+    assert tuple(places(factor).rail_columns(10, 3) for factor in (1.0, 1.4, 2.0)) == columns
+
+
 def test_a_window_that_is_too_small_gets_smaller_cards(interface):
     ui = interface(size=(548, 480))
     assert ui.ui.scale == 0.5 and all(panel.rect.right <= 1096 for panel in follow(ui))
@@ -451,6 +464,27 @@ def test_the_camera_knows_what_is_free(interface):
     assert 60 < left < 120 and 60 < bottom < 160 and 1500 < right < 1560 and 980 < top < 1020
     ui.session.controls.ui_open = False
     assert ui.session.free_area() == (0.0, 0.0, 1920.0, 1080.0)
+
+
+def test_the_view_of_the_start_follows_the_size_of_the_cards(interface):
+    """All of the scene stays between them. A view that the user has chosen stays, too."""
+    before = interface(size=(3840, 2160))
+    session = before.session
+    session.sight.reset(0.0)
+    draw(before)
+    session.controls.ui_scale = 2.0
+    after = AppUi(session, before=before)
+    after.begin()
+    left, *_ = session.free_area()
+    assert left > 2.0 * after.ui.scale / before.ui.scale * 60
+    camera, middle = session.camera, session.camera.screen_to_world(*session.camera.middle)
+    session.sight.keep_start()
+    session.sight.move(1.0)
+    assert camera.free_area == session.free_area() and camera.screen_to_world(*camera.middle) == pytest.approx(middle)
+    camera.pan(100.0, 0.0)
+    here = camera.target()
+    session.sight.keep_start()
+    assert not camera.gliding and camera.target() == here
 
 
 def test_cards_that_open(interface):

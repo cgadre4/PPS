@@ -148,7 +148,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `render/ui_tiles.py`, `glass.py`, `compose.py` | the cards for the shader, as tiles, and the blurred picture behind them; the same with torch, for other windows and as the reference of the tests |
 | `render/potential.py`, `arrows.py`, `legend.py`, `viewport.py`, `camera.py` | potential view, force arrows, legend, sampling the mesh, camera |
 | `render/frame_presenter.py`, `ggui_present.py` | from device image to window; the only use of Taichi's private canvas API |
-| `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `readouts.py`, `menus.py` | everything the user can see, set and ask for, without a window |
+| `ui/session.py`, `sight.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `readouts.py`, `menus.py` | everything the user can see, set and ask for, without a window |
 | `ui/edits.py` | `Edits` (`session.edits`): reads and sets every setting by a key, records its changes for undo, compares it with `config.json`, sets it back |
 | `ui/pending.py` | what takes longer than a frame: another force, another solver. Any edit makes what still waits happen first |
 | `ui/scale.py` | how large the cards are in a window |
@@ -239,7 +239,7 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 
 - A picture that is handed to GGUI has to stay below 32 MiB: above that its staging buffer is made anew, and frames take over 100 ms. So a colour mode has at most `colormap.MAX_COLORS` colours, which go over as 16-bit numbers. With all cards a window of 5120×2880 is over it, but not with a density picture: 10-bit numbers.
 - The driver holds up GGUI once, for 5 to 10 ms, after 210 to 250 submissions. `ggui_present.pass_the_stall` gets that over with under the start card.
-- The view of the start (`Session.reset_view`) shows all of `StartScene.extent` between the cards, so its zoom is below 1 with them (0.89 at 1920×1080). For a comparison of frame times set the zoom on both sides.
+- The view of the start (`Sight.reset`) shows all of `StartScene.extent` between the cards, so its zoom is below 1 with them (0.89 at 1920×1080). For a comparison of frame times set the zoom on both sides.
 
 **Input:**
 - A key and a button both run a command (`commands.run`). Presses come from the Win32 hook if there is one (`ui/win32.py`: wheel, all keys, modifiers, text), else from `KeyEdges`, never from both. GGUI itself knows only a-z, the arrows, Esc, Tab, Return, Backspace, Space, left Shift and left Ctrl, so every command with keys needs one of those.

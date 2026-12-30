@@ -119,7 +119,7 @@ def _color_mode_of(session, key):
 
 def _next_color_mode(session):
     keys = [key for key in (color_modes.AUTO, *color_modes.MODES) if _color_mode_of(session, key)]
-    session.color_by(keys[(keys.index(session.view.color_by) + 1) % len(keys)])
+    session.sight.color_by(keys[(keys.index(session.view.color_by) + 1) % len(keys)])
 
 
 def _show_density(session):
@@ -127,7 +127,7 @@ def _show_density(session):
 
 
 def _reset_view(session):
-    session.reset_view()
+    session.sight.reset()
     session.notices.say("View reset")
 
 
@@ -194,7 +194,7 @@ def _choices():
         mode = color_modes.MODES.get(key)
         yield Command(f"color.{key}", f"Show: {mode.label.lower() if mode else 'automatic'}", "View",
                       mode.help if mode else "Charges where there are any, the speed of a few particles, the density of many",
-                      run=lambda s, key=key: s.color_by(key),       # which also leads back from the potential
+                      run=lambda s, key=key: s.sight.color_by(key),       # which also leads back from the potential
                       active=lambda s, key=key: s.view.color_by == key and not s.view.show_potential,
                       enabled=lambda s, key=key: _color_mode_of(s, key), refusal=CHARGES_ONLY,
                       short=mode.label if mode else "Automatic")
@@ -258,10 +258,10 @@ def build() -> Mapping[str, Command]:
         Command("palette_previous", "Previous colours", "View", "Another palette", _change_palette(-1), **_PALETTE),
         Command("palette_next", "Next colours", "View", "Another palette", _change_palette(1), **_PALETTE),
         Command("reset_view", "Reset view", "View", "The view of the start: all of the scene", _reset_view),
-        Command("fit", "Fit", "View", "Show all particles, as large as they can be", lambda s: s.fit()),
+        Command("fit", "Fit", "View", "Show all particles, as large as they can be", lambda s: s.sight.fit()),
         Command("zoom_in", "Zoom in", "View", "Closer to the middle of the picture",
-                lambda s: s.zoom_by(ZOOM_STEP, EASE_SECONDS)),
-        Command("zoom_out", "Zoom out", "View", "Further away", lambda s: s.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),
+                lambda s: s.sight.zoom_by(ZOOM_STEP, EASE_SECONDS)),
+        Command("zoom_out", "Zoom out", "View", "Further away", lambda s: s.sight.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),
         Command("spawn_mode", "Even disks", "Brush", "Paint disks that are as dense at the edge as in the middle",
                 **_flip("engine", "uniform_spawn")),
         Command("start_turning", "Start turning", "Picture", "The picture turns about its middle, as fast as its own weight asks "

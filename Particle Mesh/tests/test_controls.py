@@ -556,11 +556,11 @@ def test_fit_shows_all_particles(make_engine):
     session = make_session(make_engine(5000))
     camera = session.camera
     before = camera.zoom, camera.cam_x, camera.cam_y
-    session.fit()
-    session._extent.wait()
-    session.move_camera(0.05)
+    session.sight.fit()
+    session.sight._extent.wait()
+    session.sight.move(0.05)
     assert camera.gliding and session.notices.current.text == "View fits the particles"
-    session.move_camera(1.0)
+    session.sight.move(1.0)
     assert (camera.zoom, camera.cam_x, camera.cam_y) != before
     left, bottom, _, _ = camera.free_area
     corners = np.array([camera.screen_to_world(left, bottom), camera.screen_to_world(camera.width, camera.height)])
@@ -582,9 +582,9 @@ def test_fit_after_everything_was_erased_says_so(make_engine, known):
     engine.editor.remove_particles(WORLD_W / 2, WORLD_H / 2, 10000.0)
     while known and engine.live_count:
         engine.refresh(1e-3)
-    session.fit()
-    if session._extent is not None:
+    session.sight.fit()
+    if session.sight._extent is not None:
         assert not known
-        session._extent.wait()
-        session.move_camera(0.01)
+        session.sight._extent.wait()
+        session.sight.move(0.01)
     assert session.notices.current.text == "There are no particles to show" and not session.camera.gliding

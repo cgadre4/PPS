@@ -72,15 +72,15 @@ class AppUi:
         opened, folded = (before._parts.opened, before._parts.folded) if before else (None, None)
         self._parts = parts = Parts(self.session, ui, opened, folded, one_at_a_time=not places.fair)
         ui.floating.most = TOASTS if places.fair else 1
-        scene, tool_rail = top.scene_card(parts, places), rail.rail(parts, places, tools)
+        self.scene_card, self.tool_rail = top.scene_card(parts, places), rail.rail(parts, places, tools)
         self.legend, status = bottom.legend_card(parts, places, shown), bottom.status_card(parts, places, lambda: self._curve)
         self.options = bottom.ToolOptions(parts, places, tools, self.legend)
-        self.details = bottom.details_card(parts, places, status, self.options.bar, tool_rail)
+        self.details = bottom.details_card(parts, places, status, self.options.bar, self.tool_rail)
         self.inspector = inspector.inspector(parts, places)
         if not before:
             inspector.fold_what_does_not_fit(self.inspector)
-        self._always = [scene, top.transport_card(parts, places, scene), top.view_card(parts, places), tool_rail,
-                        self.inspector, self.legend, status, self.options.bar]
+        self._always = [self.scene_card, top.transport_card(parts, places, self.scene_card), top.view_card(parts, places),
+                        self.tool_rail, self.inspector, self.legend, status, self.options.bar]
         self._opener, self._paused = minimal.opener(parts, places), minimal.paused(parts, places)
         self._bare_legend = bottom.bare_legend_card(parts, places, shown)
         self._tool_mark = minimal.tool_mark(parts, places, tools, beside=self._paused)
@@ -168,14 +168,13 @@ class AppUi:
         ui, scale = self.ui, self.ui.scale
         if not self.session.controls.ui_open:
             return 0.0, 0.0, float(ui.width), float(ui.height)
-        scene, _, _, tool_rail, settings, _, _, options = self._always
-        return ((tool_rail.rect.right + GAP) * scale, ui.height - (options.rect.y - GAP) * scale,
-                (settings.rect.x - GAP) * scale, ui.height - (scene.rect.bottom + GAP) * scale)
+        return ((self.tool_rail.rect.right + GAP) * scale, ui.height - (self.options.bar.rect.y - GAP) * scale,
+                (self.inspector.rect.x - GAP) * scale, ui.height - (self.scene_card.rect.bottom + GAP) * scale)
 
     def _resting(self) -> bool:
         """Whether nothing but the simulation changes, so that some frames may pass until the cards show it: to ask all of
         them in every frame would take as long as a tenth of a small scene."""
-        if self.session.controls.ui_open != self._always[0].visible:
+        if self.session.controls.ui_open != self.scene_card.visible:
             self._awake = 2 * TURNS
         return not self._awake and not self.ui.takes_keys
 

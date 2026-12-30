@@ -58,6 +58,7 @@ class Tool:
     help: str
     icon: str                                       # of ui.kit.icons
     digit: str                                      # the key that chooses it
+    group: int                                      # those of one group stand together
     use: Callable[[Session], ToolUse] | None        # None: the left button moves the view
     params: tuple[str, ...] = ()                    # rows of params.PARAMS that belong to it
     choices: tuple[tuple[str, ...], ...] = ()       # groups of commands that belong to it, each a choice or a switch
@@ -189,19 +190,19 @@ def _reaches(session, spot):
 
 # In the order of their keys. 5 to 9 are kept for tools that push particles around
 TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
-    Tool("paint", "Paint", "A click adds a disk of particles. Hold or drag to spray more", "spray", "1", PaintUse,
+    Tool("paint", "Paint", "A click adds a disk of particles. Hold or drag to spray more", "spray", "1", 0, PaintUse,
          params=("brush_radius", "spawn_velocity", "spawn_density", "spawn_rate"),
          choices=(("spawn_mode",), ("charge.plus", "charge.minus", "charge.mixed")), note=readouts.stamp,
          adds=readouts.brush_count),
     Tool("erase", "Erase", "Remove all particles under the brush. The right button does this with every tool", "erase", "2",
-         EraseUse, params=("brush_radius",), ring="danger"),
+         0, EraseUse, params=("brush_radius",), ring="danger"),
     Tool("picture", "Picture", "A click puts a picture there, made of particles: more of them where it is brighter", "image",
-         "3", PictureUse, params=("picture_size", "spawn_density"), choices=(("image.browse",), ("start_turning",)),
+         "3", 0, PictureUse, params=("picture_size", "spawn_density"), choices=(("image.browse",), ("start_turning",)),
          size="picture_size", note=lambda session: session.pictures.status, adds=readouts.picture_count, outline=_picture_outline,
          menu=PICTURE_MENU, title=lambda session: session.pictures.title,
          chosen=lambda session: session.engine.editor.expect_points()),
     Tool("move", "Move view", "Drag the picture. With every other tool: middle drag, or Space and left drag", "hand", "4",
-         None, size=None, ring=None),
+         0, None, size=None, ring=None),
 )})
 # What the right button does, whatever the tool is
 ERASER = "erase"

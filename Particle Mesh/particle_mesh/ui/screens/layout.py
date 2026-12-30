@@ -9,10 +9,13 @@ from particle_mesh.ui.kit.layout import Rect
 
 MARGIN, GAP = T.LG, T.MD            # to the edge of the window, between two cards
 BAR, DOCK = 48, 60                  # height of the cards at the top and at the bottom
-INSPECTOR, RAIL = 352, 60           # widths
+INSPECTOR = 352                     # width
 STATUS, RAMP = 324, 176             # width of the status card, and of the colours in the legend...
 SHORT_STATUS, SHORT_RAMP = 280, 96  # ...in a window that is not ROOMY
 PAD = 16                            # inside a card
+# The tools: the side of a button, the space between two and around them, and that for the line between two groups
+TOOL, TOOL_GAP, TOOL_PAD, TOOL_LINE = 44, 4, 8, 9
+RAIL = TOOL + 2 * TOOL_PAD          # width with one column of them
 # Windows, in logical pixels. In one smaller than ROOMY some cards leave something out, in one that is not even FAIR more of
 # them do. None is smaller than ui.scale.SMALLEST
 ROOMY, FAIR = (1600, 900), (1280, 720)
@@ -62,8 +65,14 @@ class Places(NamedTuple):
     def top_right(self, width: float) -> Rect:
         return Rect(self.window.right - MARGIN - width, MARGIN, width, BAR)
 
-    def rail(self, height: float) -> Rect:
-        return Rect(MARGIN, round((self.window.h - height) / 2), RAIL, height)
+    def rail_columns(self, tools: int, groups: int) -> int:
+        """In how many columns so many tools stand, 1 or 2. One reaches from the middle no further down than to the cards at the
+        bottom, a second row of them included."""
+        height = tools * (TOOL + TOOL_GAP) - TOOL_GAP + 2 * TOOL_PAD + (groups - 1) * TOOL_LINE
+        return 1 if height <= self.window.h - 2 * (MARGIN + 2 * DOCK + 2 * GAP) else 2
+
+    def rail(self, width: float, height: float) -> Rect:
+        return Rect(MARGIN, round((self.window.h - height) / 2), width, height)
 
     def bottom_left(self, width: float) -> Rect:
         return Rect(MARGIN, self.window.bottom - MARGIN - DOCK, width, DOCK)

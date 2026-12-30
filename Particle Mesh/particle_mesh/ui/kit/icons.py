@@ -52,9 +52,10 @@ def _box(x0: float, y0: float, x1: float, y1: float, r: float) -> Shape:
 
 
 def _radial_arrows(inward: bool) -> list[Shape]:
-    shapes: list[Shape] = [("dot", 12, 12, 2.2)]
-    for a in (45, 135, 225, 315):
-        near, far = _polar(5, a), _polar(10.6, a)
+    """Four arrows to a dot, or away from a middle that is empty."""
+    shapes: list[Shape] = [("dot", 12, 12, 2.4)] if inward else []
+    for a in (45, 135, 225, 315) if inward else (0, 90, 180, 270):
+        near, far = _polar(5.2, a) if inward else _polar(4, a), _polar(10.6, a)
         tip, tail, back = (near, far, a) if inward else (far, near, a + 180)
         wings = [(tip[0] + 3.1 * math.cos(math.radians(back + d)), tip[1] + 3.1 * math.sin(math.radians(back + d)))
                  for d in (-45, 45)]
@@ -136,6 +137,17 @@ ICONS: dict[str, list[Shape]] = {
              ("line", [*_arc(15.6, 6.4, 1.4, 180, 360, 12), (17, 11.8)]),
              ("line", [*_arc(18.4, 9.4, 1.4, 180, 360, 12), *_arc(14.2, 14.9, 5.6, 0, 90, 16), (12.2, 20.5),
                        (9.6, 19.2), (4.5, 14.9), (4.2, 13.4), (5.3, 12.3), (6.7, 12.6), (8.6, 14.3)])],
+    "drag": [("line", [(7.6, 12.6), (7.6, 9.2), *_arc(9.1, 8.6, 1.5, 180, 360, 12), *_arc(12.1, 7.8, 1.5, 180, 360, 12),
+                       *_arc(15.1, 8.4, 1.5, 180, 360, 12), *_arc(18, 9.8, 1.4, 180, 360, 12), (19.4, 14.4),
+                       *_arc(14.2, 15.1, 5.2, 0, 90, 12), (11.6, 20.3), *_arc(11.6, 14.3, 6, 90, 150, 8), (4.6, 14.4),
+                       *_arc(6, 13.2, 1.7, 140, 290, 10), (7.6, 12.6)])],
+    "pin": [("line", [(12, 21), *_arc(12, 9.6, 6.4, 145, 395), (12, 21)]), ("dot", 12, 9.6, 2.3)],
+    # what a brush paints, besides the disk
+    "ring": [_circle(12, 12, 9), _circle(12, 12, 5.2)],
+    "block": [_box(4.2, 4.2, 19.8, 19.8, 2), *(("dot", x, y, 1.5) for y in (9, 15) for x in (9, 15))],
+    "line": [("line", [(6.6, 20.2), (3.8, 17.4), (17.4, 3.8), (20.2, 6.6), (6.6, 20.2), (3.8, 17.4)])],
+    "cloud": [("dot", 12, 12, 3), *(("dot", *_polar(6.4, a), 1.5) for a in range(0, 360, 60)),
+              *(("dot", *_polar(10.4, a), .9) for a in range(30, 390, 60))],
     "attract": _radial_arrows(True),
     "repel": _radial_arrows(False),
     "swirl": [_spiral(9.4, .8, a, .75) for a in (0, 120, 240)],

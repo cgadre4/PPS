@@ -23,7 +23,7 @@ def test_every_tool_is_complete():
 
 def test_a_new_row_is_all_it_takes(monkeypatch):
     """A command, a key, a line of the help, and it is told what happens."""
-    glue = Tool("glue", "Glue", "Sticks", "disk", "9", lambda session: None, size="spawn_rate", ring="danger")
+    glue = Tool("glue", "Glue", "Sticks", "disk", "9", 1, lambda session: None, size="spawn_rate", ring="danger")
     monkeypatch.setattr(tools, "TOOLS", {**TOOLS, "glue": glue})
     monkeypatch.setattr(commands, "COMMANDS", commands.build())
     monkeypatch.setattr(keymap, "KEYMAP", keymap.build())
@@ -92,7 +92,7 @@ def test_without_the_panel_a_tool_says_its_name(rig):
 
 
 def test_a_tool_that_cannot_be_used_says_why(rig, monkeypatch):
-    tool = Tool("no", "No", "Never", "disk", "9", None, enabled=lambda session: False, refusal="Never works")
+    tool = Tool("no", "No", "Never", "disk", "9", 1, None, enabled=lambda session: False, refusal="Never works")
     monkeypatch.setattr(tools, "TOOLS", {"no": tool})
     monkeypatch.setattr(commands, "COMMANDS", commands.build())
     commands.run(rig.session, "tool.no")

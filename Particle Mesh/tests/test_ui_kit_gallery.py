@@ -2,6 +2,7 @@
 The mock-up of the main screen at the usual window sizes: nothing overlaps, sticks out or is cut short, with Segoe UI
 and without. No window and no GPU; test_ui_kit.py says how to run it without the shared set-up.
 """
+import itertools
 import os
 import sys
 
@@ -13,7 +14,9 @@ sys.path[:0] = [PM_DIR, os.path.join(PM_DIR, "tools")]
 
 from particle_mesh.ui.kit import fonts
 from particle_mesh.ui.kit.events import KeyPress
+from particle_mesh.ui.kit.icons import icon_mask
 from particle_mesh.ui.kit.ui import Ui
+from particle_mesh.ui.tools import TOOLS
 from ui_gallery import pages
 from ui_sample import Sample, lay_over, main_screen
 
@@ -77,6 +80,15 @@ def test_a_menu_opened_while_a_number_is_typed_gets_the_keys():
     assert not ui.floating.menu.open and field.panel.editor is field
     ui.keys([KeyPress("escape")])
     assert field.panel is None or field.panel.editor is None
+
+
+def test_no_two_tools_look_alike():
+    """At the smallest size they have, a quarter of what is drawn of any two is not the same."""
+    masks = {tool.icon: icon_mask(tool.icon, 24).astype(float) for tool in TOOLS.values()}
+    assert len(masks) == len(TOOLS)
+    for one, other in itertools.combinations(masks, 2):
+        a, b = masks[one], masks[other]
+        assert abs(a - b).sum() >= 0.25 * np.maximum(a, b).sum(), (one, other)
 
 
 def test_lay_over_blends_premultiplied_colour():

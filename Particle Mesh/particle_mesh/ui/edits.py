@@ -76,7 +76,7 @@ class Edits:
         elif key == "pins":
             session.engine.pins.items = value
         else:
-            session.go_to(*value)
+            session.sight.go_to(*value)
 
     def text(self, key: str, value: Value) -> str:
         """The value as the user reads it."""

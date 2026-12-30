@@ -101,9 +101,9 @@ def test_every_command_does_or_says_something(session):
         was_on = command.active is not None and command.active(session)
         before = _state(session)
         commands.run(session, id_)
-        if session._extent is not None:                 # of "fit", which speaks up once it knows where to go
-            session._extent.wait()
-            session.move_camera(0.0)
+        if session.sight._extent is not None:                 # of "fit", which speaks up once it knows where to go
+            session.sight._extent.wait()
+            session.sight.move(0.0)
         assert was_on or _state(session) != before, id_
         assert command.active is None or type(command.active(session)) is bool, id_
         session.notices._kept.clear()

@@ -15,8 +15,7 @@ from particle_mesh.physics.pins import Pin
 from particle_mesh.physics.scene_table import SCENES, SceneChoice, load_scene, refusal, suggested_count
 from particle_mesh.physics.solver_switch import no_room
 from particle_mesh.physics.step_guard import StepGuard
-from particle_mesh.render import color_modes
-from particle_mesh.render.camera import EASE_SECONDS, SimulationCamera
+from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.legend import Legend
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
@@ -28,6 +27,7 @@ from particle_mesh.ui.notices import Notices
 from particle_mesh.ui.pending import Pending, take_solver
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.playback import Playback, next_speed
+from particle_mesh.ui.sight import Sight
 from particle_mesh.ui.state import Controls
 from particle_mesh.view_state import ViewState
 
@@ -38,7 +38,6 @@ CANCELLED = "Picture cancelled"
 CLEARED = "Cleared. T brings the scene back"
 HOW_TO_RETURN = "Press M to show the panels"
 FIRST_STEPS = "Drag to paint, right-drag to erase, wheel to zoom, F1 for all keys"      # until they have used a tool
-NO_PARTICLES = "There are no particles to show"
 # Frame rate caps on offer besides FPS_TARGET, the configured one and none
 FPS_CAPS = (240.0,)
 
@@ -70,6 +69,7 @@ class Session:
         self.clock = clock
         self.edits = Edits(self)                # the settings, and their changes
         self.pending = Pending(self)            # another force or solver that is on its way
+        self.sight = Sight(self)                # where the camera looks, and what the colours stand for
         self.history = History(engine, settings.undo_memory_mb * 2 ** 20, self.edits.apply)
         self._undo_works = settings.undo_memory_mb > 0
         self.conservation = Conservation()      # of energy and momentum, while somebody looks at it
@@ -78,7 +78,6 @@ class Session:
         self.speed = 0.0                        # simulated seconds per second, likewise
         self.fps_caps = (*sorted({settings.fps_target, controls.fps_cap, *FPS_CAPS} - {0.0}), 0.0)     # 0: none
         self._arriving = None                   # how many places of a crystal were free, on its way from the GPU
-        self._extent = None                     # where the particles are, on its way from the GPU, for fit()
         self.quit = False                       # the app ends after this frame
         self._quit_asked = -math.inf            # when Esc last found nothing to cancel
         self._loss_asked = -math.inf            # when the user was last told what quitting would lose
@@ -107,76 +106,10 @@ class Session:
         else:
             setattr(self._owners[spec.owner], spec.attribute, spec.clamp(float(value)))
 
-    # ------------------------------------------------------------------ the view
-
-    def go_to(self, x: float, y: float, zoom: float) -> None:
-        """Show this place of the world in the middle of what the panels leave free."""
-        self._extent = None
-        self._aim().go_to(x, y, zoom)
-
     @property
     def legend(self) -> Legend | None:
         """What the colours of the last picture stand for. None: there is no picture, or it is not known yet."""
         return self.renderer.legend
-
-    def _aim(self):
-        """The camera, looking at the middle of what the panels leave free."""
-        self.camera.free_area = self.free_area()
-        return self.camera
-
-    def zoom_by(self, factor: float, seconds: float = 0.0) -> None:
-        """Zoom about the middle of the scene: for the buttons, where the cursor points at no place in it."""
-        camera = self._aim()
-        camera.zoom_around_mouse(*camera.middle, factor, seconds)
-
-    def reset_view(self, seconds: float = EASE_SECONDS) -> None:
-        """Back to the middle of the world: at zoom 1, or so far away that the panels cover nothing of the start scene."""
-        self._extent = None
-        camera = self._aim()
-        camera.reset(seconds, SCENES[self.engine.scene.key].extent(camera.width, camera.height))
-
-    def fit(self) -> None:
-        """Show all the particles, but for the outermost few, as soon as it is known where they are: some frames later."""
-        if self.engine.live_count == 0:
-            self._extent = None
-            self.notices.say(NO_PARTICLES, "error")
-        else:
-            self._extent = self.engine.particles.extent()
-
-    def move_camera(self, seconds: float) -> None:
-        """Let the camera go on to where it was sent. Call once per frame, after all input; seconds: since the last one."""
-        extent = self._extent.poll() if self._extent is not None else None
-        if extent is not None:
-            self._extent = None
-            left, right, bottom, top = extent
-            if math.isfinite(left):
-                self._aim().fit((left, bottom, right, top))
-                self.notices.say("View fits the particles")
-            else:                       # the last ones were gone, but the count did not know yet
-                self.notices.say(NO_PARTICLES, "error")
-        self.camera.update(seconds)
-
-    def color_by(self, key: str) -> None:
-        """What the colours of the particles stand for: a key of render.color_modes.MODES, or color_modes.AUTO."""
-        self.edits.change("color_by", key)
-        self.view.show_potential = False
-        if not self.controls.ui_open:       # the legend says it, and the row of the modes
-            self._say_color_mode()
-
-    def _say_color_mode(self):
-        key, engine = self.view.color_by, self.engine
-        mode = color_modes.in_use(key, engine.potential, engine.solver.has_field)
-        self.notices.say(f"Colours show the {mode.label.lower()}{' (automatic)' if key == color_modes.AUTO else ''}")
-
-    def check_view(self) -> None:
-        """Call when the force law or the solver may be another one: it may not have what the picture shows."""
-        if not self.engine.solver.has_field:
-            self.view.show_potential = self.view.show_field = False
-        mode = color_modes.MODES.get(self.view.color_by)
-        if mode is not None and mode.uses_charge and not self.engine.potential.uses_charge:
-            self.view.color_by = color_modes.AUTO
-            if not self.view.show_potential:        # which stays, and does not have these colours
-                self._say_color_mode()
 
     # ------------------------------------------------------------------ edits, which can be undone
 
@@ -272,7 +205,7 @@ class Session:
             self.notices.say(f"Undone: {done.label} (back to {done.sim_time:.1f} s). Ctrl+Y brings it back")
         else:
             self.notices.say(f"Undone: {done.label}. Not enough memory for redo", "warning")
-        self.check_view()
+        self.sight.check()
 
     def _now(self, values, before):
         """What a setting is now, if it is a single one."""
@@ -298,7 +231,7 @@ class Session:
             self.notices.say(f"Not redone. {done.problem}", "error", seconds=8.0)
         else:
             self.notices.say(f"Redone: {done.label}{self._now(done.values, ', ') if done.sim_time is None else ''}")
-        self.check_view()
+        self.sight.check()
 
     def pin(self, x: float, y: float, mass: float) -> None:
         """Pin a mass, in particles, to this place. One change."""
@@ -349,7 +282,7 @@ class Session:
             self.view.color_by = spec.color_by
             if spec.palette:
                 self.edits.apply("palette", spec.palette)
-            self.reset_view()
+            self.sight.reset()
         self._made_a_scene(spec.label)
         self.tell(outcome)
 
@@ -372,7 +305,7 @@ class Session:
         self.record("another force")
         with self.edits.together():
             self.engine.set_potential(kind)
-            self.check_view()
+            self.sight.check()
 
     def set_solver(self, kind: str) -> None:
         """Go on with another solver, a key of physics.solver.LABELS, two frames later."""
