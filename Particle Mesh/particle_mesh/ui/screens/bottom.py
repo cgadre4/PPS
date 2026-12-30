@@ -85,7 +85,8 @@ def details_card(parts: Parts, places: Places, status: Panel, options: Panel, ra
         panel.place(places.over(status.rect._replace(y=top), DETAILS, column.y + 10, rail.rect))
         return widgets
 
-    return Panel("details", status.rect, build=build, structure=lambda: (rows(), options.rect.y), color=parts.color)
+    return Panel("details", status.rect, build=build, structure=lambda: (parts.session.engine.solver.key, rows(), options.rect.y),
+                 color=parts.color)
 
 
 # ---------------------------------------------------------------------- the tool

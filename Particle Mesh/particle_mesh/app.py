@@ -92,6 +92,8 @@ class App:
         self.hook = None                # ui.win32.WindowHook, set by build_app
         self.upload_heap = None         # runtime.upload_heap.UploadHeapHold, set by build_app
         self.warming: Iterator[str] = iter(())      # what later frames may need, a part per item. Set by build_app
+        self._solver = self.engine.solver.key       # that everything here was made for
+        self._warm: set[tuple[str, int]] = set()    # solvers and cell sizes for which nothing is left to warm up
         self.frame_dt = 1.0 / session.settings.fps_target       # simulated seconds per frame at time scale 1
         self._looked_at = self._scene()             # for a faster solver
         self._faster_at: float | None = None        # when it will be prepared
@@ -140,12 +142,29 @@ class App:
                 self.session.notices.say(f"Physics mesh {grid.width} x {grid.height}")
         if request.render is not None:
             self.mesh_renderer.set_render_multiplier(request.render)
+        if request.solver is not None:
+            self.warming = iter(())         # it would keep the old one, with its particles
+            request.solver()
+            self._follow_solver()
+
+    def _follow_solver(self):
+        """What the picture and the later frames need is not the same for another solver."""
+        engine = self.engine
+        if engine.solver.key != self._solver:
+            self._solver = engine.solver.key
+            self.mesh_renderer.set_solver_mode(has_glass(self.session.settings.glass, engine))
+            self.warming = iter(())
+            if (self._solver, engine.physics_multiplier) not in self._warm:
+                self.warming = itertools.chain(steps(engine), self.mesh_renderer.warm_up(
+                    engine, self.camera, self.palettes.get(self.view.palette), self.view))
+                next(self.warming, None)    # what the next frame needs anyway
 
     def _warm_up(self):
         """One more part of what later frames may need, a tenth of a second at most but for one. Not while the user does
         something: that would be felt, and what he needs is compiled when he needs it."""
         if self._fps_frames > 0 and not self.router.busy and not self.app_ui.takes_keys():
-            next(self.warming, None)
+            if next(self.warming, None) is None:
+                self._warm.add((self._solver, self.engine.physics_multiplier))
 
     def _scene(self):
         return self.engine.physics_multiplier, self.engine.scene_version
@@ -190,6 +209,7 @@ class App:
         frame = self.reader.read()
         self.router.process(frame)
         self.canvas_layer.frame(frame, self.router)
+        self._follow_solver()
 
         dt = self.frame_dt * controls.time_scale
         counts = None
@@ -317,8 +337,7 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
                                  glass=has_glass(settings.glass, engine))
     if warm_up:
         warming = itertools.chain(warming, mesh_renderer.warm_up(engine, camera, palettes.get(view.palette), view))
-    session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, settings,
-                      dialogs=dialogs)
+    session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, dialogs=dialogs)
     app = App(window, session, InputReader(window, settings.width, settings.height, hook))
     session.reset_view(seconds=0.0)         # only the app knows what its cards leave free
     session.notices.say(FIRST_STEPS, seconds=12.0)

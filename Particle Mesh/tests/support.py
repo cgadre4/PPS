@@ -148,8 +148,10 @@ def make_session(engine, settings=TEST_SETTINGS, camera=None, renderer=None, pal
     renderer = renderer or SimpleNamespace(picture=settings.view, render_multiplier=settings.render_multiplier,
                                            scale=None, legend=None, frosted=False)
     palettes = palettes or SimpleNamespace(names=["one", "two", "three"], cycle=lambda index, step=1: (index + step) % 3)
+    if not hasattr(engine, "settings"):
+        engine.settings = settings
     return Session(engine, camera, Controls.from_settings(settings), ViewState.from_settings(settings), palettes, renderer,
-                   settings, **{"pictures": Pictures(scan=lambda folder: []), **options})
+                   **{"pictures": Pictures(scan=lambda folder: []), **options})
 
 
 def choose_force(session, kind):

@@ -3,7 +3,8 @@ What the engine asks of a solver, which moves the particles by the forces they f
 (pm_solver), whose forces come from a grid, and DirectNBodySolver (nbody_solver), which adds up all pairs. make_solver() is the
 only place that knows which one a setting means; everybody else asks the solver what it has.
 """
-from collections.abc import Iterator
+import dataclasses
+from collections.abc import Iterator, Mapping
 from typing import NamedTuple, Protocol
 
 import torch
@@ -16,8 +17,11 @@ from particle_mesh.physics.orbits import Orbits
 from particle_mesh.physics.particles import ParticleStore, SortSchedule
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential, Pressure
-from particle_mesh.settings import Settings
+from particle_mesh.settings import MESH_SCENES, SCENE_KEYS, Settings
 from particle_mesh.view_state import ViewWindow
+
+# What each choice of Settings.solver is called
+LABELS: Mapping[str, str] = {"pm": "Particle mesh", "nbody": "Exact forces"}
 
 
 class Law(NamedTuple):
@@ -34,6 +38,7 @@ class Solver(Protocol):
     has_gas: bool           # gas pressure
     parks: bool             # its steps park the particles that leave the mesh, so parked ones are allowed in the arrays
     capacity: int           # the most particles
+    ready: bool             # it has all that rebuild() makes: False for a new one
     faster_from: float      # from this many particles on, prepare_faster() pays; inf: there is nothing to prepare
 
     def warm_up(self, particles: ParticleStore, law: Law) -> Iterator[str]:
@@ -112,6 +117,15 @@ class FieldSolver(Solver, Protocol):
 
     def stamp_density(self, particles: ParticleStore) -> None:
         """Declare it to be."""
+
+
+def settings_for(settings: Settings, kind: str) -> Settings:
+    """The same settings with another solver, a key of LABELS: with its capacity and its start values."""
+    if settings.solver == kind:
+        return settings
+    # The scene of the start does not matter any more, but it has to be one that either solver can show
+    scene = next(key for key in (settings.start_scene, *SCENE_KEYS) if key not in MESH_SCENES)
+    return dataclasses.replace(settings, solver=kind, start_scene=scene)
 
 
 def make_solver(kind: str, settings: Settings, grid: GridSpec, device: torch.device, kernels: ParticleKernels,

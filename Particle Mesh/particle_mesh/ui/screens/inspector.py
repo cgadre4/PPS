@@ -38,7 +38,7 @@ def inspector(parts: Parts, places: Places) -> Panel:
         """Which widgets there are depends on this."""
         engine = session.engine
         notes = tuple(key for keys in readouts.NOTES.values() for key in keys if parts.readings.text(key))
-        return engine.potential_type, engine.pressure_model, notes, frozenset(parts.folded)
+        return engine.solver.key, engine.potential_type, engine.pressure_model, notes, frozenset(parts.folded)
 
     return Panel("inspector", places.inspector, build=lambda panel: _Sections(parts, panel).all(), structure=structure,
                  fit=True, color=parts.color, folded=parts.folded)

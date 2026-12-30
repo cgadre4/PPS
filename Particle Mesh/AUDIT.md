@@ -1150,3 +1150,13 @@ Ctrl+Z took back particles only, so a slider that had been pulled by mistake sta
 - **Kept on the 8192 mesh** after 4 s at 1/60 s: at least 99 % of every scene, with its own count and with 100M. After 6 s 89 % of "Hot plasma" are left, which is meant to fly apart.
 - A picture can turn about its middle ("Start turning"). Its particles arrive in pieces, and those that are there get new speeds in every step until the last piece has come, or the first ones would be too slow for the weight of the whole.
 - The atlas of the interface has 1600 slots in reserve instead of 1300, because the menu of the scenes is the largest card now. That is 77 KB more per frame at scale 1.
+
+### Another solver while the program runs
+
+`Session.set_solver` goes from the mesh to exact forces and back. The buttons for it come with the next stage.
+
+- **What comes along:** 8000 particles (`NBODY_INITIAL_PARTICLES`) by chance, one from each of 8000 equal parts of the sorted array. All atoms of a crystal come, or the switch is refused: a thinned crystal is none. Back on the mesh the same particles go on.
+- **The force** gets stronger by as much as there are fewer particles, so everything moves as before: after one second radius and speed are within 5 % of a run without the switch. Gravity ends at 100, so more than 1.25 million particles at 0.64 become slower instead, by 8.9 times from 100 million, and the message says so.
+- **It takes** 0.30 to 0.43 s from 1M and 0.33 s from 100M particles to exact forces the first time, 0.09 s later, 0.09 s back, and 1.4 s plus one later frame of 0.7 s if the program has begun without a mesh (with its kernels in Taichi's cache; the message says that it can take 20 s on a new computer). The limits were 1.0, 1.0 and 3.5 s.
+- **Memory** with exact forces: 0.5 GB reserved by torch, besides what undo keeps (1.7 GB for a level of 100M). The arrays of the mesh go before the new ones are made.
+- Undo and redo go through the same way: solver first, then the settings, then particles and force.

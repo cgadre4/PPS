@@ -311,3 +311,46 @@ def test_the_caps_on_offer(start, settings, offered, active):
     rows = frame_rates(app.session)
     assert [row.label for row in rows] == offered
     assert [row.label for row in rows if row.active()] == [f"At most {active:g} FPS" if active else "No limit"]
+
+
+def _shown(app):
+    """Which of the things that only one solver has are on the cards."""
+    app.frame()
+    there = {widget.key for panel in app.app_ui.ui.panels for widget in panel.widgets}
+    return tuple(key in there for key in ("view", "gas.kind", "physics.cells"))
+
+
+@pytest.mark.parametrize("first,then", [("pm", "nbody"), ("nbody", "pm")])
+def test_everything_follows_another_solver(start, first, then):
+    app, frame = start(solver=first, glass=True)
+    mesh = first == "pm"
+    app.warming = (str(i) for i in range(1000))             # it is not through yet
+    frame()
+    assert _shown(app) == (mesh,) * 3
+    app.view.show_field = mesh
+    app.session.set_solver(then)
+    frame()
+    assert app.engine.settings.solver == first and "Getting ready" in app.session.notices.current.text
+    frame()
+    assert app.engine.settings.solver == then and app.session.notices.current.text.startswith(app.engine.solver.label)
+    assert _shown(app) == (not mesh,) * 3 and not app.view.show_field
+    assert next(app.warming) not in map(str, range(1000))   # what the new one needs, and not the rest of the old
+    for _ in range(3):
+        frame()
+    app.session.undo()
+    frame()
+    frame()
+    assert app.engine.settings.solver == first and _shown(app) == (mesh,) * 3
+
+
+def test_the_glass_belongs_to_the_mesh(start, monkeypatch):
+    app, frame = start()
+    asked = []
+    monkeypatch.setattr(app.mesh_renderer, "set_solver_mode", asked.append)
+    app.session.set_solver("nbody")
+    frame()
+    frame()
+    app.session.set_solver("pm")
+    frame()
+    frame()
+    assert asked == [False, app.engine.device.type == "cuda"]

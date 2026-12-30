@@ -50,14 +50,20 @@ def transport_card(parts: Parts, places: Places, scene: Panel) -> Panel:
 
 def view_card(parts: Parts, places: Places) -> Panel:
     """What the picture shows, and what belongs to the program."""
-    icons = 3 * BUTTON + 2
-    row = Row(Rect(8, 0, INSPECTOR - 16, BAR))
-    widgets: list[Widget] = []
-    if parts.session.engine.solver.has_field:
-        widgets.append(Segmented("view", row.take(row.rect.w - icons - 12, T.CTRL_H, gap=12),
-                                 parts.options(("view_density", "view_potential"))))
     menu = MORE_MENU if places.roomy else (*EDIT_MENU, *MORE_MENU)
     more = OpenMenu(parts, "more", "More", "Frame rate, size of the buttons, and the end of the program", menu, "more")
-    row.gap = 1
-    widgets += icon_buttons(row, parts.action("help"), parts.action("toggle_panel"), more)
-    return Panel("view", places.top_right(row.x + 7), widgets, color=parts.color)
+
+    def build(panel: Panel) -> list[Widget]:
+        icons = 3 * BUTTON + 2
+        row = Row(Rect(8, 0, INSPECTOR - 16, BAR))
+        widgets: list[Widget] = []
+        if parts.session.engine.solver.has_field:
+            widgets.append(Segmented("view", row.take(row.rect.w - icons - 12, T.CTRL_H, gap=12),
+                                     parts.options(("view_density", "view_potential"))))
+        row.gap = 1
+        widgets += icon_buttons(row, parts.action("help"), parts.action("toggle_panel"), more)
+        panel.place(places.top_right(row.x + 7))
+        return widgets
+
+    return Panel("view", places.top_right(BAR), build=build, structure=lambda: parts.session.engine.solver.key,
+                 color=parts.color)

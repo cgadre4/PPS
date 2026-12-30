@@ -425,9 +425,9 @@ def _until_the_force_acts(label):
     """Another force waits for its field (Session._with_force). When it acts, the settings get other rows, and what is below
     them moves."""
     for _ in range(STAGES):
-        if SESSION._change is not None:
+        if SESSION.pending.waits:
             step(label)
-    expect(SESSION._change is None, f"{label}: the force that was chosen does not act")
+    expect(not SESSION.pending.waits, f"{label}: the force that was chosen does not act")
 
 
 def press(label, *command_ids, frames=1):
@@ -1242,7 +1242,7 @@ def _some_wheel():
 def _some_history():
     for _ in range(RNG.randint(1, 4)):
         id_ = RNG.choice(["undo", "undo", "redo"])
-        if SESSION._change is None and COMMANDS[id_].enabled(SESSION):     # what waits may take away what there is to redo
+        if not SESSION.pending.waits and COMMANDS[id_].enabled(SESSION):     # what waits may take away what there is to redo
             press(id_, id_, frames=RNG.randint(1, 2))
         else:
             tap(f"key of {id_}", 'u' if id_ == "undo" else 'y', *[CTRL] * (id_ == "redo"))

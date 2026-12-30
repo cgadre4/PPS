@@ -32,7 +32,7 @@ from particle_mesh.physics.orbits import CHUNK, Orbits, Turn, turn_with
 from particle_mesh.physics.particles import ParticleStore, SortSchedule
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential
-from particle_mesh.physics.solver import Law
+from particle_mesh.physics.solver import LABELS, Law
 from particle_mesh.view_state import ViewWindow
 
 # CIC deconvolution gain cap. The full 1 / W(k)^2 reaches ~37 at the spectrum's corner; on a coarse mesh (4 world
@@ -44,7 +44,7 @@ CIC_DECONV_MAX_GAIN = 4.0
 class ParticleMeshSolver:
     """A solver.FieldSolver."""
     key = "pm"
-    label = "Particle mesh"
+    label = LABELS[key]
     has_field = has_gas = True
 
     def __init__(self, grid: GridSpec, device: torch.device, potentials_manager: PotentialsManager,
@@ -92,6 +92,10 @@ class ParticleMeshSolver:
         self._other: KernelBuild | None = None              # that of another potential: see prepare_potential
 
         self.gas_grid = GasGrid(grid, device, kernels)      # the pressure
+
+    @property
+    def ready(self) -> bool:
+        return self._kernel_key is not None
 
     @property
     def gas(self) -> Gas | None:

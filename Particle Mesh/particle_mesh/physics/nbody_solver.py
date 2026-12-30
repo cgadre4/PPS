@@ -8,7 +8,7 @@ from particle_mesh.physics.orbits import Orbits, turn_with
 from particle_mesh.physics.particles import ParticleStore, SortSchedule
 from particle_mesh.physics.potentials import Crowding
 from particle_mesh.physics.registry import POTENTIALS, ForceParams, Potential
-from particle_mesh.physics.solver import Law
+from particle_mesh.physics.solver import LABELS, Law
 from particle_mesh.view_state import ViewWindow
 
 # Elements per (tile_rows x N) pairwise tensor. Memory is O(N * tile) instead of O(N^2) (AUDIT 3.5).
@@ -32,8 +32,9 @@ class DirectNBodySolver:
     ms, 20k ~8-10 ms, 40k ~30 ms); the tiled torch fallback is ~30-100x slower.
     """
     key = "nbody"
-    label = "Exact forces"
+    label = LABELS[key]
     has_field = has_gas = parks = False
+    ready = True
     faster_from = math.inf
 
     def __init__(self, device: torch.device, crowding: Crowding | None = None, tile_elements: int = TILE_ELEMENTS,

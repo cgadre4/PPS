@@ -11,6 +11,7 @@ from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.history import History
 from particle_mesh.physics.outcome import NO_FREE_PLACE, Outcome
 from particle_mesh.physics.scene_table import SCENES, SceneChoice, load_scene, refusal, suggested_count
+from particle_mesh.physics.solver_switch import no_room
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import EASE_SECONDS, SimulationCamera
 from particle_mesh.render.legend import Legend
@@ -21,6 +22,7 @@ from particle_mesh.ui.dialogs import NO_DIALOGS, Dialogs
 from particle_mesh.ui.edits import Edits
 from particle_mesh.ui.image_loader import ImageLoader
 from particle_mesh.ui.notices import Notices
+from particle_mesh.ui.pending import Pending, take_solver
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.playback import Playback, next_speed
 from particle_mesh.ui.state import Controls
@@ -40,7 +42,7 @@ FPS_CAPS = (240.0,)
 
 class Session:
     def __init__(self, engine: SimulationEngine, camera: SimulationCamera, controls: Controls, view: ViewState,
-                 palettes: Palettes, renderer: MeshRenderer, settings: Settings, pictures: Pictures | None = None,
+                 palettes: Palettes, renderer: MeshRenderer, pictures: Pictures | None = None,
                  clock: Callable[[], float] = time.perf_counter, dialogs: Dialogs = NO_DIALOGS):
         """renderer: the mesh renderer, whose resolution can be changed. pictures: those that can be turned
         into particles; default: any, and those in the working folder are on offer. clock: seconds, for messages and the
@@ -51,7 +53,7 @@ class Session:
         self.view = view
         self.palettes = palettes
         self.renderer = renderer
-        self.settings = settings
+        settings = engine.settings
         self.pictures = pictures or Pictures(ImageLoader(dialogs))
         self.notices = Notices(clock)
         # Ends the mouse drag in the scene, and says whether there was one. ui.canvas_layer puts its own here
@@ -64,6 +66,7 @@ class Session:
         self.playback = Playback()
         self.clock = clock
         self.edits = Edits(self)                # the settings, and their changes
+        self.pending = Pending(self)            # another force or solver that is on its way
         self.history = History(engine, settings.undo_memory_mb * 2 ** 20, self.edits.apply)
         self._undo_works = settings.undo_memory_mb > 0
         self.fps = 0.0                          # frames per second, as measured by the app
@@ -71,8 +74,6 @@ class Session:
         self.fps_caps = (*sorted({settings.fps_target, controls.fps_cap, *FPS_CAPS} - {0.0}), 0.0)     # 0: none
         self._arriving = None                   # how many places of a crystal were free, on its way from the GPU
         self._extent = None                     # where the particles are, on its way from the GPU, for fit()
-        self._change: tuple[str, Callable[[], None]] | None = None      # what waits for the field of a force: _with_force
-        self._force = ""                        # the force that the user has chosen, while it waits
         self.quit = False                       # the app ends after this frame
         self._quit_asked = -math.inf            # when Esc last found nothing to cancel
         self._loss_asked = -math.inf            # when the user was last told what quitting would lose
@@ -80,6 +81,11 @@ class Session:
         self._refusal = ""                      # why nothing, or not all, came of the last use of a tool
         self._knows_the_key = False             # that brings the panels back
         self._owners = {"engine": engine, "controls": controls, "view": view}       # by ParamSpec.owner
+
+    @property
+    def settings(self) -> Settings:
+        """Those of the engine. With another solver some have other start values."""
+        return self.engine.settings
 
     # ------------------------------------------------------------------ parameters
 
@@ -157,8 +163,10 @@ class Session:
         mode = color_modes.in_use(key, engine.potential, engine.solver.has_field)
         self.notices.say(f"Colours show the {mode.label.lower()}{' (automatic)' if key == color_modes.AUTO else ''}")
 
-    def _check_color_mode(self):
-        """Call when the force law may be another one: it may not have what the colours stand for."""
+    def check_view(self) -> None:
+        """Call when the force law or the solver may be another one: it may not have what the picture shows."""
+        if not self.engine.solver.has_field:
+            self.view.show_potential = self.view.show_field = False
         mode = color_modes.MODES.get(self.view.color_by)
         if mode is not None and mode.uses_charge and not self.engine.potential.uses_charge:
             self.view.color_by = color_modes.AUTO
@@ -197,8 +205,7 @@ class Session:
             self._arriving = None
             if free == 0:
                 self.notices.say(NO_FREE_PLACE, "warning")
-        if self._change is not None and self.engine.prepare_potential(self._change[0]):
-            self.finish_change()
+        self.pending.look()
         self.pictures.follow(self.engine, self.record, self.notices, hold=busy)
 
     def record(self, edit: str) -> None:
@@ -214,42 +221,27 @@ class Session:
             self.notices.say(f"Undo is off: {format_number(engine.num_active)} particles need "
                              f"{format_number(engine.snapshot_bytes, 2)}B", "warning")
 
-    def _with_force(self, kind: str | None, change: Callable[[], None]) -> None:
-        """
-        Run `change`, which leads to this force law. The field kernel of another one takes longer than a frame. So it is built
-        in stages first, about 80 ms in all, while the scene goes on with the present force. Any other edit meanwhile makes
-        the change happen at once: their order is that in which the user asked for them.
-        """
-        engine = self.engine
-        if kind is None or kind == engine.potential_type or not engine.solver.has_field:
-            change()
-        else:
-            self._change = kind, change
-
     def finish_change(self) -> None:
-        """What still waits for its force law happens now."""
-        waiting, self._change, self._force = self._change, None, ""
-        if waiting is not None:
-            waiting[1]()
+        """What still waits for its force law or its solver happens now."""
+        self.pending.finish()
 
     @property
     def force(self) -> str:
         """The force law that the user has chosen, a key of registry.POTENTIALS. The engine may follow some frames later."""
-        return self._force or self.engine.potential_type
+        return self.pending.force or self.engine.potential_type
 
     @property
     def can_undo(self) -> bool:
-        return (bool(self._force) or self.edits.pending or self.history.can_undo or self.pictures.placement is not None)
+        return (bool(self.pending.force) or self.edits.pending or self.history.can_undo or self.pictures.placement is not None)
 
     @property
     def can_redo(self) -> bool:
         if self.edits.pending:
             return False
-        return self.history.can_redo or (self._change is not None and not self._force)      # an undo that is on its way
+        return self.history.can_redo or self.pending.goes_back
 
     def undo(self) -> None:
-        if self._force:                 # chosen, but it does not act yet: this is all that there is to undo
-            self._forget_force()
+        if self.pending.forget_force():     # chosen, but it does not act yet: this is all that there is to undo
             self.notices.say("Undone: another force")
             return
         self.finish_change()
@@ -259,20 +251,22 @@ class Session:
             return
         self.pictures.drop()
         self.end_drag()                 # or the button that is still down would go on
-        self._with_force(self.history.undo_potential, self._undo)
+        self._back_to(self.history.undo_solver, self.history.undo_potential, self._undo)
 
     def _undo(self):
         done = self.history.undo()
         self.edited |= done is not None and done.sim_time is not None
         if done is None:
             self.notices.say("Nothing to undo")
+        elif done.problem:
+            self.notices.say(f"Not undone. {done.problem}", "error", seconds=8.0)
         elif done.sim_time is None:
             self.notices.say(f"Undone: {done.label}{self._now(done.values, ', back to ')}")
         elif done.reversible:
             self.notices.say(f"Undone: {done.label} (back to {done.sim_time:.1f} s). Ctrl+Y brings it back")
         else:
             self.notices.say(f"Undone: {done.label}. Not enough memory for redo", "warning")
-        self._check_color_mode()
+        self.check_view()
 
     def _now(self, values, before):
         """What a setting is now, if it is a single one."""
@@ -282,15 +276,23 @@ class Session:
         self.finish_change()
         self.edits.end_change()
         self.end_drag()
-        self._with_force(self.history.redo_potential, self._redo)
+        self._back_to(self.history.redo_solver, self.history.redo_potential, self._redo)
+
+    def _back_to(self, solver, potential, change):
+        if solver is None:
+            self.pending.with_force(potential, change)
+        else:
+            self.pending.with_solver(solver, change)
 
     def _redo(self):
         done = self.history.redo()
         if done is None:
             self.notices.say("Nothing to redo")
+        elif done.problem:
+            self.notices.say(f"Not redone. {done.problem}", "error", seconds=8.0)
         else:
             self.notices.say(f"Redone: {done.label}{self._now(done.values, ', ') if done.sim_time is None else ''}")
-        self._check_color_mode()
+        self.check_view()
 
     def clear(self) -> None:
         self.end_drag()
@@ -305,6 +307,9 @@ class Session:
 
     def restart(self) -> None:
         """The scene as it began, with the present force law and parameters."""
+        if reason := refusal(self.engine.solver, SCENES[self.engine.scene.key]):
+            self.notices.say(reason, "warning")
+            return
         self.end_drag()
         self.pictures.drop()
         self.record("restart")
@@ -338,25 +343,26 @@ class Session:
     def set_potential(self, kind: str) -> None:
         """Another force law, now or in a few frames (`force` says it at once). An edit, because it gives every particle a new
         mass or charge."""
-        if self._force:                         # the one that still waits has never acted: this one takes its place
-            self._forget_force()
+        self.pending.forget_force()             # this one takes its place
         self.finish_change()
         if kind == self.engine.potential_type:
             return
         self.end_drag()
-        self._with_force(kind, lambda: self._set_potential(kind))
-        if self._change is not None:
-            self._force = kind
-
-    def _forget_force(self):
-        self._change, self._force = None, ""
-        self.engine.prepare_potential(self.engine.potential_type)       # drops what has been built
+        self.pending.choose_force(kind, lambda: self._set_potential(kind))
 
     def _set_potential(self, kind):
         self.record("another force")
         with self.edits.together():
             self.engine.set_potential(kind)
-            self._check_color_mode()
+            self.check_view()
+
+    def set_solver(self, kind: str) -> None:
+        """Go on with another solver, a key of physics.solver.LABELS, two frames later."""
+        self.finish_change()
+        if reason := no_room(self.engine, kind):
+            self.notices.say(reason, "warning", seconds=8.0)
+        elif kind != self.settings.solver:
+            self.pending.with_solver(kind, lambda: take_solver(self, kind))
 
     # ------------------------------------------------------------------ what else takes more than an assignment
 

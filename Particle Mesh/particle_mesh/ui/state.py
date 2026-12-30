@@ -1,6 +1,7 @@
 """
 User-controlled values shared by the commands, the cards and the frame loop.
 """
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from particle_mesh.settings import Settings
@@ -8,15 +9,16 @@ from particle_mesh.settings import Settings
 
 @dataclass
 class ResolutionRequest:
-    """The cell sizes that the user has asked for. The app grants them, but only after a frame has said so, because
+    """The cell sizes and the solver that the user has asked for. The app grants them, but only after a frame has said so, because
     that can block for a while."""
     physics: int | None = None      # the wanted multiplier; None: leave it
     render: int | None = None
+    solver: Callable[[], None] | None = None        # what exchanges it: Session.set_solver, or an undo
     announced: bool = False         # a frame with the notice is being drawn, or has been
 
     @property
     def pending(self) -> bool:
-        return self.physics is not None or self.render is not None
+        return self.physics is not None or self.render is not None or self.solver is not None
 
 
 @dataclass

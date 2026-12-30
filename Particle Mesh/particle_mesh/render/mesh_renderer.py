@@ -63,6 +63,12 @@ class MeshRenderer:
         self._presenter = FramePresenter(picture.width, picture.height, self.overlap, strokes(picture.screen_h),
                                           self.shader)
 
+    def set_solver_mode(self, glass: bool) -> None:
+        """Call when the engine has another solver. glass: see __init__."""
+        self.frosted = self.shader and glass
+        self._use_picture(self.picture)
+        self._density.jump()
+
     def _new_arrows(self):
         arrows = ForceArrows(self.picture, self.settings)
         arrows.set_covered(self._covered)

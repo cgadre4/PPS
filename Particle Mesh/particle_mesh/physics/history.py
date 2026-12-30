@@ -21,6 +21,7 @@ class Restored(NamedTuple):
     sim_time: float | None          # that the simulation has gone back to, or forward. None: it has not, nor has a particle moved
     reversible: bool                # False: there was no room for the way back
     values: Mapping[str, Value]     # the settings that were set, by key
+    problem: str = ""               # why nothing has changed after all: the solver of that time cannot be made
 
 
 class Level(NamedTuple):
@@ -107,9 +108,22 @@ class History:
     def redo_potential(self) -> str | None:
         return self._potential(self._redo)
 
+    @property
+    def undo_solver(self) -> str | None:
+        """The solver that undo() leads to, a key of physics.solver.LABELS, if it is another one. That takes a while."""
+        return self._solver(self._undo)
+
+    @property
+    def redo_solver(self) -> str | None:
+        return self._solver(self._redo)
+
     @staticmethod
     def _potential(levels):
         return levels[-1].snapshot.potential if levels and levels[-1].snapshot is not None else None
+
+    def _solver(self, levels):
+        solver = levels[-1].snapshot.solver if levels and levels[-1].snapshot is not None else None
+        return solver if solver != self.engine.settings.solver else None
 
     @property
     def can_undo(self) -> bool:
@@ -130,11 +144,16 @@ class History:
             self._set(values)
             return Restored(level.label, None, True, values)
         present = self._snapshot(level.snapshot.nbytes)
+        if problem := self.engine.use_solver(level.snapshot.solver):
+            source.append(level)
+            if present is not None:         # else the world stays empty
+                self.engine.restore(present)
+            return Restored(level.label, None, False, {}, problem)
         if present is None:
             back.clear()                    # what they lead to does not follow from the restored state any more
         else:
             back.append(level._replace(snapshot=present))
-        self._set(values)                   # first, so that the field kernel is made once, for these
+        self._set(values)                   # before the force, so that the field kernel is made once, for these
         self.engine.restore(level.snapshot)
         return Restored(level.label, level.snapshot.sim_time, present is not None, values)
 

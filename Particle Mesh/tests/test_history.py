@@ -188,7 +188,7 @@ def test_undo_without_room_for_the_way_back(make_engine):
     before = state(engine)
     past.record("clear")
     EDITS["paint"](engine)
-    assert past.undo() == ("clear", 0.0, False, {}) and same(state(engine), before) and depths(past) == (0, 0)
+    assert past.undo() == ("clear", 0.0, False, {}, "") and same(state(engine), before) and depths(past) == (0, 0)
     # An empty scene is no trouble
     past.record("clear")
     engine.clear()
@@ -213,7 +213,7 @@ def test_too_many_particles(make_engine, monkeypatch):
     monkeypatch.setattr(engine, "snapshot", failing)
     assert past.record("a") and past.record("b") and depths(past) == (1, 0)
     full[:] = [True]
-    assert past.undo() == ("b", 0.0, False, {})
+    assert past.undo() == ("b", 0.0, False, {}, "")
 
 
 # ---- through the session

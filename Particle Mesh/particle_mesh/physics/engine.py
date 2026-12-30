@@ -12,7 +12,7 @@ from particle_mesh.physics.particles import ParticleStore, SavedParticles, SortS
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential, Pressure
 from particle_mesh.physics.scene_table import SceneChoice, fill_scene, start_scene
-from particle_mesh.physics.solver import FieldSolver, Law, Solver, make_solver
+from particle_mesh.physics.solver import FieldSolver, Law, Solver, make_solver, settings_for
 from particle_mesh.physics.warm_up import steps
 from particle_mesh.runtime.device import empty_cache, get_torch_device
 from particle_mesh.settings import Settings
@@ -21,6 +21,7 @@ from particle_mesh.view_state import ViewWindow
 
 class Snapshot(NamedTuple):
     """What an edit can change, as SimulationEngine.snapshot found it. Not the parameters."""
+    solver: str                 # a key of solver.LABELS
     particles: SavedParticles
     potential: str
     crowding: tuple
@@ -61,7 +62,6 @@ class SimulationEngine:
         and the scene to start with, and the start value of every parameter. device: where the
         particles live and the solvers run; default: runtime.device.get_torch_device.
         """
-        self.settings = settings
         self.device = device or get_torch_device()
         self.base_grid = settings.base_grid     # the mesh at multiplier 1
         self.grid = settings.grid               # the mesh in use: see set_physics_multiplier
@@ -83,23 +83,53 @@ class SimulationEngine:
         # What potentials with `crowded` (Lennard-Jones) divide their force by. Survives kernel rebuilds and, unless its
         # tiles change, mesh changes; starts again when the potential is selected, sigma changes or the scene is empty
         self.crowding = Crowding(self.device)
-        self._make_mesh()
-        self.particles = ParticleStore(self.capacity(), self.grid, self.device, self.kernels, sorts=self.solver.has_field)
+        self.solver: Solver | None = None
+        self.orbits = Orbits()                  # new particles that wait for the next field to get their orbit speeds
+        self.step_count = 0
+        self._take_solver(settings)
+        self.sorting.restart(0)
 
         self.editor = ParticleEditor(self)      # adds and removes some
-        self.orbits = Orbits()                  # new particles that wait for the next field to get their orbit speeds
-        self.sorting = SortSchedule(settings.sort_interval, settings.sort_interval_gas)
-        self.step_count = 0
-        self.sim_time = 0.0             # seconds simulated so far
         self.scene = SceneChoice(settings.start_scene, settings.start_count)        # what restart() brings back
         start_scene(self, self.scene)
 
     # ------------------------------------------------------------------ the mesh
 
+    def use_solver(self, kind: str) -> str:
+        """
+        Exchange the solver, by a key of solver.LABELS, and everything that depends on which one it is. That leaves an empty
+        world at time 0 without a field kernel: set the force and then call precompute_kernel(). The parameters stay, though
+        settings may have other start values for them now. Returns "", or what went wrong: then the old one is back, and its
+        world is as empty. solver_switch.switch() takes the particles along. The one in use: nothing happens.
+        """
+        old = self.settings
+        if kind == old.solver:
+            return ""
+        problem = self._try(self._take_solver, settings_for(old, kind))
+        if problem:         # not in an except block: see set_physics_multiplier
+            self._take_solver(old)
+        self.grid_version += 1
+        self.scene_version += 1
+        return problem or ""
+
+    def _take_solver(self, settings):
+        """Everything that one solver needs and the other does not. What there was goes first: that can be most of the memory."""
+        self._release_mesh()
+        self.particles = None
+        self.orbits.forget()
+        self.crowding.reset()
+        empty_cache(self.device)
+        self.settings = settings
+        self._make_mesh()
+        self.particles = ParticleStore(self.capacity(), self.grid, self.device, self.kernels, sorts=self.solver.has_field)
+        self.sorting = SortSchedule(settings.sort_interval, settings.sort_interval_gas)
+        self.sorting.forget_order()
+        self.sim_time = 0.0             # seconds simulated so far
+
     def _make_mesh(self):
         """Make everything that depends on self.grid, except the kernel (precompute_kernel)."""
         self.pot_manager = PotentialsManager(self.grid, self.device)
-        self.solver: Solver = make_solver(self.settings.solver, self.settings, self.grid, self.device, self.kernels,
+        self.solver = make_solver(self.settings.solver, self.settings, self.grid, self.device, self.kernels,
                                           self.crowding)
 
     @property
@@ -135,7 +165,7 @@ class SimulationEngine:
         if multiplier == old:
             return Outcome(multiplier, old)
         self.flush_orbits()            # while the mesh they were spawned on is still there
-        problem = self._try_mesh(multiplier)
+        problem = self._try(self._use_mesh, multiplier)
         if problem is None:
             return Outcome(multiplier, multiplier)
         # Not in an except block: the traceback would keep the tensors of the half-made solver alive meanwhile
@@ -145,10 +175,11 @@ class SimulationEngine:
         grid = self.base_grid.coarsened(multiplier)
         return Outcome(multiplier, old, f"No {grid.width} x {grid.height} mesh: {problem}")
 
-    def _try_mesh(self, multiplier):
-        """_use_mesh, but returns what went wrong, or None. Of the exception only the message is kept."""
+    @staticmethod
+    def _try(make, what):
+        """make(what), but returns what went wrong, or None. Of the exception only the message is kept."""
         try:
-            self._use_mesh(multiplier)
+            make(what)
         except Exception as error:      # whatever it is, the engine must not be left without a solver
             return "not enough memory" if isinstance(error, torch.OutOfMemoryError) else f"{type(error).__name__}: {error}"
 
@@ -330,11 +361,14 @@ class SimulationEngine:
 
     def snapshot(self) -> Snapshot:
         """A copy of everything that an edit can change, on the device. It does not wait for it, and changes nothing."""
-        return Snapshot(self.particles.save(), self.potential_type, self.crowding.save(), tuple(self.orbits.disks),
-                        self.sim_time, self.scene)
+        return Snapshot(self.settings.solver, self.particles.save(), self.potential_type, self.crowding.save(),
+                        tuple(self.orbits.disks), self.sim_time, self.scene)
 
     def restore(self, snapshot: Snapshot) -> None:
-        """Go back to a snapshot, exactly. The parameters and the mesh stay as they are."""
+        """Go back to a snapshot, exactly. The parameters and the mesh stay as they are. It has to be one of this solver: call
+        use_solver() before."""
+        if snapshot.solver != self.settings.solver:
+            raise ValueError(f"this snapshot is one of {snapshot.solver!r}: call use_solver() first")
         self.particles.restore(snapshot.particles)
         self.orbits.forget()
         self.orbits.disks.extend(snapshot.disks)
@@ -342,7 +376,7 @@ class SimulationEngine:
         self.scene_version += 1
         self.sim_time, self.scene = snapshot.sim_time, snapshot.scene
         self.solver.changed()
-        if snapshot.potential != self.potential_type:
+        if snapshot.potential != self.potential_type or not self.solver.ready:
             self.potential_type = snapshot.potential
             self.precompute_kernel()
         self.sorting.soon(self.step_count)
