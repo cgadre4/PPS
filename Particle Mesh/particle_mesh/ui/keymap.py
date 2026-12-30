@@ -93,8 +93,8 @@ def shortcut(command_id: str) -> str:
 
 def help_groups() -> dict[str, list[tuple[str, str]]]:
     """What the help shows, by title: (keys, what they do). First the mouse, then every command that has keys, in the groups
-    of their table."""
-    groups = {"Mouse": list(GESTURES)}
+    of their table. In this order they fill columns of about the same height."""
+    groups = {"Mouse": list(GESTURES), "Time": [], "Tools": []}
     for id_ in dict.fromkeys(id_ for _, id_ in KEYMAP):
         command = commands.COMMANDS[id_]
         groups.setdefault(command.group, []).append((shortcut(id_), command.short or command.label))

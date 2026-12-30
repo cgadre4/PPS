@@ -19,7 +19,6 @@ SPEED = 800.0
 DT = 1.0 / 120.0
 # Where a tool is tried: a row to the right of its middle, up to its edge and beyond
 ROW = torch.tensor([0.0, 0.1, 0.3, 0.5, 0.7, 0.9, 1.0, 1.5], device=DEVICE) * R
-NEW_ICONS = {"drag"}            # still to be drawn
 
 
 def tool(key, strength=1.0, velocity=(0.0, 0.0)):
@@ -56,7 +55,7 @@ def test_the_weight():
 @pytest.mark.parametrize("key", FORCE_TOOLS)
 def test_a_row_of_the_table(key):
     spec = FORCE_TOOLS[key]
-    assert spec.key == key and 0 < len(spec.label) <= 20 and spec.help and spec.icon in ICONS.keys() | NEW_ICONS
+    assert spec.key == key and 0 < len(spec.label) <= 20 and spec.help and spec.icon in ICONS
     force = tool(key, velocity=(300.0, 40.0))
     assert len(force) == 8 and all(math.isfinite(value) for value in force)
     assert tool(key, 0.0, (300.0, 40.0))[3:6] == (0.0, 0.0, 0.0)        # no strength, no force

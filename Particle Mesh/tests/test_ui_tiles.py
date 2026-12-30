@@ -6,7 +6,8 @@ import pytest
 
 from particle_mesh.render import ui_tiles
 from particle_mesh.render import window_shader as W
-from particle_mesh.render.ui_tiles import Ring, UiTiles
+from particle_mesh.render.ring import Ring
+from particle_mesh.render.ui_tiles import UiTiles
 
 
 def dirty(pixels, x=0, y=0, of=None):
@@ -187,7 +188,8 @@ def test_the_header():
     tiles.place("menu", 0.25)
     tiles.place("tooltip", 0.0)
     tiles.write_header(header, 1000)
-    assert header.astype(np.int32)[W.RING_X:W.DIM + 1].tolist() == [168, 303 * 16, 320, 0xFF030201 - 2 ** 32, 128]
+    assert header.astype(np.int32)[[W.RING_COLOR, W.DIM]].tolist() == [0xFF030201 - 2 ** 32, 128]
+    assert header.astype(np.int32)[W.RING:].tolist() == [168, 303 * 16, 320, *[0] * (W.SIZE - W.RING - 3)]
     menu = header[W.LAYER + W.LAYER_FIELDS:][:W.LAYER_FIELDS]
     assert header[W.ABOVE] == 1 and menu.tolist() == [1000 + 50 * 38, 2, 5, 3, 2, 64]
     assert header[W.LAYER] == 0 and header[W.LAYER + 2 * W.LAYER_FIELDS] == 0

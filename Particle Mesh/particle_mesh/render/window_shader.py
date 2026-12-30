@@ -13,7 +13,10 @@ counted along y first, and puts together what the screen shows.
 
 The first two come from the GPU, the others from the CPU. render/compose.py does the same with torch.
 """
+import math
+
 from particle_mesh.render import spirv
+from particle_mesh.render.ring import RingNumbers
 from particle_mesh.render.spirv import Code, Value
 
 TILE = 8                                # pixels
@@ -28,21 +31,20 @@ MAP = 2                                 # first texel of the map of the cards. 0
 WIDTH, HEIGHT = 3, 4                    # of the screen in pixels
 GLASS_AT = 5                            # first texel of the glass picture. 0: the cards are flat
 ATLAS = 6                               # first texel of the tiles
-RING_X, RING_Y, RING_RADIUS = 7, 8, 9   # of the brush, in sixteenths of a pixel, y up
-RING_COLOR = 10                         # packed. 0: no ring. See also RING_HEIGHT
-DIM = 11                                # how dark everything under the layers is, 0 to 255
-LAYER = 12                              # of the first layer; the others follow
+RING_COLOR = 7                          # packed. 0: no ring. See also RING
+DIM = 8                                 # how dark everything under the layers is, 0 to 255
+LAYER = 9                               # of the first layer; the others follow
 LAYER_MAP, LAYER_X, LAYER_Y, LAYER_ACROSS, LAYER_DOWN, LAYER_OPACITY = range(6)
 # first texel of its map or 0, place and size in tiles (y down), opacity 0 to 255
 LAYER_FIELDS = 6
 ABOVE = LAYER + LAYER_FIELDS * len(LAYERS)              # 1: there is something to draw over the cards, a layer or the dim
-RING_HEIGHT = ABOVE + 1                 # 0: the ring is a circle. Otherwise the outline of a picture: half its height in
-# sixteenths of a pixel, and RING_RADIUS is half its width
-CELLS_UP = RING_HEIGHT + 1              # the height of a picture of numbers in pixels: its last texels may be partly empty
-SIZE = CELLS_UP + 1
+CELLS_UP = ABOVE + 1                    # the height of a picture of numbers in pixels: its last texels may be partly empty
+RING = CELLS_UP + 1                     # the first of ring.RingNumbers
+SIZE = RING + len(RingNumbers._fields)
 MIN_HALF = SIZE + 1
 
 RING_WIDTH, HALO_WIDTH, HALO = 3.5, 7.0, 0.5            # screen pixels of the line and of the shade around it; how dark that is
+NO_ANGLE = 1 / 64                       # pixels: the very middle has no angle, so it is this far beside the middle
 
 
 def color_rows(half: int, count: int) -> int:
@@ -74,7 +76,7 @@ def program() -> bytes:
                 return;
             }
             vec4 c = H(NUMBERS) != 0 ? looked up : textureLod(image, its place, clamped to the rows of the picture, 0.0);
-            if (H(RING_COLOR) != 0) c = ring or outline over its halo over c;
+            if (H(RING_COLOR) != 0) c = the line of the ring, its mark and its arrow over its halo over c;      // _to_ring
             if (H(MAP) != 0) {
                 vec4 u = tile(H(MAP), (screen.x + 7) >> 3, pixel);
                 if (H(GLASS_AT) != 0 && u.a > FROSTED) c = the glass picture;
@@ -170,13 +172,8 @@ def program() -> bytes:
         pixel = uv * join("ivec2", width, height).to_float()
         color = last(RING_COLOR)
         with code.when(packed(color).is_set()):
-            place = join("ivec2", header(RING_X), header(RING_Y)).to_float() * code.const("float", 1 / 16)
-            across, up = (header(k).to_float() / 16.0 for k in (RING_RADIUS, RING_HEIGHT))
-            away.set(call("length", "float", pixel - place) - across)
-            with code.when(header(RING_HEIGHT).is_set()):
-                apart = call("abs", "vec2", pixel - place)
-                away.set(call("max", "float", apart[0] - across, apart[1] - up))
-            line, halo = (call("clamp", "float", wide / 2 - call("abs", "float", away.get()), 0.0, 1.0)
+            _to_ring(code, away, pixel, RingNumbers(*(header(RING + k) for k in range(len(RingNumbers._fields)))))
+            line, halo = (call("clamp", "float", wide / 2 - away.get(), 0.0, 1.0)
                           for wide in (RING_WIDTH, HALO_WIDTH))
             shown.set(over(color * line, over(black(halo * HALO), shown.get())))
 
@@ -205,6 +202,39 @@ def program() -> bytes:
     op("Return")
     op("FunctionEnd")
     return code.module()
+
+
+def _to_ring(code, away, pixel, ring):
+    """Puts how far the pixel is from the line of the ring into the variable `away`. ring: RingNumbers of Values."""
+    call, join = code.call, code.join
+
+    def fine(number):
+        return number.to_float() / 16.0
+
+    def to_piece(x, y, x0, y0, x1, y1):
+        """How far (x, y) is from the straight line between two points."""
+        x, y, across, up = x - x0, y - y0, x1 - x0, y1 - y0
+        part = call("clamp", "float", (x * across + y * up) / (across * across + up * up), 0.0, 1.0)
+        return call("length", "float", join("vec2", x - across * part, y - up * part))
+    from_middle = pixel - join("vec2", fine(ring.x), fine(ring.y))
+    radius, length = fine(ring.radius), call("length", "float", from_middle)
+    away.set(call("abs", "float", length - radius))
+    with code.when(ring.height.is_set()):
+        apart = call("abs", "vec2", from_middle)
+        away.set(call("abs", "float", call("max", "float", apart[0] - radius, apart[1] - fine(ring.height))))
+    with code.when(ring.copies.is_set()):
+        # The copy that is nearest is where the first one would be, after a turn by whole steps
+        step = code.const("float", 2.0 * math.pi) / ring.copies.to_float()
+        angle = call("atan2", "float", from_middle[1], from_middle[0] + NO_ANGLE)
+        angle = angle - call("roundEven", "float", angle / step) * step
+        out, on = length * call("cos", "float", angle) - radius, length * call("sin", "float", angle)
+        out = out + (call("abs", "float", out) - out) * ring.both.to_float()
+        away.set(call("least", "float", away.get(), to_piece(out, on, *map(fine, ring[6:10]))))
+    with code.when(ring.arrow.is_set()):
+        tip = fine(ring.tip_x), fine(ring.tip_y)
+        middle = code.const("float", 0.0)
+        for start in (middle, middle), tuple(map(fine, ring[13:15])), tuple(map(fine, ring[15:17])):
+            away.set(call("least", "float", away.get(), to_piece(from_middle[0], from_middle[1], *start, *tip)))
 
 
 def _glass(code, uv, width, height, at):

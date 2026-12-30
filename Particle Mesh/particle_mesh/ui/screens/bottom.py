@@ -20,7 +20,7 @@ from particle_mesh.ui.kit.widgets.buttons import Area, Button, Toggle
 from particle_mesh.ui.kit.widgets.choices import Segmented
 from particle_mesh.ui.kit.widgets.readouts import ColorBar, Divider, Figure, Glyph, Meter, Sparkline
 from particle_mesh.ui.kit.widgets.text import Text
-from particle_mesh.ui.screens.layout import DOCK, PAD, STATUS, Places
+from particle_mesh.ui.screens.layout import DOCK, GAP, PAD, STATUS, Places
 from particle_mesh.ui.screens.parts import OpenMenu, Parts, icon_buttons, inline_slider, line
 from particle_mesh.ui.tools import Tool
 
@@ -95,9 +95,9 @@ class ToolOptions:
     """What the bar and the card over it show of the tool in use: all settings in the bar if there is room for them, else the
     first few there and the others on the card."""
 
-    def __init__(self, parts: Parts, places: Places, tools: Mapping[str, Tool], legend: Panel):
-        """legend: the card on the right of the bar."""
-        self._parts, self._places, self._tools, self._legend = parts, places, tools, legend
+    def __init__(self, parts: Parts, places: Places, tools: Mapping[str, Tool], legend: Panel, rail: Panel):
+        """legend: the card on the right of the bar. rail: the one with the tools."""
+        self._parts, self._places, self._tools, self._legend, self._rail = parts, places, tools, legend, rail
         self._rest: list[str | tuple[str, ...]] = []        # what is left for the card: parameters, groups of commands
         self.bar = Panel("options", places.bottom_left(STATUS), build=self._build_bar, structure=self._structure,
                          color=parts.color)
@@ -185,7 +185,9 @@ class ToolOptions:
                 widgets += [Text(f"{item[0]}.name", name, parts.action(item[0]).label.split(":")[0], "label", T.TEXT_2),
                             Segmented(f"{item[0]}.kind", choice.inset(0, 2), parts.options(item))]
         bar, height = self.bar.rect, column.y + 10
-        panel.place(Rect(bar.right - OPTIONS, bar.y - 12 - height, OPTIONS, height))
+        # The card with all numbers may be open, too, where there is room for both
+        beside = self._rail.rect.right + GAP + (DETAILS + GAP) * (not self._parts.one_at_a_time)
+        panel.place(Rect(max(bar.right - OPTIONS, beside), bar.y - GAP - height, OPTIONS, height))
         return widgets
 
 

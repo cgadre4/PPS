@@ -24,7 +24,8 @@ from particle_mesh.render.compose import UiPlane
 from particle_mesh.render.follow import EVERY
 from particle_mesh.render.legend import LegendRamp
 from particle_mesh.render.palettes import Palettes
-from particle_mesh.render.ui_tiles import Ring, UiTiles
+from particle_mesh.render.ring import Ring
+from particle_mesh.render.ui_tiles import UiTiles
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.kit.events import PointerState
 from particle_mesh.view_state import ViewState

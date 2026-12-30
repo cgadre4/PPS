@@ -37,7 +37,7 @@ QUICK = {"adapters", "camera", "commands", "controls", "emitters", "geometry", "
 # Those that compute many steps. That keeps the CPU busy and hardly the GPU, so they run on it in two more processes. None of
 # them measures a time or the memory, or has the mesh of this machine, which takes gigabytes
 STEPS_APART = (
-    {"conservation", "exposure", "gas", "scene_table", "scenes"},
+    {"conservation", "exposure", "gas", "scene_table", "scenes", "tool_uses"},
     {"color_modes", "footprint", "force_tools", "indexed_image", "kernels", "particle_pass", "physics", "physics_units", "pins",
      "potential_stability", "step_guard", "step_paths", "strokes"})
 STEPS = set.union(*STEPS_APART)

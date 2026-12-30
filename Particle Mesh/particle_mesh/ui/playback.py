@@ -20,14 +20,16 @@ class Playback:
         self.paused = True
         self.steps_due += 1
 
+    @property
+    def steps_now(self) -> bool:
+        """Whether this frame is going to simulate."""
+        return not self.paused or self.steps_due > 0
+
     def steps_this_frame(self) -> int:
         """0 or 1: how often to call engine.step in this frame."""
-        if not self.paused:
-            return 1
-        if self.steps_due == 0:
-            return 0
-        self.steps_due -= 1
-        return 1
+        steps = int(self.steps_now)
+        self.steps_due = max(self.steps_due - 1, 0)
+        return steps
 
 
 def next_speed(speed: float, faster: bool) -> float | None:

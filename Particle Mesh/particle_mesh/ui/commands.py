@@ -24,6 +24,14 @@ ZOOM_STEP = 1.5
 
 MESH_ONLY = "Only with the mesh solver"
 CHARGES_ONLY = "Only with charges (Coulomb)"
+# What a choice among a few words sets: the attribute of ui.state.Controls, what it is about, its group in the help, and by value
+# its name and its help
+_WORDS = (
+    ("whirl", "Swirl", "Tools", {"left": ("Left", "Everything turns against the clock"),
+                                 "right": ("Right", "Everything turns with the clock")}),
+    ("grab", "Grab", "Tools", {"drag": ("Follow", "What is under the brush moves with your hand, and keeps that speed"),
+                               "calm": ("Calm down", "What is under the brush comes to rest")}),
+)
 
 
 def always(session: Session) -> bool:
@@ -213,6 +221,11 @@ def _choices():
                       active=lambda s, sign=sign: s.controls.brush_charge == sign,
                       enabled=lambda s: s.engine.potential.uses_charge, refusal=CHARGES_ONLY,
                       short={"-": "\u2212"}.get(sign, sign.capitalize()))
+    for attribute, about, group, words in _WORDS:
+        for word, (name, help) in words.items():
+            yield Command(f"{attribute}.{word}", f"{about}: {name.lower()}", group, help,
+                          run=lambda s, a=attribute, word=word: setattr(s.controls, a, word),
+                          active=lambda s, a=attribute, word=word: getattr(s.controls, a) == word, short=name)
     for multiplier in PHYSICS_MULTIPLIERS:
         yield Command(f"physics.x{multiplier}", f"Physics x{multiplier}", "Resolution",
                       "Cells of the physics mesh, compared with the finest one: larger ones are faster",

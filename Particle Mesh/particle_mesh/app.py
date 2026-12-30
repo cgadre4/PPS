@@ -94,7 +94,6 @@ class App:
         self.warming: Iterator[str] = iter(())      # what later frames may need, a part per item. Set by build_app
         self._solver = self.engine.solver.key       # that everything here was made for
         self._warm: set[tuple[str, int]] = set()    # solvers and cell sizes for which nothing is left to warm up
-        self.frame_dt = 1.0 / session.settings.fps_target       # simulated seconds per frame at time scale 1
         self._looked_at = self._scene()             # for a faster solver
         self._faster_at: float | None = None        # when it will be prepared
         # For the readouts of FPS and speed, refreshed every 0.5 s. The first frames do not count: much is made in them
@@ -191,7 +190,7 @@ class App:
     def frame(self) -> None:
         """One frame, without the FPS throttle."""
         self._change_resolution()
-        engine, canvas, controls, view = self.engine, self.canvas, self.controls, self.view
+        engine, canvas, view = self.engine, self.canvas, self.view
 
         # FPS and speed, as measured over half a second
         self._fps_frames += 1
@@ -212,7 +211,7 @@ class App:
         self.canvas_layer.frame(frame, self.router)
         self._follow_solver()
 
-        dt = self.frame_dt * controls.time_scale
+        dt = self.session.step_dt
         counts = None
         if self.session.playback.steps_this_frame():
             # The step may draw the particles in the same pass that moves them (counts is None if it did not)

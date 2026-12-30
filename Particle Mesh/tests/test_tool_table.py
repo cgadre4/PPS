@@ -4,7 +4,7 @@ import pytest
 
 from fakes import CTRL, LMB, MMB, PANEL, RMB, SCENE, FakeEngine, FakeHook, H, Hands, ToolNotes, W
 from particle_mesh.params import PARAMS
-from particle_mesh.render.ui_tiles import Ring
+from particle_mesh.render.ring import Ring
 from particle_mesh.ui import commands, keymap, tools
 from particle_mesh.ui.canvas_layer import RING_COLORS
 from particle_mesh.ui.kit.events import KeyPress

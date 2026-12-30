@@ -91,6 +91,11 @@ class Session:
         """Those of the engine. With another solver some have other start values."""
         return self.engine.settings
 
+    @property
+    def step_dt(self) -> float:
+        """How many seconds the step of this frame simulates."""
+        return self.controls.time_scale / self.settings.fps_target
+
     # ------------------------------------------------------------------ parameters
 
     def param(self, key: str) -> float:

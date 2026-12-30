@@ -52,6 +52,7 @@ ACCENT_SOFT_HOVER = Color(122, 184, 255, 0.28)
 WARN = Color(255, 190, 92)
 DANGER = Color(255, 107, 107)
 OK = Color(112, 214, 160)
+HOLD = Color(192, 160, 255)                 # the ring of the hand that holds particles
 
 # Role: size, weight
 TYPE: dict[str, tuple[float, str]] = {

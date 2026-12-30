@@ -8,13 +8,14 @@ import math
 from collections.abc import Mapping, Sequence
 
 from particle_mesh.render.camera import EASE_SECONDS
-from particle_mesh.render.ui_tiles import Ring
+from particle_mesh.render.ring import Ring
 from particle_mesh.ui.adapters import ParamValue
 from particle_mesh.ui.kit import tokens
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.router import Input, Router
 from particle_mesh.ui.session import FIRST_STEPS, Session
-from particle_mesh.ui.tools import ERASER, TOOLS, Spot, Tool
+from particle_mesh.ui.tool_uses import Spot
+from particle_mesh.ui.tools import ERASER, TOOLS, Tool
 
 # Drag sensitivity: zoom / brush radius scale by exp(DRAG_RATE * vertical drag in window heights)
 DRAG_RATE = 5.0
@@ -23,7 +24,8 @@ KEY_ZOOM_RATE = 120.0 * math.log(1.02)
 # Zoom factor per wheel notch, towards the cursor
 WHEEL_ZOOM_STEP = 1.2
 # By ui.tools.Tool.ring. "warning" is for a tool that adds particles, when it cannot
-RING_COLORS = {"accent": tokens.ACCENT[:3], "danger": tokens.DANGER[:3], "warning": tokens.WARN[:3]}
+RING_COLORS = {"accent": tokens.ACCENT[:3], "danger": tokens.DANGER[:3], "warning": tokens.WARN[:3],
+               "hold": tokens.HOLD[:3]}
 TAG_GAP = 0.02                  # of the window's height, between the ring and the words under it
 # The buttons of a GestureTracker
 LEFT, RIGHT, MIDDLE = 0, 1, 2
@@ -188,7 +190,8 @@ class CanvasLayer:
             x, y = (outline.at[0] - camera.cam_x) * camera.zoom, camera.height - (outline.at[1] - camera.cam_y) * camera.zoom
         refused = tool.adds is not None and (self.session.refused or self.session.engine.editor.is_full)
         half_width, half_height = (outline.width / 2, outline.height / 2) if outline else (size, 0.0)
-        self.ring = Ring((x, y), half_width, RING_COLORS["warning" if refused else tool.ring], half_height)
+        self.ring = Ring((x, y), half_width, RING_COLORS["warning" if refused else tool.ring], half_height,
+                         tool.mark(self.session))
         if resizes:
             words = [ParamValue(self.session, tool.size).text(size), *([tool.adds(self.session)] if tool.adds else [])]
             self.tag = ", ".join(words), x, y + (half_height or size) + TAG_GAP * camera.height

@@ -74,7 +74,7 @@ class AppUi:
         ui.floating.most = TOASTS if places.fair else 1
         self.scene_card, self.tool_rail = top.scene_card(parts, places), rail.rail(parts, places, tools)
         self.legend, status = bottom.legend_card(parts, places, shown), bottom.status_card(parts, places, lambda: self._curve)
-        self.options = bottom.ToolOptions(parts, places, tools, self.legend)
+        self.options = bottom.ToolOptions(parts, places, tools, self.legend, self.tool_rail)
         self.details = bottom.details_card(parts, places, status, self.options.bar, self.tool_rail)
         self.inspector = inspector.inspector(parts, places)
         if not before:

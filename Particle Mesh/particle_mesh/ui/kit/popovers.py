@@ -2,6 +2,7 @@
 What floats above the cards: menu, tooltip, toasts and the shortcut overlay. Each is a layer with an image of its own
 that fades in and out. The functions here say what is on them and where they go; floating.py decides when.
 """
+import itertools
 import math
 from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple
@@ -271,20 +272,21 @@ def toast_panels(toasts: Sequence[Toast], centre: float, bottom: float, scale: f
 
 def overlay_panel(groups: Sequence[tuple[str, Sequence[Action]]], window: Rect) -> Panel:
     """All shortcuts, in as many columns as it takes to fit the window, one to four, but not more than its width has
-    room for: then it scrolls."""
-    row, head, width, gap = 28, 34, 268, 40
+    room for: then its lines move closer together, and if that is not enough it scrolls."""
+    width, gap = 268, 40
     room = max(1, int((window.w - 2 * EDGE - 2 * T.XL + gap) // (width + gap)))         # for columns
-    heights = [head + row * len(actions) + T.MD for _, actions in groups]
-    for count in range(min(3, len(groups), room), min(4, room) + 1):
+    counts = range(min(3, len(groups), room), min(4, room) + 1)
+    for (row, head, below), count in itertools.product(((28, 34, T.MD), (23, 30, T.SM)), counts):
+        heights = [head + row * len(actions) + below for _, actions in groups]
         limit = max(sum(heights) / count, *heights)
-        columns, filled = [[]], 0.0
+        columns, filled, tallest = [[]], 0.0, 0.0
         for group, h in zip(groups, heights, strict=True):
             if filled and filled + h > limit + row and len(columns) < count:
                 columns.append([])
                 filled = 0.0
             columns[-1].append(group)
             filled += h
-        tallest = max(sum(head + row * len(actions) + T.MD for _, actions in column) for column in columns)
+            tallest = max(tallest, filled)
         if tallest + 100 <= window.h - 2 * T.XL:
             break
     total = len(columns) * (width + gap) - gap + 2 * T.XL
@@ -301,7 +303,7 @@ def overlay_panel(groups: Sequence[tuple[str, Sequence[Action]]], window: Rect) 
                 keys, label = line.split_right(Keycaps.width(action.shortcut), T.MD)
                 widgets += [Keycaps(f"keys {action.id}", keys, action.shortcut),
                             Text(action.id, label, action.label, "body", T.TEXT_2)]
-            places.skip(T.MD)
+            places.skip(below)
     height = min(max(w.rect.bottom for w in widgets) + 20, window.h - 2 * T.LG)
     place = Rect(window.x + (window.w - total) / 2, window.y + (window.h - height) / 2, total, height)
     return Panel("overlay", place.fitted(window.inset(EDGE)), widgets, fit=True, foot=20, color=T.POPOVER)

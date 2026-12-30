@@ -15,6 +15,7 @@ from typing import NamedTuple, Protocol
 import numpy as np
 
 from particle_mesh.render import window_shader as W
+from particle_mesh.render.ring import Ring, numbers
 from particle_mesh.render.window_shader import TILE
 
 # Slots for what comes and goes over the cards, per unit of scale, besides those that the cards need at the start: the largest
@@ -38,14 +39,6 @@ class Dirty(Protocol):
     y: int
     pixels: np.ndarray          # (h, w, 4) premultiplied RGBA8, contiguous
     of: tuple[int, int, int, int] | None        # x0, y0, x1, y1 of all of the layer it belongs to
-
-
-class Ring(NamedTuple):
-    """What the tool would touch: a circle around the pointer, or the outline of a picture."""
-    centre: tuple[float, float]             # screen pixels, y down
-    radius: float
-    color: tuple[int, int, int]             # sRGB, 0 to 255
-    half_height: float = 0.0                # not 0: a rectangle, twice this high and twice `radius` wide
 
 
 class Change(NamedTuple):
@@ -165,11 +158,9 @@ class UiTiles:
         image where the texels of this begin."""
         header[W.MAP], header[W.ATLAS] = first, first + self._cards + self._room
         header[W.WIDTH], header[W.HEIGHT] = self.width, self.height
-        header[W.RING_COLOR] = header[W.RING_HEIGHT] = 0
+        header[W.RING_COLOR] = 0
         if ring := self._ring:
-            sixteenths = ring.centre[0], self.height - ring.centre[1], ring.radius
-            header[W.RING_X:W.RING_RADIUS + 1] = np.array([round(v * 16) for v in sixteenths], np.int32).view(np.uint32)
-            header[W.RING_HEIGHT] = round(16 * ring.half_height)
+            header[W.RING:W.SIZE] = np.array(numbers(ring, self.height), np.int32).view(np.uint32)
             header[W.RING_COLOR] = 0xFF000000 | ring.color[2] << 16 | ring.color[1] << 8 | ring.color[0]
         header[W.DIM] = round(255 * self._dim)
         header[W.ABOVE] = bool(self._layers or header[W.DIM])

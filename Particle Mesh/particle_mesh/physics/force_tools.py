@@ -21,7 +21,8 @@ from types import MappingProxyType
 
 from particle_mesh.kernels.interface import PEAK, ToolForce
 
-# At strength 1 the matter under the brush follows the cursor, or comes to rest, at this rate, in 1/s
+# At strength 1 the matter under the brush follows the cursor, or comes to rest, at this rate, in 1/s. Those are seconds of the
+# clock: who holds the tool turns them into those of the simulation
 GRIP = 12.0
 # It is not dragged faster than so many times the typical speed of the scene, however fast the hand is
 FASTEST_DRAG = 3.0
@@ -75,7 +76,7 @@ def _calm(x, y, radius, velocity, strength, speed_scale):
 FORCE_TOOLS: Mapping[str, ForceTool] = MappingProxyType({tool.key: tool for tool in (
     ForceTool("attract", "Attract", "Pulls everything under the brush towards its middle", "attract", _attract),
     ForceTool("repel", "Repel", "Blows everything under the brush away", "repel", _repel),
-    ForceTool("stir", "Stir", "Turns everything under the brush into a whirl", "swirl", _stir),
-    ForceTool("drag", "Drag along", "What is under the brush moves with your hand", "drag", _drag),
+    ForceTool("stir", "Swirl", "Turns everything under the brush into a whirl", "swirl", _stir),
+    ForceTool("drag", "Grab", "What is under the brush moves with your hand", "drag", _drag),
     ForceTool("calm", "Calm down", "Brings everything under the brush to rest", "pause", _calm),
 )})

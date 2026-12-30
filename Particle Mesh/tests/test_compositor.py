@@ -14,7 +14,8 @@ from particle_mesh.render.frame_presenter import FramePresenter
 from particle_mesh.render.ggui_present import draw_host_image
 from particle_mesh.render.ggui_window import Window, join
 from particle_mesh.render.palettes import Palettes
-from particle_mesh.render.ui_tiles import Ring, UiTiles
+from particle_mesh.render.ring import MARKS, Ring
+from particle_mesh.render.ui_tiles import UiTiles
 from particle_mesh.render.viewport import EDGE
 from particle_mesh.view_state import ViewState
 from support import DEVICE
@@ -22,6 +23,10 @@ from support import DEVICE
 SIZES = (640, 360), (633, 355)
 RINGS = Ring((300.5, 120.0), 60.0, (122, 184, 255)), Ring((3.0, 350.0), 25.3, (255, 107, 107))
 OUTLINES = Ring((311.3, 140.5), 170.2, (122, 184, 255), 90.7), Ring((630.0, 4.0), 40.0, (255, 107, 107), 0.1)
+MARKED = [Ring((300.5 + 9 * k, 131.3), 88.0 - 11 * k, (122, 184, 255), mark=mark) for k, mark in enumerate(MARKS)] + [
+    Ring((200.0, 97.0), 60.0, (255, 107, 107), arrow=(171.3, -52.0)),
+    Ring((40.0, 300.0), 30.0, (255, 107, 107), arrow=(-3.0, 0.0)), Ring((320.3, 200.0), 70.0, (255, 107, 107), mark="out",
+                                                                                        arrow=(0.0, 119.0))]
 # x, y, across, down in pixels. Most lie between the tiles, and the last one ends at the corner of the smaller screen
 PLACES = {"toasts": (203, 61, 130, 90), "menu": (240, 80, 160, 120), "tooltip": (3, 0, 64, 24), "overlay": (473, 195, 160, 160)}
 GONE = SimpleNamespace(x=0, y=0, pixels=np.zeros((0, 0, 4), np.uint8))
@@ -126,7 +131,7 @@ def test_the_window_shows_what_torch_makes(screen, kind, frosted):
         picture = colors(w // kind, h // kind, contrast=256 if kind == 1 else 64)
     glass = colors(*W.glass_size(w, h), seed=2) if frosted else None
     assert screen.apart(picture, glass) <= 1.0
-    for ring in RINGS + OUTLINES:
+    for ring in (*RINGS, *OUTLINES, *MARKED):
         screen.tell("ring", ring)
         assert screen.apart(picture, glass) <= 1.0
     screen.tell("dim", 0.4)
@@ -205,7 +210,7 @@ def test_a_card_is_glass_only_where_it_is_opaque(screen):
 
 
 def test_join():
-    w, h = 30, 90
+    w, h = 30, 120
     picture, glass = numbers(w, h), colors(2, 6)
     joined = join(picture, glass)
     texels = joined.texels.cpu().numpy().reshape(-1).view(np.uint32)
@@ -220,7 +225,7 @@ def test_join():
         join(colors(40, 20))            # the header would not fit
 
 
-@pytest.mark.parametrize("h", [120, 121, 122])
+@pytest.mark.parametrize("h", [180, 181, 182])
 def test_join_three_numbers(h):
     w, picture, glass = 30, numbers(30, h, 3), colors(2, 6)
     joined = join(picture._replace(index=torch.stack((picture.index, picture.index), 2)[..., 0]), glass)    # not contiguous

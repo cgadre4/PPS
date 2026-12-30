@@ -29,9 +29,12 @@ class Controls:
     spawn_rate: float       # disks per second that a brush sprays
     picture_size: float     # height of a placed picture, percent of what the panels leave free
     time_scale: float       # simulated time per frame, relative to 1 / FPS_TARGET s
+    tool_strength: float    # of the tools that push particles around
     fps_cap: float          # frames per second at most; 0: as many as possible
     tool: str = "paint"     # what the left button does in the scene: a key of ui.tools.TOOLS
     brush_charge: str = "+"  # what the brush paints under a potential that uses charges: one of registry.CHARGES
+    whirl: str = "left"     # which way round the swirl turns: "left" or "right"
+    grab: str = "drag"      # what the hand does to what it holds: "drag" or "calm", of physics.force_tools.FORCE_TOOLS
     start_turning: bool = False     # a picture gets orbit speeds about its middle, if the potential has orbits
     ui_open: bool = True    # panel visible
     ui_scale: float = 1.0   # how large the panels are, relative to what suits the window

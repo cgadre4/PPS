@@ -140,7 +140,7 @@ class FramePresenter:
     def warm_up(self, device: torch.device) -> None:
         """Join a small picture of each kind: see MeshRenderer.warm_up."""
         if self.shader:
-            blank = torch.zeros((2, 3 * W.MIN_HALF), dtype=torch.int32, device=device)
+            blank = torch.zeros((2, 6 * W.MIN_HALF), dtype=torch.int32, device=device)
             for few in None, compact(blank[0]):
                 ggui_window.join(Indexed(blank, blank[0], blank[0, :1], few), blank)
             ggui_window.join(blank)

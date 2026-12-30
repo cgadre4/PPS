@@ -67,8 +67,9 @@ from _offscreen import SCENE, OffscreenWindow
 from fakes import FakeHook, place_of
 from particle_mesh.app import build_app
 from particle_mesh.geometry import RENDER_MULTIPLIERS
-from particle_mesh.kernels.interface import PARKED
+from particle_mesh.kernels.interface import NO_FORCE, PARKED
 from particle_mesh.physics import registry
+from particle_mesh.physics.force_tools import FORCE_TOOLS
 from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.render.ui_tiles import TILE, UiTiles
 from particle_mesh.ui import app_ui, commands
@@ -113,6 +114,7 @@ if ARGS.size:
 if ARGS.torch_kernels:
     SETTINGS = dataclasses.replace(SETTINGS, kernel_backend="torch")
 PM = ARGS.solver == "pm"
+PUSHERS = [key for key in TOOLS if key in FORCE_TOOLS]
 RNG = random.Random(ARGS.seed)
 
 
@@ -384,6 +386,13 @@ def _open(label, name):
         _click(label, found[1])
 
 
+def _tool_for(name):
+    """The tool that has this command or parameter among its settings, the present one if it does. None: there is none."""
+    def has(tool):
+        return name in tool.params or any(name in group for group in tool.choices)
+    return next(filter(has, (TOOLS[APP.controls.tool], *TOOLS.values())), None)
+
+
 def _reach(name):
     """The place of the widget that runs this command or sets this parameter, after opening whatever it is on. None: it
     belongs to something else than what is chosen now."""
@@ -393,7 +402,7 @@ def _reach(name):
         tap("show the panels", 'm')
     if "details" in UI._parts.opened and name != "status":      # that card lies over others, and has lines of the same names
         _open("close the numbers", "status")
-    if name in ("picture_size", "image.browse", "start_turning") or name.startswith("image."):
+    if name.startswith("image."):
         if APP.controls.tool != "picture":
             press("picture", "tool.picture")
         if name == "image.browse" and (found := place_of(UI, name)):       # it has a button, too, where there is room
@@ -408,9 +417,9 @@ def _reach(name):
         return found
     for section in list(UI.inspector.folded):                   # the walk folds them
         _open(f"unfold {section}", section)
-    if name == "spawn_mode" or name.startswith("charge.") or (name in SETTINGS.params and name != "picture_size"):
-        if APP.controls.tool != "paint" and place_of(UI, name) is None:
-            press("paint", "tool.paint")
+    if tool := _tool_for(name):
+        if APP.controls.tool != tool.key:
+            press(tool.key, f"tool.{tool.key}")
         if place_of(UI, name) is None and UI.options.has_more and not UI.options.card.visible:
             _open("more settings of the tool", "options.more")
     return place_of(UI, name)
@@ -430,11 +439,18 @@ def _until_the_force_acts(label):
     expect(not SESSION.pending.waits, f"{label}: the force that was chosen does not act")
 
 
+def _possible(name):
+    return name not in COMMANDS or COMMANDS[name].enabled(SESSION)
+
+
 def press(label, *command_ids, frames=1):
     """Click the widgets of these commands, one after the other, and go on for some frames."""
     for id_ in command_ids:
+        possible = _possible(id_)
         _until_the_force_acts(label)
         found = _aim(id_)
+        if possible and not _possible(id_):             # as the colours of another palette are not, where charges have theirs
+            continue
         if found is None:
             expect(False, f"{label}: there is no widget for {id_}")
             continue
@@ -676,7 +692,8 @@ def commands_by_widget():
                 expect(command.active(SESSION) == before, f"{id_} did not go back")
             if id_.startswith(("color.", "palette.", "render.")):
                 look(f"with {id_}")
-    first = ["potential.coulomb", "charge.plus", "tool.paint", "potential.gravity", "color.auto", "palette.ember", "render.x1",
+    first = ["potential.coulomb", "charge.plus", "whirl.left", "grab.drag",
+             "tool.paint", "potential.gravity", "color.auto", "palette.ember", "render.x1",
              *["view_density", "physics.x1", "gas.none"] * PM, "scene.two_disks"]
     press("back to the start", *first, frames=SWITCHING)
     if SESSION.playback.paused:
@@ -695,8 +712,8 @@ def sliders_at_their_ends():
     """Every slider, those of the forces with each potential and each gas model, painting at both ends."""
     own = {key for potential in registry.POTENTIALS.values() for key in potential.params} | GAS_PARAMS
     pictures = ["exposure", "contrast"]
-    # brush_and_zoom, time_and_strokes, place_pictures
-    elsewhere = {"brush_radius", "spawn_rate", "picture_size", *pictures}
+    # brush_and_zoom, time_and_strokes, place_pictures, tools_in_hand
+    elsewhere = {"brush_radius", "spawn_rate", "picture_size", "tool_strength", *pictures}
     shared = [key for key in SETTINGS.params if key not in own | elsewhere]
     typed = {"uniform_gravity_angle"}               # a dial has no number to type into
     for kind, potential in registry.POTENTIALS.items():
@@ -934,6 +951,15 @@ def tools_in_hand():
     paint("tool: paint again", 1)
     expect(ENG.num_active > before, "the brush painted nothing")
     reset_view()
+    for key in PUSHERS:
+        press(f"tool: {key}", f"tool.{key}")
+        for end in ("min", "max", "default"):
+            slide(f"tool: {key}: its strength {end}", tool_strength=end)
+            drag(f"tool: {key}, strength {end}", {LMB}, SCENE, (0.6, 0.6), 6)
+            expect(ENG.tool_force == NO_FORCE, f"tool: {key} still pulls")
+            press(f"tool: undo {key}", "undo")
+    _type_a_number("tool", "tool_strength")
+    slide("tool: the usual strength", tool_strength="default")
     for key in TOOLS:
         _over_the_cards_and_cancelled(key)
     press("tool: the first one", "tool.paint")
@@ -1037,7 +1063,9 @@ def tour():
         _until(f"{at}: use {key}", lambda: SESSION.pictures.placement is None)
         step(f"{at}: use {key}", 6)
         after = ENG.live_count
-        done = {"erase": after < before, "move": CAM.cam_x != corner}.get(key, after > before)
+        done = {"erase": after < before, "move": CAM.cam_x != corner, **{
+            pusher: SESSION.history._undo[-1].label == FORCE_TOOLS[pusher].label.lower() for pusher in PUSHERS}}.get(
+                key, after > before)
         expect(done, f"{at}: {key} did nothing")
     press(f"{at}: the first tool", "tool.paint")
     for is_open in (False, True):

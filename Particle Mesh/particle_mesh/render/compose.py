@@ -3,6 +3,7 @@ The user interface over the picture, put together with torch: what the shader of
 windows without it, and for the tests to compare it with. At 4K it takes the GPU about a millisecond more than the shader,
 and with overlapped frames the interface is one frame late, like the picture.
 """
+import math
 from typing import NamedTuple
 
 import numpy as np
@@ -10,7 +11,8 @@ import torch
 import torch.nn.functional as F
 
 from particle_mesh.render import window_shader as W
-from particle_mesh.render.ui_tiles import Dirty, Ring
+from particle_mesh.render.ring import RING_REACH, Ring, numbers
+from particle_mesh.render.ui_tiles import Dirty
 from particle_mesh.runtime.device import host_buffer
 
 
@@ -125,18 +127,37 @@ def _over(color, image):
 
 
 def _draw_ring(color, ring, height):
-    """A light line on a darker, wider one: a circle or a rectangle."""
-    # The shader gets them in sixteenths of a pixel
-    *centre, radius, up = (round(16 * v) / 16 for v in (ring.centre[0], height - ring.centre[1], ring.radius, ring.half_height))
-    rim = W.HALO_WIDTH / 2 + 1.0
-    spans = [slice(max(int(at - half - rim), 0), max(min(int(at + half + rim) + 1, size), 0))
-             for at, half, size in zip(centre, (radius, up or radius), color.shape[:2], strict=True)]
-    x, y = (torch.arange(span.start, max(span.stop, span.start), device=color.device) + 0.5 - at
-            for span, at in zip(spans, centre, strict=True))
-    away = torch.maximum(x.abs()[:, None] - radius, y.abs() - up) if up else torch.hypot(x[:, None], y) - radius
-    away.abs_()
+    """A light line on a darker, wider one: see render/ring.py."""
+    given = numbers(ring, height)
+    fine = [number / 16 for number in given]
+    x, y, radius, up = fine[:4]
+    reach, rim = RING_REACH if given.copies else 0.0, W.HALO_WIDTH / 2 + 1.0
+    spans = []
+    for at, half, arrow, size in zip((x, y), (radius, up or radius), (fine[11::2], fine[12::2]), color.shape[:2], strict=True):
+        first, last = min(-half - reach, *arrow) - rim, max(half + reach, *arrow) + rim
+        spans.append(slice(max(int(at + first), 0), max(min(int(at + last) + 1, size), 0)))
+    dx, dy = (torch.arange(span.start, max(span.stop, span.start), device=color.device) + 0.5 - at
+              for span, at in zip(spans, (x, y), strict=True))
+    dx, length = dx[:, None], torch.hypot(dx[:, None], dy)
+    away = (torch.maximum(dx.abs() - radius, dy.abs() - up) if up else length - radius).abs()
+    if given.copies:
+        step = 2.0 * math.pi / given.copies
+        angle = torch.atan2(dy, dx + W.NO_ANGLE)
+        angle = angle - torch.round(angle / step) * step
+        out, on = length * torch.cos(angle) - radius, length * torch.sin(angle)
+        away = torch.minimum(away, _to_piece(out.abs() if given.both else out, on, *fine[6:10]))
+    if given.arrow:
+        for start in (0.0, 0.0), fine[13:15], fine[15:17]:
+            away = torch.minimum(away, _to_piece(dx, dy, *start, *fine[11:13]))
     line, halo = ((width / 2 - away).clamp_(0.0, 1.0)[..., None].to(color.dtype) for width in (W.RING_WIDTH, W.HALO_WIDTH))
     part = color[spans[0], spans[1]]
     part.mul_(1.0 - W.HALO * halo).mul_(1.0 - line)
     for channel, value in enumerate(ring.color):
         part[..., channel].add_(line[..., 0] * value)
+
+
+def _to_piece(x, y, x0, y0, x1, y1):
+    """How far each (x, y) is from the straight line between two points."""
+    x, y, across, up = x - x0, y - y0, x1 - x0, y1 - y0
+    part = ((x * across + y * up) / (across * across + up * up)).clamp_(0.0, 1.0)
+    return torch.hypot(x - across * part, y - up * part)

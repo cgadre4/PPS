@@ -112,6 +112,8 @@ PARAMS: Mapping[str, ParamSpec] = _table(
               help="What a brush that is held down or moved adds. A click always adds one disk"),
     ParamSpec("picture_size", "controls", "picture_size", "Picture size", 10.0, 100.0, 80.0, "%",
               help="Height of a picture that is placed, compared with what the panels leave free"),
+    ParamSpec("tool_strength", "controls", "tool_strength", "Strength", 0.1, 4.0, 1.0, "x", "log",
+              help="How hard the tools that push particles around do it"),
     # ---- the picture of the particles
     ParamSpec("exposure", "view", "exposure", "Exposure", -4.0, 4.0, 0.0, "EV",
               help="Brighter or darker: at +1, half as many particles look the same"),

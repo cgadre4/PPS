@@ -68,7 +68,7 @@ def test_keys_that_are_held_run_a_command_once():
 
 def test_the_help_lists_everything_once():
     groups = keymap.help_groups()
-    assert list(groups) == ["Mouse", "Tools", "Time", "Edit", "View", "Program"] and groups["Mouse"] == list(GESTURES)
+    assert list(groups) == ["Mouse", "Time", "Tools", "Edit", "View", "Program"] and groups["Mouse"] == list(GESTURES)
     assert ("Esc", "Cancel or close") in groups["Program"] and ("Ctrl+Q", "Quit") in groups["Program"]
     assert ("F1, H, ?", "Keys and mouse") in groups["Program"] and ("1", "Paint") in groups["Tools"]
     lines = [line for rows in groups.values() for line in rows]
