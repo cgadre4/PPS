@@ -9,7 +9,7 @@ import torch
 from particle_mesh import kernels as K
 from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights
-from particle_mesh.kernels.interface import PARKED, PARKED_KEY, Gas, Push
+from particle_mesh.kernels.interface import NO_FORCE, PARKED, PARKED_KEY, Gas, Push, ToolForce
 from particle_mesh.kernels.taichi_grid import BLOCK
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.view_state import ViewWindow
@@ -125,6 +125,39 @@ def test_fused_pass_matches_the_torch_backend(block_local, device, tile, gas, us
     row_pad = torch.full((H, 2 * W), 7.0, device=device)    # the pass overwrites the mesh, never the padding
     got = backend.advance(store, phi.to(device), row_pad, CS, push, _gas(rho, gas, device), WINDOW)
     _assert_same_step(store, got, row_pad, reference)
+
+
+# As strong as the field, over half of the mesh, or over a corner and the world beyond it
+TOOLS = {"pull": ToolForce(120.0, 90.0, 60.0, pull=4.0), "whirl": ToolForce(120.0, 90.0, 60.0, pull=-1.0, turn=5.0),
+         "drag": ToolForce(120.0, 90.0, 60.0, drag=3.0, vx=6.0, vy=-2.0),
+         "all": ToolForce(-5.0, 190.0, 80.0, 3.0, 2.0, 1.5, 4.0, 1.0)}
+
+
+@pytest.mark.parametrize("block_local,device", FUSED)
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("gas", ["no gas", "isothermal"])
+def test_a_tool_under_the_cursor(block_local, device, tool, gas):
+    """Some particles leave the mesh because of it. Outside its radius nothing changes, to the last bit."""
+    pos, vel, mass, phi, rho = _state()
+    pos[5000:5100] = PARKED
+    vel[5000:5100] = 0.0
+    passes = []
+    for force in (NO_FORCE, TOOLS[tool]):
+        push = Push(0.37, 0.9, True, 1.6, (0.3, -0.2), force)
+        store = _store(K.TaichiBackend(block_local), device, pos, vel, mass, sort=False)
+        row_pad = torch.full((H, 2 * W), 7.0, device=device)
+        got = store.kernels.advance(store, phi.to(device), row_pad, CS, push, _gas(rho, gas, device), WINDOW)
+        passes.append(store.vel[:N].cpu())
+    inside, density, counts = _reference(pos, vel, mass, phi, push, _gas(rho, gas), sort=False)[1:]
+    left = pos[:, 0] == PARKED
+    reference = _store(K.TorchBackend(), CPU, pos, vel, mass, sort=False)
+    reference.kernels.advance(reference, phi, torch.zeros(H, 2 * W), CS, push, _gas(rho, gas))
+    assert (passes[1][inside] - reference.vel[:N][inside]).abs().max() < 1e-4
+    assert (row_pad[:, :W].cpu() - density).abs().max() < 1e-4 and int((got.cpu().long() - counts).abs().sum()) <= 4
+    assert not passes[1][left].any()
+    force = TOOLS[tool]
+    far = (pos - torch.tensor([force.x, force.y])).norm(dim=1) > force.radius
+    assert torch.equal(passes[0][far], passes[1][far]) and not torch.equal(passes[0], passes[1])
 
 
 @pytest.mark.skipif(not ON_CUDA, reason="needs CUDA")

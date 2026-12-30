@@ -35,7 +35,51 @@ SUMS: Mapping[str, int] = MappingProxyType({
     "charge": 2,        # the mass
 })
 
+# 1 / the largest value of s (1 - s^2)^2: with it, `pull` and `turn` are the largest acceleration under a tool
+PEAK = 25.0 * math.sqrt(5.0) / 16.0
+TOOL_CHUNK = 1 << 22    # particles per piece of apply_tool, which bounds its temporaries
+
 LJ_CORE = 0.9           # Lennard-Jones: closer than this many sigma, the force stays what it is there
+
+
+class ToolForce(NamedTuple):
+    """What a tool under the cursor does to the particles within `radius` of (x, y). physics.force_tools has the law."""
+    x: float
+    y: float
+    radius: float
+    pull: float = 0.0           # acceleration towards the middle; negative: away
+    turn: float = 0.0           # across it, counterclockwise
+    drag: float = 0.0           # 1/s, towards the velocity (vx, vy)
+    vx: float = 0.0
+    vy: float = 0.0
+
+
+NO_FORCE = ToolForce(0.0, 0.0, 0.0)
+
+
+def tool_weight(distance_squared: torch.Tensor, radius: float) -> torch.Tensor:
+    """(1 - d^2 / radius^2)^2, and 0 from the radius on."""
+    if radius <= 0.0:
+        return torch.zeros_like(distance_squared)
+    return (1.0 - distance_squared / (radius * radius)).clamp_(min=0.0).square_()
+
+
+def apply_tool(pos: torch.Tensor, vel: torch.Tensor, force: ToolForce, dt: float) -> None:
+    """Change the velocities of (n, 2) particles, in place, by what the tool does to them in dt. The reference for
+    taichi_particles._push_particle, and what does it without fused kernels."""
+    if force.radius <= 0.0:
+        return
+    for p, v in zip(pos.split(TOOL_CHUNK), vel.split(TOOL_CHUNK), strict=True):
+        dx, dy = force.x - p[:, 0], force.y - p[:, 1]
+        w = tool_weight(dx * dx + dy * dy, force.radius).mul_(p[:, 0] >= ALIVE_MIN)
+        if force.pull != 0.0 or force.turn != 0.0:
+            f = w * (PEAK / force.radius * dt)
+            v[:, 0] += f * (force.pull * dx + force.turn * dy)
+            v[:, 1] += f * (force.pull * dy - force.turn * dx)
+        if force.drag != 0.0:
+            part = torch.expm1(w.mul_(-force.drag * dt))        # exactly 0 where the weight is
+            v[:, 0] += part * (v[:, 0] - force.vx)
+            v[:, 1] += part * (v[:, 1] - force.vy)
 
 
 class Push(NamedTuple):
@@ -45,6 +89,7 @@ class Push(NamedTuple):
     use_charge: bool = False        # Coulomb: the field force also scales with the particle's own charge
     strength: float = 1.0           # scales the field force only (the solver fills it in: Potential.strength)
     uniform: tuple[float, float] = (0.0, 0.0)       # uniform acceleration
+    tool: ToolForce = NO_FORCE      # what a tool adds after the kick and its damping
 
 
 class Gas(NamedTuple):

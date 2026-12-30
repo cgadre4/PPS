@@ -6,7 +6,7 @@ drift, park escapes, deposit for the next field solve, splat for the frame.
 """
 import taichi as ti
 
-from particle_mesh.kernels.interface import ALIVE_MIN, LATTICE_MARGIN, PARKED, ROW_HEIGHT
+from particle_mesh.kernels.interface import ALIVE_MIN, LATTICE_MARGIN, PARKED, PEAK, ROW_HEIGHT
 from particle_mesh.kernels.taichi_grid import (
     BLOCK,
     SIDE,
@@ -28,7 +28,8 @@ from particle_mesh.kernels.taichi_grid import (
 def _push_particle(p, pos: ti.template(), vel: ti.template(), mass: ti.template(), phi: ti.template(),
                    rho: ti.template(), pressure: ti.template(), escaped: ti.template(), grid_w, grid_h, inv_cell,
                    size_x, size_y, dt, damping, strength, use_charge, uniform_x, uniform_y, gas_w, gas_h, gas_inv_cell,
-                   gas_scale, gas_floor, with_gas: ti.template()):
+                   gas_scale, gas_floor, tool_x, tool_y, tool_radius, tool_pull, tool_turn, tool_drag, tool_vx, tool_vy,
+                   with_gas: ti.template()):
     """Gather, kick and drift particle p. Returns its new (x, y), its mass and whether it is still on the mesh; one that
     leaves (or whose state is not finite) is parked and counted."""
     x = pos[p, 0]
@@ -50,6 +51,18 @@ def _push_particle(p, pos: ti.template(), vel: ti.template(), mass: ti.template(
             ay += py
         vx = (vel[p, 0] + ax * dt) * damping
         vy = (vel[p, 1] + ay * dt) * damping
+        if tool_radius > 0.0:                   # interface.apply_tool. It costs nothing while no tool is held
+            dx = tool_x - x
+            dy = tool_y - y
+            s = 1.0 - (dx * dx + dy * dy) / (tool_radius * tool_radius)
+            if s > 0.0:
+                w = s * s
+                g = PEAK / tool_radius * w * dt
+                vx += g * (tool_pull * dx + tool_turn * dy)
+                vy += g * (tool_pull * dy - tool_turn * dx)
+                part = ti.exp(-tool_drag * w * dt) - 1.0
+                vx += part * (vx - tool_vx)
+                vy += part * (vy - tool_vy)
         x += vx * dt
         y += vy * dt
         if x >= 0.0 and x < size_x and y >= 0.0 and y < size_y:     # false for NaN
@@ -74,6 +87,8 @@ def advance_kernel(
     n: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, dt: ti.f32, damping: ti.f32, strength: ti.f32,
     use_charge: ti.i32, uniform_x: ti.f32, uniform_y: ti.f32,
     gas_w: ti.i32, gas_h: ti.i32, gas_inv_cell: ti.f32, gas_scale: ti.f32, gas_floor: ti.f32,
+    tool_x: ti.f32, tool_y: ti.f32, tool_radius: ti.f32, tool_pull: ti.f32, tool_turn: ti.f32, tool_drag: ti.f32,
+    tool_vx: ti.f32, tool_vy: ti.f32,
     cam_x: ti.f32, cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32,
     with_gas: ti.template(), with_splat: ti.template()
 ):
@@ -83,7 +98,7 @@ def advance_kernel(
         x, y, m, alive = _push_particle(
             p, pos, vel, mass, phi, rho, pressure, escaped, grid_w, grid_h, inv_cell, grid_w * cell_size, grid_h * cell_size, dt,
             damping, strength, use_charge, uniform_x, uniform_y, gas_w, gas_h, gas_inv_cell, gas_scale, gas_floor,
-            with_gas)
+            tool_x, tool_y, tool_radius, tool_pull, tool_turn, tool_drag, tool_vx, tool_vy, with_gas)
         if alive != 0:
             i0, j0, i1, j1, wx, wy = cic_corners(x, y, inv_cell, grid_w, grid_h)
             add_to_grid(density, m, i0, j0, i1, j1, wx, wy)
@@ -98,6 +113,8 @@ def advance_local_kernel(
     n: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, dt: ti.f32, damping: ti.f32, strength: ti.f32,
     use_charge: ti.i32, uniform_x: ti.f32, uniform_y: ti.f32,
     gas_w: ti.i32, gas_h: ti.i32, gas_inv_cell: ti.f32, gas_scale: ti.f32, gas_floor: ti.f32,
+    tool_x: ti.f32, tool_y: ti.f32, tool_radius: ti.f32, tool_pull: ti.f32, tool_turn: ti.f32, tool_drag: ti.f32,
+    tool_vx: ti.f32, tool_vy: ti.f32,
     cam_x: ti.f32, cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32, tile: ti.i32,
     with_gas: ti.template(), with_splat: ti.template()
 ):
@@ -123,7 +140,8 @@ def advance_local_kernel(
             x, y, m, alive = _push_particle(
                 p, pos, vel, mass, phi, rho, pressure, escaped, grid_w, grid_h, inv_cell, grid_w * cell_size, grid_h * cell_size,
                 dt, damping, strength, use_charge, uniform_x, uniform_y, gas_w, gas_h, gas_inv_cell, gas_scale,
-                gas_floor, with_gas)
+                gas_floor, tool_x, tool_y, tool_radius, tool_pull, tool_turn, tool_drag, tool_vx, tool_vy,
+                with_gas)
         if p == middle_of_block(p, n):
             shift[0] = 0
             shift[1] = 0

@@ -9,6 +9,8 @@ import pytest
 import torch
 
 from particle_mesh import kernels as K
+from particle_mesh.kernels.interface import ToolForce
+from particle_mesh.physics.force_tools import FORCE_TOOLS
 from particle_mesh.physics.history import History
 from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.physics.strokes import Stroke
@@ -347,6 +349,11 @@ class Scene:
             self.eng.set_potential("lennard_jones")
         self.step()
 
+    def stir(self):
+        speed = self.eng.potential.speed_scale(self.eng.force_params, self.eng.num_active)
+        self.eng.tool_force = FORCE_TOOLS["stir"].make(*self.centre, 300.0, (100.0, 0.0), 1.0, speed)
+        self.step()
+
     def paint_over_the_edge(self):
         add_disk(self.eng, 10.0, self.centre[1], 200.0, count=2000, vel_mult=1.0)
         self.step()
@@ -378,7 +385,8 @@ class Scene:
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",
-                                    "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge"])
+                                    "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge",
+                                    "stir"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 
@@ -431,6 +439,8 @@ def test_an_nbody_step_does_not_wait(make_machine_engine, queue_work, potential)
     """As long as no particle leaves the mesh. That is counted, too."""
     eng = make_machine_engine(5000, "nbody")
     eng.set_potential(potential)
+    assert not waits(lambda: eng.step(1e-4), queue_work)
+    eng.tool_force = ToolForce(eng.universe_w / 2, eng.universe_h / 2, 500.0, 1.0, 1.0, 1.0, 10.0, 10.0)
     assert not waits(lambda: eng.step(1e-4), queue_work)
     assert eng.num_active == 5000
 

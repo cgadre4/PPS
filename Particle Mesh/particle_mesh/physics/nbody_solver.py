@@ -4,6 +4,7 @@ from collections.abc import Iterator
 import torch
 
 from particle_mesh.kernels import Push, nbody_accel
+from particle_mesh.kernels.interface import NO_FORCE, apply_tool
 from particle_mesh.physics.orbits import Orbits, turn_with
 from particle_mesh.physics.particles import ParticleStore, SortSchedule
 from particle_mesh.physics.potentials import Crowding
@@ -129,6 +130,8 @@ class DirectNBodySolver:
         pos, vel = particles.pos, particles.vel
         vel[:n, 0] = (vel[:n, 0] + (ax + push.uniform[0]) * dt) * push.damping
         vel[:n, 1] = (vel[:n, 1] + (ay + push.uniform[1]) * dt) * push.damping
+        if push.tool is not NO_FORCE:
+            apply_tool(pos[:n], vel[:n], push.tool, dt)
         pos[:n].add_(vel[:n], alpha=dt)
         particles.drop_outside_soon()
         return None

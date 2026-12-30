@@ -18,7 +18,7 @@ Grid layout: physics grids are (H, W) row-major, indexed [j, i]; flat index = j 
 """
 import torch
 
-from particle_mesh.kernels.interface import LATTICE_MARGIN, ROW_HEIGHT
+from particle_mesh.kernels.interface import LATTICE_MARGIN, NO_FORCE, ROW_HEIGHT, ToolForce, apply_tool
 from particle_mesh.runtime.device import const_tensor as _const
 
 # Particles per chunk of mark_occupied (bounds the temporaries, int64 indices among them)
@@ -119,11 +119,11 @@ def gather_integrate(buffers: Buffers, stencil: CICStencil, pos: torch.Tensor, v
                      num_active: int, force_x: torch.Tensor, force_y: torch.Tensor, dt: float, damping: float,
                      use_charge: bool, strength: float,
                      pressure: tuple[torch.Tensor, torch.Tensor, CICStencil] | None = None,
-                     uniform_accel: tuple[float, float] = (0.0, 0.0)) -> None:
+                     uniform_accel: tuple[float, float] = (0.0, 0.0), tool: ToolForce = NO_FORCE) -> None:
     """Interpolate forces at the particles, kick and drift (semi-implicit Euler), in place.
     force_x/force_y are scaled by `strength` and, with use_charge, by each particle's +/-1 charge. pressure (the x and y
     accelerations of the gas on a grid of its own, and the particles' stencil there) and uniform_accel (uniform gravity)
-    are added without those factors."""
+    are added without those factors. tool: what is held under the cursor."""
     p = pos[:num_active]
     v = vel[:num_active]
     acc = _gather(buffers.padded_pair("forces", force_x, force_y), stencil)
@@ -137,6 +137,8 @@ def gather_integrate(buffers: Buffers, stencil: CICStencil, pos: torch.Tensor, v
         for axis, accel in enumerate(uniform_accel):        # as numbers: a small tensor would have to be uploaded
             v[:, axis].add_(accel * dt)
     v.mul_(damping)
+    if tool is not NO_FORCE:
+        apply_tool(p, v, tool, dt)
     p.add_(v, alpha=dt)
 
 

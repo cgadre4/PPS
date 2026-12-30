@@ -4,9 +4,12 @@ import math
 import pytest
 import torch
 
-from particle_mesh.kernels.interface import PARKED
+from particle_mesh.kernels import interface
+from particle_mesh.kernels.interface import NO_FORCE, PARKED, PEAK
+from particle_mesh.kernels.interface import apply_tool as apply
+from particle_mesh.kernels.interface import tool_weight as weight
 from particle_mesh.physics import force_tools
-from particle_mesh.physics.force_tools import FORCE_TOOLS, NO_FORCE, SCALARS, apply, weight
+from particle_mesh.physics.force_tools import FORCE_TOOLS
 from particle_mesh.ui.kit.icons import ICONS
 from support import DEVICE
 
@@ -46,7 +49,7 @@ def test_the_weight():
     assert weight(d * d, R).tolist() == pytest.approx([1.0, 0.5625, 0.0, 0.0])
     assert weight(d, 0.0).tolist() == [0.0] * 4
     s = torch.linspace(0.0, 1.0, 100001, dtype=torch.float64)
-    assert float((s * weight(s * s, 1.0)).max()) * force_tools.PEAK == pytest.approx(1.0, abs=1e-6)
+    assert float((s * weight(s * s, 1.0)).max()) * PEAK == pytest.approx(1.0, abs=1e-6)
 
 
 @pytest.mark.parametrize("key", FORCE_TOOLS)
@@ -54,7 +57,7 @@ def test_a_row_of_the_table(key):
     spec = FORCE_TOOLS[key]
     assert spec.key == key and 0 < len(spec.label) <= 20 and spec.help and spec.icon in ICONS.keys() | NEW_ICONS
     force = tool(key, velocity=(300.0, 40.0))
-    assert len(force) == SCALARS == 8 and all(math.isfinite(value) for value in force)
+    assert len(force) == 8 and all(math.isfinite(value) for value in force)
     assert tool(key, 0.0, (300.0, 40.0))[3:6] == (0.0, 0.0, 0.0)        # no strength, no force
     for idle in (spec.make(X, Y, 0.0, (0.0, 0.0), 1.0, SPEED), spec.make(X, Y, R, (0.0, 0.0), 1.0, 0.0)):
         assert all(math.isfinite(value) for value in idle)
@@ -159,5 +162,35 @@ def test_in_pieces_it_is_the_same(monkeypatch):
     g = torch.Generator(DEVICE).manual_seed(2)
     pos = torch.rand((1000, 2), device=DEVICE, generator=g) * 2.0 * R + torch.tensor([X - R, Y - R], device=DEVICE)
     whole = push(tool("stir"), pos)
-    monkeypatch.setattr(force_tools, "CHUNK", 77)
+    monkeypatch.setattr(interface, "TOOL_CHUNK", 77)
     assert torch.equal(push(tool("stir"), pos), whole)
+
+
+@pytest.mark.parametrize("solver,backend", [("pm", "auto"), ("pm", "torch"), ("nbody", "auto")])
+def test_the_engine_holds_it_until_it_is_let_go(make_engine, solver, backend):
+    """Every tool does the same to the particles of either solver as apply() after the step, and nothing at strength 0."""
+    engine = make_engine(5000, solver, kernel_backend=backend)
+    engine.set_param("gravity", engine.settings.param("gravity").low)
+    engine.step(DT)
+    engine.settle()
+    n, start = engine.num_active, engine.snapshot()
+    centre = engine.pos[:n].mean(dim=0).tolist()
+
+    def after(force):
+        engine.restore(start)
+        engine.tool_force = force
+        engine.step(DT)
+        engine.tool_force = NO_FORCE
+        return engine.pos[:n].clone(), engine.vel[:n].clone()
+    pos, vel = after(NO_FORCE)
+    before = start.particles.pos[:n]
+    for key in FORCE_TOOLS:
+        force = FORCE_TOOLS[key].make(*centre, 300.0, (900.0, -200.0), 1.0, SPEED)
+        moved, pushed = after(force)
+        wanted = vel.clone()
+        apply(before, wanted, force, DT)
+        assert float((pushed - wanted).norm(dim=1).max()) < 1e-3 * float((wanted - vel).norm(dim=1).max())
+        assert torch.allclose(moved, before + pushed * DT, atol=2e-3)
+        idle = after(FORCE_TOOLS[key].make(*centre, 300.0, (900.0, -200.0), 0.0, SPEED))
+        assert torch.equal(idle[1], vel)
+    assert torch.equal(after(NO_FORCE)[1], vel) and torch.equal(after(NO_FORCE)[0], pos)

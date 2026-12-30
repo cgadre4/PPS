@@ -93,7 +93,7 @@ class TorchBackend:
                         stencil if gas_w == w and gas_h == h
                         else KT.cic_stencil(particles.pos, n, gas.cell_size, gas_w, gas_h))
         KT.gather_integrate(buffers, stencil, particles.pos, particles.vel, particles.masses, n, fx, fy, push.dt,
-                            push.damping, push.use_charge, push.strength, pressure, push.uniform)
+                            push.damping, push.use_charge, push.strength, pressure, push.uniform, push.tool)
         self._stencil = None
 
     def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
@@ -259,8 +259,8 @@ class TaichiBackend:
         cam_x, cam_y, scale, view_w, view_h = view
         kernel = taichi_particles.advance_kernel
         scalars = (w, h, float(cell_size), float(push.dt), float(push.damping), float(push.strength),
-                   int(push.use_charge), float(push.uniform[0]), float(push.uniform[1]), *gas_scalars, float(cam_x),
-                   float(cam_y), float(scale), view_w, view_h)
+                   int(push.use_charge), float(push.uniform[0]), float(push.uniform[1]), *gas_scalars, *map(float, push.tool),
+                   float(cam_x), float(cam_y), float(scale), view_w, view_h)
         if self._uses_block_local(particles.tile):
             kernel = taichi_particles.advance_local_kernel
             scalars += (particles.tile,)

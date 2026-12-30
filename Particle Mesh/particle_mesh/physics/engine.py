@@ -4,6 +4,7 @@ from typing import NamedTuple
 import torch
 
 from particle_mesh.kernels import Push, make_backend
+from particle_mesh.kernels.interface import NO_FORCE
 from particle_mesh.physics import registry
 from particle_mesh.physics.editor import ParticleEditor
 from particle_mesh.physics.orbits import Orbits
@@ -78,6 +79,7 @@ class SimulationEngine:
         self.force_range_off = settings.param("gravity_range").high
 
         self.uniform_spawn = False
+        self.tool_force = NO_FORCE      # what a tool of force_tools does under the cursor, in every step until it is let go
 
         self.kernels = make_backend(self.device, settings.kernel_backend)
         # What potentials with `crowded` (Lennard-Jones) divide their force by. Survives kernel rebuilds and, unless its
@@ -395,7 +397,7 @@ class SimulationEngine:
             return None
         # Exponential friction decay: stays in (0, 1] for any friction * dt, so it never flips a velocity's sign. The uniform
         # field is folded into the kick of either solver
-        push = Push(dt, math.exp(-self.friction * dt), uniform=self.uniform_acceleration)
+        push = Push(dt, math.exp(-self.friction * dt), uniform=self.uniform_acceleration, tool=self.tool_force)
         counts = self.solver.step(self.particles, law, push, self.orbits, window, self.step_count, self.sorting)
         self.step_count += 1
         if self.potential.crowded:

@@ -40,6 +40,7 @@ This folder lives inside the `PPS` repo (`../`), which also holds `Ep1/` (unrela
 | a palette | a row of `render/palettes.PALETTES` (knots in OKLCH) | command, button |
 | a scene | a row of `physics/scene_table.SCENES` with a builder in `scene_builders.py`, and its key in `settings.SCENE_KEYS` (`MESH_SCENES`, too, if N-body cannot show it) | command, menu row, the checks of `test_scene_table.py` with both solvers |
 | a tool | a row of `ui/tools.TOOLS`, with a `ToolUse` that works from press to release. The rail has room for two more; make several of a kind the `choices` of one tool, or change the rail (`test_screens.py` fails) | command, key, help, ring |
+| a law for a tool that pushes matter | a row of `physics/force_tools.FORCE_TOOLS`, which fills the eight numbers of `kernels.interface.ToolForce` | both backends and N-body, `test_force_tools.py` |
 | a readout, or a warning inside a section | a row of `ui/readouts.READOUTS`, and its key in `NOTES` | its line on the card of all numbers, or in that section |
 | a menu row | the id of a command in `ui/menus.py`, or a `MenuRow` for what depends on files or settings | |
 | a card | a function in `ui/screens/` that returns a `Panel`, its place in `screens/layout.Places`, and a line in `AppUi._make`; `_follow` if it is not always there | drawing, input, the checks of `test_screens.py` at every size |
@@ -137,7 +138,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `physics/solver.py` | `Solver` and `FieldSolver`: what `engine.solver` can do, and what the views read from `engine.field`; `make_solver`, the only place that knows which solver a setting means. The others ask it: `has_field`, `has_gas`, `parks` (`test_layering.py`) |
 | `physics/solver_switch.py` | `switch`: another solver for the scene that goes on, with its particles, and a strength that lets them move as before. `engine.use_solver` only exchanges the machinery and leaves an empty world; undo uses it, too. Do not keep `engine.solver`, `engine.particles` or `engine.settings`: all three are others afterwards. The app's side is `App._follow_solver` |
 | `physics/pm_solver.py`, `gas_law.py`, `kernel_build.py`, `potentials.py`, `nbody_solver.py`, `registry.py` | the two solvers, field kernels made in stages, crowding, the tables |
-| `physics/strokes.py`, `spawner.py`, `orbits.py`, `scene_table.py`, `scene_builders.py`, `history.py`, `outcome.py` | what the brush adds, where, and how fast it turns; the scenes: which there are and how they are loaded, how each is laid out; undo; what came of a request |
+| `physics/strokes.py`, `spawner.py`, `orbits.py`, `scene_table.py`, `scene_builders.py`, `force_tools.py`, `history.py`, `outcome.py` | what the brush adds, where, and how fast it turns; the scenes: which there are and how they are loaded, how each is laid out; what pulls, turns or drags matter under the cursor; undo; what came of a request |
 | `render/mesh_renderer.py` | `MeshRenderer.render_particles`: the whole picture, for both solvers |
 | `render/density.py`, `tone.py`, `footprint.py`, `color_modes.py`, `exposure.py`, `follow.py`, `palettes.py`, `colormap.py` | from counts to colours: the curve, dots, hues, exposure |
 | `render/ggui_window.py`, `window_shader.py`, `spirv.py` | the window with our shader, only for Taichi 1.7.4: it looks up pictures of numbers and draws the user interface; how the image that it reads is laid out; the assembler |
@@ -195,6 +196,7 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 - **Painted disks** of gravity and springs turn: the next step sets `v = vel_mult·sqrt(r·a_inward)` from its own field, so this costs no solve. While a stroke lasts, its particles get their speeds again in every step, because its mass keeps growing. The other potentials' particles get random speeds of `vel_mult · Potential.thermal_speed`.
 - **A press paints one disk.** After 0.25 s, or once the brush has moved by half its radius, it sprays `spawn_rate` disks per real second, at any frame rate. The Lennard-Jones brush offers each place of one world-wide lattice once and skips those that are taken.
 - **Undo** keeps a copy of the particles on the GPU from before each edit by the user. A changed setting (all of the inspector, `edits.undone`) is a level of the same list, but only with its two values: undoing it moves no particle and no time. A whole drag is one edit. Undo first puts the present on the redo list.
+- **`engine.tool_force`** is what a tool does to the particles under the cursor, in the same pass as the step and after its friction. It stays until somebody sets it back to `NO_FORCE`, and costs nothing then.
 - **While paused** nothing moves, but kernels are still built and field, strengths and gas kept up to date, or the sliders would seem dead.
 
 ### Rules that are easy to break
