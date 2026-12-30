@@ -112,6 +112,7 @@ stay where they are.
   particles less than about two cells apart, the force is too weak and points slightly wrong. Larger cells push that
   distance out, so clumps come out softer; forces over longer distances stay the same. Lennard-Jones needs an atom
   size of about 20 cells. The default of 40 gives that up to x2 on the desktop, and only 10 cells at x1 on the laptop.
+  With fewer the mesh heats the atoms, and a note under the force says so. The two scenes of atoms take larger ones there.
 - **Render x1, x2, x4** makes the cells of the picture that many screen pixels wide. It changes only what you see: the
   picture gets coarser. It is about as bright, a little brighter where there are few particles, and single ones look
   bigger. It works with the exact solver, too.

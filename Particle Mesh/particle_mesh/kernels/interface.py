@@ -188,3 +188,12 @@ class FusedKernels(ParticleKernels, Protocol):
         """Give particles the speeds of physics.spawner.orbital_velocities in the field that advance() would make of
         phi_pad, strength and gas, plus the velocity `drift` and minus `kick` seconds of that field. where: a slice with a
         start and a stop, or (m,) int64 slots with (m, 2) centres; slots below 0 and parked particles are left alone."""
+
+    def measure(self, particles: Particles, phi_pad: torch.Tensor, push: Push, middle: tuple[float, float], own: float,
+                stride: int = 1) -> torch.Tensor:
+        """
+        Sums over every stride-th live particle at the moment that phi_pad belongs to: before the last step, which was `push`,
+        with half of its kick. (7,) float64 on the device: momentum along x and y, angular momentum about middle, speed, kinetic
+        and potential energy, and the square of a particle's energy. own: what a unit charge has of its own field. The
+        particles are not touched. In physics.conservation is the same with torch.
+        """

@@ -7,7 +7,9 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import NamedTuple
 
+from particle_mesh.kernels.interface import ROW_HEIGHT
 from particle_mesh.number_text import format_number
+from particle_mesh.physics.registry import FINE_ATOMS
 from particle_mesh.physics.spawner import crystal_count
 from particle_mesh.physics.strokes import disk_limit
 from particle_mesh.ui.session import Session
@@ -68,6 +70,17 @@ def _crowding(session):
     return f"Dense scene: force divided by {engine.crowding.value}" if divided else ""
 
 
+def _coarse_atoms(session):
+    engine = session.engine
+    if not engine.potential.crowded or not engine.solver.has_field:
+        return ""
+    needed = FINE_ATOMS * engine.grid.cell_size
+    if engine.sigma >= needed:
+        return ""
+    larger = needed <= session.settings.param("sigma").high
+    return f"Coarse mesh heats atoms: {f'size {needed:g} or more' if larger else 'use smaller cells'}"
+
+
 def _sound_speed(session):
     engine = session.engine
     if not engine.solver.has_gas:
@@ -106,8 +119,10 @@ def picture_size(session: Session) -> tuple[int, int] | None:
 
 def picture_count(session: Session) -> str:
     """About how many particles the picture stands for."""
-    size = picture_size(session)
-    return f"about {format_number(session.pictures.count(size, session.param('spawn_density')), 2)} particles" if size else ""
+    engine, size, density = session.engine, picture_size(session), session.param("spawn_density")
+    if engine.potential.crowded:            # a place of the crystal for each
+        density = 1.0 / (ROW_HEIGHT * (engine.editor.crystal_spacing * session.camera.zoom) ** 2)
+    return f"about {format_number(session.pictures.count(size, density), 2)} particles" if size else ""
 
 
 def zoom(session: Session) -> str:
@@ -146,12 +161,16 @@ READOUTS: tuple[Readout, ...] = (
     Readout("picture", "Picture", "In pixels, before it is enlarged to the screen", _picture),
     Readout("crowding", "Force", "Many particles share one place. With the full force they would fly apart", _crowding,
             _warning, "Limits"),
+    Readout("atoms", "Atoms", "The mesh does not resolve atoms of fewer than 20 cells, and heats them. Larger atoms help, or "
+            "smaller cells", _coarse_atoms, _warning, "Limits"),
+    Readout("step", "Time step", "The force changes the fastest velocities too much within one step, so the energy grows. A "
+            "lower time scale helps, or a weaker force", lambda s: s.step_guard.too_large, _warning, "Limits"),
     Readout("sound_speed", "Gas", "A stiffer gas would need smaller time steps", _sound_speed, _warning, "Limits"),
     Readout("stamp", "Brush", "What a click adds, if that is not what the density says", stamp, group="Limits"),
 )
 BY_KEY: Mapping[str, Readout] = MappingProxyType({readout.key: readout for readout in READOUTS})
 # Which of them are shown inside a section of the settings, as warnings
-NOTES: Mapping[str, tuple[str, ...]] = MappingProxyType({"force": ("crowding",), "gas": ("sound_speed",)})
+NOTES: Mapping[str, tuple[str, ...]] = MappingProxyType({"force": ("crowding", "atoms", "step"), "gas": ("sound_speed",)})
 
 
 class Readings:

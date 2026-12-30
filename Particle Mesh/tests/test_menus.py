@@ -1,4 +1,5 @@
 """The tables of menus and readouts (ui/menus.py, ui/readouts.py): what is in them, and when."""
+import dataclasses
 from types import SimpleNamespace
 
 import pytest
@@ -68,15 +69,17 @@ def _session(**state):
     """A session of numbers only. state: those that differ, by the last part of their name."""
     values = {"live_count": 1234567, "sim_time": 12.345, "has_field": True, "sound_speed": (0.0, 0.0), "active": False,
               "crowded": False, "value": 1, "fps": 100.0, "speed": 1.0, "time_scale": 1.0, "fps_cap": 120.0,
-              "label": "Particle mesh", **state}
+              "label": "Particle mesh", "sigma": 40.0, "cell": TEST_SETTINGS.grid.cell_size, "too_large": "", **state}
     engine = SimpleNamespace(
         live_count=values["live_count"], capacity=lambda: 10 ** 8, sim_time=values["sim_time"], physics_multiplier=2,
         solver=SimpleNamespace(has_field=values["has_field"], has_gas=values["has_field"], label=values["label"],
                                sound_speed=values["sound_speed"]),
-        grid=TEST_SETTINGS.grid, pressure=SimpleNamespace(active=values["active"]),
+        grid=dataclasses.replace(TEST_SETTINGS.grid, cell_size=values["cell"]), sigma=values["sigma"],
+        pressure=SimpleNamespace(active=values["active"]),
         potential=SimpleNamespace(crowded=values["crowded"]), crowding=SimpleNamespace(value=values["value"]),
         editor=SimpleNamespace(crystal_spacing=45.0))
     return SimpleNamespace(engine=engine, fps=values["fps"], speed=values["speed"], settings=TEST_SETTINGS,
+                           step_guard=SimpleNamespace(too_large=values["too_large"]),
                            controls=SimpleNamespace(fps_cap=values["fps_cap"], radius=150.0), param=lambda key: values[key],
                            renderer=SimpleNamespace(picture=TEST_SETTINGS.view), camera=SimpleNamespace(zoom=1.0))
 
@@ -104,6 +107,11 @@ CASES = [
     ("sound_speed", {"active": True, "sound_speed": (30.0, 80.0)}, "Limited by the time step: 30 of 80 units/s",
      {"sound_speed": (30.0, 80.0)}),
     ("sound_speed", {"active": True, "sound_speed": (30.0, 80.0)}, None, {"has_field": False, "active": True}),
+    ("atoms", {"crowded": True, "sigma": 40.0}, "Coarse mesh heats atoms: size 80 or more", {"crowded": True, "sigma": 80.0}),
+    ("atoms", {"crowded": True, "cell": 16.0}, "Coarse mesh heats atoms: use smaller cells", {"cell": 16.0}),
+    ("atoms", {"crowded": True, "cell": 0.5, "sigma": 9.0}, "Coarse mesh heats atoms: size 10 or more",
+     {"crowded": True, "has_field": False}),
+    ("step", {"too_large": "Too long"}, "Too long", {}),
     ("stamp", {"has_field": False}, None, {}),
     ("stamp", {"crowded": True}, None, {}),
 ]

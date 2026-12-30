@@ -30,8 +30,7 @@ VARIANTS: Mapping[str, Callable[[Session], ParamSpec | None]] = MappingProxyType
 
 def _crystal(session):
     potential = session.engine.potential
-    laid = potential.crowded and session.controls.tool == "paint"       # a picture has its density with every force
-    return f"{potential.label} particles are laid as a crystal, spaced by the atom size" if laid else ""
+    return f"{potential.label} particles are laid as a crystal, spaced by the atom size" if potential.crowded else ""
 
 
 def _without_particles(session):

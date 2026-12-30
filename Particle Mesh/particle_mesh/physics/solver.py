@@ -74,6 +74,9 @@ class Solver(Protocol):
     def apply_orbits(self, particles: ParticleStore, law: Law, orbits: Orbits) -> None:
         """Give those who wait their speeds now, at the price of a field evaluation of its own."""
 
+    def pull_on(self, particles: ParticleStore, some: slice) -> tuple[torch.Tensor, torch.Tensor]:
+        """(ax, ay) of these after a step: about, the mesh takes it where they are now. For a unit charge, and without a gas."""
+
     def settle(self, particles: ParticleStore) -> None:
         """Drop the particles that have left the mesh. Waits for the GPU."""
 
@@ -112,6 +115,11 @@ class FieldSolver(Solver, Protocol):
 
     def sample_forces(self, corners: Corners, gas_corners: Corners | None = None) -> tuple[torch.Tensor, torch.Tensor]:
         """(ax, ay) of the field at the positions behind corners()."""
+
+    def measure(self, particles: ParticleStore, push: Push, middle: tuple[float, float], own: float,
+                stride: int) -> torch.Tensor | None:
+        """kernels.interface.FusedKernels.measure in the field of the last step, whose strength is filled in here. None: there is
+        no such kernel for this device."""
 
     def density_is_current(self, particles: ParticleStore) -> bool:
         """Whether its density is that of these particles."""

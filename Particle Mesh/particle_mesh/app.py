@@ -218,6 +218,7 @@ class App:
             window = None if view.show_potential else self.mesh_renderer.window(self.camera)
             counts = engine.step(dt, window)
             self._fps_simulated += dt
+            self.session.step_guard.update(engine)
         else:
             engine.refresh(dt, need_field=view.show_potential or view.show_field)
 

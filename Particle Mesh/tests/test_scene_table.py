@@ -8,7 +8,8 @@ import torch
 
 from particle_mesh.kernels.interface import ALIVE_MIN
 from particle_mesh.physics import orbits, scene_builders
-from particle_mesh.physics.registry import GAS_MODELS, POTENTIALS
+from particle_mesh.physics.conservation import measure
+from particle_mesh.physics.registry import FINE_ATOMS, GAS_MODELS, POTENTIALS
 from particle_mesh.physics.scene_table import (
     COUNTS,
     SCENES,
@@ -18,6 +19,7 @@ from particle_mesh.physics.scene_table import (
     load_scene,
     refusal,
     scene_for,
+    start_scene,
     suggested_count,
 )
 from particle_mesh.render import color_modes
@@ -272,6 +274,35 @@ def test_large_atoms_stay_on_the_mesh(key):
     assert engine.num_active == count == SCENES[key].counts[0]
 
 
+@pytest.mark.parametrize("key", LATTICES)
+def test_atoms_suit_the_mesh(key):
+    """20 cells or more for each, so that it does not heat them, and the crystal no larger than one of small atoms."""
+    engine = make_engine(0)
+    needed = FINE_ATOMS * engine.grid.cell_size
+    assert 40.0 < needed <= 80.0                                        # the default would be too small here
+    load_scene(engine, SceneChoice(key, suggested_count(engine, SCENES[key])))
+    assert engine.sigma == needed and engine.num_active == round(4000 * (40.0 / needed) ** 2)
+    size = engine.num_active * engine.sigma ** 2
+    assert size == pytest.approx(4000 * 40.0 ** 2, rel=0.01)
+    engine.step(DT)
+    first = measure(engine, DT)
+    for _ in range(480):
+        engine.step(DT)
+    last = measure(engine, DT)
+    change = last.kinetic + last.potential - first.kinetic - first.potential
+    assert abs(change) < 0.10 * last.kinetic
+    exact = make_engine(0, "nbody")                                     # needs no cells
+    load_scene(exact, SceneChoice(key, suggested_count(exact, SCENES[key])))
+    assert exact.sigma == 40.0 and exact.num_active == min(4000, exact.capacity())
+
+
+def test_a_start_with_atoms_takes_a_number_that_suits_them():
+    """The configured one is for stars."""
+    engine = make_engine(0)
+    outcome = start_scene(engine, SceneChoice(LATTICES[0], 1_000_000))
+    assert outcome.done == outcome.requested == suggested_count(engine, SCENES[LATTICES[0]]) and not outcome.reason
+
+
 @pytest.mark.parametrize("load", [load_scene, fill_scene])
 def test_a_scene_that_needs_the_mesh_leaves_everything_alone(load):
     engine = make_engine(500, "nbody")
@@ -285,16 +316,17 @@ def test_a_scene_that_needs_the_mesh_leaves_everything_alone(load):
 
 
 def test_what_the_user_can_choose_from():
-    mesh, pairs = make_engine(0, max_particles=5_000_000).solver, make_engine(0, "nbody").solver
+    engines = make_engine(0, max_particles=5_000_000), make_engine(0, "nbody")
+    mesh, pairs = (engine.solver for engine in engines)
     assert set(COUNTS) == {"pm", "nbody"}
     assert counts_on_offer(mesh) == (1_000_000, 4_000_000)
     assert counts_on_offer(pairs) == tuple(count for count in COUNTS["nbody"] if count <= pairs.capacity)
     for spec in SCENES.values():
-        for solver in (mesh, pairs):
-            if refusal(solver, spec):
-                assert solver is pairs and spec.nbody_count is None
+        for engine in engines:
+            if refusal(engine.solver, spec):
+                assert engine.solver is pairs and spec.nbody_count is None
             else:
-                assert 0 < suggested_count(solver, spec) <= solver.capacity
+                assert 0 < suggested_count(engine, spec) <= engine.capacity()
     for potential in POTENTIALS:                    # every force has one, with either solver
         for solver in (mesh, pairs):
             spec = scene_for(potential, solver)

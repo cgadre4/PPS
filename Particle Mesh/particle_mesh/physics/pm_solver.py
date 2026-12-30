@@ -357,6 +357,15 @@ class ParticleMeshSolver:
         and before the particle pass overwrites that."""
         self.gas_grid.measure(particles, *law, dt, self._row_pad)
 
+    def pull_on(self, particles: ParticleStore, some: slice) -> tuple[torch.Tensor, torch.Tensor]:
+        return self.field_at(particles, some)
+
+    def measure(self, particles: ParticleStore, push: Push, middle: tuple[float, float], own: float,
+                stride: int) -> torch.Tensor | None:
+        if not self.kernels.fused:
+            return None
+        return self.kernels.measure(particles, self.phi_pad, push._replace(strength=self.strength), middle, own, stride)
+
     # ------------------------------------------------------------------ step
 
     def prepare(self, particles: ParticleStore, law: Law, dt: float, orbits: Orbits, recompute: bool) -> None:

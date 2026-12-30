@@ -12,7 +12,7 @@ import torch
 
 from particle_mesh.physics import scene_builders as builders
 from particle_mesh.physics.outcome import Outcome, full
-from particle_mesh.physics.registry import CALM_COUNT, calmer
+from particle_mesh.physics.registry import CALM_COUNT, FINE_ATOMS, calmer
 from particle_mesh.physics.scene_builders import Builder, SceneArea
 
 if TYPE_CHECKING:
@@ -52,6 +52,7 @@ class SceneSpec:
     gas: str = "none"                               # a key of registry.GAS_MODELS
     counts: tuple[int, int] = (1_000_000, 100_000_000)      # a sensible number at the start, and the most
     nbody_count: int | None = 8_000                 # None: not with the exact solver
+    suits: Callable[[float], int] | None = None     # instead of counts[0], if that depends on the size of a cell of the mesh
     span: float = 1.0                               # what the camera shows, relative to the start window
     color_by: str = "auto"                          # a key of render.color_modes.MODES, or "auto"
     palette: str | None = None                      # a name of render.palettes.PALETTES. None: the present one
@@ -66,7 +67,22 @@ class SceneSpec:
         return self.takes(width, height) if self.takes else (width * self.span, height * self.span)
 
 
-ATOMS = _by_count({"sigma": 40.0, "epsilon": 5000.0})
+# Atoms as large as the crystal of the scenes allows, up to twice the default. The mesh has to have FINE_ATOMS cells for each
+# (registry), or it heats them
+CRYSTAL = 4000              # atoms of the default size
+
+
+def _atom_size(cell):
+    return 40.0 if cell is None else min(80.0, max(40.0, FINE_ATOMS * cell))
+
+
+def _atoms(count, cell):
+    """The crystal is no larger than one of CRYSTAL small atoms."""
+    return {"sigma": max(40.0, min(_atom_size(cell), 40.0 * math.sqrt(CRYSTAL / max(count, 1)))), "epsilon": 5000.0}
+
+
+def _atoms_for(cell):
+    return round(CRYSTAL * (40.0 / _atom_size(cell)) ** 2)
 
 
 SCENES: Mapping[str, SceneSpec] = MappingProxyType({spec.key: spec for spec in (
@@ -87,12 +103,12 @@ SCENES: Mapping[str, SceneSpec] = MappingProxyType({spec.key: spec for spec in (
               builders.charges, potential="coulomb", params=_by_count(coulomb=GRAVITY), color_by="charge"),
     SceneSpec("plasma", "Hot plasma", "Streams of both charges pass through each other and bunch up", "arrows",
               builders.plasma, potential="coulomb", params=_by_count(coulomb=4e6), color_by="charge"),
-    SceneSpec("crystal", "Crystal and droplet", "A droplet of atoms hits a crystal at rest", "lj", builders.crystal,
-              potential="lennard_jones", params=ATOMS, counts=(4000, 4000), nbody_count=4000,
-              span=2.0, color_by="speed"),
-    SceneSpec("melt", "Melting block", "One end of a crystal is hot: it melts and boils away", "repel", builders.melt,
-              potential="lennard_jones", params=ATOMS, counts=(4000, 4000), nbody_count=4000,
-              span=2.0, color_by="speed"),
+    SceneSpec("crystal", "Crystal and droplet", "A droplet of atoms hits a crystal at rest. A coarse mesh heats it", "lj",
+              builders.crystal, potential="lennard_jones", params=_atoms, counts=(CRYSTAL, CRYSTAL),
+              nbody_count=CRYSTAL, suits=_atoms_for, span=2.0, color_by="speed"),
+    SceneSpec("melt", "Melting block", "One end of a crystal is hot and boils away. A coarse mesh heats all of it", "repel",
+              builders.melt, potential="lennard_jones", params=_atoms, counts=(CRYSTAL, CRYSTAL),
+              nbody_count=CRYSTAL, suits=_atoms_for, span=2.0, color_by="speed"),
     SceneSpec("springs", "Spring blobs", "Two turning blobs circle each other and fold themselves up", "spring", builders.springs,
               potential="harmonic", params=_by_count({"spring_k": 3.0, "gravity_range": 1500.0}), palette="Aurora"),
     SceneSpec("rain", "Gas under gravity", "A jet of gas falls on a star and splashes", "throw", builders.rain,
@@ -118,9 +134,11 @@ def refusal(solver: "Solver", spec: SceneSpec) -> str:
     return f"{spec.label} needs the particle mesh" if not solver.has_field and spec.nbody_count is None else ""
 
 
-def suggested_count(solver: "Solver", spec: SceneSpec) -> int:
+def suggested_count(engine: "SimulationEngine", spec: SceneSpec) -> int:
     """A sensible number of particles."""
-    return min(spec.counts[0] if solver.has_field else spec.nbody_count or 0, solver.capacity)
+    if not engine.solver.has_field:
+        return min(spec.nbody_count or 0, engine.capacity())
+    return min(spec.suits(engine.grid.cell_size) if spec.suits else spec.counts[0], engine.capacity())
 
 
 def counts_on_offer(solver: "Solver") -> tuple[int, ...]:
@@ -201,6 +219,8 @@ def start_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
     """What the program begins with: with the configured parameters, unless the scene needs another force or a gas."""
     spec = _spec(choice)
     same = spec.potential == engine.potential_type and spec.gas == engine.pressure_model
+    if spec.suits and choice.count > spec.counts[1]:            # the configured number is not one for atoms
+        choice = choice._replace(count=suggested_count(engine, spec))
     return (fill_scene if same else load_scene)(engine, choice)
 
 

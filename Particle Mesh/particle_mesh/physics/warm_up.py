@@ -55,3 +55,7 @@ def steps(engine: "SimulationEngine") -> Iterator[str]:
     crowding.update(torch.zeros((), device=engine.device), 1.0)
     crowding.reset()
     yield "crowds"
+    # Here, because both import the engine
+    from particle_mesh.physics import conservation, step_guard
+    yield from step_guard.warm_up(engine)
+    yield from conservation.warm_up(engine)

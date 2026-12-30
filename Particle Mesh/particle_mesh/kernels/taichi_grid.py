@@ -83,6 +83,13 @@ def gradient_at(phi: ti.template(), i0, j0, i1, j1, wx, wy, grid_w, grid_h):
 
 
 @ti.func
+def value_at(f: ti.template(), i0, j0, i1, j1, wx, wy):
+    # CIC gather of f itself
+    w00, w10, w01, w11 = _corner_weights(wx, wy)
+    return f[j0, i0] * w00 + f[j0, i1] * w10 + f[j1, i0] * w01 + f[j1, i1] * w11
+
+
+@ti.func
 def pressure_at(rho: ti.template(), pressure: ti.template(), x, y, gas_w, gas_h, inv_cell, scale, floor):
     # CIC gather of -grad(P) / rho at (x, y), where the gas has its own grid of gas_w x gas_h cells, pressure is
     # P / strength and scale is strength / (2 dx) (interface.Gas): grid_ops.pressure_acceleration and a bilinear gather in

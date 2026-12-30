@@ -16,6 +16,7 @@ from typing import NamedTuple
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from particle_mesh.physics.spawner import Lattice
 from particle_mesh.ui.dialogs import NO_DIALOGS, Dialogs
 
 IMAGE_PATTERNS = ("*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp")
@@ -41,10 +42,12 @@ class Placement(NamedTuple):
     world: tuple[float, float]      # width and height
     seed: int
     turning: bool = False           # it gets orbit speeds about its centre, if the potential has orbits
+    lattice: Lattice | None = None  # for atoms, which must not lie on each other: they take places of it, whatever the density
 
 
 class Points(NamedTuple):
-    """What a placement has become: (n, 2) float32 world positions in random order."""
+    """What a placement has become, in random order: (n, 2) float32 world positions, or the (row, column) of n places of its
+    lattice."""
     positions: np.ndarray
 
 
@@ -161,12 +164,33 @@ def _bands(part, width, height, columns, rows):
         yield first, np.asarray(part(above, below).resize((columns, end - first), Image.Resampling.BICUBIC, box))
 
 
+def places_of(image: SourceImage, placement: Placement) -> np.ndarray:
+    """Like points_of() for a placement with a lattice: the (n, 2) rows and columns of the places that get an atom. Where the
+    picture is white that is every one, and fewer where it is darker."""
+    lattice = placement.lattice
+    width, height = (side / placement.zoom for side in placement.size)
+    left, top = placement.centre[0] - width / 2, placement.centre[1] + height / 2
+    sites = lattice.within(left, top - height, left + width, top)
+    # About one pixel for each place, or fine lines would come and go
+    columns, rows = (max(1, min(round(side / lattice.spacing), LONGEST)) for side in (width, height))
+    whole, brightness = image.brightness.shape[::-1], np.empty((rows, columns), np.float32)
+    for first, band in _bands(lambda y0, y1: Image.fromarray(image.brightness[y0:y1]), *whole, columns, rows):
+        brightness[first:first + len(band)] = band
+    x, y = lattice.middles(sites)
+    column, row = ((along * count).astype(np.int64).clip(0, count - 1)
+                   for along, count in (((x - left) / width, columns), ((top - y) / height, rows)))
+    random = np.random.default_rng(placement.seed)
+    return random.permutation(sites.T[random.random(len(x)) < brightness[row, column]])
+
+
 def points_of(image: SourceImage, placement: Placement, wanted: Callable[[], bool] = lambda: True) -> np.ndarray:
     """
     The particles that a picture stands for: at random, `density` per screen pixel on average where it is white and fewer
     where it is darker. Only those on the mesh. They are in random order, so that any first part of them shows the whole
     picture. (n, 2) float32 world positions. wanted: asked again and again; once it says no, there are none.
     """
+    if placement.lattice:
+        return places_of(image, placement)
     (columns, rows), pixel, world = placement.size, 1.0 / placement.zoom, placement.world
     left, top = placement.centre[0] - columns / 2 * pixel, placement.centre[1] + rows / 2 * pixel
     x, y = left + (np.arange(columns) + 0.5) * pixel, top - (np.arange(rows) + 0.5) * pixel

@@ -7,12 +7,14 @@ import time
 from collections.abc import Callable
 
 from particle_mesh.number_text import format_number
+from particle_mesh.physics.conservation import Conservation
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.history import History
 from particle_mesh.physics.outcome import NO_FREE_PLACE, Outcome
 from particle_mesh.physics.pins import Pin
 from particle_mesh.physics.scene_table import SCENES, SceneChoice, load_scene, refusal, suggested_count
 from particle_mesh.physics.solver_switch import no_room
+from particle_mesh.physics.step_guard import StepGuard
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import EASE_SECONDS, SimulationCamera
 from particle_mesh.render.legend import Legend
@@ -70,6 +72,8 @@ class Session:
         self.pending = Pending(self)            # another force or solver that is on its way
         self.history = History(engine, settings.undo_memory_mb * 2 ** 20, self.edits.apply)
         self._undo_works = settings.undo_memory_mb > 0
+        self.conservation = Conservation()      # of energy and momentum, while somebody looks at it
+        self.step_guard = StepGuard()
         self.fps = 0.0                          # frames per second, as measured by the app
         self.speed = 0.0                        # simulated seconds per second, likewise
         self.fps_caps = (*sorted({settings.fps_target, controls.fps_cap, *FPS_CAPS} - {0.0}), 0.0)     # 0: none
@@ -216,6 +220,7 @@ class Session:
         self.edits.end_change()                             # likewise
         self.pictures.finish(self.engine, self.notices)     # or the rest of it would belong to this edit
         self.edited = True
+        self.conservation.edited()
         worked, self._undo_works = self._undo_works, self.history.record(edit)
         if worked and not self._undo_works:
             engine = self.engine
@@ -340,7 +345,7 @@ class Session:
         self.pictures.drop()
         self.record("scene")
         with self.edits.together():
-            outcome = load_scene(engine, SceneChoice(key, suggested_count(engine.solver, spec) if count is None else count))
+            outcome = load_scene(engine, SceneChoice(key, suggested_count(engine, spec) if count is None else count))
             self.view.color_by = spec.color_by
             if spec.palette:
                 self.edits.apply("palette", spec.palette)

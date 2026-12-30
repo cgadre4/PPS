@@ -1179,3 +1179,50 @@ Ctrl+Z took back particles only, so a slider that had been pulled by mistake sta
 - **With exact forces** the pull is the same law times the share of the mass within d, `1 − (1 − d²/R²)³`. Springs get no such share: their pull grows with the distance, and a round body pulls like a point in its middle even from inside.
 - **Both agree** within 0.2 % from 20 cells on for gravity and Coulomb. With springs single places differ by up to 3 % at 20 cells and by less than 1 % from 60 cells on, because their field is huge and the mesh has single precision. Real particles scatter as much there; the mean over a circle agrees within 0.5 %.
 - **Cost** per step at 8192²: nothing that could be measured for one pin with 1M particles, 0.24 ms for 16. With 8,000 bodies 0.2 ms, for one or 16. At 100M 0.8 and 1.3 ms, but the pins change where the matter is there, and with it the time of the particle pass.
+
+### What is conserved
+
+`Conservation` compares energy, momentum and spin with what they were after the last change that somebody made on purpose. Nobody calls it before the card of details gets its rows, and nothing is measured until then.
+
+- **On the mesh** one fused kernel (`measure_kernel`) adds up everything in the frame of the field, half of the last kick taken back. Its first version added all particles straight to seven sums and took 7 ms, because a million threads waited for each other there. Now each thread adds up 128 particles first: 0.6 ms for the million that is looked at, of 1M particles or of 100M (0.9 ms there). It agrees with the same sums in torch to 1e-4 for every force, also with a sample.
+- **With exact forces** the sum over all pairs is as much work as a step. The first frame copies the particles, the next ones solve for the forces and the table of the potential, and then 500,000 pairs are added per frame (0.7 ms of the GPU): about 130 frames for one measurement of 8,000 bodies. Above that only every so many-th body is held against all others.
+- **In frames of the app** (4K, blocks of 90 frames with and without, medians): with 1M particles a frame that measures took 0.1 ms less than one that does not, with 100M 0.35 ms more, with 8,000 bodies 0.45 ms more. That was with twice as many particles in a sample and twice as many pairs in a slice as now. The computer was busy with other programs, so the slowest frames say nothing: they were 3 to 11 ms above the median also without any measurement.
+- **A sample** has a standard error, which comes from how different the energies of the single particles are. The text says "about", and "about 0 %" for whatever could be chance (three standard errors). Each particle of a sample stands for n / (number looked at), not for the stride: with 2,000 bodies and every eleventh the difference was 0.1 % of the potential energy.
+- **No number** while masses are pinned or a tool pushes, only the reason. Both do work on the matter, and nobody could tell that from a mistake.
+- An exact check of the scenes, 480 steps of 1/120 s, change of the energy as a share of the kinetic: at most 0.1 % for the scenes of gravity, Coulomb and springs, all of them at 1M and each at 16M or 100M. Only "Hot plasma" shows more, because matter leaves the mesh.
+
+### A time step that is too long
+
+`StepGuard` looks at 200,000 particles every 60 steps: 0.74 ms on the CPU then, so 0.012 ms per frame on average. It says "Long time step: lower time scale or strength" under the force.
+
+- **The first idea was wrong.** "More than one softening length per step" holds in every scene (4 to 12 units per step, the softening is 1.5), and there the energy stays the same within 0.0 %. Neither does the strongest cell of the field say anything: for atoms it lies inside of one, where nobody else is, and shows four times what the atoms feel.
+- **What goes with a loss of energy**, over the scenes, dense disks and time scales 1 to 4:
+
+| | silent | warns | change of the energy in 480 steps |
+|---|---|---|---|
+| smooth forces: strongest pull · dt / fastest speed (both of the 99.9th percentile) | up to 0.12 | above | up to 0.10: about 4 % at most, unless matter leaves the mesh; disks at 0.11 to 0.12: 10 %; 0.13 and more: 8 to 136 % |
+| atoms: fastest speed · dt / size of an atom | up to 0.15 | above | up to 0.10: at most 4 %; 0.13 to 0.16: 4 to 10 %; more: 10 to 108 %, up to all of them flying apart |
+
+- It takes the step of now, so a time scale that is raised is told about in the same frame. In a new scene of smooth forces it waits for 60 steps, because who starts at rest is turned by any pull. **What it misses:** a disk so dense that it has flown apart before that.
+- Not with pinned masses. Near one of 10⁷ the number is 0.17 at time scale 1 and 0.37 at 4, but pins are as wide as the step asks for, and with these widths the matter of the table above keeps its energy.
+
+### Atoms on a coarse mesh
+
+With 10 cells for each atom the mesh adds 30 % (crystal) and 79 % (melting block) of the kinetic energy within 480 steps (measured in the iteration before). That is the default size on the base mesh, and on the desktop at physics x4.
+
+- The two scenes take atoms of 20 cells, between 40 and 80 units, and so many that the crystal is as large as before: 1,000 of 80 units on the base mesh. The energy changes by less than 10 % in 480 steps there (`test_atoms_suit_the_mesh`), and by 1 to 4 % on the 8192 mesh with 4,000 of 40.
+- At physics x8 even 80 units are too small. A note under the force gives the size that the mesh in use needs, or asks for smaller cells where the slider ends before that.
+- **Pictures** under this force are laid on the lattice of the brush: one atom for each place where the picture is white, fewer where it is darker, none where there is no room. With the density of the slider they would lie on each other.
+
+### A tool that nobody holds
+
+The tools that push matter work in the same pass as the step, with eight more numbers for the kernel. Measured with the step alone, synchronised, as the 10th percentile of 600 steps, because the computer was busy and whole frames of one version differed by up to 5 ms (7 pairs, median of the differences, against the version before the tools):
+
+| ms per step | before | nobody holds a tool | "Stir" is held |
+|---|---|---|---|
+| mesh, 1M | 5.53 | -0.09 | -0.09 |
+| mesh, 16M | 5.78 | +0.04 | +0.04 |
+| mesh, 100M | 8.62 | -0.12 | -0.11 |
+| exact forces, 8,000 | 0.81 | -0.01 | +0.10 |
+
+Whole frames, 7 pairs each, say the same but cannot show less than half a millisecond: +0.35, -0.16, -0.19 and -0.23 ms with nobody holding a tool.

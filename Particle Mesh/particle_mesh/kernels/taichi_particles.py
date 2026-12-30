@@ -21,7 +21,10 @@ from particle_mesh.kernels.taichi_grid import (
     patch_origin,
     pressure_at,
     splat,
+    value_at,
 )
+
+RUN = 128            # particles that a thread of measure_kernel looks at
 
 
 @ti.func
@@ -240,3 +243,37 @@ def mark_occupied_kernel(pos: ndarray(), occupied: ndarray(), n: ti.i32, rows: t
                     dy = (v - j) * height
                     if dx * dx + dy * dy < reach * reach:
                         occupied[j, i] = 1
+
+
+@ti.kernel
+def measure_kernel(
+    pos: ndarray(), vel: ndarray(), mass: ndarray(), phi: ndarray(), sums: ndarray(), n: ti.i32, stride: ti.i32,
+    grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, dt: ti.f32, damping: ti.f32, strength: ti.f32, use_charge: ti.i32,
+    uniform_x: ti.f32, uniform_y: ti.f32, middle_x: ti.f32, middle_y: ti.f32, own: ti.f32
+):
+    """interface.FusedKernels.measure. A thread adds up RUN particles before it adds to the sums, or a million of them would wait
+    for each other there: 7 ms instead of 0.2."""
+    inv_cell = 1.0 / cell_size
+    for run in range((n + RUN - 1) // RUN):
+        total = ti.Vector.zero(ti.f64, 7)
+        for k in range(run * RUN, ti.min(run * RUN + RUN, n)):
+            p = k * stride
+            if pos[p, 0] >= ALIVE_MIN:
+                x = pos[p, 0] - vel[p, 0] * dt
+                y = pos[p, 1] - vel[p, 1] * dt
+                q = ti.cast(mass[p], ti.f32)
+                i0, j0, i1, j1, wx, wy = cic_corners(x, y, inv_cell, grid_w, grid_h)
+                ax, ay = gradient_at(phi, i0, j0, i1, j1, wx, wy, grid_w, grid_h)
+                f = strength
+                if use_charge != 0:
+                    f *= q
+                vx = vel[p, 0] / damping - 0.5 * dt * (ax * f + uniform_x)
+                vy = vel[p, 1] / damping - 0.5 * dt * (ay * f + uniform_y)
+                moving = 0.5 * (vx * vx + vy * vy)
+                # Half of m phi, for which phi is multiplied by 2 cell_size again
+                held = value_at(phi, i0, j0, i1, j1, wx, wy) * cell_size * strength * q - own * q * q
+                energy = ti.cast(moving, ti.f64) + ti.cast(held, ti.f64)
+                total += ti.Vector([vx, vy, (x - middle_x) * vy - (y - middle_y) * vx, ti.sqrt(2.0 * moving), moving, held,
+                                    energy * energy], ti.f64)
+        for i in range(7):
+            ti.atomic_add(sums[i], total[i])

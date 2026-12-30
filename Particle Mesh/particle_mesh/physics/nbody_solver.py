@@ -47,6 +47,7 @@ class DirectNBodySolver:
         self.capacity = capacity
         self.crowding = crowding
         self.pins = Pins() if pins is None else pins         # not "or": without pins it is false
+        self._pull = torch.zeros(2, 1, device=device).unbind()          # (ax, ay) of the last step
         self.tile_elements = tile_elements
         # Fused Taichi kernel (AUDIT §8 F36) unless disabled; the tiled torch path is the fallback/reference
         self.use_taichi = use_taichi
@@ -134,7 +135,7 @@ class DirectNBodySolver:
              sorting: SortSchedule) -> torch.Tensor | None:
         """Those that have left the mesh may pull for a few steps more, because the wait would take a fifth of a frame."""
         n, dt = particles.num_active, push.dt
-        ax, ay = self._solve_for(particles, law, orbits, dt)
+        ax, ay = self._pull = self._solve_for(particles, law, orbits, dt)
         pos, vel = particles.pos, particles.vel
         vel[:n, 0] = (vel[:n, 0] + (ax + push.uniform[0]) * dt) * push.damping
         vel[:n, 1] = (vel[:n, 1] + (ay + push.uniform[1]) * dt) * push.damping
@@ -150,6 +151,10 @@ class DirectNBodySolver:
 
     def apply_orbits(self, particles: ParticleStore, law: Law, orbits: Orbits) -> None:
         self._solve_for(particles, law, orbits)
+
+    def pull_on(self, particles: ParticleStore, some: slice) -> tuple[torch.Tensor, torch.Tensor]:
+        ax, ay = self._pull
+        return ax[some], ay[some]
 
     def settle(self, particles: ParticleStore) -> None:
         particles.drop_outside()

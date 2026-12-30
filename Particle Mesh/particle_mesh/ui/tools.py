@@ -132,6 +132,7 @@ class EraseUse:
             self._recorded = True
             self._session.record("erase")
         self._session.tell(engine.editor.remove_particles(spot.x, spot.y, spot.radius))
+        self._session.conservation.edited()
 
     def end(self) -> None:
         self._session.engine.editor.end_erasing()
@@ -158,7 +159,8 @@ class PictureUse:
         else:
             pictures.place(Placement((spot.x, spot.y), readouts.picture_size(session), session.camera.zoom,
                                      session.param("spawn_density"), (engine.universe_w, engine.universe_h),
-                                     int(np.random.randint(1 << 31)), session.controls.start_turning), session.notices)
+                                     int(np.random.randint(1 << 31)), session.controls.start_turning,
+                                     engine.editor.new_lattice() if engine.potential.crowded else None), session.notices)
 
     def move(self, spot: Spot | None, seconds: float) -> None:
         pass

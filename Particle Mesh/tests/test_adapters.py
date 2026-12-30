@@ -71,8 +71,8 @@ def test_a_parameter_that_does_nothing_says_why(session):
     session.controls.tool = "paint"
     assert idle() == {"spawn_density", "spawn_rate"}
     assert ParamValue(session, "spawn_rate").help.startswith("Lennard-Jones particles are laid as a crystal")
-    session.controls.tool = "picture"                       # which has its density with every force
-    assert idle() == set()
+    session.controls.tool = "picture"                       # is laid as a crystal, too
+    assert idle() == {"spawn_density", "spawn_rate"}
 
 
 def test_the_buttons_say_what_the_next_press_does(session):

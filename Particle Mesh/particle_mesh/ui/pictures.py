@@ -12,6 +12,7 @@ import numpy as np
 import torch
 
 from particle_mesh.number_text import format_number
+from particle_mesh.physics.editor import PIECE
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.orbits import StrokeOrbits
 from particle_mesh.physics.outcome import full
@@ -142,7 +143,13 @@ class Pictures:
 
     def _add(self, engine, notices, wait=False):
         points, name = self._points, self._placed.name
-        outcome = engine.editor.add_points(points[self._added:], wait)
+        if lattice := self._placed.placement.lattice:
+            piece, before = points[self._added:self._added + PIECE], engine.num_active
+            outcome = engine.editor.add_places(lattice, piece.T)
+            # Where there was room between others is what only the GPU knows
+            outcome = outcome._replace(done=engine.num_active - before if outcome.reason else len(piece))
+        else:
+            outcome = engine.editor.add_points(points[self._added:], wait)
         self._added += outcome.done
         if self._placed.placement.turning and engine.potential.orbits and outcome.done:
             stroke = StrokeOrbits(engine.particles, 1.0)            # one for each piece: a stroke has a limit
@@ -155,7 +162,7 @@ class Pictures:
             notices.say(f"{name}: {format_number(self._added)} of {format_number(len(points))} particles, thinned out to fit",
                         "warning")
         elif self._added == len(points):
-            notices.say(f"{name}: {format_number(len(points))} particles")
+            notices.say(f"{name}: {format_number(len(points))} {'places of a crystal' if lattice else 'particles'}")
         else:
             return
         self.drop()

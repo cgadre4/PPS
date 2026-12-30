@@ -85,6 +85,20 @@ class Lattice:
         offered |= inside
         return new + [[first_row], [first_column]]
 
+    def within(self, left: float, bottom: float, right: float, top: float) -> np.ndarray:
+        """The (2, n) rows and columns of all places in a rectangle, taken before or not."""
+        height, a = ROW_HEIGHT * self.spacing, self.spacing
+        row = np.arange(max(0, int(bottom / height - 0.5)), min(self.rows, int(max(top, 0.0) / height + 1.5)))
+        column = np.arange(max(0, int(left / a - 1.0)), min(self.columns, int(max(right, 0.0) / a + 1.0)))
+        sites = np.stack(np.meshgrid(row, column, indexing="ij")).reshape(2, -1)
+        x, y = self.middles(sites)
+        return sites[:, (x >= left) & (x < right) & (y >= bottom) & (y < top)]
+
+    def middles(self, sites: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(x, y) of these places."""
+        row, column = sites
+        return (column + LATTICE_MARGIN + row % 2 / 2) * self.spacing, (row + 0.5) * ROW_HEIGHT * self.spacing
+
 
 def lattice_places(lattice: Lattice, sites: np.ndarray, particles: ParticleStore, kernels: ParticleKernels,
                    jitter: float = LATTICE_JITTER) -> tuple[torch.Tensor, torch.Tensor]:

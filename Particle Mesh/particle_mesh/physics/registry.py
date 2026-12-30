@@ -97,6 +97,11 @@ def _lennard_jones(params, d):
     return -24.0 * params.epsilon / rf * (2.0 * s6 * s6 - s6) * screen * d / r
 
 
+# An atom of Lennard-Jones needs so many cells of the mesh. With half of them the mesh adds a third to the energy of a crystal
+# within 480 steps
+FINE_ATOMS = 20.0
+
+
 def _table(*rows):
     return MappingProxyType({row.key: row for row in rows})
 

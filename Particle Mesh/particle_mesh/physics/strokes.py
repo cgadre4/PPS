@@ -102,6 +102,6 @@ class Stroke:
     def _add_places(self, x, y):
         engine = self.engine
         if self._lattice is None or self._lattice.spacing != engine.editor.crystal_spacing:
-            self._lattice = spawner.Lattice(engine.universe_w, engine.universe_h, engine.editor.crystal_spacing)
+            self._lattice = engine.editor.new_lattice()
         sites = self._lattice.take(x, y, self.radius, self._at)
         return engine.editor.add_places(self._lattice, sites, self.vel_mult, self.charge)

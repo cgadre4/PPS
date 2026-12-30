@@ -10,10 +10,12 @@ import torch
 
 from particle_mesh import kernels as K
 from particle_mesh.kernels.interface import ToolForce
+from particle_mesh.physics.conservation import Conservation
 from particle_mesh.physics.force_tools import FORCE_TOOLS
 from particle_mesh.physics.history import History
 from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.physics.pins import Pin
+from particle_mesh.physics.step_guard import StepGuard
 from particle_mesh.physics.strokes import Stroke
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
@@ -356,6 +358,16 @@ class Scene:
         self.eng.pins.items = Pin(*self.centre, 1e4 + steps), Pin(10.0, 10.0, 1e6 * 2.0 ** (steps % 7))
         self.step()
 
+    def follow_what_is_conserved(self):
+        """All frames of a measurement, and a look at the length of the step."""
+        self.watch = getattr(self, "watch", None) or (Conservation(), StepGuard())
+        for _ in range(8):
+            self.now = getattr(self, "now", 0.0) + 0.2
+            self.step()
+            self.watch[0].update(self.eng, self.now)
+            self.watch[1].update(self.eng)
+        self.watch[1]._next = 0
+
     def stir(self):
         speed = self.eng.potential.speed_scale(self.eng.force_params, self.eng.num_active)
         self.eng.tool_force = FORCE_TOOLS["stir"].make(*self.centre, 300.0, (100.0, 0.0), 1.0, speed)
@@ -393,7 +405,7 @@ class Scene:
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",
                                     "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge",
-                                    "stir", "drag_a_mass"])
+                                    "stir", "drag_a_mass", "follow_what_is_conserved"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 
@@ -456,6 +468,14 @@ def test_an_nbody_step_does_not_wait(make_machine_engine, queue_work, potential)
         eng.step(1e-4)
     assert not waits(step, queue_work)
     assert eng.num_active == 5000
+
+
+def test_what_is_conserved_among_few_bodies_does_not_wait(make_machine_engine, queue_work):
+    scene = Scene(make_machine_engine(2000, "nbody"))
+    for _ in range(40):
+        scene.follow_what_is_conserved()
+    assert scene.watch[0].latest is not None
+    assert not waits(scene.follow_what_is_conserved, queue_work)
 
 
 def test_a_picture_of_few_bodies_does_not_wait(make_machine_engine, queue_work):

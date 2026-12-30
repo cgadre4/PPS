@@ -162,6 +162,8 @@ class TaichiBackend:
         for gamma, view in itertools.product((None, 1.0, 2.0), (window, None)):
             advance(gamma, view)
             yield f"steps: gamma {gamma}{'' if view else ', drawing nothing'}"
+        self.measure(parked, phi, Push(0.0), (0.0, 0.0), 0.0)
+        yield "what is conserved"
 
     def _uses_block_local(self, tile):
         if self._block_local is not None:
@@ -212,6 +214,15 @@ class TaichiBackend:
         launch(taichi_particles.orbit_kernel, (particles.pos, particles.vel, phi_pad, slots, centres, rho, pressure), count,
                (first, grid.width, grid.height, float(grid.cell_size), float(strength), float(centre[0]), float(centre[1]),
                 float(vel_mult), float(drift[0]), float(drift[1]), float(kick), *gas_scalars), (indexed, gas is not None))
+
+    def measure(self, particles: Particles, phi_pad: torch.Tensor, push: Push, middle: tuple[float, float], own: float,
+                stride: int = 1) -> torch.Tensor:
+        grid, sums = particles.grid, torch.zeros(7, dtype=torch.float64, device=phi_pad.device)
+        launch(taichi_particles.measure_kernel, (particles.pos, particles.vel, particles.masses, phi_pad, sums),
+               -(-particles.num_active // stride),
+               (stride, grid.width, grid.height, float(grid.cell_size), float(push.dt), float(push.damping), float(push.strength),
+                int(push.use_charge), *map(float, (*push.uniform, *middle, own))))
+        return sums
 
     def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
         launch(taichi_particles.mark_occupied_kernel, (pos, occupied), n, (*occupied.shape, float(spacing), float(reach)))

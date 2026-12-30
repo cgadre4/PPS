@@ -80,6 +80,10 @@ class ParticleEditor:
         """Distance between neighbours in the crystals that crowded potentials are painted as."""
         return spawner.LJ_DISTANCE * self.engine.sigma
 
+    def new_lattice(self) -> spawner.Lattice:
+        """The places of the crystals, none of them taken."""
+        return spawner.Lattice(self.engine.universe_w, self.engine.universe_h, self.crystal_spacing)
+
     def end_erasing(self) -> None:
         """Call when an erase stroke has ended. The scene may be less crowded now, so that is measured again."""
         self.engine.crowding.reset()

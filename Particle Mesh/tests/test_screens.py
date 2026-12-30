@@ -7,6 +7,7 @@ import pytest
 from fakes import LMB, FakeHook, Hands, NoPaint, place_of
 from particle_mesh.params import PARAMS
 from particle_mesh.physics import registry
+from particle_mesh.physics.step_guard import TOO_LARGE
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.legend import Legend
 from particle_mesh.render.palettes import PALETTES
@@ -225,6 +226,8 @@ def test_no_card_lies_on_another_and_no_text_is_cut(interface, monkeypatch, solv
     ui = interface(solver, size, factor)
     engine, window = ui.session.engine, ui.ui.window
     monkeypatch.setattr(engine, "crowding", SimpleNamespace(value=16, reset=lambda: None))
+    monkeypatch.setattr(engine, "sigma", 40.0)                          # and every other note
+    ui.session.step_guard = SimpleNamespace(too_large=TOO_LARGE)
     for potential, tool in itertools.product(registry.POTENTIALS, TOOLS):
         engine.set_potential(potential)
         ui.session.controls.tool = tool
@@ -593,11 +596,12 @@ def test_one_can_paint_through_a_message_but_not_begin_there(desk):
 def test_a_note_lies_in_the_section_that_it_concerns(interface, monkeypatch):
     ui = interface()
     ui.session.engine.set_potential("lennard_jones")
+    ui.session.engine.set_param("sigma", 40.0)
     monkeypatch.setattr(ui.session.engine, "crowding", SimpleNamespace(value=8, reset=lambda: None))
     monkeypatch.setattr(type(ui.session.engine), "live_count", 5)      # it says nothing in an empty world
     draw(ui, 2, seconds=1.0)
     keys = [widget.key for widget in ui.inspector.widgets]
-    assert keys.index("friction") < keys.index("force.crowding") < keys.index("gas")
+    assert keys.index("friction") < keys.index("force.crowding") < keys.index("force.atoms") < keys.index("gas")
     assert ui.ui.find("force.crowding").text() == "Dense scene: force divided by 8"
 
 

@@ -1,5 +1,6 @@
 """Pictures that become particles: the thread that reads them (ui/image_loader.py), and what a session does with what comes of
 it (ui/pictures.py, the tool of ui/tools.py)."""
+import math
 import threading
 import time
 
@@ -11,13 +12,14 @@ from PIL import Image
 from fakes import CTRL, LMB, RMB, SCENE, Hands
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.physics import editor
+from particle_mesh.physics.spawner import Lattice
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.ui import commands, image_loader
 from particle_mesh.ui.dialogs import NO_DIALOGS, Dialogs
 from particle_mesh.ui.image_loader import Failed, ImageError, ImageLoader, Placement, Points, SourceImage, points_of, read_image
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.readouts import picture_count, picture_size
-from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_disk, depths, make_session
+from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_disk, choose_force, depths, make_session
 
 WHITE = np.ones((40, 80), np.float32)
 SOON = 5.0                      # seconds within which a thread has to answer
@@ -144,6 +146,24 @@ def test_more_where_it_is_brighter_and_any_part_shows_all_of_it():
         right, above = part[:, 0] > WORLD_W / 2, part[:, 1] > WORLD_H / 2
         share = np.mean(above), np.mean(~above & ~right), np.mean(~above & right)
         assert share == pytest.approx((8 / 9, 1 / 9, 0.0), abs=0.02)
+
+
+@pytest.mark.parametrize("zoom", [0.5, 4.0])
+def test_atoms_take_places_of_a_crystal(zoom):
+    """The same as those of the brush. White: all of them, whatever the density. Darker: fewer."""
+    lattice, size = Lattice(WORLD_W, WORLD_H, 20.0), (int(1000 * zoom), int(500 * zoom))
+    sites = points_of(picture(), placement(size=size, zoom=zoom, lattice=lattice))
+    x, y = lattice.middles(sites.T)
+    assert len({*map(tuple, sites)}) == len(sites) == pytest.approx(1000 * 500 / (math.sqrt(0.75) * 20.0 ** 2), rel=0.05)
+    assert abs(x - WORLD_W / 2).max() <= 500.0 and abs(y - WORLD_H / 2).max() <= 250.0
+    brush = {*map(tuple, lattice.take(WORLD_W / 2, WORLD_H / 2, 200.0).T)}
+    assert brush <= {*map(tuple, sites)}
+    grey = np.zeros((30, 60), np.float32)
+    grey[:15] = 0.5                         # the upper half
+    some = points_of(picture(grey), placement(size=size, zoom=zoom, lattice=lattice))
+    assert len(some) == pytest.approx(len(sites) / 4, rel=0.15) and lattice.middles(some.T)[1].min() > WORLD_H / 2 - 20.0
+    beside = points_of(picture(), placement(centre=(-1e5, 0.0), lattice=lattice))
+    assert beside.shape == (0, 2)
 
 
 # ---- the thread
@@ -289,6 +309,29 @@ def test_it_lands_where_its_outline_was(place, zoom, multiplier):
         assert lit[:, along].min() == pytest.approx(middle - half, abs=1 + multiplier)
         assert lit[:, along].max() == pytest.approx(middle + half, abs=1 + multiplier)
     assert ring.centre == pytest.approx((0.35 * camera.width, 0.4 * camera.height))
+
+
+@pytest.mark.parametrize("solver", ["pm", "nbody"])
+def test_atoms_never_lie_on_each_other(place, solver):
+    """Neither on those of the picture nor on those that are there already."""
+    p = place(0, solver=solver)
+    choose_force(p.session, "lennard_jones")
+    p.session.set_param("sigma", 10.0)
+    p.click()
+    p.arrive()
+    engine = p.engine
+    engine.settle()
+    first = engine.live_count
+    said = p.said()
+    assert first > 50 and f"{first} places of a crystal" in said
+    assert float(picture_count(p.session).split()[1]) == pytest.approx(first, rel=0.15)
+    p.click()                               # once more at the same place: there is no room
+    p.arrive()
+    engine.settle()
+    assert engine.live_count < 1.05 * first
+    pos = engine.pos[:engine.num_active]
+    apart = torch.cdist(pos, pos).fill_diagonal_(torch.inf).min(dim=1).values
+    assert float(apart.min()) > 0.75 * engine.sigma
 
 
 def test_the_outline_stays_where_the_press_was(place):

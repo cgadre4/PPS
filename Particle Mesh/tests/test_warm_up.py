@@ -33,6 +33,7 @@ PM_KERNELS = {
     "deposit_kernel": [()],
     "deposit_local_kernel": [()],
     "mark_occupied_kernel": [()],
+    "measure_kernel": [()],
     "orbit_kernel": [(indexed, gas) for indexed in (True, False) for gas in (True, False)],
     "park_disk_kernel": [(True,), (False,)],
     "smooth_kernel": [(True,), (False,)],
