@@ -21,7 +21,7 @@ from particle_mesh.render.window_shader import TILE
 # Slots for what comes and goes over the cards, per unit of scale, besides those that the cards need at the start: the largest
 # card twice, or every message, a menu and both cards of a tool. A larger atlas is a new texture, which would come just when the
 # user does something. But every frame takes all of it to the window, so the overlay, the largest of all, does make it grow
-RESERVE = 1600                  # the menu of the scenes is the largest one
+RESERVE = 2000                  # the most is 1,920, at 4K and 1.7 times the usual size: all but the overlay at once
 SLOT_STEP = 512                 # the number of slots is a multiple of this
 GROWTH = 1.25                   # if they run out after all
 LAYER_ROOM = 13_100             # tiles in the maps of all layers together, per unit of scale squared: the overlay takes 9,700

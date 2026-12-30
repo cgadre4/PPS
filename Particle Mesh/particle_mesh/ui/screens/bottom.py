@@ -10,6 +10,7 @@ import numpy as np
 from particle_mesh.number_text import format_number
 from particle_mesh.render.legend import Legend
 from particle_mesh.ui import readouts
+from particle_mesh.ui.adapters import HIDDEN
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import Tip
 from particle_mesh.ui.kit.layout import Column, Rect, Row
@@ -17,7 +18,7 @@ from particle_mesh.ui.kit.model import SimpleAction
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.widgets.base import Widget
 from particle_mesh.ui.kit.widgets.buttons import Area, Button, Toggle
-from particle_mesh.ui.kit.widgets.choices import Segmented
+from particle_mesh.ui.kit.widgets.choices import IconSegments, Segmented
 from particle_mesh.ui.kit.widgets.readouts import ColorBar, Divider, Figure, Glyph, Meter, Sparkline
 from particle_mesh.ui.kit.widgets.text import Text
 from particle_mesh.ui.screens.layout import DOCK, GAP, PAD, STATUS, Places
@@ -112,19 +113,23 @@ class ToolOptions:
     def has_more(self) -> bool:
         return bool(self._rest)
 
-    def _choices(self) -> list[tuple[str, ...]]:
-        """The groups of commands of which at least one can be run now."""
-        return [group for group in self.tool.choices if any(action.enabled() for action in self._parts.options(group))]
+    def _settings(self) -> list[str | tuple[str, ...]]:
+        """The parameters, and the groups of commands of which at least one can be run now, in their order."""
+        def usable(groups):
+            return [group for group in groups if any(action.enabled() for action in self._parts.options(group))]
+        tool, session = self.tool, self._parts.session
+        params = [key for key in tool.params if not (key in HIDDEN and HIDDEN[key](session))]
+        return [*usable(tool.choices[:tool.leads]), *params, *usable(tool.choices[tool.leads:])]
 
     def _structure(self) -> Hashable:
         parts, tool = self._parts, self.tool
         note = tool.note(parts.session)
-        return (tool.key, bool(note), tuple(self._choices()), tuple(parts.value(key).label for key in tool.params),
+        return (tool.key, bool(note), tuple(self._settings()), tuple(parts.value(key).label for key in tool.params),
                 self._legend.rect.w)
 
     def _build_bar(self, panel: Panel) -> list[Widget]:
         tool, places, right = self.tool, self._places, self._legend.rect.w
-        everything = [*tool.params, *self._choices()]
+        everything = self._settings()
         counts = [len(everything), *(count for count in FEWER if count < len(everything))]
         if not places.fair:
             counts = [count for count in counts if count <= 2]
@@ -183,7 +188,7 @@ class ToolOptions:
             else:
                 name, choice = column.take(T.CTRL_H + 4).split_left(92)
                 widgets += [Text(f"{item[0]}.name", name, parts.action(item[0]).label.split(":")[0], "label", T.TEXT_2),
-                            Segmented(f"{item[0]}.kind", choice.inset(0, 2), parts.options(item))]
+                            _segments(item, choice.inset(0, 2), parts.options(item))]
         bar, height = self.bar.rect, column.y + 10
         # The card with all numbers may be open, too, where there is room for both
         beside = self._rail.rect.right + GAP + (DETAILS + GAP) * (not self._parts.one_at_a_time)
@@ -195,14 +200,19 @@ def _single(key, place, action):
     return Toggle(key, place, action) if action.is_choice else Button(key, place, action)
 
 
+def _segments(ids, place, options):
+    """With icons if all of them have one."""
+    return (IconSegments if all(option.icon for option in options) else Segmented)(f"{ids[0]}.kind", place, options)
+
+
 def _choice(parts: Parts, ids: Sequence[str], row: Row) -> list[Widget]:
     """A switch or a button, or commands of which one is active, for the bar."""
     options = parts.options(ids)
     if len(ids) == 1:
         width = parts.width(options[0].label, "body") + 50
         return [_single(ids[0], row.take(width, T.CTRL_H), options[0])]
-    width = len(options) * max(parts.width(option.label, "strong") + 14 for option in options) + 4
-    return [Segmented(f"{ids[0]}.kind", row.take(width, T.CTRL_H), options)]
+    widest = max(34 if option.icon else parts.width(option.label, "strong") + 14 for option in options)
+    return [_segments(ids, row.take(len(options) * widest + 4, T.CTRL_H), options)]
 
 
 # ---------------------------------------------------------------------- the colours

@@ -189,7 +189,7 @@ def test_the_header():
     tiles.place("tooltip", 0.0)
     tiles.write_header(header, 1000)
     assert header.astype(np.int32)[[W.RING_COLOR, W.DIM]].tolist() == [0xFF030201 - 2 ** 32, 128]
-    assert header.astype(np.int32)[W.RING:].tolist() == [168, 303 * 16, 320, *[0] * (W.SIZE - W.RING - 3)]
+    assert header.astype(np.int32)[W.RING:].tolist() == [168, 303 * 16, 320, 0, 1 << 14, *[0] * (W.SIZE - W.RING - 5)]
     menu = header[W.LAYER + W.LAYER_FIELDS:][:W.LAYER_FIELDS]
     assert header[W.ABOVE] == 1 and menu.tolist() == [1000 + 50 * 38, 2, 5, 3, 2, 64]
     assert header[W.LAYER] == 0 and header[W.LAYER + 2 * W.LAYER_FIELDS] == 0

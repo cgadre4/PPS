@@ -24,6 +24,7 @@ from particle_mesh.ui.kit.tokens import ui_scale
 from particle_mesh.ui.kit.ui import Ui
 from particle_mesh.ui.kit.widgets.buttons import Area, Button, IconButton, SectionHeader, Toggle
 from particle_mesh.ui.kit.widgets.choices import Segmented
+from particle_mesh.ui.kit.widgets.readouts import Figure
 from particle_mesh.ui.kit.widgets.sliders import Dial, InlineSlider, Slider
 from particle_mesh.ui.kit.widgets.text import Text
 
@@ -932,6 +933,20 @@ def test_a_number_that_changes_with_the_light_under_it_does_not_fade():
     card.stale = True
     d.frame(dt=1)
     assert np.array_equal(_face(d, "count"), shown), "it is painted anew with other colours"
+
+
+@pytest.mark.parametrize("make", [
+    lambda place, now: Text("count", place, lambda: now[0]),
+    lambda place, now: Figure("count", place, lambda: now[0], "of 100 M")])
+def test_another_number_is_there_at_once(make):
+    d, number = Desk(), ["10.8 M"]
+    d.ui.panels.append(Panel("status", Rect(300, 20, 200, 60), [make(Rect(16, 20, 160, 20), number)]))
+    d.frame()
+    number[0] = "10.1 M"
+    d.frame(dt=0.001)
+    shown = _face(d, "count")
+    d.frame(dt=1)
+    assert np.array_equal(_face(d, "count"), shown)
 
 
 def test_without_motion_everything_changes_at_once():

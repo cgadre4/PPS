@@ -189,7 +189,8 @@ class AppUi:
         self.options.card.visible = is_open and "options" in opened and self.options.has_more
         self.details.visible = is_open and "details" in opened and not (
             self._parts.one_at_a_time and self.options.card.visible)
-        self._empty.visible = is_open and not session.engine.live_count
+        self._empty.visible = is_open and not session.engine.live_count and not (
+            self._parts.one_at_a_time and self.options.card.visible)
         self._opener.visible = not is_open
         self._paused.visible = not is_open and session.playback.paused
         self._tool_mark.visible = not is_open and session.controls.tool != next(iter(self.tools))

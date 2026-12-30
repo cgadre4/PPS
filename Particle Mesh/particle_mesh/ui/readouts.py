@@ -12,6 +12,7 @@ from particle_mesh.number_text import format_number
 from particle_mesh.physics.registry import FINE_ATOMS
 from particle_mesh.physics.spawner import crystal_count
 from particle_mesh.physics.strokes import disk_limit
+from particle_mesh.ui import brush
 from particle_mesh.ui.session import Session
 
 # The measured speed is mentioned if it differs from the one that is set by more than this part
@@ -95,7 +96,7 @@ def stamp(session: Session) -> str:
     engine = session.engine
     if not engine.potential.crowded:
         limit = disk_limit(engine)
-        return f"N-body: a disk is at most {limit:,} particles" if limit is not None else ""
+        return f"N-body: a stamp has at most {limit:,} particles" if limit is not None else ""
     places = crystal_count(session.controls.radius / session.camera.zoom, engine.editor.crystal_spacing)
     return f"A stamp is a crystal of about {places}"
 
@@ -106,8 +107,7 @@ def brush_count(session: Session) -> str:
     if engine.potential.crowded:
         count = crystal_count(controls.radius / session.camera.zoom, engine.editor.crystal_spacing)
     else:
-        count, limit = math.pi * controls.radius ** 2 * controls.spawn_density, disk_limit(engine)
-        count = max(1, int(count if limit is None else min(count, limit)))
+        count = brush.count(session)
     return f"{format_number(count)} particle{'s' * (count != 1)}"
 
 

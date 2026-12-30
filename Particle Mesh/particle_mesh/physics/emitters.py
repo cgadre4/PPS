@@ -11,9 +11,10 @@ from typing import NamedTuple
 import torch
 
 TURN = 2.0 * math.pi
-# In radii: the inner edge of a ring, the half width of a line, and the standard deviation of a cloud
+# In radii: the inner edge of a ring, the half widths of a line and of a square, and the standard deviation of a cloud
 RING_HOLE = 0.8
 LINE_WIDTH = 0.06
+BLOCK_WIDTH = math.sqrt(0.5)
 CLOUD_SIGMA = 0.4
 
 Place = Callable[[int, tuple[float, float], float, float, torch.Generator | None, torch.device], torch.Tensor]
@@ -25,6 +26,14 @@ class Shape(NamedTuple):
     help: str
     icon: str
     place: Place        # count, centre, radius, angle, generator (None: the device's own), device -> (count, 2) positions
+    area: float         # of what it covers, in radii squared
+    half_width: float = 0.0     # in radii, across the axis of a shape that can be turned. 0: it is the same from every side
+    hole: float = 0.0           # in radii: nothing lies closer to the middle
+
+    @property
+    def turns(self) -> bool:
+        """Whether it gets orbit speeds: what is not round would fall apart."""
+        return self.half_width == 0.0
 
 
 def _random(columns, count, generator, device):
@@ -43,13 +52,18 @@ def _annulus(hole):
     return place
 
 
+def half_length(half_width: float) -> float:
+    """Of a rectangle that just fits into the circle, both in radii."""
+    return math.sqrt(1.0 - half_width ** 2)
+
+
 def _bar(half_width):
     """Evenly over a rectangle that is so many radii wide on each side of its axis, and as long as fits into the circle."""
-    half_length = math.sqrt(1.0 - half_width ** 2)
+    longer = half_length(half_width)
 
     def place(count, centre, radius, angle, generator, device):
         along, across = _random(2, count, generator, device)
-        along, across = (2.0 * along - 1.0) * (half_length * radius), (2.0 * across - 1.0) * (half_width * radius)
+        along, across = (2.0 * along - 1.0) * (longer * radius), (2.0 * across - 1.0) * (half_width * radius)
         c, s = math.cos(angle), math.sin(angle)
         return torch.stack((along * c - across * s + centre[0], along * s + across * c + centre[1]), dim=1)
     return place
@@ -65,11 +79,12 @@ def _cloud(count, centre, radius, angle, generator, device):
 
 # In the order in which they are shown
 SHAPES: Mapping[str, Shape] = MappingProxyType({shape.key: shape for shape in (
-    Shape("disk", "Disk", "Evenly filled", "disk", _annulus(0.0)),
-    Shape("ring", "Ring", "Hollow in the middle", "ring", _annulus(RING_HOLE)),
-    Shape("block", "Block", "A square that can be turned", "block", _bar(math.sqrt(0.5))),
-    Shape("line", "Line", "A thin bar that can be turned", "line", _bar(LINE_WIDTH)),
-    Shape("cloud", "Cloud", "Dense in the middle, thin at the rim", "cloud", _cloud),
+    Shape("disk", "Disk", "Filled up to a soft edge", "round", _annulus(0.0), math.pi),
+    Shape("ring", "Ring", "Hollow in the middle", "ring", _annulus(RING_HOLE), math.pi * (1.0 - RING_HOLE ** 2), hole=RING_HOLE),
+    Shape("block", "Block", "A square that can be turned", "block", _bar(BLOCK_WIDTH), 4.0 * BLOCK_WIDTH ** 2, BLOCK_WIDTH),
+    Shape("line", "Line", "A thin bar that can be turned", "line", _bar(LINE_WIDTH),
+          4.0 * LINE_WIDTH * half_length(LINE_WIDTH), LINE_WIDTH),
+    Shape("cloud", "Cloud", "Dense in the middle, thin at the rim", "cloud", _cloud, math.pi),
 )})
 
 

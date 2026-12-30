@@ -42,6 +42,8 @@ This folder lives inside the `PPS` repo (`../`), which also holds `Ep1/` (unrela
 | a tool | a row of `ui/tools.TOOLS`, with a `ToolUse` in `ui/tool_uses.py` that works from press to release. The rail is full with ten, and there is no digit left: make another one of a kind the `choices` of a tool | command, key, help, ring, the action test |
 | a law for a tool that pushes matter | a row of `physics/force_tools.FORCE_TOOLS`, which fills the eight numbers of `kernels.interface.ToolForce`, and a tool or a choice of one that uses it (`tool_uses.ForceUse`) | both backends and N-body, `test_force_tools.py` |
 | a choice of a tool among a few words | a row of `ui/commands._WORDS` with its attribute in `ui/state.Controls`, `choices` of the tool, a row in `ui/edits.OTHERS` and `_ATTRIBUTES` | command, segments, help |
+| a shape of the brush | a row of `physics/emitters.SHAPES`: where the particles are, its area and its outline. One that is round gets orbit speeds | brush, throw, segments with its icon, ring, `test_emitters.py` |
+| a parameter that only belongs to one choice | also a row of `ui/adapters.HIDDEN` (not shown at all), or of `IDLE` (grey, with the reason) | the bar of the tool |
 | a sign on the ring of a tool | a row of `render/ring.MARKS`: copies of one short line around the circle | the shader, torch, `test_compositor.py` |
 | a readout, or a warning inside a section | a row of `ui/readouts.READOUTS`, and its key in `NOTES` | its line on the card of all numbers, or in that section |
 | a menu row | the id of a command in `ui/menus.py`, or a `MenuRow` for what depends on files or settings | |
@@ -143,7 +145,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `physics/pins.py` | `Pins` (`engine.pins`): heavy bodies that never move. Both solvers ask it: the mesh adds them to the density for the time of the solve |
 | `physics/conservation.py` | `Conservation` (`session.conservation`): energy, momentum and spin, compared with what they were after the last change made on purpose. Only while somebody calls `update`; a part of the work per frame. `measure` waits: for tests and tools |
 | `physics/step_guard.py` | `StepGuard` (`session.step_guard`): warns when the time step is too long for the speeds and forces of the scene. A look every 60 steps |
-| `physics/strokes.py`, `spawner.py`, `orbits.py`, `scene_table.py`, `scene_builders.py`, `force_tools.py`, `history.py`, `outcome.py` | what the brush adds, where, and how fast it turns; the scenes: which there are and how they are loaded, how each is laid out; what pulls, turns or drags matter under the cursor; undo; what came of a request |
+| `physics/strokes.py`, `emitters.py`, `spawner.py`, `orbits.py`, `scene_table.py`, `scene_builders.py`, `force_tools.py`, `history.py`, `outcome.py` | what the brush adds, throws and pours, where, and how fast it turns; the scenes: which there are and how they are loaded, how each is laid out; what pulls, turns or drags matter under the cursor; undo; what came of a request |
 | `render/mesh_renderer.py` | `MeshRenderer.render_particles`: the whole picture, for both solvers |
 | `render/density.py`, `tone.py`, `footprint.py`, `color_modes.py`, `exposure.py`, `follow.py`, `palettes.py`, `colormap.py` | from counts to colours: the curve, dots, hues, exposure |
 | `render/ggui_window.py`, `window_shader.py`, `spirv.py` | the window with our shader, only for Taichi 1.7.4: it looks up pictures of numbers and draws the user interface; how the image that it reads is laid out; the assembler |
@@ -156,7 +158,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `ui/scale.py` | how large the cards are in a window |
 | `ui/dialogs.py` | what asks the user for a file. `NO_DIALOGS` unless one is told otherwise, and only `app.main()` passes the real ones (`win32.DIALOGS`) |
 | `ui/input.py`, `win32.py`, `router.py`, `canvas_layer.py` | what keys and mouse report, the window hook, which layer gets it, what the mouse does in the scene |
-| `ui/tools.py`, `tool_uses.py` | what the left button does: the table of the tools, and what each does from press to release. A `ToolUse` is one undo |
+| `ui/tools.py`, `tool_uses.py`, `brush.py` | what the left button does: the table of the tools, and what each does from press to release. A `ToolUse` is one undo. `brush.py`: what the settings of the brush come to under the present force |
 | `render/ring.py` | the ring around the pointer, its mark and the arrow of a throw, as numbers for the shader and for torch |
 | `ui/app_ui.py`, `screens/` | the cards on the screen as a layer of the router: what each holds, and where it is for every size of the window (`layout.py`; below 1600×900 and 1280×720 logical pixels some leave something out). For another UI scale `App` makes a second `AppUi`, paints it a little per frame, and then puts it in the place of the first. They read the tables through `ui/adapters.py` and hold no settings |
 | `ui/kit/` | our own widgets, painted with Pillow and NumPy: it knows nothing of the app |

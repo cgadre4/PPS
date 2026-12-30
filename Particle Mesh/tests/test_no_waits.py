@@ -11,12 +11,13 @@ import torch
 from particle_mesh import kernels as K
 from particle_mesh.kernels.interface import ToolForce
 from particle_mesh.physics.conservation import Conservation
+from particle_mesh.physics.emitters import SHAPES, Stream
 from particle_mesh.physics.force_tools import FORCE_TOOLS
 from particle_mesh.physics.history import History
 from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.physics.pins import Pin
 from particle_mesh.physics.step_guard import StepGuard
-from particle_mesh.physics.strokes import Stroke
+from particle_mesh.physics.strokes import Stroke, pour
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.color_modes import MODES
@@ -369,6 +370,20 @@ class Scene:
             self.watch[1].update(self.eng)
         self.watch[1]._next = 0
 
+    def throw(self):
+        """The frame in which each of the shapes flies off, one of them partly beyond the edge."""
+        for k, shape in enumerate(SHAPES.values()):
+            stroke = Stroke(self.eng, 200.0, 2000, 1.0, shape=shape, angle=0.5, drift=(50.0, 20.0 * k))
+            stroke.begin(self.centre[0] if k else 100.0, self.centre[1])
+            stroke.end()
+        self.step()
+
+    def pour(self):
+        """Frames of a stream, one of them over the edge."""
+        for mouth in self.centre, (20.0, self.centre[1]):
+            pour(self.eng, Stream(2e5, 300.0, 1.0, 0.2, 100.0), mouth, 0.01)
+            self.step()
+
     def stir(self):
         speed = self.eng.potential.speed_scale(self.eng.force_params, self.eng.num_active)
         self.eng.tool_force = FORCE_TOOLS["stir"].make(*self.centre, 300.0, (100.0, 0.0), 1.0, speed)
@@ -406,7 +421,7 @@ class Scene:
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",
                                     "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge",
-                                    "stir", "drag_a_mass", "follow_what_is_conserved"])
+                                    "stir", "throw", "pour", "drag_a_mass", "follow_what_is_conserved"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 

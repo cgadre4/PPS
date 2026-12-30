@@ -10,7 +10,7 @@ import torch
 from particle_mesh.physics import spawner
 from particle_mesh.physics.outcome import NOTHING_THERE, OUTSIDE, Outcome, full
 from particle_mesh.physics.registry import CHARGES
-from particle_mesh.runtime.device import Readback, host_buffer, record_event
+from particle_mesh.runtime.device import Readback, const_tensor, host_buffer, record_event
 
 if TYPE_CHECKING:
     from particle_mesh.physics.engine import SimulationEngine
@@ -40,7 +40,8 @@ class ParticleEditor:
             self.engine.flush_orbits()      # dropping particles would invalidate their index ranges
         return self.engine.particles.free_slots(self.engine.capacity(), wanted)
 
-    def add_places(self, lattice: spawner.Lattice, sites: np.ndarray, vel_mult: float = 0.0, charge: str = "+") -> Outcome:
+    def add_places(self, lattice: spawner.Lattice, sites: np.ndarray, vel_mult: float = 0.0, charge: str = "+",
+                   drift: tuple[float, float] = (0.0, 0.0)) -> Outcome:
         """Add the particles of a crystal at the sites that Lattice.take returned, where there is room for them. How many
         that are only the GPU knows: the outcome has them `arriving`."""
         wanted = sites.shape[1]
@@ -48,19 +49,23 @@ class ParticleEditor:
         if room == 0:
             return Outcome(wanted, 0, self._full() if wanted else "")
         pos, free = spawner.lattice_places(lattice, sites[:, :room], self.engine.particles, self.engine.kernels)
-        self.spawn(pos, vel_mult, charge, free)
+        self.spawn(pos, vel_mult, charge, free, drift)
         return Outcome(wanted, -1, "" if room == wanted else self._full(), Readback(free.sum()))
 
     def spawn(self, pos: torch.Tensor, vel_mult: float = 0.0, charge: str = "+",
-              wanted: torch.Tensor | None = None) -> tuple[int, int]:
+              wanted: torch.Tensor | None = None, drift: tuple[float, float] = (0.0, 0.0)) -> tuple[int, int]:
         """
         Add particles at (n, 2) positions, no more than free_slots() allows, with vel_mult times the potential's thermal
-        speed. wanted: a bool mask of those to add, for example the ones on the mesh. Returns their (start, end) range;
+        speed. drift: a velocity that all of them have besides. wanted: a bool mask of those to add, for example the ones on the
+        mesh. Returns their (start, end) range;
         unwanted ones are in it, but parked, where the steps park particles.
         """
         count, engine = len(pos), self.engine
         speed = engine.potential.thermal_speed(engine.force_params, engine.live_count + count) * vel_mult
-        return self.add(pos, spawner.thermal_velocities(count, speed, engine.device), self.new_masses(count, charge), wanted)
+        vel = spawner.thermal_velocities(count, speed, engine.device)
+        if drift != (0.0, 0.0):
+            vel += const_tensor(drift, vel.device, vel.dtype)
+        return self.add(pos, vel, self.new_masses(count, charge), wanted)
 
     def add(self, pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor,
             wanted: torch.Tensor | None = None) -> tuple[int, int]:

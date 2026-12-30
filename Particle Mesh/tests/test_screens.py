@@ -183,6 +183,7 @@ def test_every_row_of_the_tables_can_be_reached(interface):
             ui.session.engine.set_potential(potential)
             ui.session.engine.pressure_model = model
             ui.session.controls.tool = tool
+            ui.session.controls.shape = "line" if model == "none" else "disk"      # which can be turned
             ui.inspector.folded.clear()
             for panel in follow(ui):
                 for widget in panel.widgets:
@@ -234,6 +235,7 @@ def test_no_card_lies_on_another_and_no_text_is_cut(interface, monkeypatch, solv
     for potential, tool in itertools.product(registry.POTENTIALS, TOOLS):
         engine.set_potential(potential)
         ui.session.controls.tool = tool
+        ui.session.controls.shape = "block" if potential == "coulomb" else "disk"       # the longest cards
         for ui.session.controls.ui_open, opened in ((True, {"details", "options"}), (True, set()), (False, set())):
             ui._parts.opened = opened
             panels = follow(ui)

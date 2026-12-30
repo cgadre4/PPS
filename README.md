@@ -49,7 +49,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Shift + drag a slider | **Fine steps** |
 | Double click a slider | **Back to its default** |
 | Click its number | **Type a value** |
-| 1 | **Paint**. Click: one disk of particles. Hold or drag: spray more (Spray rate, disks per second) |
+| 1 | **Paint**. Click: one disk of particles, or a ring, a block, a line or a cloud. Hold or drag: spray more (Spray rate, disks per second) |
 | 2 | **Erase**. For the left button, too |
 | 3 | **Picture**. Click: a picture made of particles, more of them where it is brighter. Its settings are the file, how high it is on the screen, and particles per pixel |
 | 4 | **Move view**. The left button pans |
@@ -57,6 +57,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | 6 | **Repel**. Blows everything under the brush away |
 | 7 | **Swirl**. Turns everything under the brush into a whirl, to the left or to the right |
 | 8 | **Grab**. What is under the brush moves with your hand, and keeps that speed when you let go. Or it comes to rest there |
+| 9 | **Throw**. Drag and let go: what the brush adds flies off that way, the faster the longer the drag. Or hold to pour a stream |
 | Space | **Pause**. Stop the time, or let it go on. You can paint and erase meanwhile |
 | N, . | **One step**. Pause, and go on by a single step |
 | -, J | **Slower**. Smaller time steps |

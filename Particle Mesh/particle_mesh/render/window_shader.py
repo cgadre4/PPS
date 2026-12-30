@@ -16,7 +16,7 @@ The first two come from the GPU, the others from the CPU. render/compose.py does
 import math
 
 from particle_mesh.render import spirv
-from particle_mesh.render.ring import RingNumbers
+from particle_mesh.render.ring import ARROW, PIECE, TURNED, RingNumbers
 from particle_mesh.render.spirv import Code, Value
 
 TILE = 8                                # pixels
@@ -216,12 +216,18 @@ def _to_ring(code, away, pixel, ring):
         x, y, across, up = x - x0, y - y0, x1 - x0, y1 - y0
         part = call("clamp", "float", (x * across + y * up) / (across * across + up * up), 0.0, 1.0)
         return call("length", "float", join("vec2", x - across * part, y - up * part))
+    def points(names):
+        return [fine(getattr(ring, name)) for name in names]
     from_middle = pixel - join("vec2", fine(ring.x), fine(ring.y))
     radius, length = fine(ring.radius), call("length", "float", from_middle)
     away.set(call("abs", "float", length - radius))
     with code.when(ring.height.is_set()):
-        apart = call("abs", "vec2", from_middle)
+        dx, dy = from_middle[0], from_middle[1]
+        right, up = (number.to_float() / float(TURNED) for number in (ring.turn_x, ring.turn_y))
+        apart = call("abs", "vec2", join("vec2", dx * right + dy * up, dy * right - dx * up))
         away.set(call("abs", "float", call("max", "float", apart[0] - radius, apart[1] - fine(ring.height))))
+    with code.when(ring.hole.is_set()):
+        away.set(call("least", "float", away.get(), call("abs", "float", length - fine(ring.hole))))
     with code.when(ring.copies.is_set()):
         # The copy that is nearest is where the first one would be, after a turn by whole steps
         step = code.const("float", 2.0 * math.pi) / ring.copies.to_float()
@@ -229,11 +235,10 @@ def _to_ring(code, away, pixel, ring):
         angle = angle - call("roundEven", "float", angle / step) * step
         out, on = length * call("cos", "float", angle) - radius, length * call("sin", "float", angle)
         out = out + (call("abs", "float", out) - out) * ring.both.to_float()
-        away.set(call("least", "float", away.get(), to_piece(out, on, *map(fine, ring[6:10]))))
+        away.set(call("least", "float", away.get(), to_piece(out, on, *points(PIECE))))
     with code.when(ring.arrow.is_set()):
-        tip = fine(ring.tip_x), fine(ring.tip_y)
-        middle = code.const("float", 0.0)
-        for start in (middle, middle), tuple(map(fine, ring[13:15])), tuple(map(fine, ring[15:17])):
+        middle, (*tip, left_x, left_y, right_x, right_y) = code.const("float", 0.0), points(ARROW)
+        for start in (middle, middle), (left_x, left_y), (right_x, right_y):
             away.set(call("least", "float", away.get(), to_piece(from_middle[0], from_middle[1], *start, *tip)))
 
 

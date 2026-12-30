@@ -6,7 +6,8 @@ import torch
 
 from fakes import LMB, PANEL, FakeClock, FakeHook, Hands
 from particle_mesh.kernels.interface import NO_FORCE
-from particle_mesh.ui import commands
+from particle_mesh.physics import emitters
+from particle_mesh.ui import brush, commands
 from particle_mesh.ui.kit.events import KeyPress
 from support import add_disk, depths, make_session
 
@@ -218,3 +219,154 @@ def test_the_strength_and_an_empty_world(hand):
     h.frame(())
     h.drag()
     assert h.levels == level and h.engine.tool_force == NO_FORCE
+
+
+# ---- throwing and pouring
+
+def world(h, place):
+    camera = h.session.camera
+    return camera.screen_to_world(place[0] * camera.width, place[1] * camera.height)
+
+
+@pytest.fixture
+def thrower(hand):
+    """Nothing in the world, and a brush that adds a few hundred particles."""
+    def make(solver="pm", potential="gravity", **controls):
+        h = hand("throw", solver, count=0)
+        h.engine.set_potential(potential)
+        for key, value in {"radius": 60.0, "spawn_density": 0.05, **controls}.items():
+            setattr(h.session.controls, key, value)
+        return h
+    return make
+
+
+@BOTH
+@pytest.mark.parametrize("shape", emitters.SHAPES)
+def test_a_throw_flies_the_way_it_was_dragged(thrower, solver, shape):
+    h = thrower(solver, shape=shape)
+    count = brush.count(h.session)
+    h.drag(4, SCENE, ASIDE)
+    assert h.engine.num_active == 0 and h.levels == 0           # nothing before the release
+    ring, camera = h.hands.canvas.ring, h.session.camera
+    assert ring.centre == pytest.approx((SCENE[0] * camera.width, (1.0 - SCENE[1]) * camera.height), abs=0.6)
+    assert ring.arrow == pytest.approx(((ASIDE[0] - SCENE[0]) * camera.width, (SCENE[1] - ASIDE[1]) * camera.height), abs=0.6)
+    h.frame(())
+    engine = h.engine
+    assert engine.num_active == count and h.levels == 1 and h.hands.canvas.ring.arrow is None
+    middle = torch.tensor(world(h, SCENE), device=engine.device)
+    assert float((engine.pos[:count] - middle).norm(dim=1).max()) < 1.2 * 60.0 / camera.zoom
+    mean = engine.vel[:count].mean(dim=0)
+    wanted = [(b - a) / (60.0 / camera.zoom) * engine.potential.speed_scale(engine.force_params, count)
+              for a, b in zip(world(h, SCENE), world(h, ASIDE), strict=True)]
+    assert mean.tolist() == pytest.approx(wanted, abs=0.1 * math.hypot(*wanted))
+    # What is round turns besides, clockwise. A bar does not
+    off, own = engine.pos[:count] - engine.pos[:count].mean(dim=0), engine.vel[:count] - mean
+    spin = float((off[:, 0] * own[:, 1] - off[:, 1] * own[:, 0]).mean())
+    if emitters.SHAPES[shape].turns:
+        assert spin < 0.0
+    else:
+        assert float(own.norm(dim=1).mean()) < 0.1 * math.hypot(*wanted)
+    h.session.undo()
+    assert engine.num_active == 0
+
+
+@pytest.mark.parametrize("mode", ["once", "stream"])
+def test_a_drag_without_a_direction_throws_nothing_and_says_how(thrower, mode):
+    h = thrower(throw=mode)
+    h.frame({LMB}, SCENE, frames=5)
+    h.frame(())
+    assert h.engine.num_active == 0 and h.levels == 0 and "drag" in h.session.notices.current.text.lower()
+
+
+def test_a_throw_that_is_cancelled_or_ends_over_a_card(thrower):
+    h = thrower()
+    h.drag(4)
+    h.frame(key="escape")
+    h.frame(())
+    assert h.engine.num_active == 0 and h.levels == 0
+    h.drag(4)
+    h.frame({LMB}, PANEL)
+    h.frame(())
+    assert h.engine.num_active > 0 and h.levels == 1            # as it was aimed when it left the scene
+
+
+def test_atoms_fly_as_a_crystal_and_cannot_be_poured(thrower):
+    h = thrower(potential="lennard_jones", radius=150.0, throw="stream", shape="ring")
+    is_on, can = (lambda key: commands.COMMANDS[key].active(h.session)), (lambda key: commands.COMMANDS[key].enabled(h.session))
+    assert not can("throw.stream") and is_on("throw.once") and not can("shape.ring") and is_on("shape.disk")
+    h.session.controls.spawn_vel = 0.0
+    h.drag(4)
+    h.frame(())
+    there = h.engine.pos[:h.engine.num_active, 0] > 0.0
+    vel = h.engine.vel[:h.engine.num_active][there]
+    assert len(vel) > 5 and float(vel.mean(dim=0)[0]) > 0.0
+    assert float(vel.std(dim=0).max()) < 0.2 * float(vel.norm(dim=1).mean())
+
+
+@BOTH
+def test_a_stream_pours_while_it_is_held(thrower, solver):
+    h = thrower(solver, throw="stream", spawn_rate=20.0, spawn_density=0.02)
+    rate, frames = 20.0 * brush.count(h.session), 40
+    h.frame({LMB}, SCENE)
+    h.frame({LMB}, ASIDE, frames=frames)
+    dt, engine = h.session.step_dt, h.engine
+    assert engine.num_active == pytest.approx(rate * dt * frames, abs=2) and h.levels == 1
+    direction = [b - a for a, b in zip(world(h, SCENE), world(h, ASIDE), strict=True)]
+    vel = engine.vel[:engine.num_active].mean(dim=0).tolist()
+    across = vel[0] * direction[1] - vel[1] * direction[0]
+    assert h.hands.canvas.ring.radius == pytest.approx(brush.MOUTH * 60.0)
+    assert not any(commands.COMMANDS[f"shape.{key}"].enabled(h.session) for key in emitters.SHAPES)
+    assert abs(across) < 0.2 * math.hypot(*vel) * math.hypot(*direction) and vel[0] > 0.0
+    # Paused it is dry, and one step gives what belongs to one
+    h.session.playback.toggle()
+    n = engine.num_active
+    h.frame({LMB}, frames=5)
+    assert engine.num_active == n
+    h.frame({LMB}, key="n")
+    assert engine.num_active == pytest.approx(n + rate * dt, abs=1.01)
+    h.frame(())
+    assert h.levels == 1
+    h.session.undo()
+    assert engine.num_active == 0
+
+
+def test_a_stream_runs_dry_when_the_world_is_full(make_engine):
+    engine = make_engine(0, "nbody", nbody_max_particles=300)
+    h = Hand(engine, "throw")
+    for key, value in {"radius": 60.0, "throw": "stream", "spawn_rate": 1000.0}.items():
+        setattr(h.session.controls, key, value)
+    h.frame({LMB}, SCENE)
+    h.frame({LMB}, ASIDE, frames=30)
+    assert engine.num_active == engine.capacity() == 300
+    assert h.session.notices.current.level == "warning" and h.levels == 1
+    h.session.engine.editor.remove_particles(*world(h, ASIDE), 1000.0)
+    h.frame({LMB}, frames=5)
+    h.frame(())                                         # it has ended with that, and nothing is thrown instead
+    assert engine.num_active < 300
+
+
+def test_a_stamp_is_one_however_long_it_is_held(hand):
+    h = hand("paint", count=0)
+    commands.run(h.session, "paint.stamp")
+    h.session.controls.spawn_density = 0.05
+    h.drag(20)
+    count = brush.count(h.session)
+    assert h.engine.num_active == count and h.levels == 1
+    commands.run(h.session, "paint.spray")
+    h.frame(())
+    h.drag(20)
+    assert h.engine.num_active > 2 * count and h.levels == 2
+
+
+def test_a_line_lies_as_its_angle_says(hand):
+    h = hand("paint", count=0)
+    commands.run(h.session, "shape.line")
+    h.session.set_param("brush_angle", 30.0)
+    h.session.playback.toggle()
+    h.frame((), ASIDE)
+    h.frame({LMB}, SCENE)
+    off = h.engine.pos[:h.engine.num_active] - h.engine.pos[:h.engine.num_active].mean(dim=0)
+    along = torch.atan2((2.0 * off[:, 0] * off[:, 1]).mean(), (off[:, 0] ** 2 - off[:, 1] ** 2).mean()) / 2.0
+    assert math.degrees(float(along)) == pytest.approx(30.0, abs=1.0)
+    ring = h.hands.canvas.ring
+    assert math.degrees(ring.angle) == pytest.approx(30.0) and ring.radius > 10.0 * ring.half_height > 0.0

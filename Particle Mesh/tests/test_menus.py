@@ -132,7 +132,7 @@ def test_the_brush_says_what_nbody_takes(make_engine):
     limit, session = disk_limit(engine), make_session(engine)
     session.controls.radius, session.controls.spawn_density = 1000.0, 2.0
     assert limit == engine.capacity() // 20 and Stroke(engine, 100.0, 10 ** 6).count_per_disk == limit
-    assert stamp(session) == f"N-body: a disk is at most {limit:,} particles"
+    assert stamp(session) == f"N-body: a stamp has at most {limit:,} particles"
     assert brush_count(session) == f"{format_number(limit)} particles"
     engine = make_engine(100)
     session = make_session(engine)

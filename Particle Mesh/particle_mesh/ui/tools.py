@@ -2,23 +2,27 @@
 What the left button does in the scene, as one table. A new tool is a new row: its command, its key, the help and its place
 on the screen follow from that. ui.tool_uses has what each of them does.
 """
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import NamedTuple
 
+from particle_mesh.physics.emitters import SHAPES, half_length
 from particle_mesh.physics.force_tools import FORCE_TOOLS
-from particle_mesh.ui import readouts
+from particle_mesh.ui import brush, readouts
 from particle_mesh.ui.menus import PICTURE_MENU, MenuGroup
 from particle_mesh.ui.session import Session
-from particle_mesh.ui.tool_uses import EraseUse, ForceUse, PaintUse, PictureUse, ToolUse
+from particle_mesh.ui.tool_uses import EraseUse, ForceUse, PaintUse, PictureUse, ThrowUse, ToolUse
 
 
 class Outline(NamedTuple):
-    """A rectangle around the pointer in the place of a ring."""
+    """What is drawn around the pointer in the place of a circle as large as the brush."""
     width: float                        # screen pixels
-    height: float
+    height: float                       # 0: a circle of this width. Else a rectangle
     at: tuple[float, float] | None = None       # world units: it stays there instead of following the pointer
+    angle: float = 0.0                  # of a rectangle, radians counterclockwise
+    hole: float = 0.0                   # radius of a second circle inside
 
 
 @dataclass(frozen=True)
@@ -32,6 +36,7 @@ class Tool:
     use: Callable[[Session], ToolUse] | None        # None: the left button moves the view
     params: tuple[str, ...] = ()                    # rows of params.PARAMS that belong to it
     choices: tuple[tuple[str, ...], ...] = ()       # groups of commands that belong to it, each a choice or a switch
+    leads: int = 0                                  # so many of the choices stand before the parameters
     size: str | None = "brush_radius"               # the parameter that Ctrl + right drag changes. None: it has no size
     note: Callable[[Session], str] = lambda session: ""     # what to know about it now, in a sentence
     adds: Callable[[Session], str] | None = None    # how many particles one use adds. None: it adds none
@@ -54,6 +59,19 @@ def _picture_outline(session):
     return size and Outline(*size)
 
 
+def _shape_outline(session):
+    """Of the stamp that the brush would add, or of the nozzle."""
+    controls, shape = session.controls, brush.shape(session)
+    across = 2.0 * controls.radius * (brush.MOUTH if brush.has_nozzle(session) else 1.0)
+    if shape.half_width == 0.0:
+        return Outline(across, 0.0, hole=shape.hole * controls.radius)
+    return Outline(across * half_length(shape.half_width), across * shape.half_width, angle=math.radians(controls.brush_angle))
+
+
+def _throw_note(session):
+    return _needs_time(session) if brush.pours(session) else readouts.stamp(session)
+
+
 def _needs_time(session):
     """For a tool that acts on what moves."""
     return "Works while the simulation runs. N goes on by one step" if session.playback.paused else ""
@@ -66,12 +84,15 @@ def _pusher(key, label, digit, use, mark, choices=(), ring="accent", help=""):
                 note=_needs_time, ring=ring, mark=mark)
 
 
+_SHAPES = tuple(f"shape.{key}" for key in SHAPES)
+_CHARGES = "charge.plus", "charge.minus", "charge.mixed"
+
 # In the order of their keys
 TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
-    Tool("paint", "Paint", "A click adds a disk of particles. Hold or drag to spray more", "spray", "1", 0, PaintUse,
-         params=("brush_radius", "spawn_velocity", "spawn_density", "spawn_rate"),
-         choices=(("spawn_mode",), ("charge.plus", "charge.minus", "charge.mixed")), note=readouts.stamp,
-         adds=readouts.brush_count),
+    Tool("paint", "Paint", "A click adds a disk of particles, or another shape. Hold or drag to spray more", "spray", "1", 0,
+         PaintUse, params=("brush_radius", "brush_angle", "spawn_velocity", "spawn_density", "spawn_rate"),
+         choices=(_SHAPES, ("paint.spray", "paint.stamp"), ("spawn_mode",), _CHARGES), leads=1, note=readouts.stamp,
+         adds=readouts.brush_count, outline=_shape_outline),
     Tool("erase", "Erase", "Remove all particles under the brush. The right button does this with every tool", "erase", "2",
          0, EraseUse, params=("brush_radius",), ring="danger"),
     Tool("picture", "Picture", "A click puts a picture there, made of particles: more of them where it is brighter", "image",
@@ -88,6 +109,11 @@ TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
     _pusher("drag", "Grab", "8", lambda session: ForceUse(session, session.controls.grab), lambda session: "",
             choices=(("grab.drag", "grab.calm"),), ring="hold",
             help="What is under the brush moves with your hand, or comes to rest there"),
+    Tool("throw", "Throw", "Drag and let go: a disk or another shape flies off that way, the faster the longer the drag. Or hold "
+         "to pour a stream", "throw", "9", 2, ThrowUse,
+         params=("brush_radius", "brush_angle", "spawn_velocity", "spawn_density", "spawn_rate"),
+         choices=(("throw.once", "throw.stream"), _SHAPES, _CHARGES), leads=2, note=_throw_note, adds=readouts.brush_count,
+         outline=_shape_outline),
 )})
 # What the right button does, whatever the tool is
 ERASER = "erase"

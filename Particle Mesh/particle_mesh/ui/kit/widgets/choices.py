@@ -148,6 +148,13 @@ class IconTiles(Segmented):
         c.text(x, box.bottom - 13, option.label, "caption", color, "c", room=box.w - self.MARGIN)
 
 
+class IconSegments(Segmented):
+    """Icons alone, for a row of shapes: a tooltip has their names."""
+
+    def _draw_option(self, c: Ctx, box: Rect, option: Action, active: bool, lit: bool, on: bool) -> None:
+        c.icon(*box.centre, option.icon, 20, T.ACCENT if active and on else self._ink(active, lit, on))
+
+
 class Swatches(Choice):
     """Colour ramps in rows of `columns`, the active one ringed."""
     spill = 4

@@ -12,6 +12,7 @@ CROSS = 0.55, 4.0, 12.0
 HEAD = 0.3, 9.0, 26.0           # of an arrow: a share of its length
 HEAD_ANGLE = math.radians(35.0)
 TICKS, CHEVRONS = 12, 3         # how many around the circle
+TURNED = 1 << 14                # the length of a direction in whole numbers
 RING_REACH = TICK[2]            # so far out from the circle a mark goes at most
 
 
@@ -20,18 +21,23 @@ class Ring(NamedTuple):
     centre: tuple[float, float]             # screen pixels, y down
     radius: float
     color: tuple[int, int, int]             # sRGB, 0 to 255
-    half_height: float = 0.0                # not 0: a rectangle, twice this high and twice `radius` wide
+    half_height: float = 0.0                # not 0: a rectangle, twice this high and twice `radius` wide...
+    angle: float = 0.0                      # ...which is turned by so many radians, counterclockwise
+    hole: float = 0.0                       # not 0: the radius of a second circle inside of the first one
     mark: str = ""                          # of a circle, a key of MARKS. "": none
     arrow: tuple[float, float] | None = None        # from the centre to there, in screen pixels, y down
 
 
 class RingNumbers(NamedTuple):
-    """A ring for a shader, with y up, all but copies, both and arrow in sixteenths of a pixel. A piece of a mark goes from
-    (start_out, start_on) to (end_out, end_on): how far out from the circle, and how far along it, counterclockwise."""
+    """A ring for a shader, with y up, all but copies, both, arrow and the direction in sixteenths of a pixel. A piece of a mark
+    goes from (start_out, start_on) to (end_out, end_on): how far out from the circle, and how far along it, counterclockwise."""
     x: int
     y: int
     radius: int
-    height: int                 # 0: a circle
+    height: int                 # 0: a circle. Else a rectangle...
+    turn_x: int = TURNED        # ...whose width goes in this direction
+    turn_y: int = 0
+    hole: int = 0               # the radius of the inner circle. 0: there is none
     copies: int = 0             # of the mark around the circle. 0: there is none
     both: int = 0               # 1: it is there on both sides of the circle
     start_out: int = 0
@@ -45,6 +51,11 @@ class RingNumbers(NamedTuple):
     left_y: int = 0
     right_x: int = 0
     right_y: int = 0
+
+
+# Which of them are the ends of the piece, and the points of the arrow
+PIECE = RingNumbers._fields[RingNumbers._fields.index("start_out"):][:4]
+ARROW = RingNumbers._fields[RingNumbers._fields.index("tip_x"):]
 
 
 def _within(limits, size):
@@ -79,10 +90,11 @@ def numbers(ring: Ring, screen_h: int) -> RingNumbers:
     def fine(*lengths):
         return tuple(round(16 * length) for length in lengths)
     x, y = ring.centre
-    found = RingNumbers(*fine(x, screen_h - y, ring.radius, ring.half_height))
+    found = RingNumbers(*fine(x, screen_h - y, ring.radius, ring.half_height), round(TURNED * math.cos(ring.angle)),
+                        round(TURNED * math.sin(ring.angle)), *fine(ring.hole))
     if ring.mark and not ring.half_height:
         copies, both, *ends = MARKS[ring.mark](ring.radius)
-        found = found._replace(copies=copies, both=both, **dict(zip(RingNumbers._fields[6:10], fine(*ends), strict=True)))
+        found = found._replace(copies=copies, both=both, **dict(zip(PIECE, fine(*ends), strict=True)))
     if ring.arrow is not None and (length := math.hypot(*ring.arrow)) >= 1.0:
         across, up = ring.arrow[0], -ring.arrow[1]
         back = math.atan2(-up, -across)
@@ -90,5 +102,5 @@ def numbers(ring: Ring, screen_h: int) -> RingNumbers:
         points = [across, up]
         for angle in back - HEAD_ANGLE, back + HEAD_ANGLE:
             points += [across + size * math.cos(angle), up + size * math.sin(angle)]
-        found = found._replace(arrow=1, **dict(zip(RingNumbers._fields[11:], fine(*points), strict=True)))
+        found = found._replace(arrow=1, **dict(zip(ARROW, fine(*points), strict=True)))
     return found

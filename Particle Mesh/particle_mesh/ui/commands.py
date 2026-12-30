@@ -10,12 +10,13 @@ from types import MappingProxyType
 
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS
 from particle_mesh.physics import registry
+from particle_mesh.physics.emitters import SHAPES
 from particle_mesh.physics.scene_table import SCENES, refusal
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import EASE_SECONDS
 from particle_mesh.render.palettes import PALETTES
 from particle_mesh.settings import UI_SCALES
-from particle_mesh.ui import tools
+from particle_mesh.ui import brush, tools
 from particle_mesh.ui.scale import fitting_scale
 from particle_mesh.ui.session import Session
 
@@ -27,11 +28,19 @@ CHARGES_ONLY = "Only with charges (Coulomb)"
 # What a choice among a few words sets: the attribute of ui.state.Controls, what it is about, its group in the help, and by value
 # its name and its help
 _WORDS = (
+    ("paint", "Held brush", "Brush", {"spray": ("Spray", "A held brush adds more and more"),
+                                      "stamp": ("Stamp", "A click adds one stamp, however long it is held")}),
+    ("throw", "Throw", "Brush", {"once": ("Once", "One stamp flies off when you let go"),
+                                 "stream": ("Stream", "A nozzle pours for as long as you hold it, to where you drag")}),
     ("whirl", "Swirl", "Tools", {"left": ("Left", "Everything turns against the clock"),
                                  "right": ("Right", "Everything turns with the clock")}),
     ("grab", "Grab", "Tools", {"drag": ("Follow", "What is under the brush moves with your hand, and keeps that speed"),
                                "calm": ("Calm down", "What is under the brush comes to rest")}),
 )
+
+
+# Those that are not what is set, but what comes of it
+_IN_USE = {"throw": lambda session: "stream" if brush.pours(session) else "once"}
 
 
 def always(session: Session) -> bool:
@@ -221,11 +230,21 @@ def _choices():
                       active=lambda s, sign=sign: s.controls.brush_charge == sign,
                       enabled=lambda s: s.engine.potential.uses_charge, refusal=CHARGES_ONLY,
                       short={"-": "\u2212"}.get(sign, sign.capitalize()))
+    for key, shape in SHAPES.items():
+        yield Command(f"shape.{key}", f"Shape: {shape.label.lower()}", "Brush", shape.help,
+                      run=lambda s, key=key: setattr(s.controls, "shape", key),
+                      active=lambda s, key=key: brush.shape(s).key == key,
+                      enabled=lambda s, key=key: not brush.has_nozzle(s) and (key == "disk" or not brush.no_shape(s)),
+                      refusal=brush.no_shape,
+                      short=shape.label)
     for attribute, about, group, words in _WORDS:
+        now = _IN_USE.get(attribute, lambda s, a=attribute: getattr(s.controls, a))
         for word, (name, help) in words.items():
             yield Command(f"{attribute}.{word}", f"{about}: {name.lower()}", group, help,
                           run=lambda s, a=attribute, word=word: setattr(s.controls, a, word),
-                          active=lambda s, a=attribute, word=word: getattr(s.controls, a) == word, short=name)
+                          active=lambda s, now=now, word=word: now(s) == word, short=name,
+                          enabled=lambda s, id=f"{attribute}.{word}": id != "throw.stream" or not s.engine.potential.crowded,
+                          refusal="These atoms keep their distance and cannot be poured")
     for multiplier in PHYSICS_MULTIPLIERS:
         yield Command(f"physics.x{multiplier}", f"Physics x{multiplier}", "Resolution",
                       "Cells of the physics mesh, compared with the finest one: larger ones are faster",
@@ -276,7 +295,7 @@ def build() -> Mapping[str, Command]:
                 lambda s: s.sight.zoom_by(ZOOM_STEP, EASE_SECONDS)),
         Command("zoom_out", "Zoom out", "View", "Further away", lambda s: s.sight.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),
         Command("spawn_mode", "Even disks", "Brush", "Paint disks that are as dense at the edge as in the middle",
-                **_flip("engine", "uniform_spawn")),
+                **_flip("engine", "uniform_spawn"), enabled=lambda s: brush.shape(s).key == "disk", refusal="Only for disks"),
         Command("start_turning", "Start turning", "Picture", "The picture turns about its middle, as fast as its own weight asks "
                 "for", **_flip("controls", "start_turning"), enabled=lambda s: s.engine.potential.orbits,
                 refusal="Nothing turns under this force"),

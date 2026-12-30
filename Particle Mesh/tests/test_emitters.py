@@ -11,7 +11,6 @@ from support import DEVICE
 
 CENTRE, R = (900.0, 500.0), 120.0
 COUNT = 50_000
-NEW_ICONS = {"ring", "block", "line", "cloud"}          # still to be drawn
 
 
 def place(key, angle=0.0, count=COUNT, seed=0):
@@ -42,12 +41,26 @@ def assert_even(first, second):
 @pytest.mark.parametrize("key", SHAPES)
 def test_a_row_of_the_table(key):
     shape = SHAPES[key]
-    assert shape.key == key and 0 < len(shape.label) <= 20 and shape.help and shape.icon in ICONS.keys() | NEW_ICONS
+    assert shape.key == key and 0 < len(shape.label) <= 20 and shape.help and shape.icon in ICONS
     for angle in (0.0, 0.7):
         assert float(place(key, angle).norm(dim=1).max()) <= 1.0 + 1e-5
     assert torch.equal(place(key), place(key)) and not torch.equal(place(key), place(key, seed=1))
     assert place(key, count=0).shape == (0, 2)
     assert shape.place(5, CENTRE, R, 0.0, None, DEVICE).shape == (5, 2)
+
+
+@pytest.mark.parametrize("key", SHAPES)
+def test_the_area_is_that_of_the_outline(key):
+    """As seen by darts that are thrown at the square around it."""
+    shape, pos = SHAPES[key], place(key)
+    darts = torch.rand((200_000, 2), generator=torch.Generator().manual_seed(1), dtype=torch.float64) * 2.0 - 1.0
+    if shape.turns:
+        hits = (darts.norm(dim=1) <= 1.0) & (darts.norm(dim=1) >= shape.hole)
+        assert float(pos.norm(dim=1).min()) >= shape.hole - 1e-5
+    else:
+        hits = (darts[:, 0].abs() <= emitters.half_length(shape.half_width)) & (darts[:, 1].abs() <= shape.half_width)
+        assert float(pos[:, 1].abs().max()) <= shape.half_width + 1e-5
+    assert 4.0 * float(hits.double().mean()) == pytest.approx(shape.area, rel=0.03)
 
 
 @pytest.mark.parametrize("key", ["disk", "ring", "cloud"])

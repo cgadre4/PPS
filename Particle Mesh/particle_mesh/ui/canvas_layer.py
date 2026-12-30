@@ -181,20 +181,24 @@ class CanvasLayer:
                 return
         resizes = gesture is Gesture.SIZE and tool.size is not None
         hidden = gesture in (Gesture.PAN, Gesture.ZOOM) or not (self._moved and over_scene)
-        stays = outline is not None and outline.at is not None
+        aim = getattr(self._use, "aim", None)
+        at = outline.at if aim is None and outline is not None else aim
+        stays = at is not None
         if tool.ring is None or (hidden and not resizes and not stays):
             return
         # It stays where a resize began, so that its size can be judged against the scene instead of chasing the cursor
         x, y = self._anchor if resizes else (self._state.x, self._state.y)
         if stays:
-            x, y = (outline.at[0] - camera.cam_x) * camera.zoom, camera.height - (outline.at[1] - camera.cam_y) * camera.zoom
+            x, y = (at[0] - camera.cam_x) * camera.zoom, camera.height - (at[1] - camera.cam_y) * camera.zoom
         refused = tool.adds is not None and (self.session.refused or self.session.engine.editor.is_full)
-        half_width, half_height = (outline.width / 2, outline.height / 2) if outline else (size, 0.0)
-        self.ring = Ring((x, y), half_width, RING_COLORS["warning" if refused else tool.ring], half_height,
-                         tool.mark(self.session))
+        half_width, half_height, angle, hole = (
+            (outline.width / 2, outline.height / 2, outline.angle, outline.hole) if outline else (size, 0.0, 0.0, 0.0))
+        self.ring = Ring((x, y), half_width, RING_COLORS["warning" if refused else tool.ring], half_height, angle, hole,
+                         tool.mark(self.session), (self._state.x - x, self._state.y - y) if aim is not None else None)
         if resizes:
+            below = half_width * abs(math.sin(angle)) + half_height * math.cos(angle) if half_height else half_width
             words = [ParamValue(self.session, tool.size).text(size), *([tool.adds(self.session)] if tool.adds else [])]
-            self.tag = ", ".join(words), x, y + (half_height or size) + TAG_GAP * camera.height
+            self.tag = ", ".join(words), x, y + below + TAG_GAP * camera.height
 
     def _go_on(self, spot, seconds):
         """The tool at work. It begins as soon as the pointer is over the scene, and rests while it is not."""

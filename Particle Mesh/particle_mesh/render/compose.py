@@ -11,7 +11,7 @@ import torch
 import torch.nn.functional as F
 
 from particle_mesh.render import window_shader as W
-from particle_mesh.render.ring import RING_REACH, Ring, numbers
+from particle_mesh.render.ring import ARROW, PIECE, RING_REACH, TURNED, Ring, numbers
 from particle_mesh.render.ui_tiles import Dirty
 from particle_mesh.runtime.device import host_buffer
 
@@ -129,26 +129,31 @@ def _over(color, image):
 def _draw_ring(color, ring, height):
     """A light line on a darker, wider one: see render/ring.py."""
     given = numbers(ring, height)
-    fine = [number / 16 for number in given]
-    x, y, radius, up = fine[:4]
+    x, y, radius, up, hole = (getattr(given, name) / 16 for name in ("x", "y", "radius", "height", "hole"))
+    piece, arrow = ([getattr(given, name) / 16 for name in names] for names in (PIECE, ARROW))
+    halves = (math.hypot(radius, up),) * 2 if up else (radius, radius)
     reach, rim = RING_REACH if given.copies else 0.0, W.HALO_WIDTH / 2 + 1.0
     spans = []
-    for at, half, arrow, size in zip((x, y), (radius, up or radius), (fine[11::2], fine[12::2]), color.shape[:2], strict=True):
-        first, last = min(-half - reach, *arrow) - rim, max(half + reach, *arrow) + rim
+    for at, half, points, size in zip((x, y), halves, (arrow[::2], arrow[1::2]), color.shape[:2], strict=True):
+        first, last = min(-half - reach, *points) - rim, max(half + reach, *points) + rim
         spans.append(slice(max(int(at + first), 0), max(min(int(at + last) + 1, size), 0)))
     dx, dy = (torch.arange(span.start, max(span.stop, span.start), device=color.device) + 0.5 - at
               for span, at in zip(spans, (x, y), strict=True))
     dx, length = dx[:, None], torch.hypot(dx[:, None], dy)
-    away = (torch.maximum(dx.abs() - radius, dy.abs() - up) if up else length - radius).abs()
+    right, higher = given.turn_x / TURNED, given.turn_y / TURNED
+    away = (torch.maximum((dx * right + dy * higher).abs() - radius, (dy * right - dx * higher).abs() - up)
+            if up else length - radius).abs()
+    if hole:
+        away = torch.minimum(away, (length - hole).abs())
     if given.copies:
         step = 2.0 * math.pi / given.copies
         angle = torch.atan2(dy, dx + W.NO_ANGLE)
         angle = angle - torch.round(angle / step) * step
         out, on = length * torch.cos(angle) - radius, length * torch.sin(angle)
-        away = torch.minimum(away, _to_piece(out.abs() if given.both else out, on, *fine[6:10]))
+        away = torch.minimum(away, _to_piece(out.abs() if given.both else out, on, *piece))
     if given.arrow:
-        for start in (0.0, 0.0), fine[13:15], fine[15:17]:
-            away = torch.minimum(away, _to_piece(dx, dy, *start, *fine[11:13]))
+        for start in (0.0, 0.0), arrow[2:4], arrow[4:6]:
+            away = torch.minimum(away, _to_piece(dx, dy, *start, *arrow[:2]))
     line, halo = ((width / 2 - away).clamp_(0.0, 1.0)[..., None].to(color.dtype) for width in (W.RING_WIDTH, W.HALO_WIDTH))
     part = color[spans[0], spans[1]]
     part.mul_(1.0 - W.HALO * halo).mul_(1.0 - line)

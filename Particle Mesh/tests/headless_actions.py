@@ -69,6 +69,7 @@ from particle_mesh.app import build_app
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.kernels.interface import NO_FORCE, PARKED
 from particle_mesh.physics import registry
+from particle_mesh.physics.emitters import SHAPES
 from particle_mesh.physics.force_tools import FORCE_TOOLS
 from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.render.ui_tiles import TILE, UiTiles
@@ -418,6 +419,11 @@ def _reach(name):
     for section in list(UI.inspector.folded):                   # the walk folds them
         _open(f"unfold {section}", section)
     if tool := _tool_for(name):
+        if name == "brush_angle":                       # only for what is not round, which a crystal and a nozzle always are
+            if ENG.potential.crowded:
+                return None
+            press("a shape with an angle", "tool.paint", "shape.line")
+            tool = TOOLS["paint"]
         if APP.controls.tool != tool.key:
             press(tool.key, f"tool.{tool.key}")
         if place_of(UI, name) is None and UI.options.has_more and not UI.options.card.visible:
@@ -692,7 +698,7 @@ def commands_by_widget():
                 expect(command.active(SESSION) == before, f"{id_} did not go back")
             if id_.startswith(("color.", "palette.", "render.")):
                 look(f"with {id_}")
-    first = ["potential.coulomb", "charge.plus", "whirl.left", "grab.drag",
+    first = ["potential.coulomb", "charge.plus", "whirl.left", "grab.drag", "shape.disk", "paint.spray", "throw.once",
              "tool.paint", "potential.gravity", "color.auto", "palette.ember", "render.x1",
              *["view_density", "physics.x1", "gas.none"] * PM, "scene.two_disks"]
     press("back to the start", *first, frames=SWITCHING)
@@ -713,7 +719,7 @@ def sliders_at_their_ends():
     own = {key for potential in registry.POTENTIALS.values() for key in potential.params} | GAS_PARAMS
     pictures = ["exposure", "contrast"]
     # brush_and_zoom, time_and_strokes, place_pictures, tools_in_hand
-    elsewhere = {"brush_radius", "spawn_rate", "picture_size", "tool_strength", *pictures}
+    elsewhere = {"brush_radius", "spawn_rate", "picture_size", "tool_strength", "brush_angle", *pictures}
     shared = [key for key in SETTINGS.params if key not in own | elsewhere]
     typed = {"uniform_gravity_angle"}               # a dial has no number to type into
     for kind, potential in registry.POTENTIALS.items():
@@ -960,12 +966,37 @@ def tools_in_hand():
             press(f"tool: undo {key}", "undo")
     _type_a_number("tool", "tool_strength")
     slide("tool: the usual strength", tool_strength="default")
+    _shapes_and_streams()
     for key in TOOLS:
         _over_the_cards_and_cancelled(key)
     press("tool: the first one", "tool.paint")
     tap("make room", 'c')
     paint("something to go on with")
     reset_view()
+
+
+def _shapes_and_streams():
+    """Each shape painted and thrown, those with an angle at every end of it, and what a nozzle pours."""
+    for shape in SHAPES:
+        tap("make room", 'c')
+        for key in ("paint", "throw"):
+            press(f"tool: {key} a {shape}", f"tool.{key}", f"shape.{shape}")
+            for end in ("min", "max", "default") if SHAPES[shape].half_width else ("",):
+                if end:
+                    slide(f"tool: {key} a {shape}, its angle {end}", brush_angle=end)
+                before = ENG.live_count
+                drag(f"tool: {key} a {shape} {end}", {LMB}, SCENE, (0.55, 0.6), 3)
+                expect(ENG.live_count > before, f"tool: {key} a {shape} {end}: there are no more than before")
+                look(f"tool: {key} a {shape} {end}")
+    press("tool: a line for its angle", "shape.line")
+    _type_a_number("tool", "brush_angle")
+    slide("tool: the usual angle", brush_angle="default")
+    press("tool: a disk again", "shape.disk", "throw.stream")
+    tap("make room", 'c')
+    drag("tool: pour", {LMB}, SCENE, (0.6, 0.6), 20)
+    expect(ENG.live_count > 0, "tool: nothing came out of the nozzle")
+    look("tool: pour")
+    press("tool: throw once", "throw.once")
 
 
 def _over_the_cards_and_cancelled(key):
@@ -1058,6 +1089,8 @@ def tour():
             _open(f"{at}: more settings of {key}", "options.more")
             expect(UI.options.card.visible, f"{at}: the other settings of {key} did not open")
             _open(f"{at}: fewer settings of {key}", "options.more")
+        if key == "throw":
+            tap(f"{at}: make room", 'c')
         before, corner = ENG.live_count, CAM.cam_x
         drag(f"{at}: use {key}", {LMB}, (0.45, 0.5), (0.5, 0.55))
         _until(f"{at}: use {key}", lambda: SESSION.pictures.placement is None)

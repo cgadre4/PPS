@@ -8,12 +8,16 @@ from typing import NamedTuple, Protocol
 import numpy as np
 
 from particle_mesh.kernels.interface import NO_FORCE
+from particle_mesh.physics.emitters import Stream, Throw
 from particle_mesh.physics.force_tools import FORCE_TOOLS
-from particle_mesh.physics.outcome import full
-from particle_mesh.physics.strokes import Stroke
-from particle_mesh.ui import readouts
+from particle_mesh.physics.outcome import OUTSIDE, full
+from particle_mesh.physics.strokes import Stroke, pour
+from particle_mesh.ui import brush, readouts
 from particle_mesh.ui.image_loader import Placement
 from particle_mesh.ui.session import Session
+
+SHORTEST_THROW = 4 / 1080       # of the window's height: a shorter drag has no direction
+STREAM_SPREAD = 0.15            # radians between the outer edges of what a nozzle pours
 
 
 class Spot(NamedTuple):
@@ -26,7 +30,8 @@ class Spot(NamedTuple):
 
 
 class ToolUse(Protocol):
-    """One use of a tool, from press to release: begin(), then move() in every frame, then end() or cancel()."""
+    """One use of a tool, from press to release: begin(), then move() in every frame, then end() or cancel(). One that is aimed
+    has the place where it began as `aim`, in world units: the ring stays there then, with an arrow to the pointer."""
 
     def begin(self, spot: Spot) -> None:
         """The button went down."""
@@ -43,25 +48,28 @@ class ToolUse(Protocol):
 
 
 class PaintUse:
-    """One disk at once, and more while the button is held (physics.strokes)."""
+    """One stamp at once, and more while the button is held (physics.strokes)."""
 
     def __init__(self, session: Session):
         self._session = session
         self._stroke = None
+        self._sprays = True
         self._recorded = False          # the history has the state from before
         self._away = False              # the brush was over a panel in the last frame
 
     def begin(self, spot: Spot) -> None:
         self._record(spot)
         controls = self._session.controls
-        count = max(1, int(math.pi * spot.screen_radius ** 2 * controls.spawn_density))
-        self._stroke = Stroke(self._session.engine, spot.radius, count, controls.spawn_vel, controls.brush_charge,
-                              controls.spawn_rate)
+        self._sprays = controls.paint == "spray"
+        self._stroke = Stroke(self._session.engine, spot.radius, brush.count(self._session), controls.spawn_vel,
+                              controls.brush_charge, controls.spawn_rate, *_stamp(self._session))
         outcome = self._stroke.begin(spot.x, spot.y)
         self._session.tell(outcome)
         self._session.watch(outcome)
 
     def move(self, spot: Spot | None, seconds: float) -> None:
+        if not self._sprays:
+            return
         if spot is not None:
             self._record(spot)
             if self._away:
@@ -76,9 +84,7 @@ class PaintUse:
     cancel = end
 
     def _record(self, spot):
-        """Beside the mesh and without any room nothing comes of it, and levels that change nothing would push the others
-        out of the history."""
-        if not self._recorded and _reaches(self._session, spot) and self._session.engine.editor.free_slots(1):
+        if not self._recorded and _has_room(self._session, spot):
             self._recorded = True
             self._session.record("paint")
 
@@ -182,6 +188,91 @@ class ForceUse:
         self._session.engine.tool_force = NO_FORCE
 
     cancel = end
+
+
+class ThrowUse:
+    """Drag and let go: a stamp flies off that way, from where the drag began. Or a nozzle there, which pours to where the hand is
+    for as long as the time goes on."""
+
+    def __init__(self, session: Session):
+        self._session = session
+        self._pours = brush.pours(session)
+        self._recorded = self._dry = False
+        self._stream: Stream | None = None
+        self._spot: Spot | None = None          # where the hand was last seen over the scene
+        self.aim: tuple[float, float] | None = None
+
+    def begin(self, spot: Spot) -> None:
+        self.aim, self._spot = (spot.x, spot.y), spot
+
+    def move(self, spot: Spot | None, seconds: float) -> None:
+        self._spot = spot or self._spot
+        if self._pours and not self._dry and spot is not None and self._session.playback.steps_now:
+            self._pour()
+
+    def end(self) -> None:
+        if self._pulled:
+            if not self._pours:
+                self._fly()
+        elif self._stream is None:
+            self._session.notices.say("Hold and drag: it pours to where you drag" if self._pours else
+                                      "Drag and let go: it flies that way, the faster the longer the drag")
+
+    def cancel(self) -> None:
+        pass
+
+    @property
+    def _pulled(self):
+        """Whether the drag is long enough to have a direction."""
+        camera = self._session.camera
+        return math.dist(self.aim, self._spot[:2]) * camera.zoom >= SHORTEST_THROW * camera.height
+
+    def _velocity(self):
+        engine = self._session.engine
+        typical = engine.potential.speed_scale(engine.force_params, engine.live_count + brush.count(self._session))
+        return Throw(self.aim, self._spot[:2], self._spot.radius).velocity(typical)
+
+    def _record(self, place):
+        if not self._recorded and _has_room(self._session, place):
+            self._recorded = True
+            self._session.record("stream" if self._pours else "throw")
+
+    def _fly(self):
+        session, controls = self._session, self._session.controls
+        self._record(self._spot._replace(x=self.aim[0], y=self.aim[1]))
+        stroke = Stroke(session.engine, self._spot.radius, brush.count(session), controls.spawn_vel, controls.brush_charge,
+                        controls.spawn_rate, *_stamp(session), self._velocity())
+        outcome = stroke.begin(*self.aim)
+        stroke.end()
+        session.tell(outcome)
+        session.watch(outcome)
+
+    def _pour(self):
+        """What comes out in the time that this frame simulates."""
+        if not self._pulled:
+            return
+        session, controls, radius = self._session, self._session.controls, brush.MOUTH * self._spot.radius
+        (vx, vy), rate = self._velocity(), controls.spawn_rate * brush.count(session)
+        if self._stream is None:
+            self._stream = Stream(rate, 0.0, 0.0, STREAM_SPREAD, radius)
+        stream = self._stream
+        stream.rate, stream.radius, stream.speed, stream.angle = rate, radius, math.hypot(vx, vy), math.atan2(vy, vx)
+        self._record(self._spot._replace(x=self.aim[0], y=self.aim[1]))
+        outcome = pour(session.engine, stream, self.aim, session.step_dt, controls.brush_charge)
+        session.conservation.edited()
+        session.tell(outcome)
+        self._dry = outcome.reason not in ("", OUTSIDE)         # the world is full: it begins again with another press
+
+
+def _stamp(session):
+    """(shape, angle) for a Stroke."""
+    return brush.shape(session), math.radians(session.controls.brush_angle)
+
+
+def _has_room(session, spot):
+    """Beside the mesh and without any room nothing comes of it, and levels that change nothing would push the others out of the
+    history."""
+    return _reaches(session, spot) and session.engine.editor.free_slots(1) > 0
 
 
 def _reaches(session, spot):
