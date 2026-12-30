@@ -92,9 +92,9 @@ def _single_step(session):
 
 def _change_palette(step):
     def change(session):
-        view, palettes = session.view, session.palettes
-        view.palette = palettes.cycle(view.palette, step)
-        session.notices.say(f"Colours: {palettes.names[view.palette]}")
+        name = session.palettes.names[session.palettes.cycle(session.view.palette, step)]
+        session.edits.change("palette", name)
+        session.notices.say(f"Colours: {name}")
     return change
 
 
@@ -186,7 +186,8 @@ def _choices():
                       run=lambda s, key=key: s.restart(key), active=lambda s, key=key: s.engine.start_scene == key)
     for index, palette in enumerate(PALETTES):
         yield Command(f"palette.{palette.name.lower()}", f"Colours: {palette.name}", "View",
-                      "The colours from a few particles to many", run=lambda s, i=index: setattr(s.view, "palette", i),
+                      "The colours from a few particles to many",
+                      run=lambda s, name=palette.name: s.edits.change("palette", name),
                       active=lambda s, i=index: s.view.palette == i, short=palette.name, **_PALETTE)
     for key in (color_modes.AUTO, *color_modes.MODES):
         mode = color_modes.MODES.get(key)
@@ -202,7 +203,7 @@ def _choices():
                       active=lambda s, key=key: s.force == key, short=potential.label)
     for key, model in registry.GAS_MODELS.items():
         yield Command(f"gas.{key}", f"Gas: {model.label}", "Gas", model.help,
-                      run=lambda s, key=key: s.engine.set_pressure_model(key),
+                      run=lambda s, key=key: s.edits.change("gas", key),
                       active=lambda s, key=key: s.engine.pressure_model == key,
                       enabled=lambda s: s.engine.solver.has_gas, refusal=MESH_ONLY, short=model.label)
     for sign, name in zip(registry.CHARGES, ("plus", "minus", "mixed"), strict=True):
@@ -233,13 +234,15 @@ def build() -> Mapping[str, Command]:
         Command("single_step", "One step", "Time", "Pause, and go on by a single step", _single_step),
         Command("slower", "Slower", "Time", "Smaller time steps", lambda s: s.change_speed(faster=False)),
         Command("faster", "Faster", "Time", "Larger time steps", lambda s: s.change_speed(faster=True)),
-        Command("undo", "Undo", "Edit", "Back to before the last edit: painting, erasing, clearing, a picture, another force "
-                "or scene", Session.undo, refusal=_no_history("Nothing to undo"),
+        Command("undo", "Undo", "Edit", "Back to before the last edit: painting, erasing, a picture, another force or scene, or "
+                "a changed setting", Session.undo, refusal=_no_history("Nothing to undo"),
                 enabled=lambda s: s.can_undo, says_it_all=True),
         Command("redo", "Redo", "Edit", "Bring back what was undone", Session.redo, enabled=lambda s: s.can_redo,
                 refusal=_no_history("Nothing to redo"), says_it_all=True),
         Command("clear", "Clear", "Edit", "Remove all particles", Session.clear),
         Command("restart", "Restart", "Edit", "The start scene again. The force and all settings stay", Session.restart),
+        Command("settings.reset", "Reset all settings", "Edit", "Everything on the sliders, the gas, the colours and the size of "
+                "the panels as config.json says. The scene and its force stay", Session.reset_settings),
         Command("view_density", "Particles", "View", "Show the particles, in the colours chosen for them", _show_density,
                 enabled=_has_field, active=lambda s: not s.view.show_potential, refusal=MESH_ONLY),
         Command("view_potential", "Potential", "View", "Show the potential of the field instead of the particles",
@@ -248,7 +251,7 @@ def build() -> Mapping[str, Command]:
                 **_flip("view", "show_field"), enabled=_has_field, refusal=MESH_ONLY),
         Command("auto_exposure", "Automatic exposure", "View",
                 "Keep the densest places just below white. Off: keep the exposure as it is",
-                **_flip("view", "auto_exposure")),
+                lambda s: s.edits.change("auto_exposure", not s.view.auto_exposure), active=lambda s: s.view.auto_exposure),
         Command("color_by_next", "Next colour mode", "View", "What the colours stand for: density, speed, direction, ...",
                 _next_color_mode),
         Command("palette_previous", "Previous colours", "View", "Another palette", _change_palette(-1), **_PALETTE),

@@ -1129,3 +1129,14 @@ Measured with the finished code on the 8192 mesh and with 1/120 s: the largest c
 - **More than a million particles.** With 0.25 at every count the start scene kept only 99.0 % at 4M and 96.1 % at 16M: everything moves faster there, so more happens in six seconds. The sound speed is now multiplied by `(1M / N)^(1/6)` above a million (`registry.calmer`): 0.79 at 4M, 0.63 at 16M, 0.46 at 100M. The balanced scenes divide by it, because their size depends on it.
 - **The sheet at other counts.** At 200k it has hardly begun to fall after 1.5 s, and the gas changes that by 1.1 to 1.4 %, which **misses** the 5 %. At 4M and 16M it has fallen through itself by then, and the gas changes it by 19 to 38 %.
 - A polytropic gas whose reference follows it has no size of its own, like an isothermal one. The star of "Gas under gravity" is balanced at the start with the jet counted in, and the jet is as dense as it has to be for the star not to swell (`STAR_DENSITY`). Over 6 s the scene loses 2.3 to 2.6 %, it was 1.4 %.
+- **The time of a frame** of the whole app against `b1a01c1`, median of 7 pairs: 1M isothermal 10.9 -> 9.8 ms and polytropic 11.5 -> 10.1, 16M isothermal 11.4 -> 10.9 (its pairs spread widely), 100M isothermal 26.4 -> 24.9.
+
+### Undo for settings
+
+Ctrl+Z took back particles only, so a slider that had been pulled by mistake stayed where it was. Now there is one list with one type of level: a snapshot of the particles, or none, and the values of the settings before and after.
+
+- **A setting costs nothing to keep** and does not count towards the memory budget. There are at most 20 levels with particles and 100 in all.
+- **One change is what one hand does:** from press to release of a slider, or steps that follow each other within half a second.
+- **Order when a level comes back:** settings first, then the particles and their force, so that the field kernel is built once, for the right numbers.
+- **The brush is left out.** Otherwise Ctrl+Z after painting would first go through brush sizes.
+- "Reset all settings" is one level, too. The force, the scene and the view stay.

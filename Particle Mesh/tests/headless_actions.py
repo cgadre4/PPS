@@ -347,7 +347,7 @@ def _close_what_is_open():
 
 # Which button opens the menu that has rows with these beginnings
 MENUS = {"scene.": "scene", "image.": "options.menu", "fps_cap.": "more", "ui_scale.": "more", "reset_view": "more",
-         "quit": "more"}
+         "quit": "more", "settings.reset": "more"}
 IN_THE_MENU_OF_A_SMALL_WINDOW = "clear", "restart"
 
 

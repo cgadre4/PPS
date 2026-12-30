@@ -8,7 +8,7 @@ from fakes import FakeClock, Hands
 from particle_mesh.physics import editor
 from particle_mesh.runtime.device import Readback
 from particle_mesh.ui.session import FIRST_STEPS
-from support import DEVICE, SlowEvent, add_all, dense_disk, depths, make_session
+from support import DEVICE, SlowEvent, add_all, dense_disk, depths, let_it_arrive, make_session
 
 DT = 1e-3
 LMB, RMB = ti.ui.LMB, ti.ui.RMB
@@ -100,6 +100,7 @@ def test_no_free_place_for_a_crystal(app, solver):
     dense_disk(engine, x, y, 400.0, 20000)
     frame(LMB)
     for _ in range(10):
+        let_it_arrive()         # under load, frames without a picture are faster than the device
         text = frame()
     assert text == "No free room here: particles are closer than one atom size. Clear first, or lower the atom size"
     engine.clear()

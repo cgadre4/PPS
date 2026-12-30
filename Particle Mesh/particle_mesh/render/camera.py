@@ -70,6 +70,12 @@ class SimulationCamera:
         middle_x, middle_y = self.middle
         self._move(x - middle_x / zoom, y - middle_y / zoom, zoom, seconds)
 
+    def target(self) -> tuple[float, float, float]:
+        """What go_to() would have to get for the view that there is, or that it is gliding to."""
+        x, y, zoom = self._goal or (self.cam_x, self.cam_y, self.zoom)
+        middle_x, middle_y = self.middle
+        return x + middle_x / zoom, y + middle_y / zoom, zoom
+
     def pan(self, dx_screen: float, dy_screen: float) -> None:
         """Move the picture by so many pixels, at once. A glide goes on: all of its way moves by as many pixels, so the
         point that a wheel notch zooms towards stays under the cursor that drags it."""

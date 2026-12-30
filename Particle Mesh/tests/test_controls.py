@@ -104,7 +104,7 @@ def test_escape_warns_if_the_scene_is_not_saved(rig):
 
 def test_quitting_asks_once_if_something_would_be_lost(rig):
     session, now = rig.session, [100.0]
-    session._clock = lambda: now[0]
+    session.clock = lambda: now[0]
 
     def quits():
         session.quit = False

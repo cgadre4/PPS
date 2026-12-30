@@ -85,13 +85,13 @@ class ParamValue:
         return abs(value) if self.spec.low == 0.0 else value
 
     def set(self, value: float) -> None:
-        self._session.set_param(self.key, self.spec.clamp(value))
+        self._session.edits.change(self.key, self.spec.clamp(value))
 
     def grabbed(self) -> None:
-        self._session.changing = self.key
+        self._session.edits.begin_change(self.key)
 
     def released(self) -> None:
-        self._session.changing = None
+        self._session.edits.end_change()
 
     def to_unit(self, value: float) -> float:
         return self.spec.to_unit(value)

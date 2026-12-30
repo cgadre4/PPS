@@ -18,6 +18,7 @@ from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.settings import Settings
 from particle_mesh.ui.dialogs import NO_DIALOGS, Dialogs
+from particle_mesh.ui.edits import Edits
 from particle_mesh.ui.image_loader import ImageLoader
 from particle_mesh.ui.notices import Notices
 from particle_mesh.ui.pictures import Pictures
@@ -61,7 +62,9 @@ class Session:
         self.free_area: Callable[[], tuple[float, float, float, float]] = lambda: (0.0, 0.0, float(camera.width),
                                                                                    float(camera.height))
         self.playback = Playback()
-        self.history = History(engine, settings.undo_memory_mb * 2 ** 20)
+        self.clock = clock
+        self.edits = Edits(self)                # the settings, and their changes
+        self.history = History(engine, settings.undo_memory_mb * 2 ** 20, self.edits.apply)
         self._undo_works = settings.undo_memory_mb > 0
         self.fps = 0.0                          # frames per second, as measured by the app
         self.speed = 0.0                        # simulated seconds per second, likewise
@@ -70,9 +73,7 @@ class Session:
         self._extent = None                     # where the particles are, on its way from the GPU, for fit()
         self._change: tuple[str, Callable[[], None]] | None = None      # what waits for the field of a force: _with_force
         self._force = ""                        # the force that the user has chosen, while it waits
-        self.changing: str | None = None        # the parameter whose slider is held
         self.quit = False                       # the app ends after this frame
-        self._clock = clock
         self._quit_asked = -math.inf            # when Esc last found nothing to cancel
         self._loss_asked = -math.inf            # when the user was last told what quitting would lose
         self.edited = False                     # since the start scene or another one was made
@@ -96,6 +97,11 @@ class Session:
             setattr(self._owners[spec.owner], spec.attribute, spec.clamp(float(value)))
 
     # ------------------------------------------------------------------ the view
+
+    def go_to(self, x: float, y: float, zoom: float) -> None:
+        """Show this place of the world in the middle of what the panels leave free."""
+        self._extent = None
+        self._aim().go_to(x, y, zoom)
 
     @property
     def legend(self) -> Legend | None:
@@ -141,7 +147,8 @@ class Session:
 
     def color_by(self, key: str) -> None:
         """What the colours of the particles stand for: a key of render.color_modes.MODES, or color_modes.AUTO."""
-        self.view.color_by, self.view.show_potential = key, False
+        self.edits.change("color_by", key)
+        self.view.show_potential = False
         if not self.controls.ui_open:       # the legend says it, and the row of the modes
             self._say_color_mode()
 
@@ -182,7 +189,9 @@ class Session:
         self._arriving = outcome.arriving
 
     def look_for_answers(self, busy: bool = False) -> None:
-        """Call once per frame, for watch(), another force and the pictures. busy: a tool is at work."""
+        """Call once per frame, for watch(), another force, the pictures and changes of settings that are over. busy: a tool is
+        at work."""
+        self.edits.update()
         free = self._arriving.poll() if self._arriving is not None else None
         if free is not None:
             self._arriving = None
@@ -196,6 +205,7 @@ class Session:
         """Call before every change of the particles, with what it is about to do. If it cannot be undone, the user is
         told so, once."""
         self.finish_change()                                # which was asked for before this edit
+        self.edits.end_change()                             # likewise
         self.pictures.finish(self.engine, self.notices)     # or the rest of it would belong to this edit
         self.edited = True
         worked, self._undo_works = self._undo_works, self.history.record(edit)
@@ -229,10 +239,12 @@ class Session:
 
     @property
     def can_undo(self) -> bool:
-        return bool(self._force) or self.history.can_undo or self.pictures.placement is not None
+        return (bool(self._force) or self.edits.pending or self.history.can_undo or self.pictures.placement is not None)
 
     @property
     def can_redo(self) -> bool:
+        if self.edits.pending:
+            return False
         return self.history.can_redo or (self._change is not None and not self._force)      # an undo that is on its way
 
     def undo(self) -> None:
@@ -241,6 +253,7 @@ class Session:
             self.notices.say("Undone: another force")
             return
         self.finish_change()
+        self.edits.end_change()
         if self.pictures.cancel():      # a picture that is not there yet: this is all that there is to undo
             self.notices.say(CANCELLED)
             return
@@ -250,23 +263,33 @@ class Session:
 
     def _undo(self):
         done = self.history.undo()
-        self.edited |= done is not None
+        self.edited |= done is not None and done.sim_time is not None
         if done is None:
             self.notices.say("Nothing to undo")
+        elif done.sim_time is None:
+            self.notices.say(f"Undone: {done.label}{self._now(done.values, ', back to ')}")
         elif done.reversible:
             self.notices.say(f"Undone: {done.label} (back to {done.sim_time:.1f} s). Ctrl+Y brings it back")
         else:
             self.notices.say(f"Undone: {done.label}. Not enough memory for redo", "warning")
         self._check_color_mode()
 
+    def _now(self, values, before):
+        """What a setting is now, if it is a single one."""
+        return "".join(before + self.edits.text(key, value) for key, value in values.items()) if len(values) == 1 else ""
+
     def redo(self) -> None:
         self.finish_change()
+        self.edits.end_change()
         self.end_drag()
         self._with_force(self.history.redo_potential, self._redo)
 
     def _redo(self):
         done = self.history.redo()
-        self.notices.say("Nothing to redo" if done is None else f"Redone: {done.label}")
+        if done is None:
+            self.notices.say("Nothing to redo")
+        else:
+            self.notices.say(f"Redone: {done.label}{self._now(done.values, ', ') if done.sim_time is None else ''}")
         self._check_color_mode()
 
     def clear(self) -> None:
@@ -286,9 +309,10 @@ class Session:
         self.end_drag()
         self.pictures.drop()
         self.record("restart" if scene is None else "scene")
-        self.engine.restart(scene)
-        if scene is not None:
-            self.reset_view()
+        with self.edits.together():
+            self.engine.restart(scene)
+            if scene is not None:
+                self.reset_view()
         self.edited = False
         self.notices.withdraw(CLEARED)
         self.notices.say("Started again" if scene is None else START_SCENES[scene].label)
@@ -312,10 +336,20 @@ class Session:
 
     def _set_potential(self, kind):
         self.record("another force")
-        self.engine.set_potential(kind)
-        self._check_color_mode()
+        with self.edits.together():
+            self.engine.set_potential(kind)
+            self._check_color_mode()
 
     # ------------------------------------------------------------------ what else takes more than an assignment
+
+    @property
+    def changing(self) -> str | None:
+        """The parameter whose slider is held."""
+        return self.edits.changing
+
+    def reset_settings(self) -> None:
+        """All of them, as config.json says. The scene stays as it is."""
+        self.notices.say("All settings are as in config.json" if self.edits.reset() else "All settings are as they were")
 
     def change_speed(self, faster: bool) -> None:
         """The next time scale of playback.SPEEDS, as far as the configured range goes."""
@@ -347,11 +381,11 @@ class Session:
             self.notices.say(CANCELLED if cancelled else "Cancelled")
         elif self.close_card():
             pass
-        elif self._clock() - self._quit_asked <= QUIT_SECONDS:
+        elif self.clock() - self._quit_asked <= QUIT_SECONDS:
             self.quit = True
             return
         else:
-            self._quit_asked = self._clock()
+            self._quit_asked = self.clock()
             unsaved = "This scene is not saved. " * self._would_be_lost
             self.notices.say(f"{unsaved}Press Esc again to quit", "warning", QUIT_SECONDS)
             return
@@ -364,8 +398,8 @@ class Session:
 
     def ask_to_quit(self) -> None:
         """End the app. If that would lose something that the user has made, only when asked for a second time."""
-        if self._would_be_lost and self._clock() - self._loss_asked > LOSS_SECONDS:
-            self._loss_asked = self._clock()
+        if self._would_be_lost and self.clock() - self._loss_asked > LOSS_SECONDS:
+            self._loss_asked = self.clock()
             self.notices.say("This scene is not saved. Quit again to close it", "warning", LOSS_SECONDS)
         else:
             self.quit = True

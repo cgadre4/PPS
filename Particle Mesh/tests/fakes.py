@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import taichi as ti
 
+from particle_mesh.params import PARAMS
 from particle_mesh.ui import keymap
 from particle_mesh.ui.canvas_layer import CanvasLayer
 from particle_mesh.ui.input import InputReader
@@ -183,6 +184,10 @@ class FakeEngine:
         self.editor = SimpleNamespace(is_full=False)
         self.potential = SimpleNamespace(crowded=False, signed=False)
         self.start_scene = "rectangle"
+        self.pressure_model, self.uniform_spawn = "none", False
+        for spec in PARAMS.values():
+            if spec.owner == "engine":
+                setattr(self, spec.attribute, spec.default)
 
 
 class FakeClock:

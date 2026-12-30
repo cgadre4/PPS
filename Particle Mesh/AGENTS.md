@@ -77,7 +77,7 @@ uv run python main.py              # from this folder; the same as python -m par
 | brush, crystals, scenes, gas, what is said when something fails | `test_strokes`, `test_crystal`, `test_scenes`, `test_gas`, `test_outcomes` |
 | picture: tone, dots, exposure, colours, legend, potential, arrows | `test_tone`, `test_footprint`, `test_exposure`, `test_color_modes`, `test_legend`, `test_palettes`, `test_potential_view`, `test_render*`, `test_presenter`, `test_indexed_image` |
 | the user interface in the picture | `test_ui_tiles`, `test_compositor` (the shader against torch), `test_glass` |
-| input, camera, commands, cards, undo, pause | `test_screens`, `test_router`, `test_controls`, `test_tool_table`, `test_menus`, `test_adapters`, `test_camera`, `test_commands`, `test_resolution_controls`, `test_history`, `test_playback`, `test_win32`, `test_engine_commands`, `test_view_state` |
+| input, camera, commands, cards, undo, pause | `test_screens`, `test_router`, `test_controls`, `test_tool_table`, `test_menus`, `test_adapters`, `test_camera`, `test_commands`, `test_resolution_controls`, `test_history`, `test_edits`, `test_playback`, `test_win32`, `test_engine_commands`, `test_view_state` |
 | structure: layers, imports, settings, tables, meshes | `test_layering` (also: no file above 450 lines), `test_protocols`, `test_imports`, `test_injection`, `test_setup_env`, `test_settings`, `test_params`, `test_registry`, `test_geometry`, `test_multipliers` |
 | speed: nothing waits for the GPU or compiles late, the upload heap | `test_no_waits`, `test_warm_up`, `test_upload_heap`, `test_device` |
 
@@ -144,6 +144,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `render/potential.py`, `arrows.py`, `legend.py`, `viewport.py`, `camera.py` | potential view, force arrows, legend, sampling the mesh, camera |
 | `render/frame_presenter.py`, `ggui_present.py` | from device image to window; the only use of Taichi's private canvas API |
 | `ui/session.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `readouts.py`, `menus.py` | everything the user can see, set and ask for, without a window |
+| `ui/edits.py` | `Edits` (`session.edits`): reads and sets every setting by a key, records its changes for undo, compares it with `config.json`, sets it back |
 | `ui/scale.py` | how large the cards are in a window |
 | `ui/dialogs.py` | what asks the user for a file. `NO_DIALOGS` unless one is told otherwise, and only `app.main()` passes the real ones (`win32.DIALOGS`) |
 | `ui/input.py`, `win32.py`, `router.py`, `canvas_layer.py` | what keys and mouse report, the window hook, which layer gets it, what the mouse does in the scene |
@@ -191,7 +192,7 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 
 - **Painted disks** of gravity and springs turn: the next step sets `v = vel_mult·sqrt(r·a_inward)` from its own field, so this costs no solve. While a stroke lasts, its particles get their speeds again in every step, because its mass keeps growing. The other potentials' particles get random speeds of `vel_mult · Potential.thermal_speed`.
 - **A press paints one disk.** After 0.25 s, or once the brush has moved by half its radius, it sprays `spawn_rate` disks per real second, at any frame rate. The Lennard-Jones brush offers each place of one world-wide lattice once and skips those that are taken.
-- **Undo** keeps copies of the particles on the GPU and records before each edit by the user, not before a change of a parameter. A whole drag is one edit. Undo first puts the present on the redo list.
+- **Undo** keeps a copy of the particles on the GPU from before each edit by the user. A changed setting (all of the inspector, `edits.undone`) is a level of the same list, but only with its two values: undoing it moves no particle and no time. A whole drag is one edit. Undo first puts the present on the redo list.
 - **While paused** nothing moves, but kernels are still built and field, strengths and gas kept up to date, or the sliders would seem dead.
 
 ### Rules that are easy to break
@@ -206,7 +207,7 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 - Whatever remembers rows for longer than a step uses `ParticleStore.track`, a tensor of slots that `_take` keeps up to date. Whatever else reorders rows calls `cancel_sort()`, because a sort is spread over two steps.
 - **Stale density:** the solver trusts the density of the last pass only while torch's write counters are unchanged. A Taichi kernel that moves particles has to call `stamp_density` or `torch.autograd.graph.increment_version(pos)`.
 - `masses` is also the charge: ±1 with Coulomb, 1 otherwise.
-- New particles go through `SimulationEngine._add`; edits by the user through the `Session` methods, which record them for undo.
+- New particles go through `SimulationEngine._add`; edits by the user through the `Session` methods, which record them for undo. What such an edit changes besides the particles goes into `with session.edits.together():`. A setting that the user changes goes through `session.edits.change`.
 
 **World:**
 - The boundary is open, the only one (the user's choice): what leaves the mesh is gone. Don't bring back wrapped FFTs or CIC indices, minimum images or unpadded smoothing. The CIC deconvolution stays, too.

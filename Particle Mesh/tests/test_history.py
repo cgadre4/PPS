@@ -5,7 +5,7 @@ import taichi as ti
 import torch
 
 from fakes import Hands
-from particle_mesh.physics.history import MAX_LEVELS, History
+from particle_mesh.physics.history import MAX_SNAPSHOTS, History
 from particle_mesh.ui import commands
 from support import WORLD_H, WORLD_W, add_disk, depths, make_session
 
@@ -61,7 +61,7 @@ def test_undo_and_redo_are_exact(make_engine, solver, edit):
             engine.step(DT)
         present = state(engine)
         undone = past.undo()
-        assert undone == (edit, pytest.approx(3 * DT), True) and same(state(engine), before)
+        assert undone[:3] == (edit, pytest.approx(3 * DT), True) and same(state(engine), before)
         assert depths(past) == (0, 1)
         assert past.redo().label == edit and same(state(engine), present) and depths(past) == (1, 0)
     engine.step(DT)
@@ -178,7 +178,7 @@ def test_the_budget(make_engine):
     past = history(engine)
     for label in range(30):
         past.record(str(label))
-    assert depths(past) == (MAX_LEVELS, 0)
+    assert depths(past) == (MAX_SNAPSHOTS, 0)
 
 
 def test_undo_without_room_for_the_way_back(make_engine):
@@ -187,7 +187,7 @@ def test_undo_without_room_for_the_way_back(make_engine):
     before = state(engine)
     past.record("clear")
     EDITS["paint"](engine)
-    assert past.undo() == ("clear", 0.0, False) and same(state(engine), before) and depths(past) == (0, 0)
+    assert past.undo() == ("clear", 0.0, False, {}) and same(state(engine), before) and depths(past) == (0, 0)
     # An empty scene is no trouble
     past.record("clear")
     engine.clear()
@@ -212,7 +212,7 @@ def test_too_many_particles(make_engine, monkeypatch):
     monkeypatch.setattr(engine, "snapshot", failing)
     assert past.record("a") and past.record("b") and depths(past) == (1, 0)
     full[:] = [True]
-    assert past.undo() == ("b", 0.0, False)
+    assert past.undo() == ("b", 0.0, False, {})
 
 
 # ---- through the session
