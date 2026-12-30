@@ -13,6 +13,7 @@ from particle_mesh.kernels.interface import ToolForce
 from particle_mesh.physics.force_tools import FORCE_TOOLS
 from particle_mesh.physics.history import History
 from particle_mesh.physics.kernel_build import STAGES
+from particle_mesh.physics.pins import Pin
 from particle_mesh.physics.strokes import Stroke
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
@@ -349,6 +350,12 @@ class Scene:
             self.eng.set_potential("lennard_jones")
         self.step()
 
+    def drag_a_mass(self):
+        """New blobs in every frame, a small one and one that is partly beyond the edge."""
+        steps = self.eng.step_count
+        self.eng.pins.items = Pin(*self.centre, 1e4 + steps), Pin(10.0, 10.0, 1e6 * 2.0 ** (steps % 7))
+        self.step()
+
     def stir(self):
         speed = self.eng.potential.speed_scale(self.eng.force_params, self.eng.num_active)
         self.eng.tool_force = FORCE_TOOLS["stir"].make(*self.centre, 300.0, (100.0, 0.0), 1.0, speed)
@@ -386,7 +393,7 @@ class Scene:
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",
                                     "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge",
-                                    "stir"])
+                                    "stir", "drag_a_mass"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 
@@ -440,8 +447,14 @@ def test_an_nbody_step_does_not_wait(make_machine_engine, queue_work, potential)
     eng = make_machine_engine(5000, "nbody")
     eng.set_potential(potential)
     assert not waits(lambda: eng.step(1e-4), queue_work)
+    if potential == "gravity":
+        eng.pins.items = Pin(eng.universe_w / 2, eng.universe_h / 2, 1e4), Pin(eng.universe_w / 3, eng.universe_h / 2, 1.0)
     eng.tool_force = ToolForce(eng.universe_w / 2, eng.universe_h / 2, 500.0, 1.0, 1.0, 1.0, 10.0, 10.0)
-    assert not waits(lambda: eng.step(1e-4), queue_work)
+
+    def step():
+        eng.pins.scale(1.0001)          # as if a slider were dragged
+        eng.step(1e-4)
+    assert not waits(step, queue_work)
     assert eng.num_active == 5000
 
 

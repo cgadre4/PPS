@@ -15,6 +15,7 @@ from particle_mesh.kernels.grid_ops import Corners
 from particle_mesh.kernels.interface import Gas, ParticleKernels, Push
 from particle_mesh.physics.orbits import Orbits
 from particle_mesh.physics.particles import ParticleStore, SortSchedule
+from particle_mesh.physics.pins import Pins
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential, Pressure
 from particle_mesh.settings import MESH_SCENES, SCENE_KEYS, Settings
@@ -129,18 +130,19 @@ def settings_for(settings: Settings, kind: str) -> Settings:
 
 
 def make_solver(kind: str, settings: Settings, grid: GridSpec, device: torch.device, kernels: ParticleKernels,
-                crowding: Crowding) -> Solver:
+                crowding: Crowding, pins: Pins) -> Solver:
     """kind: a choice of Settings.solver. grid: the mesh in use, which may be coarser than that of the settings."""
     # Here, because both modules need the Law from above
     from particle_mesh.physics.nbody_solver import DirectNBodySolver
     from particle_mesh.physics.pm_solver import ParticleMeshSolver
     if kind == "nbody":
         # A fused Taichi kernel by default, tiled torch operations if NBODY_KERNEL is "torch"
-        return DirectNBodySolver(device, crowding, use_taichi=settings.nbody_kernel != "torch", capacity=settings.capacity)
+        return DirectNBodySolver(device, crowding, use_taichi=settings.nbody_kernel != "torch", capacity=settings.capacity,
+                                  pins=pins)
     # KERNEL_BACKEND "torch" asks for a run without Taichi kernels, so it also decides an "auto" FFT_KERNEL
     fft_kernel = settings.fft_kernel
     if fft_kernel == "auto" and kernels.name == "torch":
         fft_kernel = "torch"
     return ParticleMeshSolver(grid, device, PotentialsManager(grid, device), kernels, crowding,
                               cic_deconvolve=settings.cic_deconvolve, convolution=make_convolution(grid, device, fft_kernel),
-                              capacity=settings.capacity, field_interval=settings.field_interval)
+                              capacity=settings.capacity, field_interval=settings.field_interval, pins=pins)

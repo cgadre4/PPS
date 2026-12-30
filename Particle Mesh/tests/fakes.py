@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import taichi as ti
 
 from particle_mesh.params import PARAMS
+from particle_mesh.physics.pins import Pins
 from particle_mesh.physics.scene_table import SceneChoice
 from particle_mesh.ui import keymap
 from particle_mesh.ui.canvas_layer import CanvasLayer
@@ -186,6 +187,7 @@ class FakeEngine:
         self.potential = SimpleNamespace(crowded=False, signed=False)
         self.scene = SceneChoice("rectangle", 0)
         self.pressure_model, self.uniform_spawn = "none", False
+        self.pins = Pins()
         for spec in PARAMS.values():
             if spec.owner == "engine":
                 setattr(self, spec.attribute, spec.default)

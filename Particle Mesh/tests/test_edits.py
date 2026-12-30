@@ -4,6 +4,7 @@ import torch
 
 from particle_mesh.params import PARAMS
 from particle_mesh.physics.history import MAX_LEVELS, MAX_SNAPSHOTS, History
+from particle_mesh.physics.pins import Pin
 from particle_mesh.ui import commands
 from particle_mesh.ui.adapters import ParamValue
 from particle_mesh.ui.edits import ONE_CHANGE, SECTIONS
@@ -14,7 +15,7 @@ DT = 1e-3
 OTHER = {**{key: spec.from_unit(0.7 if abs(spec.to_unit(spec.default) - 0.7) > 0.1 else 0.3) for key, spec in PARAMS.items()},
          "gas": "polytropic", "even_disks": True, "brush_charge": "-", "start_turning": True, "color_by": "speed",
          "palette": "Ice", "auto_exposure": False, "fps_cap": 240.0, "ui_scale": 1.2,
-         "camera": (WORLD_W * 0.4, WORLD_H * 0.6, 1.7)}
+         "camera": (WORLD_W * 0.4, WORLD_H * 0.6, 1.7), "pins": (Pin(WORLD_W * 0.3, WORLD_H * 0.3, 5e4),)}
 
 
 @pytest.fixture
@@ -52,7 +53,7 @@ def test_every_setting_can_be_read_and_set(session):
     for key, value in OTHER.items():
         assert session.edits.read(key) != value
         session.edits.apply(key, value)
-        assert session.edits.read(key) == (pytest.approx(value) if isinstance(value, (float, tuple)) else value), key
+        assert session.edits.read(key) == (pytest.approx(value) if isinstance(value, float) or key == "camera" else value), key
         assert session.edits.name(key) and session.edits.text(key, value)
     assert depths(session.history) == (0, 0)
 
@@ -160,7 +161,8 @@ def test_reset_and_undo_of_the_reset(session):
     changed = settings_of(session)
     commands.run(session, "settings.reset")
     now = settings_of(session)
-    assert now == usual | {"camera": now["camera"]} and now["camera"] == changed["camera"]
+    kept = {key: changed[key] for key in ("camera", "pins")}        # they belong to the scene
+    assert now == usual | kept
     session.undo()
     assert settings_of(session) == changed and session.notices.current.text == "Undone: all settings"
     session.redo()

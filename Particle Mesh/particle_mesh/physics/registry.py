@@ -60,6 +60,7 @@ class Potential:
     signed: bool = False            # the potential of a scene lies on both sides of zero, and its sign means something
     crowded: bool = False           # divide the force by potentials.Crowding
     deconvolve: bool = True         # undo the smoothing of deposit and gather (PotentialsManager.deconvolve)
+    inner_mass_only: bool = False   # of a round body only the mass nearer to its middle acts, and all of it as from there
     orbits: bool = False            # painted disks turn at the circular speed, times the spawn velocity
 
     def shape(self, params: ForceParams) -> ForceParams:
@@ -106,7 +107,7 @@ POTENTIALS: Mapping[str, Potential] = _table(
         "gravity", "Gravity", "Every particle attracts every other one, as stars do", "gravity",
         attraction=lambda p, d: _inverse_distance(p.gravity, p, d),
         strength=lambda p, n: p.gravity,
-        taichi_kind=0, params=("gravity",), orbits=True,
+        taichi_kind=0, params=("gravity",), orbits=True, inner_mass_only=True,
         thermal_speed=lambda p, n: 0.0,
         speed_scale=lambda p, n: math.sqrt(p.gravity * n)),
     Potential(
@@ -129,7 +130,7 @@ POTENTIALS: Mapping[str, Potential] = _table(
         "coulomb", "Coulomb", "Electric charges: equal ones repel, opposite ones attract each other", "coulomb",
         attraction=lambda p, d: _inverse_distance(-p.coulomb, p, d),    # the solvers multiply by the target's charge
         strength=lambda p, n: p.coulomb,
-        taichi_kind=1, params=("coulomb",), uses_charge=True, signed=True,
+        taichi_kind=1, params=("coulomb",), uses_charge=True, signed=True, inner_mass_only=True,
         thermal_speed=lambda p, n: 0.1 * math.sqrt(p.coulomb * n),
         speed_scale=lambda p, n: math.sqrt(p.coulomb * n)),
 )

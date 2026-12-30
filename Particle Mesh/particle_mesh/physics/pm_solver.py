@@ -30,6 +30,7 @@ from particle_mesh.physics.gas_law import GasGrid
 from particle_mesh.physics.kernel_build import KernelBuild, reserve_memory
 from particle_mesh.physics.orbits import CHUNK, Orbits, Turn, turn_with
 from particle_mesh.physics.particles import ParticleStore, SortSchedule
+from particle_mesh.physics.pins import Pins
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential
 from particle_mesh.physics.solver import LABELS, Law
@@ -49,10 +50,12 @@ class ParticleMeshSolver:
 
     def __init__(self, grid: GridSpec, device: torch.device, potentials_manager: PotentialsManager,
                  kernels: ParticleKernels, crowding: Crowding | None = None, cic_deconvolve: bool = False,
-                 convolution: Convolution | None = None, capacity: int = 0, field_interval: int = 1):
+                 convolution: Convolution | None = None, capacity: int = 0, field_interval: int = 1,
+                 pins: Pins | None = None):
         """grid: the mesh (geometry.GridSpec), the same as the potentials_manager's. crowding: potentials.Crowding,
         which the field of crowded potentials is divided by; None: the plain pair law. convolution: kernels.convolution
-        (default: the one make_convolution picks). capacity: for whom asks. field_interval: steps that share one field."""
+        (default: the one make_convolution picks). capacity: for whom asks. field_interval: steps that share one field. pins:
+        those of the engine."""
         self.grid = grid
         self.capacity = capacity
         self.parks = kernels.fused
@@ -62,6 +65,8 @@ class ParticleMeshSolver:
         self.pot_manager = potentials_manager
         self.kernels = kernels  # particle backend (kernels.make_backend)
         self.crowding = crowding
+        self.pins = Pins() if pins is None else pins         # not "or": without pins it is false
+        self._pinned = self.pins.items  # those in the last field
         self.convolution = convolution or make_convolution(grid, device)
         # Divide the kernel by the (capped) CIC window squared (deposit + gather smoothing); see
         # PotentialsManager.deconvolve. Toggling it applies on the next solve.
@@ -182,7 +187,7 @@ class ParticleMeshSolver:
         self.update_kernel(law.potential, law.params)
 
     def follow(self, law: Law) -> None:
-        if self.advance_kernel(law.potential, law.params):
+        if self.advance_kernel(law.potential, law.params) or self.pins.items != self._pinned:
             self._field_dirty = True
 
     def warm_up(self, particles: ParticleStore, law: Law) -> Iterator[str]:
@@ -279,7 +284,7 @@ class ParticleMeshSolver:
         return parts[0] if len(parts) == 1 else tuple(map(torch.cat, zip(*parts, strict=True)))
 
     def apply_orbits(self, particles: ParticleStore, law: Law, orbits: Orbits) -> None:
-        self.solve_field(particles, law.potential, law.params)
+        self.solve_field(particles, law.potential, law.params)      # with pins as wide as in the last step
         self.measure_gas(particles, law, self.gas_grid.dt)
         orbits.apply(self.turn(particles))
 
@@ -293,9 +298,10 @@ class ParticleMeshSolver:
             self.stamp_density(particles)
         return self._row_pad
 
-    def solve_field(self, particles: ParticleStore, potential: Potential, params: ForceParams) -> None:
+    def solve_field(self, particles: ParticleStore, potential: Potential, params: ForceParams, dt: float = 0.0) -> None:
         """Solve for the field of the particles (physics.particles.ParticleStore) on the open mesh, depositing them
-        first unless the density is already theirs. Updates density_grid, phi_pad, phi_scaled and strength."""
+        first unless the density is already theirs. Updates density_grid, phi_pad, phi_scaled and strength. dt: of the step
+        that it is for, which pins depend on; 0: as in the last one."""
         if not self._kernel_is_current(potential):
             self.update_kernel(potential, params)
         self.strength = potential.strength(params, particles.live_count)
@@ -303,7 +309,13 @@ class ParticleMeshSolver:
         # Release the previous potential before the convolution allocates the next one (0.5 GB at 8192^2)
         self.field_valid = False
         self.phi_pad = self.phi_scaled = None
-        self.phi_pad = self.convolution.solve(self._row_pad)
+        self._pinned = self.pins.items
+        if self._pinned:
+            with self.pins.on_mesh(self._row_pad, self.grid, self.strength, dt):
+                self.phi_pad = self.convolution.solve(self._row_pad)
+            self.stamp_density(particles)           # it is as it was, or every step would deposit once more
+        else:
+            self.phi_pad = self.convolution.solve(self._row_pad)
         self.phi_scaled = self.phi_pad[:, :self.grid.width]
         if potential.crowded and self.crowding is not None:
             # With the sigma of the kernel in use: while its slider moves, the engine's is ahead of it. A tile is a whole
@@ -354,7 +366,7 @@ class ParticleMeshSolver:
         orbits get their speeds from a new one."""
         potential, params, _ = law
         if recompute or not self.field_valid or not self._kernel_is_current(potential):
-            self.solve_field(particles, potential, params)
+            self.solve_field(particles, potential, params, dt)
             self.measure_gas(particles, law, dt)
             if orbits:
                 orbits.apply(self.turn(particles), dt)

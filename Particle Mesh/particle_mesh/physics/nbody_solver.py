@@ -7,6 +7,7 @@ from particle_mesh.kernels import Push, nbody_accel
 from particle_mesh.kernels.interface import NO_FORCE, apply_tool
 from particle_mesh.physics.orbits import Orbits, turn_with
 from particle_mesh.physics.particles import ParticleStore, SortSchedule
+from particle_mesh.physics.pins import Pins
 from particle_mesh.physics.potentials import Crowding
 from particle_mesh.physics.registry import POTENTIALS, ForceParams, Potential
 from particle_mesh.physics.solver import LABELS, Law
@@ -39,12 +40,13 @@ class DirectNBodySolver:
     faster_from = math.inf
 
     def __init__(self, device: torch.device, crowding: Crowding | None = None, tile_elements: int = TILE_ELEMENTS,
-                 use_taichi: bool = True, capacity: int = 0):
+                 use_taichi: bool = True, capacity: int = 0, pins: Pins | None = None):
         """crowding: potentials.Crowding, which the forces of crowded potentials are divided by; None: the plain pair law.
-        capacity: for whom asks."""
+        capacity: for whom asks. pins: those of the engine."""
         self.device = device
         self.capacity = capacity
         self.crowding = crowding
+        self.pins = Pins() if pins is None else pins         # not "or": without pins it is false
         self.tile_elements = tile_elements
         # Fused Taichi kernel (AUDIT §8 F36) unless disabled; the tiled torch path is the fallback/reference
         self.use_taichi = use_taichi
@@ -118,6 +120,12 @@ class DirectNBodySolver:
         """(ax, ay) of every particle, and the orbit speeds of those who wait for them. dt: of the step it is for."""
         n = particles.num_active
         ax, ay = self.solve(particles.pos[:n], particles.masses[:n], law.potential, law.params)
+        if self.pins:
+            pull = self.pins.pull(particles.pos[:n], law.potential, law.params, law.potential.strength(law.params, n),
+                                  particles.grid.cell_size, dt)
+            if law.potential.uses_charge:
+                pull = (a * particles.masses[:n] for a in pull)
+            ax, ay = map(torch.add, (ax, ay), pull)
         if orbits:
             orbits.apply(turn_with(particles, lambda where: (ax[where], ay[where])), dt)
         return ax, ay

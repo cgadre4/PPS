@@ -51,6 +51,7 @@ def switch(engine: SimulationEngine, kind: str) -> Outcome:
     reasons = []
     if not problem and kept < count:
         reasons += _hold_together(engine, count, kept, old[1])
+        engine.pins.scale(kept / count)
     if not engine.solver.has_gas and engine.pressure_model != "none":
         engine.set_pressure_model("none")
         reasons.append("Gas pressure is off: only the mesh has it")

@@ -78,7 +78,7 @@ uv run python main.py              # from this folder; the same as python -m par
 | brush, crystals, scenes, gas, what is said when something fails | `test_strokes`, `test_crystal`, `test_scenes`, `test_gas`, `test_outcomes` |
 | picture: tone, dots, exposure, colours, legend, potential, arrows | `test_tone`, `test_footprint`, `test_exposure`, `test_color_modes`, `test_legend`, `test_palettes`, `test_potential_view`, `test_render*`, `test_presenter`, `test_indexed_image` |
 | the user interface in the picture | `test_ui_tiles`, `test_compositor` (the shader against torch), `test_glass` |
-| input, camera, commands, cards, undo, pause | `test_screens`, `test_router`, `test_controls`, `test_tool_table`, `test_menus`, `test_adapters`, `test_camera`, `test_commands`, `test_resolution_controls`, `test_history`, `test_edits`, `test_solver_switch`, `test_playback`, `test_win32`, `test_engine_commands`, `test_view_state` |
+| input, camera, commands, cards, undo, pause | `test_screens`, `test_router`, `test_controls`, `test_tool_table`, `test_menus`, `test_adapters`, `test_camera`, `test_commands`, `test_resolution_controls`, `test_history`, `test_edits`, `test_solver_switch`, `test_pins`, `test_playback`, `test_win32`, `test_engine_commands`, `test_view_state` |
 | structure: layers, imports, settings, tables, meshes | `test_layering` (also: no file above 450 lines), `test_protocols`, `test_imports`, `test_injection`, `test_setup_env`, `test_settings`, `test_params`, `test_registry`, `test_geometry`, `test_multipliers` |
 | speed: nothing waits for the GPU or compiles late, the upload heap | `test_no_waits`, `test_warm_up`, `test_upload_heap`, `test_device` |
 
@@ -138,6 +138,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `physics/solver.py` | `Solver` and `FieldSolver`: what `engine.solver` can do, and what the views read from `engine.field`; `make_solver`, the only place that knows which solver a setting means. The others ask it: `has_field`, `has_gas`, `parks` (`test_layering.py`) |
 | `physics/solver_switch.py` | `switch`: another solver for the scene that goes on, with its particles, and a strength that lets them move as before. `engine.use_solver` only exchanges the machinery and leaves an empty world; undo uses it, too. Do not keep `engine.solver`, `engine.particles` or `engine.settings`: all three are others afterwards. The app's side is `App._follow_solver` |
 | `physics/pm_solver.py`, `gas_law.py`, `kernel_build.py`, `potentials.py`, `nbody_solver.py`, `registry.py` | the two solvers, field kernels made in stages, crowding, the tables |
+| `physics/pins.py` | `Pins` (`engine.pins`): heavy bodies that never move. Both solvers ask it: the mesh adds them to the density for the time of the solve |
 | `physics/strokes.py`, `spawner.py`, `orbits.py`, `scene_table.py`, `scene_builders.py`, `force_tools.py`, `history.py`, `outcome.py` | what the brush adds, where, and how fast it turns; the scenes: which there are and how they are loaded, how each is laid out; what pulls, turns or drags matter under the cursor; undo; what came of a request |
 | `render/mesh_renderer.py` | `MeshRenderer.render_particles`: the whole picture, for both solvers |
 | `render/density.py`, `tone.py`, `footprint.py`, `color_modes.py`, `exposure.py`, `follow.py`, `palettes.py`, `colormap.py` | from counts to colours: the curve, dots, hues, exposure |
@@ -197,6 +198,7 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 - **A press paints one disk.** After 0.25 s, or once the brush has moved by half its radius, it sprays `spawn_rate` disks per real second, at any frame rate. The Lennard-Jones brush offers each place of one world-wide lattice once and skips those that are taken.
 - **Undo** keeps a copy of the particles on the GPU from before each edit by the user. A changed setting (all of the inspector, `edits.undone`) is a level of the same list, but only with its two values: undoing it moves no particle and no time. A whole drag is one edit. Undo first puts the present on the redo list.
 - **`engine.tool_force`** is what a tool does to the particles under the cursor, in the same pass as the step and after its friction. It stays until somebody sets it back to `NO_FORCE`, and costs nothing then.
+- **A pinned mass** is a blob as wide as the fastest matter around it goes in four steps, because a point would throw matter out (`AUDIT.md` §18). Undo knows the pins as the setting `pins`; a force with a short range has none.
 - **While paused** nothing moves, but kernels are still built and field, strengths and gas kept up to date, or the sliders would seem dead.
 
 ### Rules that are easy to break

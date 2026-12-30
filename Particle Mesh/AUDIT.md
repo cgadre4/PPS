@@ -1160,3 +1160,22 @@ Ctrl+Z took back particles only, so a slider that had been pulled by mistake sta
 - **It takes** 0.30 to 0.43 s from 1M and 0.33 s from 100M particles to exact forces the first time, 0.09 s later, 0.09 s back, and 1.4 s plus one later frame of 0.7 s if the program has begun without a mesh (with its kernels in Taichi's cache; the message says that it can take 20 s on a new computer). The limits were 1.0, 1.0 and 3.5 s.
 - **Memory** with exact forces: 0.5 GB reserved by torch, besides what undo keeps (1.7 GB for a level of 100M). The arrays of the mesh go before the new ones are made.
 - Undo and redo go through the same way: solver first, then the settings, then particles and force.
+
+### Pinned masses
+
+`engine.pins` holds up to 16 heavy bodies that attract and never move. The tool for them comes with the next stage.
+
+- **A pin is a blob, not a point.** Matter that falls into a point crosses it in less than one step and is thrown out. The radius is four steps of a particle that falls towards the pin, `4 · sqrt(strength · mass) · dt`, at least 3 cells and in quarters of an octave. Its density is `(1 − d²/R²)²`. 2,000 particles start at rest 100 to 400 units away; after 480 steps of 1/120 s on the 2048 mesh with cells of 4, so many are beyond twice the distance of the outermost:
+
+| Mass, time scale | with this width (R) | one cell wide |
+|---|---|---|
+| 10⁵, 1 | 0 % (13) | 0 % |
+| 10⁵, 4 | 0 % (38) | 82 % |
+| 10⁷, 1 | 0 % (91) | 97 % |
+| 10⁷, 4 | 0 % (362) | 100 % |
+
+  Exact forces give the same. The median energy changes by at most 0.6 % of `G · mass`.
+- **On the mesh** the blobs are added to the density just before the transform, and what was there is copied back afterwards, in reverse order because pins may overlap. The picture and the gas know nothing of them. That writes to the density, so `stamp_density` follows, or every step would deposit all particles again.
+- **With exact forces** the pull is the same law times the share of the mass within d, `1 − (1 − d²/R²)³`. Springs get no such share: their pull grows with the distance, and a round body pulls like a point in its middle even from inside.
+- **Both agree** within 0.2 % from 20 cells on for gravity and Coulomb. With springs single places differ by up to 3 % at 20 cells and by less than 1 % from 60 cells on, because their field is huge and the mesh has single precision. Real particles scatter as much there; the mean over a circle agrees within 0.5 %.
+- **Cost** per step at 8192²: nothing that could be measured for one pin with 1M particles, 0.24 ms for 16. With 8,000 bodies 0.2 ms, for one or 16. At 100M 0.8 and 1.3 ms, but the pins change where the matter is there, and with it the time of the particle pass.

@@ -23,7 +23,9 @@ ONE_CHANGE = 0.5
 OTHERS = {"gas": "Gas pressure", "even_disks": "Even disks", "brush_charge": "Charge of the brush",
           "start_turning": "Start turning", "color_by": "Colour by",
           "palette": "Colours", "auto_exposure": "Automatic exposure", "fps_cap": "Frame rate cap",
-          "ui_scale": "Size of the interface", "camera": "View"}
+          "ui_scale": "Size of the interface", "camera": "View", "pins": "Pinned masses"}
+# Those of them that belong to the scene: config.json knows nothing of them
+_OF_THE_SCENE = "camera", "pins"
 # Some parameters have a name that only says enough below the title of their section
 _NAMES = {"uniform_gravity_mag": "Uniform field"}
 # Those of them whose changes can be undone one by one, with all parameters but those of the brush: all of the inspector. If
@@ -57,7 +59,7 @@ class Edits:
             return getattr(getattr(session, owner), attribute)
         if key == "palette":
             return session.palettes.names[session.view.palette]
-        return session.camera.target()              # "camera"
+        return session.engine.pins.items if key == "pins" else session.camera.target()
 
     def apply(self, key: str, value: Value) -> None:
         """Set it, without a word and without a trace in the history."""
@@ -71,6 +73,8 @@ class Edits:
             setattr(getattr(session, owner), attribute, value)
         elif key == "palette":
             session.view.palette = session.palettes.names.index(value)
+        elif key == "pins":
+            session.engine.pins.items = value
         else:
             session.go_to(*value)
 
@@ -82,6 +86,8 @@ class Edits:
             return GAS_MODELS[value].label
         if key == "color_by":
             return color_modes.MODES[value].label if value in color_modes.MODES else "Automatic"
+        if key == "pins":
+            return f"{len(value) or 'no'} pin{'s' * (len(value) != 1)}"
         return ("on" if value else "off") if isinstance(value, bool) else str(value)
 
     def name(self, key: str) -> str:
@@ -130,6 +136,16 @@ class Edits:
         return self._open is not None and self.read(self._open[0]) != self._open[1]
 
     @contextmanager
+    def one(self, key: str, label: str) -> Iterator[None]:
+        """What changes this setting meanwhile is a change of its own, whatever comes next."""
+        self._session.finish_change()
+        self.end_change()
+        before = self.read(key)
+        yield
+        if self.read(key) != before:
+            self._session.history.record_change(label, {key: before}, {key: self.read(key)})
+
+    @contextmanager
     def together(self) -> Iterator[None]:
         """What changes meanwhile belongs to the edit of the particles that has just been recorded."""
         before = {key: self.read(key) for key in self.keys}
@@ -162,7 +178,7 @@ class Edits:
         there was anything to do."""
         self._session.finish_change()
         self.end_change()
-        usual = self._different(key for key in self.keys if key != "camera")     # the scene stays, and what is seen of it
+        usual = self._different(key for key in self.keys if key not in _OF_THE_SCENE)
         if not usual:
             return False
         before = {key: self.read(key) for key in usual}

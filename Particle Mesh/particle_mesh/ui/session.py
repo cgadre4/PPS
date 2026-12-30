@@ -10,6 +10,7 @@ from particle_mesh.number_text import format_number
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.history import History
 from particle_mesh.physics.outcome import NO_FREE_PLACE, Outcome
+from particle_mesh.physics.pins import Pin
 from particle_mesh.physics.scene_table import SCENES, SceneChoice, load_scene, refusal, suggested_count
 from particle_mesh.physics.solver_switch import no_room
 from particle_mesh.render import color_modes
@@ -294,13 +295,24 @@ class Session:
             self.notices.say(f"Redone: {done.label}{self._now(done.values, ', ') if done.sim_time is None else ''}")
         self.check_view()
 
+    def pin(self, x: float, y: float, mass: float) -> None:
+        """Pin a mass, in particles, to this place. One change."""
+        with self.edits.one("pins", "a pinned mass"):
+            self.tell(self.engine.pins.add(Pin(x, y, mass), self.engine.potential))
+
+    def unpin(self, x: float, y: float, radius: float) -> int:
+        """Remove the pins within radius of there. Returns how many that were."""
+        with self.edits.one("pins", "a pinned mass"):
+            return self.engine.pins.remove(x, y, radius)
+
     def clear(self) -> None:
         self.end_drag()
         cancelled = self.pictures.cancel()
         self.pictures.drop()
-        if self.engine.num_active > 0:
+        if self.engine.num_active > 0 or self.engine.pins:
             self.record("clear")
-            self.engine.clear()
+            with self.edits.together():
+                self.engine.clear()
             self.notices.say(CLEARED)
         else:
             self.notices.say(CANCELLED if cancelled else "There are no particles")
@@ -313,7 +325,8 @@ class Session:
         self.end_drag()
         self.pictures.drop()
         self.record("restart")
-        self.engine.restart()
+        with self.edits.together():
+            self.engine.restart()
         self._made_a_scene("Started again")
 
     def load_scene(self, key: str, count: int | None = None) -> None:

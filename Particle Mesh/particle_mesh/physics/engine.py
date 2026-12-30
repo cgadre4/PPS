@@ -10,6 +10,7 @@ from particle_mesh.physics.editor import ParticleEditor
 from particle_mesh.physics.orbits import Orbits
 from particle_mesh.physics.outcome import Outcome
 from particle_mesh.physics.particles import ParticleStore, SavedParticles, SortSchedule
+from particle_mesh.physics.pins import Pins
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential, Pressure
 from particle_mesh.physics.scene_table import SceneChoice, fill_scene, start_scene
@@ -85,6 +86,7 @@ class SimulationEngine:
         # What potentials with `crowded` (Lennard-Jones) divide their force by. Survives kernel rebuilds and, unless its
         # tiles change, mesh changes; starts again when the potential is selected, sigma changes or the scene is empty
         self.crowding = Crowding(self.device)
+        self.pins = Pins()                      # heavy bodies that never move
         self.solver: Solver | None = None
         self.orbits = Orbits()                  # new particles that wait for the next field to get their orbit speeds
         self.step_count = 0
@@ -132,7 +134,7 @@ class SimulationEngine:
         """Make everything that depends on self.grid, except the kernel (precompute_kernel)."""
         self.pot_manager = PotentialsManager(self.grid, self.device)
         self.solver = make_solver(self.settings.solver, self.settings, self.grid, self.device, self.kernels,
-                                          self.crowding)
+                                  self.crowding, self.pins)
 
     @property
     def field(self) -> FieldSolver:
@@ -301,6 +303,7 @@ class SimulationEngine:
         self.flush_orbits()            # those disks were painted under the old one
         self.orbits.forget()
         self.potential_type = kind
+        self.pins.suit(self.potential)
         self.crowding.reset()
         self.masses[:self.num_active] = self.editor.new_masses(self.num_active)
         self.scene_version += 1
@@ -343,8 +346,9 @@ class SimulationEngine:
             self.solver.apply_orbits(self.particles, self.law, self.orbits)
 
     def clear(self) -> None:
-        """Remove all particles, and start the time again."""
+        """Remove all particles and pins, and start the time again."""
         self.orbits.forget()
+        self.pins.clear()
         self.particles.clear()
         self.crowding.reset()
         self.scene_version += 1
