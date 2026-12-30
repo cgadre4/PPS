@@ -56,7 +56,6 @@ def test_a_dense_disk_is_too_much_for_a_long_step(make_engine, solver):
     follow(engine, guard, 2 * EVERY, 6.0 * DT)
     after, moving = energy(engine, 6.0 * DT)
     assert abs(after - before) > 0.05 * moving
-    assert follow(engine, guard, 1) == [""] or guard.turn > MOST_TURN
 
 
 @SOLVERS
@@ -90,6 +89,17 @@ def test_when_it_looks(make_engine, monkeypatch):
     assert guard.fast == 0.0 and guard.too_large == ""
     follow(engine, guard, 2 * EVERY)
     assert len(looks) == 3
+
+
+def test_the_warning_does_not_flicker(make_engine):
+    """It comes above the limit and goes well below it."""
+    engine, guard = make_engine(0), StepGuard()
+    load_scene(engine, SceneChoice("crystal", 500))
+    follow(engine, guard, 5)
+    usual = DT * MOST_OF_AN_ATOM / guard.way                # with this step it is at the limit
+    guard._next = 10 ** 9                                   # no other look, for exact numbers
+    for part, warns in ((0.95, False), (1.05, True), (0.95, True), (0.85, True), (0.75, False), (0.95, False)):
+        assert bool(follow(engine, guard, 1, part * usual)[0]) == warns, part
 
 
 @SOLVERS

@@ -36,8 +36,8 @@ QUICK = {"adapters", "camera", "commands", "controls", "emitters", "geometry", "
 
 # Those that compute many steps. That keeps the CPU busy and hardly the GPU, so they run on it in a second process. None of them
 # measures a time or the memory, or has the mesh of this machine, which takes gigabytes
-STEPS = {"conservation", "footprint", "gas", "kernels", "particle_pass", "physics", "physics_units",
-         "potential_stability", "scene_table", "scenes", "step_paths", "strokes"}
+STEPS = {"conservation", "footprint", "force_tools", "gas", "kernels", "particle_pass", "physics", "physics_units", "pins",
+         "potential_stability", "scene_table", "scenes", "step_guard", "step_paths", "strokes"}
 # These measure whether the GPU is still busy. They come first, and no other process uses it before they are through
 UNDISTURBED = "no_waits"
 

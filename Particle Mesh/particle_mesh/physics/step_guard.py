@@ -18,6 +18,8 @@ SHARE = 0.999
 # With more of either in one step the energy of all grows by 10 % and more within 480 steps (AUDIT section 18)
 MOST_TURN = 0.12            # change of a velocity, compared with the fast ones: an angle, if it turns them
 MOST_OF_AN_ATOM = 0.15      # way, compared with the size of an atom
+# The warning stays until both are below this part of that, or it would come and go, and the settings below it would jump
+CALM = 0.8
 
 TOO_LARGE = "Long time step: lower time scale or strength"
 
@@ -44,6 +46,7 @@ class StepGuard:
         self.fast = 0.0             # world units per second
         self.pull = 0.0             # acceleration
         self.turn = self.way = 0.0  # what a step does now: see MOST_TURN and MOST_OF_AN_ATOM
+        self.too_large = ""         # a sentence for the user if the time step is too long
         self._scene = None          # engine.scene_version, whose particles these numbers are of
         self._steps, self._time = 0, 0.0
         self._next = 0              # the step after which it looks again
@@ -55,7 +58,8 @@ class StepGuard:
         self._steps, self._time = engine.step_count, engine.sim_time
         atoms = engine.potential.crowded
         if engine.scene_version != self._scene:
-            self._scene, self._arriving, self.fast, self.pull = engine.scene_version, None, 0.0, 0.0
+            self._scene, self._arriving, self.too_large = engine.scene_version, None, ""
+            self.fast = self.pull = self.turn = self.way = 0.0
             # Who starts at rest is turned by any pull: let them fall first. Atoms that are too fast fly apart long before that
             self._next = self._steps + (1 if atoms else EVERY)
         found = self._arriving.poll() if self._arriving is not None else None
@@ -68,8 +72,5 @@ class StepGuard:
         if steps > 0 and self._steps >= self._next and self._arriving is None and engine.num_active > 0:
             self._next = self._steps + EVERY
             self._arriving = Readback(_look(engine))
-
-    @property
-    def too_large(self) -> str:
-        """A sentence for the user if the time step is too long. Else ""."""
-        return TOO_LARGE if self.turn > MOST_TURN or self.way > MOST_OF_AN_ATOM else ""
+        most = CALM if self.too_large else 1.0
+        self.too_large = TOO_LARGE if self.turn > most * MOST_TURN or self.way > most * MOST_OF_AN_ATOM else ""

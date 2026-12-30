@@ -456,6 +456,40 @@ def press(label, *command_ids, frames=1):
         step(label, frames - 1)
 
 
+def _slide(label, key, value, widget):
+    scale = 1.0 / UI.ui.window.w, 1.0 / UI.ui.window.h
+
+    def at(x, y, panel=widget.panel, scale=scale):
+        """A place of the widget's card for the cursor."""
+        return (panel.rect.x + x) * scale[0], 1.0 - (panel.rect.y - panel.scroll + y) * scale[1]
+    if isinstance(widget, Dial):
+        (x, y), r = widget.rect.centre, widget.rect.w / 2 - 4
+        if value == "default":
+            for _ in range(5):      # if the frames took too long for a double click, it was two clicks
+                _click(f"{label}: {key}", at(x, y - r / 2), double=True)
+                if math.isclose(widget.value.get(), widget.value.default):
+                    break
+                time.sleep(1.2 * Motion.DOUBLE_CLICK)       # or the next click would belong to the last one
+        else:                       # almost to the right, from above or from below
+            side = -1.0 if value == "min" else 1.0
+            step(f"{label}: {key} {value}", 2, held={LMB}, cursor=at(x, y + side * r), to=at(x + r, y + side * 0.06 * r))
+            release()
+    elif value in ("min", "max"):
+        left, width, middle = widget.track()
+        start, end = (left, left - 40.0) if value == "min" else (left + width - 1.0, left + width + 40.0)
+        release(at(start, middle))
+        step(f"{label}: {key} {value}", 2, held={LMB}, cursor=at(start, middle), to=at(end, middle))
+        release()
+    elif value == "default" and _double_click(f"{label}: {key} default", widget, at):
+        pass
+    else:
+        number = widget.value.default if value == "default" else value
+        time.sleep(max(0.0, _last_typed.get(key, 0.0) + 1.2 * Motion.DOUBLE_CLICK - time.perf_counter()))
+        _click(f"{label}: the number of {key}", at(*widget.number_box().centre))
+        _last_typed[key] = time.perf_counter()
+        step(f"{label}: {key} {number}", text=repr(float(number)), keys=[KeyPress("enter")])
+
+
 def slide(label, frames=1, **values):
     """Set parameters by their sliders. A value is "min" or "max": the knob is dragged there and beyond; "default": a double
     click; or a number, which is typed. Returns whether all of them could be found."""
@@ -467,38 +501,9 @@ def slide(label, frames=1, **values):
             continue
         STATS["slides"] += 1
         SET.add(key)
-        widget, _ = found
-        scale = 1.0 / UI.ui.window.w, 1.0 / UI.ui.window.h
-
-        def at(x, y, panel=widget.panel, scale=scale):
-            """A place of the widget's card for the cursor."""
-            return (panel.rect.x + x) * scale[0], 1.0 - (panel.rect.y - panel.scroll + y) * scale[1]
-        if isinstance(widget, Dial):
-            (x, y), r = widget.rect.centre, widget.rect.w / 2 - 4
-            if value == "default":
-                for _ in range(5):      # if the frames took too long for a double click, it was two clicks
-                    _click(f"{label}: {key}", at(x, y - r / 2), double=True)
-                    if math.isclose(widget.value.get(), widget.value.default):
-                        break
-                    time.sleep(1.2 * Motion.DOUBLE_CLICK)       # or the next click would belong to the last one
-            else:                       # almost to the right, from above or from below
-                side = -1.0 if value == "min" else 1.0
-                step(f"{label}: {key} {value}", 2, held={LMB}, cursor=at(x, y + side * r), to=at(x + r, y + side * 0.06 * r))
-                release()
-        elif value in ("min", "max"):
-            left, width, middle = widget.track()
-            start, end = (left, left - 40.0) if value == "min" else (left + width - 1.0, left + width + 40.0)
-            release(at(start, middle))
-            step(f"{label}: {key} {value}", 2, held={LMB}, cursor=at(start, middle), to=at(end, middle))
-            release()
-        elif value == "default" and _double_click(f"{label}: {key} default", widget, at):
-            pass
-        else:
-            number = widget.value.default if value == "default" else value
-            time.sleep(max(0.0, _last_typed.get(key, 0.0) + 1.2 * Motion.DOUBLE_CLICK - time.perf_counter()))
-            _click(f"{label}: the number of {key}", at(*widget.number_box().centre))
-            _last_typed[key] = time.perf_counter()
-            step(f"{label}: {key} {number}", text=repr(float(number)), keys=[KeyPress("enter")])
+        _slide(label, key, value, found[0])
+        if (now := place_of(UI, key)) and now[1] != found[1]:
+            _slide(label, key, value, now[0])           # a note has come or gone above it, just then
     if frames > 1:
         step(label, frames - 1)
     return known
