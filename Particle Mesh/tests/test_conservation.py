@@ -8,7 +8,7 @@ import torch
 
 from particle_mesh.physics import conservation
 from particle_mesh.physics.conservation import INTERVAL, SETTLING_STEPS, Conservation, measure, read
-from support import CS, DEVICE, WORLD_H, WORLD_W, add_disk
+from support import CS, DEVICE, WORLD_H, WORLD_W, add_disk, let_it_arrive
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2
@@ -133,6 +133,7 @@ def test_a_large_scene_is_only_sampled(make_engine, monkeypatch):
     monkeypatch.setattr(engine.solver, "corners", lambda pos: looked.append(len(pos)) or corners(pos))
     for i in range(SETTLING_STEPS + 2):
         engine.step(DT)
+        let_it_arrive()
         watch.update(engine, float(i))
     assert looked and set(looked) == {900}
     assert watch.latest.particles == 4500
@@ -161,6 +162,7 @@ def run(make_engine):
         def __call__(self, steps):
             for _ in range(steps):
                 self.engine.step(DT)
+                let_it_arrive()
                 self.now += 0.1
                 self.watch.update(self.engine, self.now)
 
@@ -268,16 +270,21 @@ def test_crowded_atoms_have_no_energy_to_compare(make_engine, solver):
     if solver == "nbody":
         engine.pos[:2000] = (engine.pos[:2000] - CX) * 0.2 + CX
     engine.step(DT)
+    let_it_arrive()
     engine.step(DT)
+    let_it_arrive()
     assert engine.crowding.value > 1 and totals(engine).potential is None
     engine.clear()
     add_disk(engine, CX, CY, 300.0)
     engine.step(DT)
+    let_it_arrive()
     engine.step(DT)
+    let_it_arrive()
     assert engine.crowding.value == 1 and totals(engine).potential < 0.0        # they hold on to each other
     tile, _, seen = engine.crowding.save()
     engine.crowding.restore((tile, torch.tensor(1.2, device=DEVICE), seen))     # a little is enough, though it rounds to 1
     engine.step(DT)
+    let_it_arrive()
     assert engine.crowding.value == 1 and totals(engine).potential is None
 
 
@@ -310,10 +317,12 @@ def test_the_pairs_are_summed_in_several_frames(make_engine, monkeypatch):
     engine.set_param("gravity", 100.0)
     for i in range(SETTLING_STEPS + 1):
         engine.step(DT)
+        let_it_arrive()
         watch.update(engine, float(i))
     expected, frames = totals(engine), 0
     while watch.latest is None:
         engine.step(DT)
+        let_it_arrive()
         watch.update(engine, 1000.0)
         frames += 1
         assert frames < 20

@@ -87,6 +87,12 @@ class Beside:
         return self._future.result()
 
 
+def let_it_arrive():
+    """Waits for the device. What a step has asked it for is then there in the next one, also when other programs keep it busy."""
+    if DEVICE.type != "cpu":
+        getattr(torch, DEVICE.type).synchronize()
+
+
 def add_disk(engine, x, y, radius, count=5000, vel_mult=0.0, charge="+") -> Outcome:
     """
     Add a disk of particles. vel_mult: for a potential with orbits a multiple of the circular orbit speed, which each

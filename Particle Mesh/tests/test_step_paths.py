@@ -9,7 +9,7 @@ from particle_mesh.kernels.grid_ops import neg_gradient
 from particle_mesh.physics import particles
 from particle_mesh.physics.particles import PARKED_CLEANUP_INTERVAL
 from particle_mesh.runtime import device
-from support import CS, DEVICE, WORLD_H, WORLD_W, SlowEvent, add_all, add_disk, dense_disk
+from support import CS, DEVICE, WORLD_H, WORLD_W, SlowEvent, add_all, add_disk, dense_disk, let_it_arrive
 
 
 def test_neg_gradient_matches_reference():
@@ -307,6 +307,7 @@ def test_sort_is_due_not_scheduled(make_engine, monkeypatch):
         if i >= 3:
             add_disk(eng, CX, CY, 50.0, count=100, vel_mult=1.0)
         eng.step(1e-3)
+        let_it_arrive()
         assert eng.solver.density_is_current(eng.particles) == eng.kernels.fused
     assert sorts == [4, 8]                  # the start scene is in order
 
@@ -420,6 +421,7 @@ def test_many_particles_that_are_a_gas_are_sorted_more_often(make_engine, monkey
         eng.set_pressure_model(model)
         for _ in range(12):
             eng.step(1e-4)
+            let_it_arrive()
     assert begun == [6, 12, 18, 24, 27, 30, 33]
     assert eng.sorting.interval_for(999, True) == eng.sorting.interval_for(1000, False) == 6
     # Neither makes them sort who are not to be sorted at all, nor less often than the others

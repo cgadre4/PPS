@@ -1,19 +1,24 @@
-"""The tests that need no GPU (conftest.QUICK) run on the CPU in a process of their own while the others use the GPU, once per
-run of the whole suite. By themselves: quick.py."""
+"""Two parts of the suite run in processes of their own while the others go on, once per run of everything: the tests that need no
+GPU, on the CPU (conftest.QUICK, by themselves: quick.py), and those of many steps (conftest.STEPS)."""
 import os
 
-from conftest import PM_DIR
+import pytest
+
+import conftest
 from support import Beside
 
-QUICK = Beside(os.path.join("tests", "quick.py"), "-p", "no:cacheprovider", cwd=PM_DIR)
-BESIDE = [QUICK]
+QUICK = Beside(os.path.join("tests", "quick.py"), "-p", "no:cacheprovider", cwd=conftest.PM_DIR)
+STEPS = Beside("-m", "pytest", "-q", "-p", "no:cacheprovider",
+               *(os.path.join("tests", f"test_{name}.py") for name in sorted(conftest.STEPS)), cwd=conftest.PM_DIR)
+BESIDE, AFTERWARDS = [QUICK], [STEPS]
 
 
-def last_line():
+def last_line(process):
     """How many there were, and how long they took."""
-    return (QUICK.result().stdout.strip().splitlines() or ["they said nothing"])[-1]
+    return (process.result().stdout.strip().splitlines() or ["they said nothing"])[-1]
 
 
-def test_all_that_needs_no_gpu():
-    run = QUICK.result()
+@pytest.mark.parametrize("process", BESIDE + AFTERWARDS, ids=["need no GPU", "take many steps"])
+def test_all_that(process):
+    run = process.result()
     assert run.returncode == 0, f"exit code {run.returncode}\n{run.stdout[-6000:]}{run.stderr[-3000:]}"

@@ -34,9 +34,16 @@ QUICK = {"adapters", "camera", "commands", "controls", "emitters", "geometry", "
          "protocols", "registry", "router", "screens", "settings", "setup_env", "start_screen", "taichi_launch", "tone",
          "tool_table", "ui_kit", "ui_kit_gallery", "ui_kit_input", "ui_tiles", "win32"}
 
+# Those that compute many steps. That keeps the CPU busy and hardly the GPU, so they run on it in a second process. None of them
+# measures a time or the memory
+STEPS = {"boundaries", "conservation", "footprint", "gas", "kernels", "particle_pass", "physics", "physics_units",
+         "potential_stability", "scene_table", "scenes", "step_paths", "strokes"}
+# These measure whether the GPU is still busy. They come first, and STEPS begins after them
+UNDISTURBED = "no_waits"
 
-def _quick_tests_run_aside(config):
-    """Whether they run on the CPU in a process of their own, beside the others (test_quick.py): in a run of everything on a
+
+def _some_tests_run_aside(config):
+    """Whether QUICK and STEPS run in processes of their own, beside the others (test_quick.py): in a run of everything on a
     machine with a GPU. Whoever asks for a marker, a word or a file gets just that, here."""
     return (support.DEVICE.type != "cpu" and config.option.markexpr == "not actions" and not config.option.keyword
             and config.args_source is not pytest.Config.ArgsSource.ARGS)
@@ -44,15 +51,15 @@ def _quick_tests_run_aside(config):
 
 @pytest.hookimpl(tryfirst=True)                 # the markers have to be there when -m looks for them
 def pytest_collection_modifyitems(config, items):
-    aside, kept, left_out = _quick_tests_run_aside(config), [], []
+    aside, kept, left_out = _some_tests_run_aside(config), [], []
     for item in items:
         name = item.module.__name__.removeprefix("test_")
         if name in QUICK:
             item.add_marker(pytest.mark.quick)
-        (left_out if (aside if item.get_closest_marker("quick") else name == "quick" and not aside) else kept).append(item)
+        (left_out if (aside if name in QUICK | STEPS else name == "quick" and not aside) else kept).append(item)
     if left_out:
         config.hook.pytest_deselected(items=left_out)
-    items[:] = sorted(kept, key=lambda item: hasattr(item.module, "BESIDE"))
+    items[:] = sorted(kept, key=lambda item: (hasattr(item.module, "BESIDE"), item.module.__name__ != f"test_{UNDISTURBED}"))
 
 
 def pytest_collection_finish(session):
@@ -64,11 +71,20 @@ def pytest_collection_finish(session):
         gc.freeze()             # what is imported stays: no collection has to look at it again, which took 0.1 s each
 
 
+def pytest_runtest_setup(item):
+    """Start the processes for after UNDISTURBED (a module's AFTERWARDS), if tests of this run ask for them."""
+    if item.module.__name__ != f"test_{UNDISTURBED}":
+        for module in {other.module for other in item.session.items if hasattr(other.module, "AFTERWARDS")}:
+            for process in module.AFTERWARDS:
+                process.start()
+
+
 def pytest_terminal_summary(terminalreporter):
-    """What the quick tests said, if they ran aside."""
+    """What the tests said that ran aside."""
     module = sys.modules.get("test_quick")
-    if module is not None and module.QUICK.started:
-        terminalreporter.write_line(f"The quick tests, on the CPU: {module.last_line()}")
+    if module is not None and module.QUICK.started and module.STEPS.started:
+        terminalreporter.write_line(f"The quick tests, on the CPU: {module.last_line(module.QUICK)}")
+        terminalreporter.write_line(f"Those of many steps: {module.last_line(module.STEPS)}")
 
 
 @pytest.fixture
