@@ -26,6 +26,11 @@ class Tap:
     def __init__(self):
         self._since = None          # when the press began that may still become a tap
 
+    @property
+    def begun(self) -> bool:
+        """Whether the key is down and may still become a tap."""
+        return self._since is not None
+
     def update(self, pressed: bool, held: bool, used: bool, now: float) -> bool:
         """One frame of input. Returns True when a tap has ended. pressed: the key went down since the last frame; it may
         already be up again. held: it is down. used: something else has happened that the key may have been meant for."""
@@ -96,6 +101,12 @@ class Router:
     def owner(self) -> Layer | None:
         """Who has the drag that is going on."""
         return self._owner
+
+    @property
+    def busy(self) -> bool:
+        """Whether a slow frame would be felt now: somebody has a drag, or Space is down, which counts only if it is let go
+        soon."""
+        return self._owner is not None or self._space.begun
 
     def over(self, layer: Layer) -> bool:
         """Whether the pointer is over this layer and nothing on top of it, whoever has the drag."""

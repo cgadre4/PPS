@@ -1079,5 +1079,5 @@ The pairs that are left out were disturbed: other programs held up one of the tw
 
 - With 1M everything is warm 2.2 to 2.5 s after the first picture, after 37 frames. The longest frame, 0.7 s, loads the kernel of the rows, and Taichi can only load a kernel as a whole. Four more take 120 to 180 ms (once 275): the smoothing and three of the steps with a gas, one kernel each. In the first second two frames are above 60 ms.
 - N-body needs 0.55 to 0.7 s for the rest, no frame is above 100 ms. Its four force kernels stay behind the start card, 0.3 s: a frame each would have made it stutter at once.
-- A press, a menu or a number being typed stops the warm-up until it is over. What is needed earlier is compiled there, by the call that needs it, and the part finds it done.
+- A press, the space bar, a menu or a number being typed stops the warm-up until it is over. The space bar pauses only if it is let go within a quarter of a second, and a kernel that was loaded in between made it longer: the action test found that. What is needed earlier is compiled there, by the call that needs it, and the part finds it done.
 - With an empty cache everything has to be compiled, 40 s. If the first part takes more than 6 s, the others stay behind the start card, too (`app.FIRST_START`).

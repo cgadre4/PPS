@@ -1,8 +1,10 @@
 """The choices of the resolution and the frame rate, through the real App.frame: what is asked for is announced in one frame
 and done in the next."""
 import dataclasses
+import time
 
 import pytest
+import taichi as ti
 
 from fakes import FakeWindow
 from particle_mesh import app as A
@@ -11,6 +13,7 @@ from particle_mesh.geometry import ViewSpec
 from particle_mesh.physics.outcome import Outcome
 from particle_mesh.ui import commands
 from particle_mesh.ui.menus import frame_rates
+from particle_mesh.ui.router import Tap
 from support import GRID, TEST_SETTINGS
 from test_presenter import PublicCanvas
 
@@ -191,6 +194,21 @@ def test_the_rest_is_prepared_between_frames_while_nobody_works(start):
     frame()
     frame()
     assert len(done) == 5 and _sizes(app) == (2, 1)
+
+
+def test_space_pauses_while_the_rest_is_prepared(start):
+    """It counts when it is let go soon, and the kernel that a part loads can take longer than that."""
+    app, frame = start()
+    app._fps_frames, slow = 1, []
+    app.warming = (slow.append(time.sleep(2 * Tap.SECONDS)) or "a slow one" for _ in range(3))
+    frame()
+    assert len(slow) == 1
+    for held in {ti.ui.SPACE}, set():
+        app.window.held = held
+        frame()
+    assert app.session.playback.paused
+    frame()
+    assert len(slow) == 2
 
 
 def _offered(app, kind):

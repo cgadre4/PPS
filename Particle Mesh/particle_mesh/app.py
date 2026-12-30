@@ -144,7 +144,7 @@ class App:
     def _warm_up(self):
         """One more part of what later frames may need, a tenth of a second at most but for one. Not while the user does
         something: that would be felt, and what he needs is compiled when he needs it."""
-        if self._fps_frames > 0 and self.router.owner is None and not self.app_ui.takes_keys():
+        if self._fps_frames > 0 and not self.router.busy and not self.app_ui.takes_keys():
             next(self.warming, None)
 
     def _scene(self):
@@ -154,7 +154,7 @@ class App:
         """For many particles some meshes have a faster solver, but it has to be loaded. That is looked at when the mesh or the
         scene has changed. A message comes first, and nobody has a hand on anything."""
         solver, count = self.engine.solver, self.engine.num_active
-        if self.router.owner is not None:
+        if self.router.busy:
             return
         if self._faster_at is None:
             if self._scene() != self._looked_at:
