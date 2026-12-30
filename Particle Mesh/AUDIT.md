@@ -1081,3 +1081,27 @@ The pairs that are left out were disturbed: other programs held up one of the tw
 - N-body needs 0.55 to 0.7 s for the rest, no frame is above 100 ms. Its four force kernels stay behind the start card, 0.3 s: a frame each would have made it stutter at once.
 - A press, the space bar, a menu or a number being typed stops the warm-up until it is over. The space bar pauses only if it is let go within a quarter of a second, and a kernel that was loaded in between made it longer: the action test found that. What is needed earlier is compiled there, by the call that needs it, and the part finds it done.
 - With an empty cache everything has to be compiled, 40 s. If the first part takes more than 6 s, the others stay behind the start card, too (`app.FIRST_START`).
+
+### All of it against `b1a01c1`
+
+Whole frames at 4K, 7 pairs each, the median of the paired differences and in how many pairs the new one was faster. A star: measured before the 1,000 shades, which only change N-body.
+
+| Scene | Difference |
+|---|---|
+| 1M | −1.02 ms [−1.35, −0.39], 7 of 7 |
+| 1M, colours of the speed | −0.56 ms, 7 of 7 |
+| 1M, physics and picture x2 * | −0.14 ms, 5 of 7. The target was −0.2, **missed** |
+| 100,000 * | −0.82 ms, 7 of 7 |
+| 16M * | −0.86 ms, 7 of 7 |
+| 50M * | −0.53 ms, 6 of 7 |
+| 100M, frames 60 to 160 * | −1.05 ms, 6 of 7 |
+| 100M, frames 160 to 800 * | −0.68 ms, 5 of 7; slowest 1 % −0.84 |
+| 100M, isothermal gas * | −2.42 ms, 7 of 7; slowest 1 % −5.35 |
+| 100M, physics and picture x2 | −0.53 ms, 7 of 7 |
+| N-body, 8,000 | −0.53 ms [−1.97, +0.42], 6 of 7; with the interface hidden −0.37, 7 of 7 |
+| N-body, 25,000 | −0.18 ms, 5 of 7 |
+| 1M, the laptop's settings and torch kernels, on this GPU | −0.34 ms [−1.47, +0.29], 5 of 7 |
+
+- **Speed against density.** At 1M a frame in the colours of the speed takes 1.0 to 1.2 ms more than one of the density, it was 0.7 to 0.8 (blocks in one process, some of them disturbed). Both got faster, the density by more, because only its picture has three numbers in a texel. Read as a limit for that gap, the target is **missed**.
+- **Memory of the GPU** at 1M, as `nvidia-smi` shows it: about 1,040 MiB more, the reserve for the first change of force. At 100M torch holds 120 MiB less.
+- Nothing of this has been measured on the Arc.
