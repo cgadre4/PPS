@@ -19,10 +19,11 @@ from particle_mesh.physics.registry import GAS_MODELS, ForceParams, Potential, P
 # is faster
 SOUND_STEPS = 1.5
 POLYTROPIC_ROOM = 1.5
+MIN_SMOOTHING = 4.6             # world units, so that a gas is the same on every mesh. Below, the finest one needs all its cells
 MAX_SMOOTHING = 12.0            # cells: from here on the sound speed is limited instead
 # Orbit speeds are set against a pressure that is smoothed this many times as far. With about one particle per cell the noise
 # of the other one is as strong as gravity: every second particle would start too slow, and the disk would shrink by a third
-ORBIT_SMOOTHING = 6.0
+ORBIT_SMOOTHING = 4.0
 # The density of a polytropic gas at which it has the sound speed that was asked for is the one that its particles have on
 # average. It follows them with this time constant, in simulated seconds, and is measured in every so many-th solve: that takes
 # 0.2 ms with 8192^2 cells
@@ -44,7 +45,7 @@ def smoothing_for(params: ForceParams, pressure: Pressure, speed: float, dt: flo
     """The smoothing length of a gas with this sound speed, in cells. In steps of a quarter octave, because the speed
     follows the number of particles and every length has weights of its own."""
     room = POLYTROPIC_ROOM if GAS_MODELS[pressure.model].uses_gamma else 1.0
-    wanted = max(params.softening_length, cell, SOUND_STEPS * room * speed * dt) / cell
+    wanted = max(params.softening_length, MIN_SMOOTHING, cell, SOUND_STEPS * room * speed * dt) / cell
     return min(2.0 ** (math.ceil(4.0 * math.log2(wanted) - 1e-6) / 4.0), MAX_SMOOTHING)
 
 

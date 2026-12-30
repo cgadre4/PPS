@@ -1113,7 +1113,7 @@ Whole frames at 4K, 7 pairs each, the median of the paired differences and in ho
 With the gas switched on, a painted disk grew to four times its size within three seconds and the start scene lost 7 % of its particles. Four causes:
 
 - **Orbit speeds ignored the pressure.** A new disk turned as fast as its gravity asks for, and the pressure came on top. Now the solver measures the gas first, and `v² = r · (pull inwards − pressure outwards)`, at least 0.
-- **Noise.** With about one particle per cell the pressure differs from particle to particle by as much as gravity is strong. Half of them start too slow, because v² cannot be negative, and the disk shrank by 30 %. So orbit speeds are set against a density that is smoothed six times as far (`ORBIT_SMOOTHING`, at most 12 cells): then it is 5 %.
+- **Noise.** With about one particle per cell the pressure differs from particle to particle by as much as gravity is strong. Half of them start too slow, because v² cannot be negative, and the disk shrank by 30 %. So orbit speeds are set against a density that is smoothed four times as far (`ORBIT_SMOOTHING`, at most 12 cells): then it is 5 %.
 - **The reference density** was 8 times the mean of the world, so a small dense disk had a polytropic gas many times too stiff. Now it is the mean density at the particles, `Σρ²/Σρ`. One `torch.dot` takes 0.18 ms at 8192², so it is measured in every 4th step.
 - **The default sound speed** was 0.5 and is 0.25.
 
@@ -1121,10 +1121,11 @@ Measured with the finished code on the 8192 mesh and with 1/120 s: the largest c
 
 | | Isothermal | Polytropic |
 |---|---|---|
-| Disks (limit 15 %) | 4.4, 3.6, 3.6, 2.6 % | 9.9, 7.4, 14.7, 5.0 % |
-| Kept, 200k / 1M / 4M / 16M (limit 99 %) | 100 / 100 / 99.96 / 99.4 % | 100 / 100 / 100 / 99.97 % |
-| Sheet, 1M (limit 5 %) | +5.0 % | +6.0 % |
+| Disks (limit 15 %) | 3.2, 4.6, 1.4, 2.8 % | 10.9, 10.5, 14.1, 4.5 % |
+| Kept, 200k / 1M / 4M / 16M (limit 99 %) | 100 / 100 / 99.95 / 99.4 % | 100 / 100 / 100 / 99.97 % |
+| Sheet, 1M (limit 5 %) | +5.0 % | +5.9 % |
 
+- **The smoothing is at least 4.6 world units** (`MIN_SMOOTHING`). With the lower sound speed 2.8 would have been enough for a million particles, but then the pressure needs all 8192² cells: 0.9 ms more per step with an isothermal gas, 2.2 with a polytropic one. It also makes the gas the same on every mesh: the 2048 one gives the numbers above within 2 points.
 - **More than a million particles.** With 0.25 at every count the start scene kept only 99.0 % at 4M and 96.1 % at 16M: everything moves faster there, so more happens in six seconds. The sound speed is now multiplied by `(1M / N)^(1/6)` above a million (`registry.calmer`): 0.79 at 4M, 0.63 at 16M, 0.46 at 100M. The balanced scenes divide by it, because their size depends on it.
-- **The sheet at other counts.** At 200k it has hardly begun to fall after 1.5 s, and the gas changes that by 0.4 to 0.6 %, which **misses** the 5 %. At 4M and 16M it has fallen through itself by then, and the gas changes it by 19 to 38 %.
+- **The sheet at other counts.** At 200k it has hardly begun to fall after 1.5 s, and the gas changes that by 1.1 to 1.4 %, which **misses** the 5 %. At 4M and 16M it has fallen through itself by then, and the gas changes it by 19 to 38 %.
 - A polytropic gas whose reference follows it has no size of its own, like an isothermal one. The star of "Gas under gravity" is balanced at the start with the jet counted in, and the jet is as dense as it has to be for the star not to swell (`STAR_DENSITY`). Over 6 s the scene loses 2.3 to 2.6 %, it was 1.4 %.
