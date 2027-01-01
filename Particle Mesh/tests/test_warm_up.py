@@ -97,6 +97,9 @@ def test_the_first_part_is_enough_for_the_first_frames(make_machine_engine, comp
     parts = steps(eng)
     next(parts)
     done = set(compiled())
+    if solver == "pm" and eng.solver.convolution.name == "taichi":
+        loaded = {kernel.__name__ for kernel, _ in done}
+        assert {"column_conv", "inverse_rows"} <= loaded, "0.7 s, which the first frames would show"
     eng.precompute_kernel()
     add_disk(eng, eng.universe_w / 2, eng.universe_h / 2, 100.0, count=2000)
     for _ in range(3):

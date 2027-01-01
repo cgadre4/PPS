@@ -61,7 +61,7 @@ def one_app():
 
 @pytest.fixture
 def shared(one_app):
-    cap = one_app.controls.fps_cap
+    cap, one_app.opening = one_app.controls.fps_cap, False
     yield one_app
     one_app.controls.fps_cap, one_app.window.running = cap, True
 
@@ -195,6 +195,25 @@ def test_the_rest_is_prepared_between_frames_while_nobody_works(start, monkeypat
     frame()
     frame()
     assert len(done) == 5 and _sizes(app) == (2, 1)
+
+
+def test_the_scene_begins_when_everything_is_prepared(start):
+    """It would jerk meanwhile. Who does something does not wait for it."""
+    app, frame = start()
+    parts = app.warming = iter([str(i) for i in range(4)])
+    assert app.opening
+    for _ in range(A.WARM_UP_FRAMES + 5):                # one step, so that there is a picture; then the parts
+        frame()
+        assert app.engine.step_count == 1
+    assert next(parts, None) is None and not app.session.playback.paused
+    frame()
+    assert app.engine.step_count == 2
+    app, frame = start()
+    frame()
+    frame()
+    app.window.held = {"g"}
+    frame()
+    assert app.engine.step_count == 2 and next(app.warming)
 
 
 def test_space_pauses_while_the_rest_is_prepared(start):

@@ -95,6 +95,7 @@ class App:
         self.memory: Memory | None = None       # what the user has set, for the next start. Set by build_app
         self.upload_heap = None         # runtime.upload_heap.UploadHeapHold, set by build_app
         self.warming: Iterator[str] = iter(())      # what later frames may need, a part per item. Set by build_app
+        self.opening = False            # the scene waits for the end of `warming`. Set by build_app
         self._solver = self.engine.solver.key       # that everything here was made for
         self._warm: set[tuple[str, int]] = set()    # solvers and cell sizes for which nothing is left to warm up
         self._looked_at = self._scene()             # for a faster solver
@@ -162,11 +163,19 @@ class App:
                 next(self.warming, None)    # what the next frame needs anyway
 
     def _warm_up(self):
-        """One more part of what later frames may need, a tenth of a second at most but for one. Not while the user does
-        something: that would be felt, and what he needs is compiled when he needs it."""
+        """One more part of what later frames may need, a seventh of a second at most. Not while the user does something: that
+        would be felt, and what he needs is compiled when he needs it."""
         if self._fps_frames > 0 and not self.router.busy and not self.app_ui.takes_keys():
             if next(self.warming, None) is None:
                 self._warm.add((self._solver, self.engine.physics_multiplier))
+                self.opening = False
+
+    def _stands(self, frame):
+        """Whether the scene stands still after its first step, although it is not paused. After the start the time begins when
+        everything is prepared, or the scene would jerk for its first two seconds. Whoever does something does not have to
+        wait: the rest is prepared between his frames."""
+        self.opening = self.opening and not (self.router.busy or frame.presses)
+        return self.opening and self.engine.step_count > 0
 
     def _scene(self):
         return self.engine.physics_multiplier, self.engine.scene_version
@@ -215,7 +224,7 @@ class App:
 
         dt = self.session.step_dt
         counts = None
-        if self.session.playback.steps_this_frame():
+        if not self._stands(frame) and self.session.playback.steps_this_frame():
             # The step may draw the particles in the same pass that moves them (counts is None if it did not)
             window = None if view.show_potential else self.mesh_renderer.window(self.camera)
             counts = engine.step(dt, window)
@@ -370,7 +379,7 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
         app.memory = Memory(user_file, session, app.app_ui.inspector)
     session.sight.reset(seconds=0.0)         # only the app knows what its cards leave free
     session.notices.say(FIRST_STEPS, seconds=12.0)
-    app.hook, app.warming = hook, warming
+    app.hook, app.warming, app.opening = hook, warming, warm_up
     session.pictures.loader.owner = session.store.owner = hook.hwnd if hook is not None else None
     app.upload_heap = upload_heap
     return app

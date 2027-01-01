@@ -158,27 +158,19 @@ class TaichiConvolution:
         launch(taichi_fft.column_conv, (rows.view(torch.int64), self._kernel, self._columns.view(torch.int64),
                                         self._twiddles), self._cols)
         del rows
-        if not self.inverse_ready:
-            return torch.fft.irfft(self._columns.t(), n=self._size, dim=1, norm="forward")
         phi = torch.empty((taichi_fft.ROWS, self._size), device=row_pad.device)
         launch(taichi_fft.inverse_rows, (self._columns.view(torch.int64), phi.view(torch.int64), self._twiddles), len(phi))
         return phi
 
-    @property
-    def inverse_ready(self) -> bool:
-        """Whether inverse_rows has been loaded. Until then torch transforms the rows back: 0.4 ms slower, but it is there."""
-        return is_compiled(taichi_fft.inverse_rows)
-
     def warm_up(self) -> Iterator[str]:
-        """The rows go back with torch until the second part is done."""
+        """Both kernels in one part: the second takes 0.7 s, and between two frames that is seen as a fault."""
         columns = self._columns.view(torch.int64)
         if not is_compiled(taichi_fft.column_conv):
             print("[Kernels] Preparing the FFT kernel (about 25 s the first time on this machine)", flush=True)
             compile_kernel(taichi_fft.column_conv, (columns, torch.zeros((1, 1, 1), device=columns.device), columns,
                                                     self._twiddles))
-        yield "the columns of the field"
         compile_kernel(taichi_fft.inverse_rows, (columns, columns, self._twiddles))
-        yield "the rows of the field"
+        yield "the field"
 
     def prepare_faster(self) -> None:
         pass

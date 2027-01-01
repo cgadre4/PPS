@@ -106,9 +106,8 @@ def test_taichi_convolution_matches_torch(potential):
 
 @pytest.mark.machine
 @needs_taichi_fft
-def test_the_rows_come_back_as_torch_transforms_them(monkeypatch):
-    """The own kernel for the inverse of the rows against torch's, which stands in for it until it is loaded: so the change from
-    one to the other in the middle of a run is not to be seen. The rest of its result is never written."""
+def test_the_rows_come_back_as_torch_transforms_them():
+    """The own kernel for the inverse of the rows against torch's. The rest of its result is never written."""
     conv = TaichiConvolution(DEVICE)
     conv.set_kernel(_kernel(N, N, DEVICE, "gravity"))
     list(conv.warm_up())
@@ -116,10 +115,7 @@ def test_the_rows_come_back_as_torch_transforms_them(monkeypatch):
     single[5000, 3000] = 1.0
     for row_pad in (_density(N, N, DEVICE), single):
         phi = conv.solve(row_pad)
-        assert conv.inverse_ready
-        with monkeypatch.context() as patch:
-            patch.setattr(TaichiConvolution, "inverse_ready", False)
-            ref = conv.solve(row_pad)[:, :N]
+        ref = torch.fft.irfft(conv._columns.t(), n=2 * N, dim=1, norm="forward")[:, :N]
         assert (phi[:, :N] - ref).abs().max() <= 1e-6 * ref.abs().max()
         del phi, ref
     assert not conv.solve(torch.zeros_like(single))[:, :N].any()
