@@ -76,18 +76,18 @@ def test_escape_first_cancels_whatever_there_is(rig):
         rig.frame(held={ti.ui.ESCAPE, *buttons}, cursor=SCENE)
         rig.frame(held=set(buttons))
         return rig.session.quit
-    rig.controls.help_open = True
+    rig.controls.page = "help"
     assert not escape()
-    assert not rig.controls.help_open
+    assert not rig.controls.page
     assert not escape() and rig.session.notices.current.text == "Press Esc again to quit"
-    rig.controls.help_open = True
+    rig.controls.page = "help"
     assert rig.frame(held={LMB}, cursor=SCENE).spawn
     assert not escape(LMB)                          # ends the stroke, with the button still down...
-    assert not rig.frame(held={LMB}).spawn and rig.controls.help_open
+    assert not rig.frame(held={LMB}).spawn and rig.controls.page
     rig.frame()
     assert rig.frame(held={LMB}).spawn              # ...and the next press starts another one
     rig.frame()
-    assert not escape() and not rig.controls.help_open
+    assert not escape() and not rig.controls.page
     assert not escape()
     assert escape()
 
@@ -172,10 +172,10 @@ def test_a_hook_reports_every_key_once():
     assert session.view.show_field                  # once
     hook.keys = [KeyPress("f", ctrl=True)]          # not a chord of ours
     hands.frame()
-    assert session.view.show_field and not session.controls.help_open
+    assert session.view.show_field and not session.controls.page
     hook.text = "?"
     hands.frame()
-    assert session.controls.help_open
+    assert session.controls.page
 
 
 def test_the_reader_counts_from_above():

@@ -15,7 +15,7 @@ DT = 1e-3
 OTHER = {**{key: spec.from_unit(0.7 if abs(spec.to_unit(spec.default) - 0.7) > 0.1 else 0.3) for key, spec in PARAMS.items()},
          "gas": "polytropic", "whirl": "right", "grab": "calm", "shape": "line", "paint": "stamp", "throw": "stream",
          "even_disks": True, "brush_charge": "-", "start_turning": True, "color_by": "speed",
-         "palette": "Ice", "auto_exposure": False, "fps_cap": 240.0, "ui_scale": 1.2,
+         "palette": "Ice", "auto_exposure": False, "fps_cap": 240.0, "ui_scale": 1.2, "scene_count": 4_000_000,
          "camera": (WORLD_W * 0.4, WORLD_H * 0.6, 1.7), "pins": (Pin(WORLD_W * 0.3, WORLD_H * 0.3, 5e4),)}
 
 

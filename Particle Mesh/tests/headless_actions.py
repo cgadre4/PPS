@@ -75,6 +75,7 @@ from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.render.ui_tiles import TILE, UiTiles
 from particle_mesh.ui import app_ui, commands
 from particle_mesh.ui.adapters import ParamValue
+from particle_mesh.ui.app_ui import PAGES
 from particle_mesh.ui.canvas_layer import RING_COLORS
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.dialogs import Dialogs
@@ -85,7 +86,8 @@ from particle_mesh.ui.kit.popovers import TOASTS
 from particle_mesh.ui.kit.tokens import Motion
 from particle_mesh.ui.kit.widgets.buttons import SectionHeader
 from particle_mesh.ui.kit.widgets.sliders import Dial
-from particle_mesh.ui.menus import EDIT_MENU, MORE_MENU, PICTURE_MENU, SCENE_MENU
+from particle_mesh.ui.menus import EDIT_MENU, MORE_MENU, PICTURE_MENU
+from particle_mesh.ui.screens.gallery import count_choices
 from particle_mesh.ui.session import QUIT_SECONDS
 from particle_mesh.ui.tools import TOOLS
 from support import NO_WIDGET, forbid_dialogs, lit_fraction, machine_settings
@@ -348,9 +350,9 @@ def _close_what_is_open():
     expect(not UI.takes_keys(), "Esc did not close what was open")
 
 
-# Which button opens the menu that has rows with these beginnings
-MENUS = {"scene.": "scene", "image.": "options.menu", "fps_cap.": "more", "ui_scale.": "more", "reset_view": "more",
-         "quit": "more", "settings.reset": "more"}
+# Which button opens the menu that has rows with these beginnings, or the gallery
+MENUS = {"scene.": "scene", "count.": "scene", "image.": "options.menu", "fps_cap.": "more", "ui_scale.": "more",
+         "reset_view": "more", "quit": "more", "settings.reset": "more"}
 IN_THE_MENU_OF_A_SMALL_WINDOW = "clear", "restart"
 
 
@@ -409,7 +411,7 @@ def _reach(name):
             press("picture", "tool.picture")
         if name == "image.browse" and (found := place_of(UI, name)):       # it has a button, too, where there is room
             return found
-    button = next((button for start, button in MENUS.items() if name.startswith(start)), None)
+    button = next((button for start, button in MENUS.items() if name.startswith(start) and name != "scene.gallery"), None)
     if name in IN_THE_MENU_OF_A_SMALL_WINDOW and place_of(UI, name) is None:
         button = "more"
     if button:
@@ -551,7 +553,7 @@ def look(label, lit=True):
     WIN.read_back = not ARGS.visible
     was_open = APP.controls.ui_open
     APP.controls.ui_open = False                    # the cards are light enough, and so is the ring
-    step(label, cursor=panel() if APP.controls.help_open else (0.5, 0.0))
+    step(label, cursor=panel() if APP.controls.page else (0.5, 0.0))
     APP.controls.ui_open = was_open
     UI.hit(0.0, 0.0)                                # they come back
     WIN.read_back = False
@@ -640,10 +642,10 @@ def commands_by_key(chords=CHORDS):
         before = len(RAN)
         tap(f"key of {id_}", *keys)
         expect(id_ in RAN[before:], f"{keys} did not run {id_}")
-        if id_ == "help":                           # which then gets the keys, its own among them
-            expect(APP.controls.help_open and UI.takes_keys(), f"{keys} did not open the help")
-            tap("key of help, again", *keys)
-            expect(not APP.controls.help_open, f"{keys} did not close the help")
+        if id_ in PAGES.values():                   # which then get the keys, their own among them
+            expect(APP.controls.page and UI.takes_keys(), f"{keys} did not open anything")
+            tap(f"key of {id_}, again", *keys)
+            expect(not APP.controls.page, f"{keys} did not close it")
         elif id_ in SWITCHES:                       # and back again
             tap(f"key of {id_}, again", *keys)
     expect(not WIN.running, "Ctrl+Q did not close the window")
@@ -668,7 +670,7 @@ def without_a_hook():
 
 def _rows_of_the_menus():
     """The names of all rows that are on offer now."""
-    for menu in (SCENE_MENU, PICTURE_MENU, EDIT_MENU, MORE_MENU):
+    for menu in (PICTURE_MENU, EDIT_MENU, MORE_MENU):
         for group in menu:
             yield from (row if isinstance(row, str) else row.id for row in group.rows(SESSION))
 
@@ -1056,9 +1058,9 @@ def cards():
     step("the help", 3 * FRAMES)
     look("the help", lit=False)
     tap("a key of a command under the help", 'c')
-    expect(ENG.num_active and APP.controls.help_open, "a key went past the help")
+    expect(ENG.num_active and APP.controls.page, "a key went past the help")
     tap("the end of the help", ESCAPE)
-    expect(not APP.controls.help_open and not SESSION.notices.showing or
+    expect(not APP.controls.page and not SESSION.notices.showing or
            "quit" not in SESSION.notices.current.text, "Esc did more than to close the help")
 
 
@@ -1068,7 +1070,8 @@ def tour():
     tap(f"{at}: make room", 'c')                 # N-body has little
     for menu in ("scene", "more"):
         _open(f"{at}: menu {menu}", menu)
-        expect(UI.ui.floating.menu.open, f"{at}: a click on {menu} did not open its menu")
+        expect(APP.controls.page == "gallery" if menu == "scene" else UI.ui.floating.menu.open,
+               f"{at}: a click on {menu} did not open what is behind it")
         step(f"{at}: menu {menu}", FRAMES)
         _close_what_is_open()
     for is_open in (True, False):
@@ -1079,7 +1082,7 @@ def tour():
     expect(not UI.inspector.folded, f"{at}: these sections stay folded: {UI.inspector.folded}")
     tap(f"{at}: the help", KeyPress("f1"))
     step(f"{at}: the help", FRAMES)
-    expect(APP.controls.help_open, f"{at}: F1 did not open the help")
+    expect(APP.controls.page, f"{at}: F1 did not open the help")
     tap(f"{at}: the help", ESCAPE)
     for key in TOOLS:
         press(f"{at}: {key}", f"tool.{key}")
@@ -1108,6 +1111,33 @@ def tour():
         expect(UI.inspector.visible == is_open, f"{at}: M did not hide or show the panels")
     reset_view()
     look(f"{at}: after the tour")
+
+
+def gallery():
+    """A scene with another number of particles, with the keys and by chance; and the one that is offered for a force."""
+    usual, fewer, more = (option.id for option in count_choices(SESSION)[:3])
+    for id_ in (more, fewer):
+        press("gallery: how many", id_)
+        expect(APP.controls.page and id_ == f"count.{APP.controls.scene_count}", f"{id_} was not chosen")
+    press("gallery: so many", "scene.spiral")
+    expect(not APP.controls.page and f"count.{ENG.scene.count}" == fewer, f"a scene with {ENG.scene.count}, not {fewer}")
+    press("gallery: more of them", more, "scene.again")
+    expect(f"count.{ENG.scene.count}" == more and ENG.scene.key == "spiral", f"{ENG.scene.count} again, not {more}")
+    press("gallery: any", usual, "scene.surprise")
+    expect(ENG.scene.key != "spiral" and ENG.scene.seed, "the surprise is the same scene")
+    press("gallery: the first one", "scene.two_disks")
+    tap("gallery: its key", CTRL, 'n')
+    for key in ("right", "right", "enter"):             # from the one that is there
+        tap(f"gallery: {key}", KeyPress(key))
+    expect(not APP.controls.page and ENG.scene.key == "rectangle", f"the keys chose {ENG.scene.key}")
+    press("gallery: another force", "potential.coulomb", frames=FRAMES)
+    message = next((panel for panel in UI.ui.floating.toasts.panels if panel.get("answer")), None)
+    expect(message is not None, "no scene is offered for charges")
+    if message is not None:
+        x, y = message.get("answer").centre()
+        _click("gallery: load what is offered", (x / CAM.width, 1.0 - y / CAM.height))
+        expect(ENG.scene.key == "charges", "the button on the message did not load the scene")
+    press("gallery: back", "scene.two_disks")
 
 
 def interface_sizes():
@@ -1372,7 +1402,7 @@ def random_walk():
 # ====================================================================== all of it
 
 EVERYTHING = (commands_by_key, commands_by_widget, sliders_at_their_ends, other_widgets, place_pictures, brush_and_zoom,
-              wheel_and_views, time_and_strokes, tools_in_hand, cards, interface_sizes, edits, resolutions, worst_case,
+              wheel_and_views, time_and_strokes, tools_in_hand, gallery, cards, interface_sizes, edits, resolutions, worst_case,
               full_and_empty, random_walk, without_a_hook, leave)
 step("the first frames", 3)
 for part in {"tour": (tour, leave), "walk": (random_walk,)}.get(ARGS.only, EVERYTHING):

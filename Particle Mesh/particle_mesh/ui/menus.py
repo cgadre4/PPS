@@ -6,7 +6,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from particle_mesh.physics.scene_table import SCENES
 from particle_mesh.ui.kit.model import Action
 from particle_mesh.ui.session import Session
 
@@ -55,9 +54,6 @@ def pictures(session: Session) -> list[str | MenuRow]:
                               for path, name in session.pictures.offered())]
 
 
-SCENE_MENU: tuple[MenuGroup, ...] = (
-    MenuGroup("Scenes", lambda session: [f"scene.{key}" for key in SCENES]),
-)
 # Of the tool that places one of them
 PICTURE_MENU: tuple[MenuGroup, ...] = (MenuGroup("Pictures", pictures),)
 # Comes before the next one in a window that is too small for these buttons

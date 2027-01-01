@@ -141,6 +141,11 @@ def suggested_count(engine: "SimulationEngine", spec: SceneSpec) -> int:
     return min(spec.suits(engine.grid.cell_size) if spec.suits else spec.counts[0], engine.capacity())
 
 
+def count_for(engine: "SimulationEngine", spec: SceneSpec, chosen: int) -> int:
+    """The number of particles of a scene if the user has chosen this one, or 0: none. Atoms have a number of their own."""
+    return suggested_count(engine, spec) if spec.suits or chosen not in counts_on_offer(engine.solver) else chosen
+
+
 def counts_on_offer(solver: "Solver") -> tuple[int, ...]:
     """Those of COUNTS that fit."""
     return tuple(count for count in COUNTS[solver.key] if count <= solver.capacity)

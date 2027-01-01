@@ -52,6 +52,10 @@ class History:
         self._redo: list[Level] = []
         self._recorded = False              # whether the last record() has made the last level of _undo
 
+    def most(self, snapshot_bytes: int) -> int:
+        """How many edits can be undone at most, if each keeps so much."""
+        return min(MAX_SNAPSHOTS, self.budget // max(snapshot_bytes, 1))
+
     # ------------------------------------------------------------------ edits
 
     def record(self, label: str) -> bool:

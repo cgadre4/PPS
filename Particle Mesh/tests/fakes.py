@@ -100,7 +100,7 @@ class FakePanel:
 
     def cancel(self):
         """Something can be open: the help."""
-        was_open, self.session.controls.help_open = self.session.controls.help_open, False
+        was_open, self.session.controls.page = bool(self.session.controls.page), ""
         return was_open
 
 

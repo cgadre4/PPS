@@ -10,7 +10,7 @@ from particle_mesh.physics.strokes import Stroke, disk_limit
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.image_loader import SourceImage
 from particle_mesh.ui.kit.icons import ICONS
-from particle_mesh.ui.menus import MORE_MENU, PICTURE_MENU, SCENE_MENU
+from particle_mesh.ui.menus import MORE_MENU, PICTURE_MENU
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.readouts import NOTES, READOUTS, brush_count, stamp
 from support import TEST_SETTINGS, make_session
@@ -27,10 +27,6 @@ def _rows(menu, session):
                 assert row.id and row.label and row.help and row.enabled() and (row.icon is None or row.icon in ICONS)
     assert len(groups) == len(menu)
     return groups
-
-
-def test_the_scene_menu(make_engine):
-    assert _rows(SCENE_MENU, make_session(make_engine(0))) == {"Scenes": [f"scene.{key}" for key in SCENES]}
 
 
 def test_the_menu_of_the_pictures(make_engine):

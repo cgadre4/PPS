@@ -31,8 +31,8 @@ REAL_DIALOGS = support.forbid_dialogs()      # no test opens a window on the des
 
 # The modules that need no GPU: quick.py runs them on the CPU. One that does not pass there, or is slow, has no place here
 QUICK = {"adapters", "camera", "commands", "controls", "emitters", "geometry", "glass", "imports", "layering", "menus", "params",
-         "protocols", "registry", "router", "screens", "settings", "setup_env", "start_screen", "taichi_launch", "tone",
-         "tool_table", "ui_kit", "ui_kit_gallery", "ui_kit_input", "ui_tiles", "win32"}
+         "protocols", "registry", "router", "scene_gallery", "screens", "settings", "setup_env", "start_screen", "taichi_launch",
+         "tone", "tool_table", "ui_kit", "ui_kit_gallery", "ui_kit_input", "ui_tiles", "win32"}
 
 # Those that compute many steps. That keeps the CPU busy and hardly the GPU, so they run on it in two more processes. None of
 # them measures a time or the memory, or has the mesh of this machine, which takes gigabytes

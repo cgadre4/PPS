@@ -10,7 +10,7 @@ from particle_mesh.ui.kit.widgets.buttons import Button, IconButton
 from particle_mesh.ui.kit.widgets.choices import Segmented
 from particle_mesh.ui.kit.widgets.readouts import Glyph
 from particle_mesh.ui.kit.widgets.text import Text
-from particle_mesh.ui.menus import EDIT_MENU, MORE_MENU, SCENE_MENU
+from particle_mesh.ui.menus import EDIT_MENU, MORE_MENU
 from particle_mesh.ui.screens.layout import BAR, GAP, INSPECTOR, Places
 from particle_mesh.ui.screens.parts import BUTTON, OpenMenu, Parts, icon_buttons, inline_slider, line
 
@@ -18,15 +18,14 @@ SPEED_TRACK, SHORT_SPEED_TRACK = 112, 96
 
 
 def scene_card(parts: Parts, places: Places) -> Panel:
-    """The sign of the program, and its scene: the button opens the menu of them."""
+    """The sign of the program, and its scene: the button opens the gallery of them."""
     engine = parts.session.engine
     names = max(parts.width(scene.label, "body") for scene in SCENES.values())
     row = Row(Rect(12, 0, 0, BAR))
     widgets = [Glyph("logo", row.take(24, 24, gap=8), "logo", T.ACCENT, Tip("Particle Mesh")),
-               Button("scene", row.take(names + 72, T.CTRL_H), OpenMenu(
-                   parts, "scene", lambda: SCENES[engine.scene.key].label,
-                   "Another scene, with the force and the colours that belong to it", SCENE_MENU,
-                   lambda: SCENES[engine.scene.key].icon), trailing="chevron")]
+               Button("scene", row.take(names + 72, T.CTRL_H), parts.action(
+                   "scene.gallery", lambda: SCENES[engine.scene.key].label, lambda: SCENES[engine.scene.key].icon),
+                      trailing="chevron")]
     return Panel("scene", places.top_left(row.x + 8), widgets, color=parts.color)
 
 

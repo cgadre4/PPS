@@ -13,6 +13,7 @@ class Notice(NamedTuple):
     text: str
     level: str          # "info" | "warning" | "error"
     until: float        # when it disappears, on the clock of its Notices
+    action: tuple[str, str] | None = None       # a button on it: what it says, and the command that it runs
 
 
 class Notices:
@@ -20,13 +21,14 @@ class Notices:
         self._clock = clock
         self._kept = []         # the newest last
 
-    def say(self, text: str, level: str = "info", seconds: float = 4.0) -> None:
+    def say(self, text: str, level: str = "info", seconds: float = 4.0,
+            action: tuple[str, str] | None = None) -> None:
         """The same text again, while it is still to be seen, only stays longer."""
         until, known = self._clock() + seconds, {notice.text: notice for notice in self.showing}
         if text in known:
             self._kept.remove(known[text])
             until = max(until, known[text].until)
-        self._kept = [*self._kept, Notice(text, level, until)][-MOST:]
+        self._kept = [*self._kept, Notice(text, level, until, action)][-MOST:]
 
     def withdraw(self, text: str) -> None:
         """It is no longer true."""

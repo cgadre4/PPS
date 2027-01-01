@@ -67,6 +67,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Ctrl+Y, Ctrl+Shift+Z, Y | **Redo**. Bring back what was undone |
 | C | **Clear**. Remove all particles |
 | T | **Restart**. The scene again as it began. The force and all settings stay |
+| Ctrl+N | **Scenes**. The gallery: twelve scenes, each with its force and colours, and with how many particles they begin |
 | P | **Potential**. The potential of the field as a landscape with contour lines (particle mesh only) |
 | F | **Force arrows**. Where the particles are being pulled, and how hard (particle mesh only) |
 | V | **Next colour mode**. What the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the density with the particle mesh, the speed with the exact solver |
@@ -85,7 +86,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 
 Around the scene are:
 
-- at the top the scene, with a menu of twelve that each bring their own force and settings, undo, the time, and what is shown;
+- at the top the scene, with a gallery of twelve that each bring their own force and settings, undo, the time, and what is shown;
 - on the left the tools;
 - on the right the forces, gas, colours and resolution;
 - at the bottom the numbers of the simulation, the settings of the tool, and what the colours stand for. A click on the

@@ -131,6 +131,7 @@ ICONS: Mapping[str, str] = MappingProxyType({
     "view_density": "density", "view_potential": "potential", "arrows": "arrows", "color_by_next": "eye",
     "palette_previous": "palette", "palette_next": "palette", "fit": "fit", "zoom_in": "plus", "zoom_out": "minus",
     "image.browse": "image", "toggle_panel": "panel", "help": "help", "cancel": "close", "quit": "quit",
+    "scene.gallery": "galaxies", "scene.surprise": "dice", "scene.again": "restart",
     **{f"potential.{key}": potential.icon for key, potential in POTENTIALS.items()},
     **{f"tool.{key}": tool.icon for key, tool in TOOLS.items()},
     **{f"shape.{key}": shape.icon for key, shape in SHAPES.items()},
@@ -146,23 +147,26 @@ WHILE_ACTIVE: Mapping[str, tuple[str, str]] = MappingProxyType({
 class CommandAction:
     """A kit.model.Action: one row of commands.COMMANDS."""
 
-    def __init__(self, session: Session, id: str, short: bool = False):
-        """short: it stands among others of its kind, and is called what tells it from them."""
+    def __init__(self, session: Session, id: str, short: bool = False, label: Callable[[], str] | None = None,
+                 icon: Callable[[], str] | None = None):
+        """short: it stands among others of its kind, and is called what tells it from them. label, icon: what its button says
+        and shows now, instead of what the command is called."""
         self.id = id
         self._session = session
         self._command = commands.COMMANDS[id]
         self._look = ICONS.get(id), self._command.short if short and self._command.short else self._command.label
+        self._label, self._icon = label, icon
 
     def _now(self):
         return WHILE_ACTIVE[self.id] if self.id in WHILE_ACTIVE and self.active() else self._look
 
     @property
     def icon(self) -> str | None:
-        return self._now()[0]
+        return self._icon() if self._icon else self._now()[0]
 
     @property
     def label(self) -> str:
-        return self._now()[1]
+        return self._label() if self._label else self._now()[1]
 
     @property
     def help(self) -> str:

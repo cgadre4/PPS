@@ -12,7 +12,8 @@ from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.history import History
 from particle_mesh.physics.outcome import NO_FREE_PLACE, Outcome
 from particle_mesh.physics.pins import Pin
-from particle_mesh.physics.scene_table import SCENES, SceneChoice, load_scene, refusal, suggested_count
+from particle_mesh.physics.registry import POTENTIALS
+from particle_mesh.physics.scene_table import SCENES, SceneChoice, count_for, load_scene, refusal, scene_for
 from particle_mesh.physics.solver_switch import no_room
 from particle_mesh.physics.step_guard import StepGuard
 from particle_mesh.render.camera import SimulationCamera
@@ -82,6 +83,7 @@ class Session:
         self._quit_asked = -math.inf            # when Esc last found nothing to cancel
         self._loss_asked = -math.inf            # when the user was last told what quitting would lose
         self.edited = False                     # since the start scene or another one was made
+        self._offer = ""                        # the message that offers a scene for the force
         self._refusal = ""                      # why nothing, or not all, came of the last use of a tool
         self._knows_the_key = False             # that brings the panels back
         self._owners = {"engine": engine, "controls": controls, "view": view}       # by ParamSpec.owner
@@ -272,9 +274,13 @@ class Session:
             self.engine.restart()
         self._made_a_scene("Started again")
 
-    def load_scene(self, key: str, count: int | None = None) -> None:
+    def scene_count(self, key: str) -> int:
+        """How many particles load_scene() gives this scene now."""
+        return count_for(self.engine, SCENES[key], self.controls.scene_count)
+
+    def load_scene(self, key: str, count: int | None = None, seed: int = 0) -> None:
         """Another scene, a key of scene_table.SCENES, with all that belongs to it: force, parameters, gas, colours and view.
-        One edit. count: of particles; default: what suits it."""
+        One edit. count: of particles; default: what the user has chosen, or what suits it. Another seed puts them elsewhere."""
         engine, spec = self.engine, SCENES[key]
         if reason := refusal(engine.solver, spec):
             self.notices.say(reason, "warning")
@@ -283,7 +289,7 @@ class Session:
         self.pictures.drop()
         self.record("scene")
         with self.edits.together():
-            outcome = load_scene(engine, SceneChoice(key, suggested_count(engine, spec) if count is None else count))
+            outcome = load_scene(engine, SceneChoice(key, self.scene_count(key) if count is None else count, seed))
             self.view.color_by = spec.color_by
             if spec.palette:
                 self.edits.apply("palette", spec.palette)
@@ -293,7 +299,9 @@ class Session:
 
     def _made_a_scene(self, text):
         self.edited = False
+        self.controls.page = ""                 # the gallery that it was chosen from
         self.notices.withdraw(CLEARED)
+        self.notices.withdraw(self._offer)
         self.notices.say(text)
 
     def set_potential(self, kind: str) -> None:
@@ -311,6 +319,17 @@ class Session:
         with self.edits.together():
             self.engine.set_potential(kind)
             self.sight.check()
+        self._offer_scene()
+
+    def _offer_scene(self):
+        """Atoms and charges are not much to look at in a scene that was made for another force."""
+        self.notices.withdraw(self._offer)
+        engine = self.engine
+        force, made_for = engine.potential, POTENTIALS[SCENES[engine.scene.key].potential]
+        if force.crowded > made_for.crowded or force.uses_charge > made_for.uses_charge:
+            spec = scene_for(engine.potential_type, engine.solver)
+            self._offer = f"{force.label} shows best in the scene {spec.label}"
+            self.notices.say(self._offer, seconds=8.0, action=("Load it", f"scene.{spec.key}"))
 
     def set_solver(self, kind: str) -> None:
         """Go on with another solver, a key of physics.solver.LABELS, two frames later."""

@@ -4,6 +4,7 @@ card (ui.screens) both just run a command, so they always do the same. A new com
 place on a card or in a menu. Choices between the rows of another table (tools, scenes, potentials) make their own rows.
 """
 import math
+import random
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -184,6 +185,30 @@ def _ask_for(kind, multiplier):
     return lambda session: setattr(session.controls.resolution, kind, multiplier)
 
 
+def _open(page):
+    """Opens a page of ui.app_ui.PAGES, or closes it."""
+    return {"run": lambda session: setattr(session.controls, "page", "" if session.controls.page == page else page),
+            "active": lambda session: session.controls.page == page}
+
+
+def _surprise(session):
+    """Another scene, and its particles in other places than the last time."""
+    present, solver = session.engine.scene.key, session.engine.solver
+    others = [key for key, scene in SCENES.items() if key != present and not refusal(solver, scene)]
+    session.load_scene(random.choice(others), seed=random.randrange(2 ** 31))
+
+
+def _again(session):
+    scene = session.engine.scene
+    session.load_scene(scene.key, seed=scene.seed)
+
+
+def _another_count(session):
+    """Whether the present scene would have another number of particles now."""
+    scene = session.engine.scene
+    return not refusal(session.engine.solver, SCENES[scene.key]) and session.scene_count(scene.key) != scene.count
+
+
 def _use_tool(tool):
     def choose(session):
         session.controls.tool = tool.key
@@ -274,6 +299,11 @@ def build() -> Mapping[str, Command]:
                 refusal=_no_history("Nothing to redo"), says_it_all=True),
         Command("clear", "Clear", "Edit", "Remove all particles", Session.clear),
         Command("restart", "Restart", "Edit", "The scene again as it began. The force and all settings stay", Session.restart),
+        Command("scene.gallery", "Scenes", "Edit", "Another scene, with the force and the colours that belong to it",
+                **_open("gallery")),
+        Command("scene.surprise", "Surprise me", "Scene", "Any other scene, with its particles in new places", _surprise),
+        Command("scene.again", "Load again", "Scene", "The same scene, with the number of particles that is chosen here",
+                _again, enabled=_another_count, refusal="The present scene has as many already"),
         Command("settings.reset", "Reset all settings", "Edit", "Everything on the sliders, the gas, the colours and the size of "
                 "the panels as config.json says. The scene and its force stay", Session.reset_settings),
         Command("view_density", "Particles", "View", "Show the particles, in the colours chosen for them", _show_density,
@@ -304,7 +334,7 @@ def build() -> Mapping[str, Command]:
         Command("toggle_panel", "Show the panels", "Program", "Without them there is only the scene",
                 Session.toggle_panels, active=lambda s: s.controls.ui_open),
         Command("help", "Keys and mouse", "Program", "What every key and every button does",
-                **_flip("controls", "help_open")),
+                **_open("help")),
         Command("ui_scale.larger", "Larger buttons and texts", "Program", "In steps of 10 %, as far as the window has room",
                 _scale_ui(1), enabled=lambda s: s.controls.ui_scale < UI_SCALES[1], refusal="It is as large as it can be"),
         Command("ui_scale.smaller", "Smaller buttons and texts", "Program", "In steps of 10 %", _scale_ui(-1),

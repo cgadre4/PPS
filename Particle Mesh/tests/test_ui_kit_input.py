@@ -27,6 +27,7 @@ from particle_mesh.ui.kit.widgets.choices import Segmented
 from particle_mesh.ui.kit.widgets.readouts import Figure
 from particle_mesh.ui.kit.widgets.sliders import Dial, InlineSlider, Slider
 from particle_mesh.ui.kit.widgets.text import Text
+from particle_mesh.ui.kit.widgets.tiles import PictureTile
 
 CANVAS = (500, 60)
 
@@ -1176,6 +1177,105 @@ def test_messages_wait_for_the_overlay_and_last_as_long():
     assert d.ui.floating.toasts.open
     d.frame(dt=.2)
     assert not d.ui.floating.toasts.open
+
+
+def test_a_message_with_a_button():
+    d = Desk(1280, 900)
+    d.ui.place_toasts(500, 800)
+    for text in ("one", "two"):
+        d.ui.toast(text, seconds=60, action=d.action(f"do {text}", label="Do it"))
+    d.ui.toast("only words", seconds=60)
+    d.frame(dt=1)
+
+    def press(panel, x, y):
+        d.move(*panel.to_screen(x, y))
+        assert d.hold()
+        d.let_go()
+    words, two, one = d.ui.floating.toasts.panels
+    assert words.get("answer") is None
+    press(two, *two.get("answer").rect.centre)
+    assert d.ran == ["do two"] and [m.text for m in d.ui.floating.messages] == ["one", "only words"]
+    press(one, *one.get("icon").rect.centre)                    # beside the button: it has been read
+    assert d.ran == ["do two"] and [m.text for m in d.ui.floating.messages] == ["only words"]
+
+
+def page(d, name, across=3, down=2):
+    chosen = d.action("chosen", active_when=lambda: True)
+    tiles = [PictureTile(f"{x}{y}", Rect(20 + 340 * x, 20 + 90 * y, 320, 80), chosen if (x, y) == (1, 0) else d.action(
+        f"{x}{y}", enabled_when=lambda on=(x, y) != (2, 0): on), lambda w, h: np.full((h, w, 3), 90, np.uint8), "note")
+        for y in range(down) for x in range(across)]
+    return Panel(name, Rect(40, 60, 1060, 220), tiles)
+
+
+def test_the_keys_lead_from_one_tile_to_the_next():
+    d = Desk(1280, 900)
+    d.ui.load_page("tiles", page(d, "tiles"))
+    d.ui.open_overlay("tiles")
+    d.frame()
+
+    def focus():
+        return next((w.key for w in d.ui.floating.overlay.panel.widgets if w.focused), None)
+    assert focus() is None
+    steps = [("down", "10"), ("right", "21"), ("right", "21"), ("up", "10"), ("left", "00"), ("down", "01"),
+             ("tab", "11")]
+    for key, where in steps:                    # first the one that is chosen. 20 is switched off
+        assert d.press(key) == [] and focus() == where, key
+    d.press("enter")
+    assert d.ran == ["11"]
+    d.press("escape")
+    assert not d.ui.floating.page and d.press("down") != []
+
+
+def test_a_page_is_handed_over_before_it_opens():
+    """In small pieces if somebody says in time that it may be wanted, otherwise in larger ones."""
+    d = Desk(1280, 900)
+    d.ui.load_page("tiles", page(d, "tiles"))
+    d.ui.load_overlay(shortcuts())
+    for _ in range(200):                                        # they are painted when there is time
+        d.frame()
+    d.ui.take_dirty()
+
+    def pieces(room):
+        """How many frames it takes, and the most pixels in one of them."""
+        sizes = []
+        while not sizes or sizes[-1]:
+            d.frame()
+            sizes.append(sum(p.pixels.size // 4 for p in d.ui.take_dirty(room) if p.layer == "overlay"))
+            assert len(sizes) == 1 or not sizes[-1] or d.ui.opacity["overlay"] == 0
+        return len(sizes) - 1, max(sizes)
+    for name in ("tiles", "help"):                              # the second time another page had the place
+        d.ui.prepare_overlay(name)
+        frames, most = pieces(3e5)
+        assert frames > 2 and most <= 1.1e5 and not d.ui.floating.page
+        d.ui.open_overlay(name)
+        d.frame(dt=1)
+        assert d.ui.opacity["overlay"] == 1 and not [p for p in d.ui.take_dirty(3e5) if p.layer == "overlay"]
+        d.press("escape")
+        d.frame(dt=1)
+    d.ui.open_overlay("tiles")                                  # without a warning
+    frames, most = pieces(2e5)
+    assert frames == 2 and most <= 2.1e5
+    d.frame(dt=1)
+    assert d.ui.opacity["overlay"] == 1
+
+
+def test_one_page_takes_the_place_of_another():
+    d = Desk(1280, 900)
+    d.ui.load_page("tiles", page(d, "tiles"))
+    d.ui.load_overlay(shortcuts())
+    shown = {}
+    for name in ("tiles", "help", "tiles"):
+        d.ui.open_overlay(name)
+        d.frame()
+        assert d.ui.floating.page == name
+        part, = (p for p in d.ui.take_dirty() if p.layer == "overlay")
+        assert (part.x, part.y, part.x + part.pixels.shape[1], part.y + part.pixels.shape[0]) == part.of    # all of it
+        assert shown.setdefault(name, part.of) == part.of
+        d.frame(dt=1)
+        assert d.ui.opacity["overlay"] == 1
+    assert shown["tiles"] != shown["help"]
+    d.ui.open_overlay("nothing of this name")
+    assert d.ui.floating.page == "tiles"
 
 
 def test_the_overlay_is_painted_before_it_is_wanted():

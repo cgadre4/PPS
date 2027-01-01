@@ -13,11 +13,12 @@ from particle_mesh.ui.kit import fonts
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import Dirty, Tip, Touch
 from particle_mesh.ui.kit.layout import Column, Rect, Row
-from particle_mesh.ui.kit.model import DIVIDER, Action
+from particle_mesh.ui.kit.model import DIVIDER, Action, SimpleAction
 from particle_mesh.ui.kit.painter import Box, intersect
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.surface import Surface
 from particle_mesh.ui.kit.widgets.base import Ctx, Widget
+from particle_mesh.ui.kit.widgets.buttons import Button
 from particle_mesh.ui.kit.widgets.readouts import Divider, Glyph, Keycaps
 from particle_mesh.ui.kit.widgets.text import Text
 
@@ -63,6 +64,11 @@ class Layer:
             panel.stale = True                  # the image is another one
         self._surface.lay_out()
 
+    @property
+    def told(self) -> bool:
+        """Whether take() has given all of it."""
+        return self._told
+
     def covered(self) -> list[Box]:
         """Where its cards are, in pixels of the screen."""
         return self._surface.covered() if self._surface else []
@@ -74,11 +80,21 @@ class Layer:
     def hide(self) -> None:
         self.open = False
 
+    def look_again(self) -> None:
+        """What is on it may have changed although it is hidden."""
+        self._painted = False
+
+    def hand_out_again(self) -> None:
+        """Another one had its place on the screen: take() begins with everything."""
+        self._told = False
+        if self._surface:
+            self._surface.forget_told()
+
     def refresh(self, time: float, budget: float = math.inf) -> bool:
         """Paints for so many seconds at most and moves the fade on. False: there is more to paint."""
         passed = max(0.0, time - self._time) if self._time is not None else 0.0
         self._time = time
-        if self.open and self._told:
+        if self.open and self._told and self._painted:
             self.opacity = 1.0 - self._less(1.0 - self.opacity, passed)
         elif not self.open:
             self.opacity = self._less(self.opacity, passed)
@@ -98,7 +114,7 @@ class Layer:
 
     def take(self, room: float = math.inf) -> list[Dirty]:
         """What changed: all of the image if it is a new one, and an empty one when it is gone. room: as in
-        Surface.take, for a layer that is still hidden."""
+        Surface.take, for a layer that is kept: until all of it is there it stays hidden."""
         if not (self.open or self.opacity or self.kept and self._surface):
             self._surface, self.panels, there, self._there = None, [], self._there, False
             return [Dirty(self.name, 0, 0, np.zeros((0, 0, 4), np.uint8), (0, 0, 0, 0))] if there else []
@@ -235,12 +251,13 @@ class Toast(NamedTuple):
     text: str
     level: str                  # "info", "ok", "warning" or "error"
     until: float
+    action: Action | None = None        # what its button does, if it has one
 
 
 def toast_panels(toasts: Sequence[Toast], centre: float, bottom: float, scale: float,
-                 have: Mapping[str, Panel]) -> list[Panel]:
+                 have: Mapping[str, Panel], answer: Callable[[Toast], None]) -> list[Panel]:
     """The messages one above the other, the newest at the bottom. have: panels by name; those that are still right are
-    only moved, which paints nothing."""
+    only moved, which paints nothing. answer: called with the message whose button is pressed."""
     panels = []
     for toast in reversed(toasts):
         name = f"{toast.level}: {toast.text}"
@@ -252,15 +269,21 @@ def toast_panels(toasts: Sequence[Toast], centre: float, bottom: float, scale: f
             panels.append(panel)
             bottom -= h + T.SM
             continue
-        lines = fonts.wrap(toast.text, "body", TOAST_WIDTH - 58, scale)
+        button = fonts.text_width(toast.action.label, "body", scale) + 26 if toast.action else 0.0
+        side = 58 + button + T.MD * bool(button)
+        lines = fonts.wrap(toast.text, "body", TOAST_WIDTH - side, scale)
         if len(lines) > 3:
             lines = [*lines[:2], " ".join(lines[2:])]
-        w = min(TOAST_WIDTH, max(fonts.text_width(line, "body", scale) for line in lines) + 58)
-        h = 20 + 20 * len(lines)
+        w = min(TOAST_WIDTH, max(fonts.text_width(line, "body", scale) for line in lines) + side)
+        h = 20 + 20 * len(lines) + 4 * bool(button)
         icon, color = _LEVELS[toast.level]
-        column = Column(Rect(42, 10, w - 58, 0))
-        widgets = [Glyph("icon", Rect(14, 10, 20, 20), icon, color),
+        top = (h - 20 * len(lines)) / 2
+        column = Column(Rect(42, top, w - side, 0))
+        widgets = [Glyph("icon", Rect(14, top, 20, 20), icon, color),
                    *(Text(f"line{i}", column.take(20), line) for i, line in enumerate(lines))]
+        if toast.action:
+            widgets.append(Button("answer", Rect(w - 10 - button, (h - 28) / 2, button, 28), SimpleAction(
+                toast.action.id, toast.action.label, command=lambda toast=toast: answer(toast))))
         panels.append(Panel(name, Rect(centre - w / 2, bottom - h, w, h), widgets, radius=T.R_TIP,
                             color=T.POPOVER))
         bottom -= h + T.SM

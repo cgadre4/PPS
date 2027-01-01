@@ -43,7 +43,8 @@ class Controls:
     start_turning: bool = False     # a picture gets orbit speeds about its middle, if the potential has orbits
     ui_open: bool = True    # panel visible
     ui_scale: float = 1.0   # how large the panels are, relative to what suits the window
-    help_open: bool = False     # the list of keys is shown
+    page: str = ""          # what lies over everything: a key of ui.app_ui.PAGES, or "": nothing
+    scene_count: int = 0    # particles of the next scene, one of scene_table.COUNTS; 0: what suits it
     resolution: ResolutionRequest = field(default_factory=ResolutionRequest)
 
     @classmethod

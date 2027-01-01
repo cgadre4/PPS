@@ -24,7 +24,7 @@ OTHERS = {"gas": "Gas pressure", "even_disks": "Even disks", "brush_charge": "Ch
           "shape": "Shape of the brush", "paint": "Held brush", "throw": "Throw", "whirl": "Turn of the swirl",
           "grab": "Grab", "start_turning": "Start turning", "color_by": "Colour by", "palette": "Colours",
           "auto_exposure": "Automatic exposure", "fps_cap": "Frame rate cap",
-          "ui_scale": "Size of the interface", "camera": "View", "pins": "Pinned masses"}
+          "ui_scale": "Size of the interface", "scene_count": "Particles of a scene", "camera": "View", "pins": "Pinned masses"}
 # Those of them that belong to the scene: config.json knows nothing of them
 _OF_THE_SCENE = "camera", "pins"
 # Some parameters have a name that only says enough below the title of their section
@@ -194,7 +194,7 @@ _ATTRIBUTES: Mapping[str, tuple[str, str]] = {
     "gas": ("engine", "pressure_model"), "even_disks": ("engine", "uniform_spawn"), "brush_charge": ("controls", "brush_charge"),
     **{key: ("controls", key) for key in ("shape", "paint", "throw", "whirl", "grab", "start_turning")},
     "color_by": ("view", "color_by"), "auto_exposure": ("view", "auto_exposure"), "fps_cap": ("controls", "fps_cap"),
-    "ui_scale": ("controls", "ui_scale")}
+    "ui_scale": ("controls", "ui_scale"), "scene_count": ("controls", "scene_count")}
 
 # The settings in each section of the inspector
 SECTIONS: Mapping[str, Callable[["Session"], Iterable[str]]] = {

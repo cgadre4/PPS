@@ -61,6 +61,11 @@ class Ctx:
     def gradient(self, r: Rect, ramp: np.ndarray, radius: float = 0) -> None:
         self.p.gradient(*self._box(r), ramp, radius * self.k)
 
+    def picture(self, r: Rect, made: Callable[[int, int], np.ndarray], radius: float = 0) -> None:
+        """made: gives the (h, w, 3) uint8 image for a width and a height in device pixels."""
+        x, y, w, h = self._box(r)
+        self.p.picture(x, y, made(w, h), radius * self.k)
+
     def line(self, points: Sequence[tuple[float, float]], color: Color, width: float) -> None:
         self.p.polyline([(self.x(x), self.y(y)) for x, y in points], color, width * self.k)
 
@@ -132,6 +137,11 @@ class Widget:
     def look(self) -> Hashable:
         """Everything its appearance depends on."""
         return self.hover, self.pressed, self.focused, self.enabled(), self.state()
+
+    @property
+    def chosen(self) -> bool:
+        """Whether it stands for what is there now, among others of its kind: the arrow keys begin there."""
+        return False
 
     def rest(self) -> Hashable:
         """The same without what depends on where the pointer is. If only that has changed, the change is a fade."""

@@ -10,13 +10,13 @@ from time import perf_counter
 from particle_mesh.render.compose import UiPlane
 from particle_mesh.render.legend import LegendRamp
 from particle_mesh.render.ui_tiles import UiTiles
-from particle_mesh.ui import keymap
+from particle_mesh.ui import commands, keymap
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.kit.model import Action, SimpleAction
 from particle_mesh.ui.kit.popovers import TOASTS
 from particle_mesh.ui.kit.ui import TURNS, Ui
 from particle_mesh.ui.scale import fitting_scale
-from particle_mesh.ui.screens import bottom, inspector, minimal, rail, top
+from particle_mesh.ui.screens import bottom, gallery, inspector, minimal, rail, top
 from particle_mesh.ui.screens.layout import GAP, Places
 from particle_mesh.ui.screens.parts import Parts
 from particle_mesh.ui.session import FIRST_STEPS, Session
@@ -28,6 +28,8 @@ FRAMES = 48                     # in the curve of the frame times
 # Seconds for all of it in a frame, and pixels for handing over. A new layout then takes a few frames, and none of them
 # long. LEAST: what is for painting even if a click has used up the time, or a slow computer would never get done.
 BUDGET, LEAST, ROOM = 0.002, 0.0005, 3e5
+# What can lie over everything, one of them at a time, and the command that opens and closes it
+PAGES: Mapping[str, str] = {"help": "help", "gallery": "scene.gallery"}
 
 
 class AppUi:
@@ -46,7 +48,8 @@ class AppUi:
         self._turn = 0                                      # it follows in one of TURNS frames then
         self._spent = 0.0                                   # seconds since the last frame, by what the user did
         self._awake = TURNS                                 # frames for which everything is looked at: see _resting
-        self._help = False                                  # whether the overlay was open, or should have been
+        self._in_the_gallery: tuple | None = None           # what its tiles depend on
+        self._page = ""                                     # the one of PAGES that was open, or should have been
         self._make()
         if before:
             self.ui.in_stages()
@@ -79,14 +82,17 @@ class AppUi:
         self.inspector = inspector.inspector(parts, places)
         if not before:
             inspector.fold_what_does_not_fit(self.inspector)
-        self._always = [self.scene_card, top.transport_card(parts, places, self.scene_card), top.view_card(parts, places),
-                        self.tool_rail, self.inspector, self.legend, status, self.options.bar]
+        view = top.view_card(parts, places)
+        self._page_buttons = {"gallery": (self.scene_card, "scene"), "help": (view, "help")}
+        self._always = [self.scene_card, top.transport_card(parts, places, self.scene_card), view, self.tool_rail,
+                        self.inspector, self.legend, status, self.options.bar]
         self._opener, self._paused = minimal.opener(parts, places), minimal.paused(parts, places)
         self._bare_legend = bottom.bare_legend_card(parts, places, shown)
         self._tool_mark = minimal.tool_mark(parts, places, tools, beside=self._paused)
         self._empty = minimal.empty_world(parts, places)
         ui.panels[:] = [self._empty, *self._always, self.details, self.options.card,
                         self._opener, self._paused, self._tool_mark, self._bare_legend]
+        ui.load_page("gallery", gallery.gallery(parts, places))
         ui.load_overlay(shortcut_groups())
         self._follow()
 
@@ -111,9 +117,11 @@ class AppUi:
     def keys(self, presses: Sequence[KeyPress], text: str) -> Sequence[KeyPress]:
         if presses or text:
             self._awake = 2 * TURNS
-        if self.ui.floating.overlay.open and any(keymap.command_for(press) == "help" for press in presses):
-            self.ui.close_overlay()
-            return []
+        if self.ui.floating.overlay.open:       # where only the keys of PAGES still do what they usually do
+            for command in map(keymap.command_for, presses):
+                if command in PAGES.values():
+                    commands.run(self.session, command)
+                    return []
         return self.ui.keys(presses, text)
 
     def takes_keys(self) -> bool:
@@ -144,7 +152,7 @@ class AppUi:
         self._parts.readings.refresh(time)
         self._measure(time)
         self._follow_legend(time)
-        self._follow_help()
+        self._follow_page()
         resting = self._resting()
         self._awake = max(0, self._awake - 1)
         self._turn = (self._turn + 1) % TURNS
@@ -203,13 +211,23 @@ class AppUi:
         if legend is None or shown.legend is None or legend.quantity != shown.legend.quantity or time >= self._legend_due:
             shown.legend, self._legend_due = legend, time + READ_AGAIN
 
-    def _follow_help(self):
-        """The overlay is open if the session says so, and the session knows if the user has closed it."""
-        controls, overlay = self.session.controls, self.ui.floating.overlay
-        if controls.help_open != self._help:
-            (self.ui.open_overlay if controls.help_open else self.ui.close_overlay)()
-        self._help = controls.help_open = overlay.open
-        if self._help:
+    def _follow_page(self):
+        """The overlay shows what the session says, and the session knows if the user has closed it."""
+        controls = self.session.controls
+        for page, (card, button) in self._page_buttons.items():
+            if card.get(button).hover:
+                self.ui.prepare_overlay(page)
+        shown = self.session.engine.solver.key, self.session.engine.scene, controls.scene_count
+        if shown != self._in_the_gallery:
+            self._in_the_gallery = shown
+            self.ui.floating.look_again()
+        if controls.page != self._page:
+            if controls.page:
+                self.ui.open_overlay(controls.page)
+            else:
+                self.ui.close_overlay()
+        self._page = controls.page = self.ui.floating.page
+        if self._page == "help":
             self.session.notices.withdraw(FIRST_STEPS)
 
     def _measure(self, time):
@@ -237,8 +255,15 @@ class AppUi:
                 self.ui.withdraw_toast(text)
         for text, notice in told.items():
             if notice.until > self._told.get(text, -math.inf):      # a new one, or it is to stay for longer
-                self.ui.toast(text, notice.level, notice.until - time)
+                self.ui.toast(text, notice.level, notice.until - time, self._answer(notice))
         self._told = {text: notice.until for text, notice in told.items()}
+
+    def _answer(self, notice):
+        """The button of a message."""
+        if notice.action is None:
+            return None
+        label, command = notice.action
+        return SimpleAction(command, label, command=lambda: commands.run(self.session, command))
 
 
 def shortcut_groups() -> list[tuple[str, list[Action]]]:

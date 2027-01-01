@@ -35,8 +35,9 @@ class Parts:
         self.folded: set[str] = set() if folded is None else folded
         self._number_widths: dict[tuple, float] = {}
 
-    def action(self, id: str) -> CommandAction:
-        return CommandAction(self.session, id)
+    def action(self, id: str, label: Callable[[], str] | None = None, icon: Callable[[], str] | None = None) -> CommandAction:
+        """label, icon: if its button does not always say and show the same."""
+        return CommandAction(self.session, id, label=label, icon=icon)
 
     def options(self, ids: Iterable[str]) -> list[CommandAction]:
         """Commands that stand side by side."""

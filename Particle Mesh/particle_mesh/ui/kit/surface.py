@@ -76,6 +76,10 @@ class Surface:
         """Whether take() has handed out everything."""
         return not self._untold and not self._dirty
 
+    def forget_told(self) -> None:
+        """Nobody has any of it now: take() begins again with everything."""
+        self._untold = True
+
     # ---- up to date
 
     def lay_out(self) -> None:

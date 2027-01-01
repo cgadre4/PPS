@@ -145,7 +145,11 @@ class ParticleStore:
     @property
     def nbytes(self) -> int:
         """What save() takes up on the device."""
-        return sum(t.element_size() * t[:1].numel() for t in (self.pos, self.vel, self.masses)) * self.num_active
+        return self.bytes_of(self.num_active)
+
+    def bytes_of(self, count: int) -> int:
+        """The same for another number of particles."""
+        return sum(t.element_size() * t[:1].numel() for t in (self.pos, self.vel, self.masses)) * count
 
     def save(self) -> SavedParticles:
         """A copy of them on the device. Does not wait for it (2 ms for 100 million)."""
