@@ -50,7 +50,7 @@ not over a sphere. In space it is 1/r².
 | Right button | **Erase**. All particles under the brush, whatever the tool is |
 | Middle drag, Space + left drag | **Pan** |
 | Wheel | **Zoom to the pointer**. Out until the whole world is in view |
-| Ctrl + wheel | **Density, or strength of a tool**. Of what the tool adds, or how hard it pushes. With springs it is their spacing, as long as the world is empty. The pointer says what came of it. It counts at once, also while you paint |
+| Ctrl + wheel | **Density, or strength of a tool**. Of what the tool adds, or how hard it pushes. With springs it is their spacing, as long as the world is empty: upwards makes them denser. The pointer says what came of it. It counts at once, also while you paint |
 | Shift + wheel | **Size**. That of the brush or of the picture, or the mass of a pin |
 | Ctrl + left drag, Up/Down | **Smooth zoom**. The drag about where it began, the keys about the pointer |
 | Ctrl + right drag | **Size, or mass of a pin**. The size is that of the brush, or of the picture |
@@ -142,7 +142,8 @@ W, or the section Boundary, puts a square box in the middle of the world. What r
 melt and fill their box instead of flying away: the scene Melting block begins with it.
 
 - **Box size:** the walls glide in and gather what is outside, slowly for atoms and springs, which need time to make room. A
-  finer line shows where they are going. They go out at once. At the upper end the box is the whole world.
+  finer line shows where they are going. They go out at once. At the upper end the box is the whole world. Springs are pressed
+  together to half of their area at most: if the box cannot get as small as you have set, a line under the slider says so.
 - **Bounce:** with 1 a particle keeps its speed, with 0 it stays at the wall.
 
 Only the particles meet the walls. Forces reach through them, and a pinned mass may stand outside. Nothing ever comes back in at the
@@ -187,8 +188,8 @@ section Force:
 - **Stickiness:** how strongly blobs cling when they touch. With 0 they bounce.
 - **Spacing:** the distance between neighbours, and so how dense a blob is. It can only be changed while the world is empty.
 
-Stiff, damped or sticky springs need short time steps. If you also make the time run fast, it may not reach the speed that you have
-set, and a line under the force says so.
+Stiff, damped or sticky springs need short time steps, and so do fast blobs. Then the time may not run as fast as you have set, and
+a line under the force says so.
 
 Springs are the same with both solvers. There can be up to 1,000,000 particles on the desktop, 100,000 on the laptop, and 25,000
 with exact forces. There is no gas with springs, no pinned mass and no potential to look at.

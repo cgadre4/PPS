@@ -774,15 +774,17 @@ The user wanted blobs of particles on a square or hexagonal lattice, with spring
 
 ### Substeps (`kernels/near.py`)
 
-- A step is cut into as many substeps as stiffness, damping, stickiness above 1.5 and the fastest particle need, at most 32. Where 32 are not enough for the springs, the step gets shorter, so the time goes slower, and a note under the force says so. With the usual springs that begins at a time scale of 5.7. No particle gets faster than 0.15 spacings per substep of the finest division: 6,912 units per second at the usual settings.
+- A step is cut into as many substeps as stiffness, damping, stickiness above 1.5 and the fastest particle need, at most 32. Where 32 are not enough, the step gets shorter, so the time goes slower, and a note under the force says so. With the usual springs at rest that begins at a time scale of 5.7.
+- Nobody goes further than 0.15 spacings in a substep, or he would jump over others. That is 6,912 units per second in a whole step with the usual settings. The step is so short that somebody 1.15 times as fast as the fastest one could be followed: in the scene Spring blobs, as it begins, from a time scale of 3.6 on. At first the speeds were cut instead, without a word, and the scene lost momentum when the time ran faster. They still are for whoever is faster than 10,000 units per second and would hold up the time for all others, and for the one to three frames until a sudden jump is known.
 - The top speed comes from the steps before, without a wait. Whoever makes particles fast says so (`NearForces.hurry`, `changed`).
-- Every four substeps the particles are sorted into cells so large that whoever can touch a particle in the meantime is in its own cell or one of the eight around it. In a row of three cells at most 256 are looked at, which bounds the work where thousands lie in a heap.
+- Every four substeps the particles are sorted into cells so large that whoever can touch a particle in the meantime is in its own cell or one of the eight around it. In a cell with more than 128 particles, eleven times as many as at rest, each looks only at every second, third ... of them, which bounds the work in a heap. Which ones is the same seen from either of two (their places in the run add up to a multiple of that number), so momentum is kept within 1e-5. The first version stopped after 256 in a row of three cells. Then everybody missed those on his right: a heap of 20,000 at rest flew off to one side by itself, at 1,480 units per second after three steps.
+- Walls press springs together to half of their area at most (`Box.least`), and a note under the box size says so. Without that limit 25,000 particles in a box of 500 units fell into clumps and never came to rest. At half their area only those right at a wall still bounce, in every substep.
 - The kernels work in `ti.ndarray`s of their own, the same on every device, about 75 MB for a million particles. Taichi does not give that memory back, so there is one set for the whole process, made when springs are first used.
 
 ### Around it
 
 - The engine asks `engine.mover`, which is `NearForces` or the solver. So both solvers give the same motion, up to the rounding, which a collision amplifies: until shortly after the first hit they agree within 0.05 units.
-- Another scene, a restart of one, or a file with the former springs becomes one body at rest: a particle for each place of the lattice that has one near it (`lattice.lay`). If there are more places than room, the spacing grows.
+- Another scene, a restart of one, or a file with the former springs becomes one body at rest: a particle for each place of the lattice that has one near it (`lattice.lay`). If there are more places than room, the spacing grows. The scene Spring blobs has fewer particles if they do not fit with the chosen spacing: laid closer than they rest, they burst.
 - No gas, pins, force range or stream. The energy is not measured, momentum and spin are.
 - The spacing is only for an empty world. "Back to the usual settings" leaves it out as long as there are particles.
 - Compiled in the warm-up, the kernels made every start 1.1 s longer, with a warm cache, too. Now that happens when springs are chosen, a part per frame, or in the warm-up of a program that starts with them.
@@ -805,28 +807,42 @@ With Taichi on Vulkan, blobs burst when they were let go: whoever was held or be
 
 ### What the tests hold
 
-The sum over all pairs with NumPy, particle by particle; momentum within 1e-5; a blob at rest keeps its shape, and a square comes back after a shear; without damping the energy of a collision stays within 2 % of the motion; at the ends of the ranges of stiffness, damping, reach and stickiness, in both lattices and at a time scale of 0.2, 1 and 10, a collision gains at most 5 %; a heap of up to 25,000 on a floor gains none.
+The sum over all pairs with NumPy, particle by particle; momentum within 1e-5; a blob at rest keeps its shape, and a square comes back after a shear; without damping the energy of a collision stays within 2 % of the motion; at the ends of the ranges of stiffness, damping, reach and stickiness, in both lattices and at a time scale of 0.2, 1 and 10, a collision gains at most 5 %; a heap of up to 25,000 on a floor gains none; 40,000 on top of each other burst without moving as a whole.
 
 ### Speed
 
-Measured once for the whole iteration, before the merge: see the table below.
+Measured once for the whole iteration, before the merge: `a422613` against `9da05b7` on the RTX 5090, whole `App.frame` at 3840×2160, offscreen with the cards open, 8192² mesh x1. Seven alternating pairs of separate processes, 100 frames each, no repeats. In brackets the range of the pairs. Another program of the user took the GPU now and then.
 
-<!-- Empty: to be filled from GATES.md of iteration 6, with the method, both commits, and which rows missed their goal. -->
+| ms per frame | `9da05b7` | `a422613` | median of the paired differences | goal | met |
+|---|---|---|---|---|---|
+| 1M | 9.35 | 9.31 | +0.07 [-0.48, +0.50] | +0.3 at most | yes |
+| 100M | 12.82 | 12.63 | -0.18 [-0.33, 0.00] | +0.3 at most | yes |
+| 100M, slowest of 100 frames | 18.78 | 19.09 | +0.45 [-1.01, +1.10] | +1 at most | yes |
+| 1M, isothermal gas | 9.93 | 10.02 | +0.09 [0.00, +0.21], never faster | +0.3 at most | yes |
+| 4,000 atoms | 9.77 | 9.81 | 0.00 [-0.25, +0.27] | +0.3 at most | yes |
+| exact forces, 8,000 | 5.16 | 5.64 | +0.29 [-1.11, +1.33] | +0.3 at most | **not decided** |
+| 1M, walls on, against none | 8.71 | 8.62 | +0.02 [-0.59, +0.46] | +0.3 at most | yes |
+| 1M, a hand holds still, against none | 8.67 | 8.67 | +0.03 [-0.38, +0.33] | +0.3 at most | yes |
+| 1M, a hand carries, against none | 8.67 | 9.01 | +0.37 [-0.40, +0.58] | +0.3 at most | **no**, by 0.07 |
+| start until the first picture, 1M | 5.40 s | 5.37 s | -0.15 s [-0.67, +0.14] | not later | yes |
 
-| ms per frame | `9da05b7` | now | median of the pairs | goal |
+Springs have nothing to be compared with. Two blobs with the usual settings, 5 runs of 200 frames each; 1M with a spacing of 7, or they would not fit. Fast: each goes at the other with the speed of sound. The goals were estimates.
+
+| ms per frame | median | slowest frame, median of the runs (of all) | goal | met |
 |---|---|---|---|---|
-| 1M | | | | +0.3 at most |
-| 100M | | | | +0.3 at most |
-| 1M, physics x4 | | | | +0.3 at most |
-| exact forces, 8,000 | | | | +0.3 at most |
-| springs, 10,000, slow blobs | – | | – | 6 |
-| springs, 100,000, slow blobs | – | | – | 6 |
-| springs, 1M, slow blobs | – | | – | 7.5, and 16.7 at most |
-| springs, 1M, fast collision | – | | – | 10 |
+| 12,000 at rest | 7.45 | 13.0 (35.4) | 6 | **no** |
+| 12,000 fast | 7.15 | 10.5 (23.9) | 6.5 | **no** |
+| 100,000 at rest | 6.43 | 9.3 (11.5) | 6 | **no** |
+| 100,000 fast | 6.95 | 10.9 (12.1) | 7 | yes |
+| 1M at rest | 6.80 | 10.0 (28.4) | 7.5, and 16.7 at most | yes |
+| 1M fast | 7.88 | 10.3 (11.3) | 10, and 16.7 at most | yes |
+
+- The first choice of springs, from 1M under gravity: 6 long frames, 1.15 s in all, the longest about 375 ms. Without Taichi's cache 4.1 s, the longest 1.6 s (one run). Later choices: one frame of 13 to 16 ms.
+- After these measurements the springs got the step for fast particles, the other rule for full cells and the limit for walls (`2449610`). That version against `a422613`, in alternating pairs: 12,000 at rest +0.59 ms in 4 pairs [+0.11, +1.23], and +0.06 in 9 more [-8.00, +1.39]; 1M at rest +0.15 in 4 [-0.76, +1.50]; 1M fast +0.17 in 4 [-17.62, +1.55]. So less than what other programs make of it. The step alone takes the same with 12,000, about 0.1 ms more with 1M at rest and 0.2 to 0.4 more in a fast collision. In these runs 12,000 at rest took 6.0 to 6.6 ms, still over the goal. The other rows were not timed again.
+- Not measured: physics x4, colours by speed, strokes and dot sizes, 1M loose springs on top of each other, springs in the hand, memory, and the time until all frames are short after a start.
 
 ### Not tested
 
 - The Intel Arc. Only its path ran here, with Taichi on Vulkan on the RTX 5090, torch on the CPU or CUDA, and up to 100,000 particles.
-- The first use of springs on a computer without Taichi's cache takes longer than 1.1 s. How long was not measured.
-- The scene Spring blobs and a file with springs go around "Getting ready: springs", by reading. If they are the first springs since the start, one frame may take about a second.
+- A file with springs goes around "Getting ready: springs", by reading. If it has the first ones since the start, one frame may take about a second.
 - Painting over the edge of another blob gives a small jolt: nobody moved more than 4.5 units in the one case that was looked at.
