@@ -126,13 +126,17 @@ def _melt(rng):
 
 
 def _springs(rng):
-    """Two blobs, folded up."""
-    def blob(x, y, start):
-        r, angle = rng.random(6000) ** 0.5, TURN * rng.random(6000)
-        edge = 0.5 + 0.13 * np.cos(3.0 * angle + start)
-        fold = np.round(5.0 * r) / 5.0 + 0.025 * rng.normal(size=6000)
-        return _polar(edge * np.where(rng.random(6000) < 0.65, fold, r), angle + 1.2 * r, x, y)
-    return np.concatenate((blob(-0.62, 0.14, 0.0), blob(0.62, -0.14, 2.0)))
+    """A round blob that sticks to a square one and dents it, and a small one that comes down on them."""
+    disk = _lattice(17, 19, 0.085)
+    disk = disk[np.linalg.norm(disk, axis=1) < 0.6] * (0.92, 1.05) + (-0.6, -0.1)
+    row, column = np.mgrid[0:12, 0:12]
+    square = np.stack((column.ravel() - 5.5, row.ravel() - 5.5), axis=1) * 0.085
+    square = _turned(square, 17.0) + (0.58, 0.02)
+    way = square - (-0.6, -0.1)
+    far = np.linalg.norm(way, axis=1)
+    square += way * (np.maximum(0.74 - far, 0.0) / far)[:, None] * 0.8
+    ball = _lattice(6, 6, 0.085)
+    return np.concatenate((disk, square, ball[np.linalg.norm(ball, axis=1) < 0.2] + (0.05, 0.78)))
 
 
 def _rain(rng):
@@ -149,8 +153,11 @@ DRAWINGS: Mapping[str, Callable[[np.random.Generator], Cloud]] = MappingProxyTyp
     "two_disks": _two_disks, "rectangle": _rectangle, "spiral": _spiral, "collapse": _collapse, "ring": _ring,
     "star_cloud": _star_cloud, "charges": _charges, "plasma": _plasma, "crystal": _crystal, "melt": _melt, "springs": _springs,
     "rain": _rain})
-# Single atoms, and how hot each is, 0 to 1, from left to right
-ATOMS = {"crystal": lambda x: np.where(x < -0.4, 0.85, 0.3), "melt": lambda x: np.clip(0.25 + 0.55 * (x + 0.4), 0.25, 0.95)}
+# Single atoms, and how hot each is, 0 to 1, by its place
+ATOMS = {"crystal": lambda x, y: np.where(x < -0.4, 0.85, 0.3), "melt": lambda x, y: np.clip(0.25 + 0.55 * (x + 0.4), 0.25, 0.95),
+         "springs": lambda x, y: np.where((y > 0.56) & (x < 0.3), 0.95, np.clip(0.75 - 0.5 * np.abs(x), 0.3, 0.75))}
+# How large each is drawn, in heights of the picture, if not like the atoms of a crystal
+SIZES = {"springs": 0.034}
 
 
 def _counted(points, width, height):
@@ -168,10 +175,10 @@ def _light(counts):
     return np.minimum(np.log1p(6.0 * counts / top) / math.log(7.0), 1.0)
 
 
-def _atoms(points, heat, ramp, width, height):
+def _atoms(points, heat, size, ramp, width, height):
     """Each as a round dot."""
     scale = height / 2.0
-    radius, reach = 0.046 * scale, math.ceil(0.046 * scale + 1.0)
+    radius, reach = size * scale, math.ceil(size * scale + 1.0)
     picture = np.broadcast_to(GROUND, (height, width, 3)).copy()
     for (px, py), hot in zip(points, heat, strict=True):
         cx, cy = width / 2.0 + px * scale, height / 2.0 - py * scale
@@ -190,7 +197,7 @@ def picture(key: str, width: int, height: int) -> np.ndarray:
     ramp = next(palette for palette in PALETTES if palette.name == (spec.palette or "Ember")).ramp.astype(np.float32)
     cloud = DRAWINGS[key](np.random.default_rng(3))
     if key in ATOMS:
-        out = _atoms(cloud, ATOMS[key](cloud[:, 0]), ramp, width, height)
+        out = _atoms(cloud, ATOMS[key](*cloud.T), SIZES.get(key, 0.046), ramp, width, height)
     elif isinstance(cloud, tuple):
         light = [_light(_counted(points, width, height))[..., None] for points in cloud]
         out = GROUND + sum(part * (np.array(color, np.float32) - GROUND) for part, color in zip(light, CHARGES, strict=True))
