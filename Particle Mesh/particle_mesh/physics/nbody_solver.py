@@ -4,7 +4,7 @@ from collections.abc import Iterator
 import torch
 
 from particle_mesh.kernels import Push, nbody_accel
-from particle_mesh.kernels.interface import NO_FORCE, apply_tool
+from particle_mesh.kernels.interface import NO_FORCE, apply_tool, reflect
 from particle_mesh.physics.orbits import Orbits, turn_with
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pins import Pins
@@ -142,6 +142,8 @@ class DirectNBodySolver:
         if push.tool is not NO_FORCE:
             apply_tool(pos[:n], vel[:n], push.tool, dt)
         pos[:n].add_(vel[:n], alpha=dt)
+        if push.walls is not None:
+            reflect(pos[:n], vel[:n], push.walls)
         particles.drop_outside_soon()
         return None
 

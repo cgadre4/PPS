@@ -1,8 +1,8 @@
 """
 What the two particle-kernel backends (the taichi_ modules, torch_impl) have in common: the interface the physics and the
-renderers program against, and the convention for particles that left the mesh.
+renderers program against, the walls, and the convention for particles that left the mesh.
 
-Parking. The boundary is open: a particle that leaves the mesh is gone. Removing it at once would cost a GPU-to-CPU sync
+Parking. A particle that leaves the mesh is gone. Removing it at once would cost a GPU-to-CPU sync
 and a compaction in every step, so a fused backend only moves it to (PARKED, PARKED), far outside the mesh, with zero
 velocity. Every kernel skips parked particles, and the next sort or compaction (physics.particles.ParticleStore) drops
 them for good.
@@ -82,6 +82,38 @@ def apply_tool(pos: torch.Tensor, vel: torch.Tensor, force: ToolForce, dt: float
             v[:, 1] += part * (v[:, 1] - force.vy)
 
 
+# What is faster than this is not thrown back by a wall but lost: taken with infinity, the minimum and the maximum that end
+# reflect() are a place in the box on CUDA, and the particle would stay there with its speed for ever
+TOO_FAST = 1e30
+BELOW = 1.0 - 2.0 ** -23        # times a number: at least one float32 less, so that a place on the far wall is inside
+
+
+class Walls(NamedTuple):
+    """
+    A box that throws back whatever goes out of it. Where a particle is after a step is where a ray of light between two mirrors
+    would be, however often it has crossed the box. The field knows nothing of walls: no images, and nothing wraps around.
+    """
+    left: float
+    bottom: float
+    right: float
+    top: float
+    bounce: float = 1.0         # the part of its speed across the wall that a particle keeps, once per step and axis
+
+
+def reflect(pos: torch.Tensor, vel: torch.Tensor, walls: Walls) -> None:
+    """Throw (n, 2) particles that have moved out of the box back into it, in place. Those with a speed that is no number stay
+    outside. The reference for taichi_particles._thrown_back, and what does it without fused kernels."""
+    finite = (vel.abs() < TOO_FAST).all(dim=1)          # false for NaN
+    for k, low, high in (0, walls.left, walls.right), (1, walls.bottom, walls.top):
+        x, side = pos[:, k], high - low
+        out = ((x < low) | (x >= high)) & finite
+        turns = (torch.where(x < low, low + walls.bounce * (low - x), high - walls.bounce * (x - high)) - low) / side
+        turns -= 2.0 * torch.floor(0.5 * turns)
+        place = (low + side * (1.0 - (1.0 - turns).abs())).clamp_(low, high * BELOW)
+        vel[:, k] *= torch.where(out, torch.where(turns > 1.0, walls.bounce, -walls.bounce), 1.0)
+        x.copy_(torch.where(out, place, x))
+
+
 class Push(NamedTuple):
     """The scalars of one kick and drift."""
     dt: float
@@ -90,6 +122,7 @@ class Push(NamedTuple):
     strength: float = 1.0           # scales the field force only (the solver fills it in: Potential.strength)
     uniform: tuple[float, float] = (0.0, 0.0)       # uniform acceleration
     tool: ToolForce = NO_FORCE      # what a tool adds after the kick and its damping
+    walls: Walls | None = None      # what throws the particles back after the drift. None: what leaves the mesh is gone
 
 
 class Gas(NamedTuple):
@@ -147,7 +180,7 @@ class ParticleKernels(Protocol):
     def advance(self, particles: Particles, phi_pad: torch.Tensor, density: torch.Tensor, cell_size: float, push: Push,
                 gas: Gas | None = None, window: ViewWindow | None = None) -> torch.Tensor | None:
         """
-        Gather -grad(phi) at the particles, kick and drift them in place.
+        Gather -grad(phi) at the particles, kick and drift them in place, and throw them back at the walls, if there are any.
         phi_pad: contiguous (H, S) potential, prescaled by 1 / (2 cell_size), of which the columns < W count.
         gas: an optional Gas, whose pressure is added.
         A fused backend also parks the particles that leave the mesh, counts them in particles.escaped, overwrites

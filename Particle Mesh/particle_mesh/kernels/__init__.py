@@ -19,7 +19,7 @@ from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels import taichi_grid, taichi_nbody, taichi_particles
 from particle_mesh.kernels import torch_impl as KT
 from particle_mesh.kernels.grid_ops import gaussian_smooth, neg_gradient, pressure_acceleration, pressure_of
-from particle_mesh.kernels.interface import PARKED, SUMS, Gas, ParticleKernels, Particles, Push
+from particle_mesh.kernels.interface import PARKED, SUMS, Gas, ParticleKernels, Particles, Push, reflect
 from particle_mesh.kernels.taichi_launch import launch
 from particle_mesh.runtime.device import taichi_shares_memory
 from particle_mesh.view_state import ViewWindow
@@ -94,6 +94,8 @@ class TorchBackend:
                         else KT.cic_stencil(particles.pos, n, gas.cell_size, gas_w, gas_h))
         KT.gather_integrate(buffers, stencil, particles.pos, particles.vel, particles.masses, n, fx, fy, push.dt,
                             push.damping, push.use_charge, push.strength, pressure, push.uniform, push.tool)
+        if push.walls is not None:
+            reflect(particles.pos[:n], particles.vel[:n], push.walls)
         self._stencil = None
 
     def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
@@ -271,6 +273,7 @@ class TaichiBackend:
         kernel = taichi_particles.advance_kernel
         scalars = (w, h, float(cell_size), float(push.dt), float(push.damping), float(push.strength),
                    int(push.use_charge), float(push.uniform[0]), float(push.uniform[1]), *gas_scalars, *map(float, push.tool),
+                   *map(float, push.walls or (0.0, 0.0, w * cell_size, h * cell_size, -1.0)),
                    float(cam_x), float(cam_y), float(scale), view_w, view_h)
         if self._uses_block_local(particles.tile):
             kernel = taichi_particles.advance_local_kernel

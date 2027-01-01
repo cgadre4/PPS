@@ -2,11 +2,11 @@
 Taichi kernels that move particles, park them or set their speeds: see taichi_grid.
 
 The PM step is one pass over the particles (advance_kernel / advance_local_kernel): gather from the potential, kick,
-drift, park escapes, deposit for the next field solve, splat for the frame.
+drift, walls, park escapes, deposit for the next field solve, splat for the frame.
 """
 import taichi as ti
 
-from particle_mesh.kernels.interface import ALIVE_MIN, LATTICE_MARGIN, PARKED, PEAK, ROW_HEIGHT
+from particle_mesh.kernels.interface import ALIVE_MIN, BELOW, LATTICE_MARGIN, PARKED, PEAK, ROW_HEIGHT, TOO_FAST
 from particle_mesh.kernels.taichi_grid import (
     BLOCK,
     SIDE,
@@ -28,13 +28,29 @@ RUN = 128            # particles that a thread of measure_kernel looks at
 
 
 @ti.func
+def _thrown_back(x, v, low, high, bounce):
+    """One coordinate of a particle outside the box, and its speed along it, after the walls: interface.reflect."""
+    side = high - low
+    beyond = high - bounce * (x - high)
+    if x < low:
+        beyond = low + bounce * (low - x)
+    turns = (beyond - low) / side
+    turns -= 2.0 * ti.floor(0.5 * turns)
+    way = -bounce
+    if turns > 1.0:
+        way = bounce
+    return ti.min(ti.max(low + side * (1.0 - ti.abs(1.0 - turns)), low), high * BELOW), v * way
+
+
+@ti.func
 def _push_particle(p, pos: ti.template(), vel: ti.template(), mass: ti.template(), phi: ti.template(),
                    rho: ti.template(), pressure: ti.template(), escaped: ti.template(), grid_w, grid_h, inv_cell,
                    size_x, size_y, dt, damping, strength, use_charge, uniform_x, uniform_y, gas_w, gas_h, gas_inv_cell,
                    gas_scale, gas_floor, tool_x, tool_y, tool_radius, tool_pull, tool_turn, tool_drag, tool_vx, tool_vy,
-                   with_gas: ti.template()):
-    """Gather, kick and drift particle p. Returns its new (x, y), its mass and whether it is still on the mesh; one that
-    leaves (or whose state is not finite) is parked and counted."""
+                   left, bottom, right, top, bounce, with_gas: ti.template()):
+    """Gather, kick and drift particle p, and throw it back at the walls (bounce below 0: there are none).
+    Returns its new (x, y), its mass and whether it is still on the mesh; one that leaves (or whose state is not finite) is parked
+    and counted."""
     x = pos[p, 0]
     y = pos[p, 1]
     q = ti.cast(mass[p], ti.f32)
@@ -68,6 +84,12 @@ def _push_particle(p, pos: ti.template(), vel: ti.template(), mass: ti.template(
                 vy += part * (vy - tool_vy)
         x += vx * dt
         y += vy * dt
+        if bounce >= 0.0 and not (x >= left and x < right and y >= bottom and y < top):
+            if ti.abs(vx) < TOO_FAST and ti.abs(vy) < TOO_FAST:         # false for NaN. The others are parked
+                if x < left or x >= right:
+                    x, vx = _thrown_back(x, vx, left, right, bounce)
+                if y < bottom or y >= top:
+                    y, vy = _thrown_back(y, vy, bottom, top, bounce)
         if x >= 0.0 and x < size_x and y >= 0.0 and y < size_y:     # false for NaN
             alive = 1
         else:
@@ -92,6 +114,7 @@ def advance_kernel(
     gas_w: ti.i32, gas_h: ti.i32, gas_inv_cell: ti.f32, gas_scale: ti.f32, gas_floor: ti.f32,
     tool_x: ti.f32, tool_y: ti.f32, tool_radius: ti.f32, tool_pull: ti.f32, tool_turn: ti.f32, tool_drag: ti.f32,
     tool_vx: ti.f32, tool_vy: ti.f32,
+    left: ti.f32, bottom: ti.f32, right: ti.f32, top: ti.f32, bounce: ti.f32,
     cam_x: ti.f32, cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32,
     with_gas: ti.template(), with_splat: ti.template()
 ):
@@ -101,7 +124,8 @@ def advance_kernel(
         x, y, m, alive = _push_particle(
             p, pos, vel, mass, phi, rho, pressure, escaped, grid_w, grid_h, inv_cell, grid_w * cell_size, grid_h * cell_size, dt,
             damping, strength, use_charge, uniform_x, uniform_y, gas_w, gas_h, gas_inv_cell, gas_scale, gas_floor,
-            tool_x, tool_y, tool_radius, tool_pull, tool_turn, tool_drag, tool_vx, tool_vy, with_gas)
+            tool_x, tool_y, tool_radius, tool_pull, tool_turn, tool_drag, tool_vx, tool_vy, left, bottom, right, top, bounce,
+            with_gas)
         if alive != 0:
             i0, j0, i1, j1, wx, wy = cic_corners(x, y, inv_cell, grid_w, grid_h)
             add_to_grid(density, m, i0, j0, i1, j1, wx, wy)
@@ -118,6 +142,7 @@ def advance_local_kernel(
     gas_w: ti.i32, gas_h: ti.i32, gas_inv_cell: ti.f32, gas_scale: ti.f32, gas_floor: ti.f32,
     tool_x: ti.f32, tool_y: ti.f32, tool_radius: ti.f32, tool_pull: ti.f32, tool_turn: ti.f32, tool_drag: ti.f32,
     tool_vx: ti.f32, tool_vy: ti.f32,
+    left: ti.f32, bottom: ti.f32, right: ti.f32, top: ti.f32, bounce: ti.f32,
     cam_x: ti.f32, cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32, tile: ti.i32,
     with_gas: ti.template(), with_splat: ti.template()
 ):
@@ -144,7 +169,7 @@ def advance_local_kernel(
                 p, pos, vel, mass, phi, rho, pressure, escaped, grid_w, grid_h, inv_cell, grid_w * cell_size, grid_h * cell_size,
                 dt, damping, strength, use_charge, uniform_x, uniform_y, gas_w, gas_h, gas_inv_cell, gas_scale,
                 gas_floor, tool_x, tool_y, tool_radius, tool_pull, tool_turn, tool_drag, tool_vx, tool_vy,
-                with_gas)
+                left, bottom, right, top, bounce, with_gas)
         if p == middle_of_block(p, n):
             shift[0] = 0
             shift[1] = 0
