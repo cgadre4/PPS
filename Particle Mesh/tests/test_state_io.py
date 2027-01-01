@@ -111,13 +111,13 @@ def test_nothing_can_be_saved_as_well(make_engine, path):
 
 
 def test_parameters_that_are_missing_or_out_of_range(make_engine, path):
-    write(state(params={"gravity": 1e9, "spring_k": 2.0, "of_the_future": 3.0, "exposure": 2.0}), path)
+    write(state(params={"gravity": 1e9, "coulomb": 2.0, "of_the_future": 3.0, "exposure": 2.0}), path)
     saved, engine = read(path), make_engine(10)
-    assert dict(saved.params) == {"gravity": 1e9, "spring_k": 2.0}
+    assert dict(saved.params) == {"gravity": 1e9, "coulomb": 2.0}
     engine.set_param("friction", 3.0)
     outcome = restore(engine, saved)
     params = TEST_SETTINGS.params
-    assert engine.G == params["gravity"].high and engine.spring_k == 2.0 and engine.friction == params["friction"].default
+    assert engine.G == params["gravity"].high and engine.coulomb == 2.0 and engine.friction == params["friction"].default
     assert outcome.done == 5 and outcome.reason == "Gravity 1 G is beyond the range here"
 
 

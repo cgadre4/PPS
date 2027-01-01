@@ -113,7 +113,7 @@ def test_what_makes_a_new_scene(make_engine, change):
     add_disk(eng, eng.universe_w / 2, eng.universe_h / 2, 100.0, count=100)
     assert eng.scene_version == before
     {"clear": eng.clear, "restart": eng.restart, "undo": lambda: restore(eng, saved),
-     "potential": lambda: eng.set_potential("harmonic")}[change]()
+     "potential": lambda: eng.set_potential("coulomb")}[change]()
     assert eng.scene_version > before
 
 

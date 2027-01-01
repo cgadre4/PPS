@@ -74,7 +74,8 @@ class DensityPicture:
             top = self.exposure.follow(u, Measured(1.0, lit=tone.SMALLEST, dot=footprint.brighter(scale, point, cell, size)),
                                        view.auto_exposure)
             curve = tone.tone(top, view.exposure, view.contrast)
-            table = self._table_for(tone.density_table, greys if hue else color_map, curve)
+            table = self._table_for(tone.density_table, greys if hue else color_map, curve,
+                                    footprint.edge(scale, point, cell, size))
             image = tone.color_densities(u, table, curve.top, None if hue else self._few())
         else:
             counts = counts if counts is not None else sums[-1].int()

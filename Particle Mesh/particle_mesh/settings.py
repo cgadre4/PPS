@@ -118,8 +118,6 @@ class Settings:
     arrow_length_scale: float = option(1.0, "display", "arrow_length_scale", low=0)
     arrow_head_size: float = option(0.35, "display", "arrow_head_size", low=0)      # of the shaft
     arrow_head_angle: float = option(0.5, "display", "arrow_head_angle")            # radians
-    # The radius of the smallest dot that stands for a particle, in screen pixels (render.footprint). 0: a single pixel
-    point_size: float | str = option("auto", "display", "POINT_SIZE", low=0, high=10, cast=lower, words=("auto",))
     overlap_frames: bool | str = option("auto", "display", "OVERLAP_FRAMES", choices=("auto", True, False), cast=lower)
     indexed_image: bool | str = option("auto", "display", "INDEXED_IMAGE", choices=("auto", True, False), cast=lower)
     ui_compositor: str = option("auto", "display", "UI_COMPOSITOR", choices=("auto", "shader", "torch"), cast=lower)
@@ -254,6 +252,7 @@ _REMOVED = {("display", "FONT_SIZE"): "delete the line",
             ("simulation", "MIN_LOG_DENSITY"): "a single particle is always visible now",
             ("simulation", "MAX_LOG_DENSITY"): "the exposure is automatic now; the slider exposure adds to it",
             ("simulation", "ZOOM_INTENSITY_SCALE"): "zooming does not change the brightness any more",
+            ("display", "POINT_SIZE"): "use the slider dot_size, which is a diameter in screen pixels",
             ("display", "pixels_per_arrow"): "the distance of the arrows follows from the height of the window now",
             ("display", "arrow_width"): "the width of the arrows follows from the height of the window now",
             ("sliders", "field_min_log"): "the length of the arrows follows what is on the screen now",

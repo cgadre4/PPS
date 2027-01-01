@@ -1,6 +1,5 @@
 """Nothing a frame does may wait for the GPU: with overlapped presentation (render.frame_presenter) a single wait costs
 the whole overlap. Work is queued on the GPU, then the call has to return while that work still runs."""
-import dataclasses
 import time
 from types import SimpleNamespace
 
@@ -195,7 +194,7 @@ class Scene:
         self.draw()
 
     def draw_without_dots(self):
-        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0)
+        self.view.dot_size = 0.0
         self.draw()
 
     def change_palette_and_draw(self):
@@ -221,7 +220,7 @@ class Scene:
 
     def drag_the_exposure_zoomed_out(self):
         """And one that averages. Without dots, as in a scene of many particles."""
-        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0)
+        self.view.dot_size = 0.0
         if self.camera.zoom == 1.0:
             self.camera.zoom_around_mouse(100.0, 100.0, 0.7)
         self.drag_the_exposure()
@@ -235,7 +234,7 @@ class Scene:
     def _measure_modes(self, *keys):
         """In dots and without: each mode begins a scale of its own, follows it and keeps it. Not more of them at once: a CPU that
         is 1,000 calls ahead of the GPU waits for it, whatever they are."""
-        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0 if self.zoom_in else 2)
+        self.view.dot_size = 0.0 if self.zoom_in else 6.0
         self.zoom_in = not self.zoom_in
         for key in keys:
             self.measure(key)
@@ -252,7 +251,7 @@ class Scene:
 
     def draw_a_crowd_of_charges(self):
         """With means over neighbourhoods, as in a scene of many. Also the frame in which their scale is measured."""
-        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0)
+        self.view.dot_size = 0.0
         if self.eng.potential_type != "coulomb":
             self.eng.set_potential("coulomb")
         self.measure("charge")
@@ -417,6 +416,23 @@ class Scene:
         self.eng.tool_force = FORCE_TOOLS["stir"].make(*self.centre, 300.0, (100.0, 0.0), 1.0, speed)
         self.step()
 
+    def hold(self, ways=(False, True)):
+        """The press, three frames of carrying and the release, first as they were and then at rest."""
+        hand = self.eng.hand
+        for at_rest in ways:
+            hand.take(self.eng, *self.centre, 300.0)
+            for i in range(3):
+                hand.carry(self.eng, self.centre[0] + 20.0 * (i + 1), self.centre[1])
+                self.step()
+            hand.let_go(self.eng, at_rest=at_rest)
+            self.step()
+        self.draw()
+
+    def sort_while_holding(self):
+        """The mark travels with the particles."""
+        self.eng.sorting.interval = 1
+        self.hold((False,))
+
     def draw_with_walls(self):
         """They come in, to another place in every frame, and the matter is looked for again and again."""
         self.eng.walls = True
@@ -469,6 +485,7 @@ class Scene:
                                     "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge",
                                     "stir", "throw", "pour", "save_the_scene",
                                     "look_at_pins", "drag_a_mass", "follow_what_is_conserved",
+                                    "hold", "sort_while_holding",
                                     "draw_with_walls", "paint_with_walls_and_a_gas"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)

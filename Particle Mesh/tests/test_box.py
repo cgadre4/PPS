@@ -1,5 +1,4 @@
 """The box that the walls stand in (physics.box): how they come in and go out, and what keeps, changes or puts them back."""
-import dataclasses
 
 import pytest
 import torch
@@ -210,7 +209,7 @@ def test_nothing_is_added_outside(make_engine, potential):
 
 @pytest.mark.parametrize("drawn", ["colours", "numbers", "empty"])
 def test_the_picture_shows_them_and_where_they_are_going(make_engine, drawn):
-    settings = dataclasses.replace(TEST_SETTINGS, point_size=1)
+    settings, view = TEST_SETTINGS, ViewState(dot_size=3.0)
     engine = make_engine(0) if drawn == "empty" else even(make_engine, 2000)
     camera = make_session(engine).camera
     renderer = MeshRenderer(engine.kernels, settings, shader=drawn != "colours", indexed=drawn != "colours")
@@ -220,7 +219,7 @@ def test_the_picture_shows_them_and_where_they_are_going(make_engine, drawn):
     def cells():
         """How many render cells have the colour of the walls, and how many that of the edge of the mesh."""
         if engine.num_active:
-            renderer.render_particles(None, engine, camera, palette, ViewState.from_settings(settings))
+            renderer.render_particles(None, engine, camera, palette, view)
         else:
             renderer.render_empty(None, engine, camera)
         image = shown.pop()

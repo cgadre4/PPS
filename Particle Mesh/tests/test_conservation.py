@@ -11,9 +11,8 @@ from particle_mesh.physics import conservation, measurement
 from particle_mesh.physics.conservation import INTERVAL, SETTLING_STEPS, Conservation
 from particle_mesh.physics.measurement import measure, stride_for, with_torch
 from particle_mesh.physics.pins import Pin
-from particle_mesh.physics.registry import POTENTIALS
 from particle_mesh.physics.snapshots import restore, snapshot
-from support import CS, DEVICE, WORLD_H, WORLD_W, add_disk, let_it_arrive
+from support import CS, DEVICE, FIELD_FORCES, WORLD_H, WORLD_W, add_disk, let_it_arrive
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2
@@ -84,7 +83,7 @@ def test_two_charges(make_engine, solver):
         assert found.kinetic == pytest.approx((50.0 / 400.0 * DT / 2.0) ** 2, rel=0.01)
 
 
-@pytest.mark.parametrize("potential", ["gravity", "harmonic", "coulomb"])
+@pytest.mark.parametrize("potential", [key for key in FIELD_FORCES if key != "lennard_jones"])
 def test_a_lone_particle_has_no_energy(make_engine, potential):
     """Its pull on itself is taken off: exactly, on average over its places in a cell."""
     engine, found = average(make_engine, "pm", [[0.0, 0.0]], [[0.0, 0.0]], None, potential)
@@ -130,7 +129,7 @@ def test_a_collapse_keeps_momentum_and_energy(make_engine, solver):
     assert now.particles == engine.num_active and fastest > 100.0 * before.kinetic
 
 
-@pytest.mark.parametrize("potential", POTENTIALS)
+@pytest.mark.parametrize("potential", FIELD_FORCES)
 @pytest.mark.parametrize("stride", [1, 7])
 def test_the_kernel_adds_up_what_torch_does(make_engine, potential, stride):
     """With particles that have left, friction, a uniform field, and a corner of the mesh in the scene."""
@@ -268,7 +267,7 @@ CHANGES = {
     "erasing": lambda e, w: (e.editor.remove_particles(CX, CY, 100.0), w.edited()),
     "clear": lambda e, w: (e.clear(), add_disk(e, CX, CY, 500.0, 1000)),
     "restore": lambda e, w: restore(e, snapshot(e)),
-    "another force": lambda e, w: e.set_potential("harmonic"),
+    "another force": lambda e, w: e.set_potential("coulomb"),
     "gravity": lambda e, w: e.set_param("gravity", 50.0),
     "range": lambda e, w: e.set_param("gravity_range", 500.0),
     "softening": lambda e, w: e.set_param("softening_length", 5.0),

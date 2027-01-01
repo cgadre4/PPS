@@ -30,8 +30,9 @@ from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewState, ViewWindow
 
 EDGE_WIDTH = 2          # screen pixels of the outline of the mesh or of the walls, on a screen of 2160 lines
-# Of particles that repel each other: the standard deviation of a dot relative to sigma, in scenes of at most so many
-ATOM, FEW_ATOMS = 0.15, 100_000
+# The standard deviation of a dot relative to the size of the particles, if the force gives them one (Potential.grain), in scenes
+# of at most so many: so the rims of atoms in a crystal nearly touch
+ATOM, FEW_ATOMS = 0.22, 100_000
 
 
 class MeshRenderer:
@@ -48,6 +49,7 @@ class MeshRenderer:
         self.indexed = shader and indexed
         self.frosted = shader and glass
         self._density = DensityPicture()
+        self._smallest = footprint.SmallestDot()
         self._potential = PotentialPicture()
         self.scale: ColorScale | None = None    # what the colours of the last picture stand for, if that is known
         self.changing: str | None = None        # the parameter whose slider is held: ui.session.Session.changing
@@ -167,7 +169,8 @@ class MeshRenderer:
 
     def _look(self, engine, color_map, view):
         """For Glass.picture. While the light is being changed the glass follows in its usual rhythm, not in every frame."""
-        light = None if self.changing in ("exposure", "contrast") else (view.auto_exposure, view.exposure, view.contrast)
+        light = None if self.changing in ("exposure", "contrast", "dot_size") else (
+            view.auto_exposure, view.exposure, view.contrast, view.dot_size)
         return engine.scene_version, id(color_map), view.color_by, view.show_potential, light
 
     def render_empty(self, canvas: ti.ui.Canvas, engine: SimulationEngine, camera: SimulationCamera,
@@ -235,11 +238,11 @@ class MeshRenderer:
 
     def _density_image(self, counts, engine, camera, color_map, view):
         """The particles in colour. Overwrites counts; None: they are counted here."""
-        point, size = self.settings.point_size, footprint.SPREAD
-        if point == "auto":
-            point = footprint.point_size(engine.live_count)
-            if engine.potential.lattice and engine.live_count <= FEW_ATOMS:         # atoms that fill some of their place
-                size = max(size, ATOM * engine.sigma)
+        point, size = view.dot_size / footprint.ACROSS, footprint.SPREAD
+        if 0.0 < view.dot_size <= self.settings.param("dot_size").low:
+            point = self._smallest.follow(engine.live_count, engine.scene_version)
+            if engine.live_count <= FEW_ATOMS:
+                size = max(size, ATOM * engine.potential.grain(engine.force_params))
         window, sums, counted, crowd_cell = self.window(camera), None, False, 0
         mode = color_modes.in_use(view.color_by, engine.potential, engine.shows_field)
         if mode.sums:

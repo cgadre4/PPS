@@ -1,5 +1,4 @@
 """What the colours of the particles stand for: the sums over the cells, the hues, and which mode is shown when."""
-import dataclasses
 import math
 
 import numpy as np
@@ -309,7 +308,7 @@ def shown(session):
 def test_the_automatic_mode_follows_the_potential_both_ways(make_engine, solver, usual):
     session = make_session(make_engine(100, solver))
     seen = []
-    for potential in ("gravity", "coulomb", "gravity", "lennard_jones", "coulomb", "harmonic"):
+    for potential in ("gravity", "coulomb", "gravity", "lennard_jones", "coulomb", "lennard_jones"):
         choose_force(session, potential)
         seen.append(shown(session))
     assert seen == [usual, "charge", usual, usual, "charge", usual] and session.view.color_by == "auto"
@@ -369,7 +368,7 @@ def test_the_key_goes_through_what_there_is(make_engine):
     assert around() == list(MODES)
 
 
-@pytest.mark.parametrize("point", [0, 2.0], ids=["pixels", "dots"])
+@pytest.mark.parametrize("point", [0, 6.0], ids=["pixels", "dots"])
 @pytest.mark.parametrize("key", MODES)
 def test_the_picture_is_the_same_whoever_counts(make_engine, monkeypatch, key, point):
     """Without counts from the step, the sums of a mode serve as such: the particles are not counted twice."""
@@ -378,9 +377,10 @@ def test_the_picture_is_the_same_whoever_counts(make_engine, monkeypatch, key, p
     splat = engine.kernels.splat_view
     monkeypatch.setattr(engine.kernels, "splat_view", lambda *args: splats.append(1) or splat(*args))
     for given in (True, False):
-        renderer = MeshRenderer(engine.kernels, dataclasses.replace(TEST_SETTINGS, point_size=point))
+        renderer = MeshRenderer(engine.kernels, TEST_SETTINGS)
         counts = splat(engine.pos, engine.num_active, renderer.window(camera)).clone() if given else None
-        images.append(renderer._density_image(counts, engine, camera, COLORS.get(0), ViewState(color_by=key)).image())
+        images.append(renderer._density_image(counts, engine, camera, COLORS.get(0),
+                                              ViewState(color_by=key, dot_size=point)).image())
     # Not equal: the order in which the GPU adds up velocities is another every time, and so is the rounding
     assert float((images[0] != images[1]).float().mean()) < 1e-3
     assert len(splats) == (key in ("density", "spread"))
@@ -401,11 +401,11 @@ def test_the_number_among_the_sums_serves_as_counts(key, point):
 def test_a_potential_without_a_field_or_charges_is_drawn_in_every_mode(make_engine):
     """The renderer draws whatever the view says, also a mode that makes no sense."""
     engine = make_engine(500, "nbody")
-    renderer = MeshRenderer(engine.kernels, dataclasses.replace(TEST_SETTINGS, point_size=0))
+    renderer = MeshRenderer(engine.kernels, TEST_SETTINGS)
     camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, engine.universe_w, engine.universe_h)
     counts = engine.kernels.splat_view(engine.pos, engine.num_active, renderer.window(camera)).clone()
     for key in ("auto", *MODES):
-        view = dataclasses.replace(ViewState(), color_by=key)
+        view = ViewState(color_by=key, dot_size=0)
         image = renderer._density_image(counts.clone(), engine, camera, COLORS.get(0), view).image()
         assert torch.equal((image & 0xFFFFFF) != 0, counts > 0), key
 

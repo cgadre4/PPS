@@ -258,7 +258,7 @@ _ATTRIBUTES: Mapping[str, tuple[str, str]] = {
     "ui_scale": ("controls", "ui_scale"), "scene_count": ("controls", "scene_count")}
 
 # What the file of a scene keeps of the settings, by key, and of the view_state.ViewState
-_SHOWN = "time_scale", "exposure", "contrast", "auto_exposure", "color_by", "palette"
+_SHOWN = "time_scale", "exposure", "contrast", "dot_size", "auto_exposure", "color_by", "palette"
 _LOOKS = "show_potential", "show_field"
 
 
@@ -277,5 +277,5 @@ SECTIONS: Mapping[str, Callable[["Session"], Iterable[str]]] = {
     "gas": lambda session: ("gas", "sound_speed", "polytropic_gamma"),
     "field": lambda session: ("uniform_gravity_mag", "uniform_gravity_angle"),
     "boundary": lambda session: ("walls", "box_size", "wall_bounce"),
-    "look": lambda session: ("color_by", "palette", "exposure", "contrast", "auto_exposure"),
+    "look": lambda session: ("color_by", "palette", "exposure", "contrast", "dot_size", "auto_exposure"),
 }

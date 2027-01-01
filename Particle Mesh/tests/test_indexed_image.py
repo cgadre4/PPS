@@ -82,8 +82,8 @@ def pictures(make_engine):
 def test_numbers_and_colors_are_the_same_picture(pictures, key, zoom):
     potential = "coulomb" if key == "charge" else "gravity"
     view = ViewState(show_potential=True) if key == "potential" else ViewState(color_by=key)
-    for point_size in (0, 2):
-        index, plain = pictures(view, zoom, potential=potential, point_size=point_size)
+    for dot_size in (0, 6):
+        index, plain = pictures(dataclasses.replace(view, dot_size=dot_size), zoom, potential=potential)
         assert isinstance(index, Indexed) and not isinstance(plain, Indexed)
         assert index.per_texel == (3 if key == "density" else 2)
         assert np.array_equal(colors_of(index), colors_of(plain))

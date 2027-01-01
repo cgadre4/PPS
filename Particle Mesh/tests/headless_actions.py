@@ -759,7 +759,7 @@ def _type_a_number(label, key):
 def sliders_at_their_ends():
     """Every slider, those of the forces with each potential and each gas model, painting at both ends."""
     own = {key for potential in registry.POTENTIALS.values() for key in potential.params} | GAS_PARAMS
-    pictures = ["exposure", "contrast"]
+    pictures = ["exposure", "contrast", "dot_size"]
     # brush_and_zoom, time_and_strokes, place_pictures, tools_in_hand, and the walls below
     elsewhere = {"brush_radius", "spawn_rate", "picture_size", "tool_strength", "brush_angle", "box_size", "wall_bounce",
                  *pictures}

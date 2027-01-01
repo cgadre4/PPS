@@ -10,6 +10,10 @@ from types import MappingProxyType
 
 from particle_mesh.number_text import format_number, parse_number
 
+# The value of the slider for the size of a dot that leaves it to the program (render.footprint): its lower end, with the
+# smallest real size right above it
+AUTOMATIC_DOT = 1.29
+
 
 @dataclass(frozen=True)
 class ParamSpec:
@@ -25,6 +29,7 @@ class ParamSpec:
     digits: int = 3                 # significant digits of text()
     help: str = ""
     top_text: str = ""              # shown instead of the number at the top end
+    low_text: str = ""              # ...and at the lower one
 
     def clamp(self, value: float) -> float:
         return min(max(value, self.low), self.high)
@@ -50,6 +55,8 @@ class ParamSpec:
         """The value as the user reads it, with its unit: "0.64", "1.5 units", "8192 units"."""
         if self.top_text and value >= self.high:
             return self.top_text
+        if self.low_text and value <= self.low:
+            return self.low_text
         number = format_number(value, self.digits)
         return f"{number}{' ' * (self.unit != 'x')}{self.unit}" if self.unit else number
 
@@ -57,6 +64,8 @@ class ParamSpec:
         """The number that the user has typed, which may lie outside the range. None: it is not one."""
         if self.top_text and text.strip().lower() == self.top_text.lower():
             return self.high
+        if self.low_text and text.strip().lower() == self.low_text.lower():
+            return self.low
         return parse_number(text, self.unit)
 
     @property
@@ -127,4 +136,6 @@ PARAMS: Mapping[str, ParamSpec] = _table(
               help="Brighter or darker: at +1, half as many particles look the same"),
     ParamSpec("contrast", "view", "contrast", "Contrast", 0.4, 2.5, 1.0, scale="log",
               help="Above 1, only dense places are bright; below 1, thin ones are, too"),
+    ParamSpec("dot_size", "view", "dot_size", "Dot size", AUTOMATIC_DOT, 12.0, AUTOMATIC_DOT, "px", "log", low_text="Automatic",
+              help="How wide a particle is on the screen; it grows when you zoom in. Automatic: smaller with more particles"),
 )

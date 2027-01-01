@@ -16,8 +16,7 @@ from particle_mesh.kernels.convolution import (
 from particle_mesh.kernels.grid_ops import neg_gradient
 from particle_mesh.physics.kernel_build import KernelBuild
 from particle_mesh.physics.potentials import PotentialsManager
-from particle_mesh.physics.registry import POTENTIALS
-from support import DEVICE, force_params, machine_settings, make_engine
+from support import DEVICE, FIELD_FORCES, force_params, machine_settings, make_engine
 
 PARAMS = force_params(sigma=5.0).unit()
 # rms force error allowed, relative to the rms force. This is float32 rounding in phi, whose range grows with the mesh:
@@ -30,7 +29,7 @@ DEVICES = sorted({'cpu', DEVICE.type})
 def _kernel(w, h, device, potential):
     """The potential's kernel with the inverse FFT's 1 / S^2 folded in, as the solver hands it over."""
     manager = PotentialsManager(GridSpec(w, h, 1.0), device)
-    return KernelBuild(manager, POTENTIALS[potential], PARAMS, 1.0 / manager.isolated_size ** 2).finish()
+    return KernelBuild(manager, FIELD_FORCES[potential], PARAMS, 1.0 / manager.isolated_size ** 2).finish()
 
 
 def _density(w, h, device):
@@ -56,7 +55,7 @@ def _force_error(phi, ref):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("potential", POTENTIALS)
+@pytest.mark.parametrize("potential", FIELD_FORCES)
 @pytest.mark.parametrize("w,h", [(64, 64), (64, 48), (48, 64), (256, 256)])
 def test_torch_convolution_matches_float64(w, h, potential, device):
     kernel, row_pad = _kernel(w, h, torch.device(device), potential), _density(w, h, device)
@@ -73,7 +72,7 @@ def test_torch_convolution_matches_float64(w, h, potential, device):
     assert not conv._columns[:, h:].any()
 
 
-@pytest.mark.parametrize("potential", POTENTIALS)
+@pytest.mark.parametrize("potential", FIELD_FORCES)
 def test_kernels_are_even_in_ky(potential):
     """TaichiConvolution stores only the rows ky <= S / 2 and mirrors them."""
     kernel = _kernel(256, 256, torch.device('cpu'), potential)
@@ -88,7 +87,7 @@ needs_taichi_fft = pytest.mark.skipif(not TaichiConvolution.supports(machine_set
 
 @pytest.mark.machine
 @needs_taichi_fft
-@pytest.mark.parametrize("potential", POTENTIALS)
+@pytest.mark.parametrize("potential", FIELD_FORCES)
 def test_taichi_convolution_matches_torch(potential):
     """The fused column kernel against the torch path on the full-size mesh, twice (it sums into a reused buffer)."""
     kernel, row_pad = _kernel(N, N, DEVICE, potential), _density(N, N, DEVICE)

@@ -14,15 +14,27 @@ from particle_mesh.physics.registry import POTENTIALS, Potential
 from particle_mesh.ui import commands
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.kit.widgets.base import Ctx
-from support import CS, DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_disk, force_law, force_params, make_engine, make_session
+from support import (
+    CS,
+    DEVICE,
+    FIELD_FORCES,
+    TEST_SETTINGS,
+    WORLD_H,
+    WORLD_W,
+    add_disk,
+    force_law,
+    force_params,
+    make_engine,
+    make_session,
+)
 
 EACH = pytest.mark.parametrize("potential", POTENTIALS.values(), ids=list(POTENTIALS))
 
 
-@EACH
+@pytest.mark.parametrize("potential", FIELD_FORCES.values(), ids=list(FIELD_FORCES))
 def test_the_strength_is_the_factor_of_the_law(potential):
     """attraction() with the parameters = strength() for one particle x attraction() with unit strengths."""
-    params = force_params(gravity=0.7, coulomb=3.0, spring_k=0.2, epsilon=50.0, force_range=900.0)
+    params = force_params(gravity=0.7, coulomb=3.0, epsilon=50.0, force_range=900.0)
     for distance in (1.0, 30.0, 500.0):
         assert force_law(potential.key, distance, params) == pytest.approx(
             potential.strength(params, 1) * force_law(potential.key, distance, params.unit()), rel=1e-12)
@@ -38,8 +50,8 @@ def test_every_potential_is_complete(potential):
 
 DUMMY = Potential(
     "rubber", "Tired springs", "For this test", "spring",
-    attraction=lambda p, d: p.spring_k * d * torch.exp(-d / 300.0),
-    strength=lambda p, n: p.spring_k, taichi_kind=2, params=("dummy",),
+    attraction=lambda p, d: p.gravity * d * torch.exp(-d / 300.0),
+    strength=lambda p, n: p.gravity, taichi_kind=0, params=("dummy",),
     thermal_speed=lambda p, n: 10.0, speed_scale=lambda p, n: 1.0)
 
 
