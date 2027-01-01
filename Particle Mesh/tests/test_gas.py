@@ -11,7 +11,7 @@ from particle_mesh.physics import gas_law, pm_solver
 from particle_mesh.physics.orbits import turn_with
 from particle_mesh.physics.registry import CALM_COUNT
 from particle_mesh.physics.scene_table import SceneChoice, fill_scene, load_scene
-from support import CS, DEVICE, GRID, TEST_SETTINGS, WORLD_H, WORLD_W, add_disk
+from support import CS, DEVICE, GRID, TEST_SETTINGS, WORLD_H, WORLD_W, add_all, add_disk
 
 DT = 1.0 / 120.0
 
@@ -222,3 +222,53 @@ def test_a_coarse_density_gives_nearly_the_same_pressure():
     full = accelerations[0]
     for coarse in accelerations[1:]:
         assert float((coarse - full).norm() / full.norm()) < 0.03
+
+
+# ---- at the walls
+
+def _gas_in_a_box(make_engine, places, speed, model="isothermal", side=1000.0):
+    """An engine with a gas whose own gravity counts for nothing, in a box. places: (n, 2), 0 to 1 across the box."""
+    eng = make_engine(0)
+    eng.set_pressure_model(model)
+    eng.walls = True
+    eng.set_param("box_size", side)
+    corner = torch.tensor([WORLD_W / 2, WORLD_H / 2]) - side / 2
+    add_all(eng, corner + places * (side - 0.01))
+    eng.box.enclose(eng)
+    eng.G, eng.sound_speed = 0.64e-6, 1000.0 * speed           # which is relative to what gravity does
+    return eng
+
+
+@pytest.mark.parametrize("speed, stride", [(0.5, 1), (2.0, 2), (30.0, 4)])
+def test_the_density_of_an_even_gas_is_even_up_to_the_walls(make_engine, speed, stride):
+    """And to the corners, with every smoothing length. Without the correction half of it is missing there."""
+    row = (torch.arange(1000) + 0.5) / 1000
+    eng = _gas_in_a_box(make_engine, torch.stack(torch.meshgrid(row, row, indexing="ij"), dim=2).view(-1, 2), speed)
+    eng.step(DT)
+    gas, (left, bottom, right, top) = eng.solver.gas, eng.particles.bounds
+    assert gas.cell_size == stride * CS
+    x, y = ((torch.arange(size, device=DEVICE) + 0.5) * gas.cell_size for size in reversed(gas.density.shape))
+    inside = gas.density[(y > bottom) & (y < top)][:, (x > left) & (x < right)]
+    assert float((inside - 1.0).abs().max()) < 0.05 and len(inside) >= 1000 / gas.cell_size - 1
+
+
+@MODELS
+def test_an_even_gas_in_a_box_stays_even(make_engine, model, monkeypatch):
+    """Otherwise it piles up at the walls: it is pressed against them from one side."""
+    def at_the_wall():
+        """The density within 5 units of a wall, and in the corners, relative to that of all, over a second."""
+        places = torch.rand((200_000, 2), generator=torch.Generator().manual_seed(1))
+        eng, wall, corner = _gas_in_a_box(make_engine, places, 0.5, model), [], []
+        for step in range(300):
+            eng.step(DT)
+            if step >= 150 and step % 5 == 0:
+                x = (eng.pos[:eng.num_active] - torch.tensor(eng.particles.bounds[:2], device=DEVICE)) / 1000.0
+                from_wall = torch.minimum(x, 1.0 - x)
+                wall.append((from_wall < 0.005).float().mean() / 0.01)
+                corner.append((from_wall < 0.03).all(1).float().mean() / 0.06 ** 2)
+        assert eng.live_count == 200_000
+        return float(torch.stack(wall).mean()), float(torch.stack(corner).mean())
+    assert at_the_wall() == pytest.approx((1.0, 1.0), abs=0.05)
+    monkeypatch.setattr(gas_law, "within", lambda count, cell, low, high, smoothing, device: torch.ones(count, device=device))
+    wall, corner = at_the_wall()
+    assert wall > 1.3 and corner > 1.08
