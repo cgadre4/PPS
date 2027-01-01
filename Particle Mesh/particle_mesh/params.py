@@ -116,6 +116,8 @@ PARAMS: Mapping[str, ParamSpec] = _table(
               help="How far the block or the line is turned"),
     ParamSpec("tool_strength", "controls", "tool_strength", "Strength", 0.1, 4.0, 1.0, "x", "log",
               help="How hard the tools that push particles around do it"),
+    ParamSpec("pin_mass", "controls", "pin_mass", "Mass", 0.1, 10.0, 1.0, "%", "log",
+              help="Of the next pin, compared with all particles together. It keeps what it has"),
     # ---- the picture of the particles
     ParamSpec("exposure", "view", "exposure", "Exposure", -4.0, 4.0, 0.0, "EV",
               help="Brighter or darker: at +1, half as many particles look the same"),

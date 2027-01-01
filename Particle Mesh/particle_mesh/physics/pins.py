@@ -60,6 +60,10 @@ class Pins:
         self.items += (pin,)
         return Outcome(1, 1)
 
+    def near(self, x: float, y: float, radius: float) -> bool:
+        """Whether there is one within radius of (x, y)."""
+        return any(math.hypot(pin.x - x, pin.y - y) <= radius for pin in self.items)
+
     def remove(self, x: float, y: float, radius: float) -> int:
         """Remove those within radius of (x, y). Returns how many that were."""
         before = len(self.items)

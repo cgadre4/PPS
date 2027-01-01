@@ -1,6 +1,7 @@
 """
 What the brush puts down, as its settings, the tool and the force allow. For the tools, their rings and what is said about them.
 """
+from particle_mesh.number_text import format_number
 from particle_mesh.physics.emitters import SHAPES, Shape
 from particle_mesh.physics.strokes import disk_limit
 from particle_mesh.ui.session import Session
@@ -29,6 +30,20 @@ def no_shape(session: Session) -> str:
 def shape(session: Session) -> Shape:
     """Of a stamp."""
     return SHAPES["disk" if no_shape(session) else session.controls.shape]
+
+
+def pin_mass(session: Session) -> float:
+    """Of the next pin, in particles. In a scene without any it is measured by those that it began with."""
+    engine, charge = session.engine, session.controls.brush_charge
+    mass = max(1.0, session.controls.pin_mass / 100.0 * (engine.live_count or engine.scene.count))
+    negative = charge == "-" or charge == "mixed" and len(engine.pins) % 2 == 1
+    return -mass if engine.potential.uses_charge and negative else mass
+
+
+def pin_note(session: Session) -> str:
+    """What such a pin comes to."""
+    mass = round(abs(pin_mass(session)))
+    return f"It acts like {format_number(mass)} particle{'s' * (mass != 1)}"
 
 
 def count(session: Session) -> int:

@@ -10,10 +10,11 @@ from typing import NamedTuple
 
 from particle_mesh.physics.emitters import SHAPES, half_length
 from particle_mesh.physics.force_tools import FORCE_TOOLS
+from particle_mesh.render.pins import mark_radius
 from particle_mesh.ui import brush, readouts
 from particle_mesh.ui.menus import PICTURE_MENU, MenuGroup
 from particle_mesh.ui.session import Session
-from particle_mesh.ui.tool_uses import EraseUse, ForceUse, PaintUse, PictureUse, ThrowUse, ToolUse
+from particle_mesh.ui.tool_uses import EraseUse, ForceUse, PaintUse, PictureUse, PinUse, ThrowUse, ToolUse
 
 
 class Outline(NamedTuple):
@@ -114,6 +115,11 @@ TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
          params=("brush_radius", "brush_angle", "spawn_velocity", "spawn_density", "spawn_rate"),
          choices=(("throw.once", "throw.stream"), _SHAPES, _CHARGES), leads=2, note=_throw_note, adds=readouts.brush_count,
          outline=_shape_outline),
+    Tool("pin", "Pin", "A click pins a heavy mass there, which pulls and never moves. A click on a pin removes it", "pin", "0", 2,
+         PinUse, params=("pin_mass",), choices=(_CHARGES,), size="pin_mass", note=brush.pin_note,
+         mark=lambda session: "minus" if brush.pin_mass(session) < 0.0 else "plus",
+         outline=lambda session: Outline(2.0 * mark_radius(session.camera.height), 0.0),
+         enabled=lambda session: not session.engine.potential.crowded, refusal="Pins need a force with a long range"),
 )})
 # What the right button does, whatever the tool is
 ERASER = "erase"

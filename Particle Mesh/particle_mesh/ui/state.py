@@ -31,6 +31,7 @@ class Controls:
     time_scale: float       # simulated time per frame, relative to 1 / FPS_TARGET s
     brush_angle: float      # of a shape that can be turned, degrees counterclockwise
     tool_strength: float    # of the tools that push particles around
+    pin_mass: float         # percent of the particles of the scene
     fps_cap: float          # frames per second at most; 0: as many as possible
     tool: str = "paint"     # what the left button does in the scene: a key of ui.tools.TOOLS
     brush_charge: str = "+"  # what the brush paints under a potential that uses charges: one of registry.CHARGES

@@ -179,7 +179,7 @@ def test_the_session_knows_what_the_colours_stand_for(make_engine):
     engine.refresh(1e-3, need_field=True)
     renderer._image(engine, session.camera, COLORS, session.view)
     assert session.legend.quantity == "Potential"
-    renderer.render_empty(SimpleNamespace(set_image=lambda image: None), engine.device)
+    renderer.render_empty(SimpleNamespace(set_image=lambda image: None), engine, session.camera)
     assert session.legend is None
 
 

@@ -1,5 +1,6 @@
 """
-The picture of the world, for both solvers: the particle density or the potential, with optional force arrows.
+The picture of the world, for both solvers: the particle density or the potential, the pinned masses and, if wanted, arrows
+for the forces.
 """
 import dataclasses
 from collections.abc import Iterator, Sequence
@@ -19,6 +20,7 @@ from particle_mesh.render.density import DensityPicture, Picture
 from particle_mesh.render.frame_presenter import FramePresenter
 from particle_mesh.render.glass import Glass
 from particle_mesh.render.legend import ColorScale, Legend
+from particle_mesh.render.pins import PinMarks
 from particle_mesh.render.potential import BLACK, PotentialPicture
 from particle_mesh.render.ui_tiles import UiTiles
 from particle_mesh.render.viewport import EDGE, build_view_grid, cells_on_mesh, draw_mesh_edge, sample_view
@@ -60,6 +62,7 @@ class MeshRenderer:
         self._numbers = self.indexed and picture.cell == 1
         self._glass = Glass(picture) if self.frosted else None
         self._arrows = self._new_arrows()
+        self._pins = PinMarks(picture)
         self._presenter = FramePresenter(picture.width, picture.height, self.overlap, strokes(picture.screen_h),
                                           self.shader)
 
@@ -147,32 +150,34 @@ class MeshRenderer:
                          color_map: torch.Tensor, view: ViewState, counts: torch.Tensor | None = None,
                          ui: UiTiles | UiPlane | None = None) -> None:
         """
-        Draws a whole frame: the particle density (or the potential view) and the optional force arrows. counts: the
+        Draws a whole frame: the particle density (or the potential view), the pins and the optional force arrows. counts: the
         particles per render cell, if engine.step(dt, window) returned them (they are used up); otherwise they are
         counted here. ui: the user interface over it: UiTiles for our shader, UiPlane without.
         """
-        image = self._image(engine, camera, color_map, view, counts)
-        lines = None
-        if view.show_field:
-            lines = self._arrows.vertices(engine, self.window(camera), view.auto_exposure)
-        self._show(canvas, image, lines, ui, self.window(camera), self._look(engine, color_map, view))
+        image, window = self._image(engine, camera, color_map, view, counts), self.window(camera)
+        lines = self._arrows.vertices(engine, window, view.auto_exposure) if view.show_field else None
+        marks = self._pins.vertices(engine.pins.items, window, self._covered, engine.device)
+        if lines is not None and marks is not None:
+            lines = torch.cat((lines, marks))
+        self._show(canvas, image, marks if lines is None else lines, ui, window, self._look(engine, color_map, view))
 
     def _look(self, engine, color_map, view):
         """For Glass.picture. While the light is being changed the glass follows in its usual rhythm, not in every frame."""
         light = None if self.changing in ("exposure", "contrast") else (view.auto_exposure, view.exposure, view.contrast)
         return engine.scene_version, id(color_map), view.color_by, view.show_potential, light
 
-    def render_empty(self, canvas: ti.ui.Canvas, device: torch.device, ui: UiTiles | UiPlane | None = None) -> None:
-        """Draws a frame without particles. It has the kind of picture that the others have, or GGUI would need time for
-        another texture."""
+    def render_empty(self, canvas: ti.ui.Canvas, engine: SimulationEngine, camera: SimulationCamera,
+                     ui: UiTiles | UiPlane | None = None) -> None:
+        """Draws a frame without particles, but with the pins. It has the kind of picture that the others have, or GGUI would
+        need time for another texture."""
         self.scale = None
-        size = self.picture.width, self.picture.height
+        size, device = (self.picture.width, self.picture.height), engine.device
         if self._numbers:
             black = const_tensor((ALPHA,), device, torch.int32)
             image = Indexed(torch.zeros(size, dtype=torch.int32, device=device), black, compact=compact(black))
         else:
             image = torch.full(size, ALPHA, dtype=torch.int32, device=device)
-        self._show(canvas, image, None, ui)
+        self._show(canvas, image, self._pins.vertices(engine.pins.items, self.window(camera), self._covered, device), ui)
 
     def _show(self, canvas, image, lines, ui, window=None, look=None):
         self._submit(image, lines, ui, window, look)

@@ -388,9 +388,10 @@ def _open(label, name):
 
 
 def _tool_for(name):
-    """The tool that has this command or parameter among its settings, the present one if it does. None: there is none."""
+    """The tool that has this command or parameter among its settings, the present one if it does. None: there is none, or
+    not with the present force."""
     def has(tool):
-        return name in tool.params or any(name in group for group in tool.choices)
+        return tool.enabled(SESSION) and (name in tool.params or any(name in group for group in tool.choices))
     return next(filter(has, (TOOLS[APP.controls.tool], *TOOLS.values())), None)
 
 
@@ -738,7 +739,8 @@ def sliders_at_their_ends():
                 paint(f"{kind}: paint {charge}")
             press(f"{kind}: show the charge", "color.charge", frames=FRAMES)
             look(f"{kind}: show the charge")
-        for key in (*potential.params, *shared):
+        here = [key for key in (*potential.params, *shared) if key != "pin_mass" or TOOLS["pin"].enabled(SESSION)]
+        for key in here:
             if not ParamValue(SESSION, key).enabled():      # it is grey, and stays where it is
                 before = SESSION.param(key)
                 slide(f"{kind}: {key} is grey", **{key: "min"})
@@ -752,11 +754,10 @@ def sliders_at_their_ends():
                 expect(abs(SESSION.param(key) - wanted) <= close, f"{kind}: {key} is {SESSION.param(key)} at its {end}")
                 wait_rebuild(f"{kind}: {key} {end} (rebuilt)")
                 paint(f"{kind}: {key} {end} + spawn")
-        for key in [key for key in (*potential.params, *shared)
-                    if key not in typed and ParamValue(SESSION, key).enabled()]:
+        for key in [key for key in here if key not in typed and ParamValue(SESSION, key).enabled()]:
             typed.add(key)
             _type_a_number(kind, key)
-        defaults = dict.fromkeys((*potential.params, *shared), "default")
+        defaults = dict.fromkeys(here, "default")
         slide(f"{kind}: defaults", **defaults)
         for key in defaults:
             value = ParamValue(SESSION, key)
@@ -1096,7 +1097,7 @@ def tour():
         _until(f"{at}: use {key}", lambda: SESSION.pictures.placement is None)
         step(f"{at}: use {key}", 6)
         after = ENG.live_count
-        done = {"erase": after < before, "move": CAM.cam_x != corner, **{
+        done = {"erase": after < before, "move": CAM.cam_x != corner, "pin": len(ENG.pins) == 1, **{
             pusher: SESSION.history._undo[-1].label == FORCE_TOOLS[pusher].label.lower() for pusher in PUSHERS}}.get(
                 key, after > before)
         expect(done, f"{at}: {key} did nothing")

@@ -34,7 +34,8 @@ MIN_OCTAVES = 1.0           # the range covers at least that much: forces that h
 TIME_CONSTANT = 0.3         # seconds, for the range
 
 
-def _pixels(size, screen_h):
+def screen_pixels(size: tuple[float, float], screen_h: int) -> float:
+    """size: on a screen of 2160 lines, and the least on a smaller one."""
     at_4k, least = size
     return max(at_4k * screen_h / 2160.0, least)
 
@@ -42,7 +43,7 @@ def _pixels(size, screen_h):
 def strokes(screen_h: int) -> tuple[Stroke, ...]:
     """How to draw the arrows on a screen of this height: first the dark lines, then the light ones."""
     lines = (DARK_WIDTH, DARK), (LIGHT_WIDTH, LIGHT)
-    return tuple(Stroke(_pixels(width, screen_h) / screen_h, color) for width, color in lines)
+    return tuple(Stroke(screen_pixels(width, screen_h) / screen_h, color) for width, color in lines)
 
 
 class ForceArrows:
@@ -57,7 +58,7 @@ class ForceArrows:
         forces that follows the picture."""
         self.view = view
         # In render cells, but as far apart on the screen whatever their size
-        self.spacing = max(1, round(_pixels(SPACING, view.screen_h) / view.cell))
+        self.spacing = max(1, round(screen_pixels(SPACING, view.screen_h) / view.cell))
         self.length_scale = settings.arrow_length_scale
         self.head_size = settings.arrow_head_size           # wing length relative to the shaft
         self.head_angle = settings.arrow_head_angle         # between wing and shaft, radians
@@ -82,7 +83,7 @@ class ForceArrows:
     def _free_of(self, rects, device):
         """(count,): whether the foot is so far from all of these that not even the longest arrow gets there."""
         cell, half = self.view.cell, self.spacing // 2
-        reach = LENGTHS[1] * self.length_scale * self.spacing + _pixels(DARK_WIDTH, self.view.screen_h) / 2.0 / cell
+        reach = LENGTHS[1] * self.length_scale * self.spacing + screen_pixels(DARK_WIDTH, self.view.screen_h) / 2.0 / cell
         x, y = (half + self.spacing * np.arange(size // self.spacing) for size in (self.view.width, self.view.height))
         free = np.ones((len(x), len(y)), bool)
         for left, top, width, height in rects:

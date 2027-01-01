@@ -7,6 +7,7 @@ import torch
 from fakes import LMB, PANEL, FakeClock, FakeHook, Hands
 from particle_mesh.kernels.interface import NO_FORCE
 from particle_mesh.physics import emitters
+from particle_mesh.physics.pins import Pins
 from particle_mesh.ui import brush, commands
 from particle_mesh.ui.kit.events import KeyPress
 from support import add_disk, depths, make_session
@@ -370,3 +371,93 @@ def test_a_line_lies_as_its_angle_says(hand):
     assert math.degrees(float(along)) == pytest.approx(30.0, abs=1.0)
     ring = h.hands.canvas.ring
     assert math.degrees(ring.angle) == pytest.approx(30.0) and ring.radius > 10.0 * ring.half_height > 0.0
+
+
+# ---- pins
+
+@BOTH
+def test_a_click_pins_a_mass_and_a_click_on_it_removes_it(hand, solver):
+    h = hand("pin", solver, count=5000)
+    level = h.levels
+    h.frame({LMB}, frames=3)
+    h.frame(())
+    (pin,) = h.engine.pins.items
+    assert pin.mass == pytest.approx(50.0) and h.levels == level + 1 and h.engine.num_active == 5000
+    assert (pin.x, pin.y) == pytest.approx(world(h, SCENE))
+    h.session.set_param("pin_mass", 10.0)               # of the next one: this one keeps what it has
+    h.frame({LMB}, ASIDE)
+    h.frame(())
+    assert [pin.mass for pin in h.engine.pins.items] == pytest.approx([50.0, 500.0]) and h.levels == level + 2
+    near = SCENE[0] + 5.0 / h.session.camera.width, SCENE[1]
+    h.frame({LMB}, near)
+    h.frame(())
+    assert [pin.mass for pin in h.engine.pins.items] == pytest.approx([500.0]) and h.levels == level + 3
+    for count in 2, 1, 0:
+        h.session.undo()
+        assert len(h.engine.pins) == count
+    assert h.engine.num_active == 5000
+    h.session.redo()
+    assert len(h.engine.pins) == 1
+
+
+def test_pins_have_the_charge_of_the_brush(hand):
+    h = hand("pin")
+    h.session.set_potential("coulomb")
+    signs = []
+    for charge in "+", "-", "mixed", "mixed":
+        h.session.controls.brush_charge = charge
+        h.frame((), ASIDE)
+        signs.append(h.hands.canvas.ring.mark)
+        h.frame({LMB}, (0.4 + 0.05 * len(signs), 0.5))
+    assert [pin.mass > 0.0 for pin in h.engine.pins.items] == [True, False, True, False]
+    assert signs == ["plus", "minus", "plus", "minus"]
+    h.session.set_potential("gravity")
+    h.session.finish_change()
+    assert all(pin.mass > 0.0 for pin in h.engine.pins.items)
+
+
+def test_where_and_how_many_pins_there_can_be(hand):
+    h = hand("pin")
+    camera = h.session.camera
+    before, camera.cam_x = camera.cam_x, -camera.width / camera.zoom
+    h.frame({LMB})
+    assert not h.engine.pins and h.session.notices.current.text == "Outside the mesh"
+    camera.cam_x = before
+    for i in range(Pins.MOST + 1):
+        h.frame(())
+        h.frame({LMB}, (0.35 + 0.02 * i, 0.5))
+    assert len(h.engine.pins) == Pins.MOST and "16 pins" in h.session.notices.current.text
+    assert commands.COMMANDS["tool.pin"].enabled(h.session)
+    h.session.set_potential("lennard_jones")
+    h.session.finish_change()
+    assert not h.engine.pins and not commands.COMMANDS["tool.pin"].enabled(h.session)
+    h.frame(())
+    h.frame({LMB})
+    assert not h.engine.pins and "long range" in h.session.notices.current.text
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_the_eraser_takes_pins_too_as_one_edit(hand, empty):
+    h = hand("pin", count=20_000)
+    for at in SCENE, ASIDE:
+        h.frame({LMB}, at)
+        h.frame(())
+    if empty:
+        h.engine.editor.remove_particles(h.engine.universe_w / 2, h.engine.universe_h / 2, 1e6)
+    pins, count, level = h.engine.pins.items, h.engine.live_count, h.levels
+    h.session.controls.tool = "erase"
+    h.session.controls.radius = 0.02 * h.session.camera.width        # one after the other
+    h.drag(frames=8)
+    h.frame(())
+    assert not h.engine.pins and h.levels == level + 1
+    h.session.undo()
+    assert h.engine.pins.items == pins and h.engine.live_count == count
+    h.session.redo()
+    assert not h.engine.pins
+
+
+def test_a_pin_in_an_empty_scene_weighs_as_if_it_were_full(hand):
+    h = hand("pin")
+    h.session.clear()
+    h.frame({LMB})
+    assert h.engine.pins.items[0].mass == pytest.approx(max(1.0, 0.01 * h.engine.scene.count))

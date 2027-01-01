@@ -370,6 +370,15 @@ class Scene:
             self.watch[1].update(self.eng)
         self.watch[1]._next = 0
 
+    def look_at_pins(self):
+        """A new one in every frame, alone and among the arrows."""
+        for arrows in False, True:
+            self.eng.pins.items = Pin(*self.centre, 1e4), Pin(self.centre[0] + 1.0 + self.eng.step_count % 50, 900.0, -1e4)
+            self.view.show_field = arrows
+            self.draw()
+        self.view.show_field = False
+        self.eng.pins.clear()
+
     def throw(self):
         """The frame in which each of the shapes flies off, one of them partly beyond the edge."""
         for k, shape in enumerate(SHAPES.values()):
@@ -421,7 +430,7 @@ class Scene:
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",
                                     "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge",
-                                    "stir", "throw", "pour", "drag_a_mass", "follow_what_is_conserved"])
+                                    "stir", "throw", "pour", "look_at_pins", "drag_a_mass", "follow_what_is_conserved"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 

@@ -234,7 +234,7 @@ class App:
             self.mesh_renderer.render_particles(canvas, engine, self.camera, active_map, view, counts,
                                                 self.interface)
         else:
-            self.mesh_renderer.render_empty(canvas, engine.device, self.interface)
+            self.mesh_renderer.render_empty(canvas, engine, self.camera, self.interface)
 
         if self.session.quit:
             self.window.running = False

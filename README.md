@@ -58,6 +58,7 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | 7 | **Swirl**. Turns everything under the brush into a whirl, to the left or to the right |
 | 8 | **Grab**. What is under the brush moves with your hand, and keeps that speed when you let go. Or it comes to rest there |
 | 9 | **Throw**. Drag and let go: what the brush adds flies off that way, the faster the longer the drag. Or hold to pour a stream |
+| 0 | **Pin**. Click: a heavy mass that pulls and never moves, up to 16 of them. A click on one removes it, and so does the eraser |
 | Space | **Pause**. Stop the time, or let it go on. You can paint and erase meanwhile |
 | N, . | **One step**. Pause, and go on by a single step |
 | -, J | **Slower**. Smaller time steps |

@@ -10,8 +10,9 @@ import numpy as np
 from particle_mesh.kernels.interface import NO_FORCE
 from particle_mesh.physics.emitters import Stream, Throw
 from particle_mesh.physics.force_tools import FORCE_TOOLS
-from particle_mesh.physics.outcome import OUTSIDE, full
+from particle_mesh.physics.outcome import OUTSIDE, Outcome, full
 from particle_mesh.physics.strokes import Stroke, pour
+from particle_mesh.render.pins import mark_radius
 from particle_mesh.ui import brush, readouts
 from particle_mesh.ui.image_loader import Placement
 from particle_mesh.ui.session import Session
@@ -90,11 +91,12 @@ class PaintUse:
 
 
 class EraseUse:
-    """Everything under the brush."""
+    """Everything under the brush, pins too."""
 
     def __init__(self, session: Session):
         self._session = session
         self._recorded = False
+        self._pins = session.engine.pins.items      # as an undo will want them
 
     def begin(self, spot: Spot) -> None:
         self.move(spot, 0.0)
@@ -103,9 +105,13 @@ class EraseUse:
         if spot is None:
             return
         engine = self._session.engine
-        if not self._recorded and engine.num_active > 0 and _reaches(self._session, spot):
+        pinned = engine.pins.near(*spot[:3])
+        if not self._recorded and (pinned or engine.num_active > 0 and _reaches(self._session, spot)):
             self._recorded = True
             self._session.record("erase")
+        if pinned:
+            engine.pins.remove(*spot[:3])
+            self._session.history.amend({"pins": self._pins}, {"pins": engine.pins.items})
         self._session.tell(engine.editor.remove_particles(spot.x, spot.y, spot.radius))
         self._session.conservation.edited()
 
@@ -262,6 +268,32 @@ class ThrowUse:
         session.conservation.edited()
         session.tell(outcome)
         self._dry = outcome.reason not in ("", OUTSIDE)         # the world is full: it begins again with another press
+
+
+class PinUse:
+    """A click pins a mass there, or removes the pin that is there."""
+
+    def __init__(self, session: Session):
+        self._session = session
+
+    def begin(self, spot: Spot) -> None:
+        session, camera = self._session, self._session.camera
+        reach = mark_radius(camera.height) / camera.zoom
+        if session.engine.pins.near(spot.x, spot.y, reach):
+            session.unpin(spot.x, spot.y, reach)
+        elif not (0.0 <= spot.x <= session.engine.universe_w and 0.0 <= spot.y <= session.engine.universe_h):
+            session.tell(Outcome(1, 0, OUTSIDE))
+        else:
+            session.pin(spot.x, spot.y, brush.pin_mass(session))
+
+    def move(self, spot: Spot | None, seconds: float) -> None:
+        pass
+
+    def end(self) -> None:
+        pass
+
+    def cancel(self) -> None:
+        pass
 
 
 def _stamp(session):
