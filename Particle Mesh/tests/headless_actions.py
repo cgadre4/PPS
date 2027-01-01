@@ -17,8 +17,8 @@ The parts:
 
 After every table and scene all of it is undone, as far as that goes, and done again.
 
---only tables (with the scenes), grid or walk leaves out the others. --only tour: the tour with the usual interface, which suits
-another --size of the window than the machine's.
+--only tables scenes, for example, leaves out the others. --only tour: the tour with the usual interface, which suits another
+--size of the window than the machine's.
 
 --torch-kernels uses the kernels of the Intel GPUs; with PPS_PROFILE=xpu this is the laptop's way through the program.
 --visible opens a real window and presents every frame (window.show()); otherwise the window is offscreen. --quick runs fewer
@@ -51,7 +51,7 @@ parser.add_argument("solver", choices=["pm", "nbody"])
 parser.add_argument("--particles", type=int, default=None)
 parser.add_argument("--walk", type=int, default=1500, help="actions of the random walk")
 parser.add_argument("--seed", type=int, default=1, help="of the random walk")
-parser.add_argument("--only", choices=["tables", "grid", "walk", "tour"], help="this part, instead of all")
+parser.add_argument("--only", choices=["tables", "scenes", "grid", "walk", "tour"], nargs="+", help="these parts, instead of all")
 parser.add_argument("--size", type=lambda text: tuple(map(int, text.split("x"))), help="of the window, as 1280x720")
 parser.add_argument("--torch-kernels", action="store_true")
 parser.add_argument("--visible", action="store_true")
@@ -94,6 +94,7 @@ from particle_mesh.ui.kit.tokens import Motion
 from particle_mesh.ui.kit.widgets.buttons import SectionHeader
 from particle_mesh.ui.kit.widgets.sliders import Dial
 from particle_mesh.ui.menus import EDIT_MENU, MORE_MENU, PICTURE_MENU
+from particle_mesh.ui.router import Tap
 from particle_mesh.ui.screens.gallery import count_choices
 from particle_mesh.ui.session import QUIT_SECONDS
 from particle_mesh.ui.tools import CHARGES, TOOLS
@@ -202,7 +203,7 @@ LEAVE_WITHIN = 6                    # steps
 COMPARE_EVERY = 50                  # frames between two comparisons of the tiles with the cards, each of which takes a while
 COMPARED = 0                        # the frame of the last one
 BUTTONS = {LMB, RMB, MMB}
-STATS = {"steps": 0, "frames": 0, "presses": 0, "slides": 0, "compared": 0, "ways_back": 0, "max_active": 0,
+STATS = {"steps": 0, "frames": 0, "presses": 0, "slow_taps": 0, "slides": 0, "compared": 0, "ways_back": 0, "max_active": 0,
          "min_zoom": CAM.zoom, "max_zoom": CAM.zoom, "seconds_of": {}}
 T0 = time.perf_counter()
 
@@ -345,10 +346,14 @@ def step(label, frames=1, held=(), cursor=None, to=None, wheel=0.0, keys=(), tex
 # ---- widgets
 
 def tap(label, *keys):
-    """Press keys for a frame: names of GGUI, or KeyPress for those that it does not know."""
-    presses = [key for key in keys if isinstance(key, KeyPress)]
+    """Press keys for a frame: names of GGUI, or KeyPress for those that it does not know. Space once more if the frame and its
+    checks took so long, beside other processes, that the app rightly saw a hold and no tap."""
+    presses, paused, began = [key for key in keys if isinstance(key, KeyPress)], SESSION.playback.paused, time.perf_counter()
     step(label, held={key for key in keys if not isinstance(key, KeyPress)}, keys=presses)
     release()
+    if keys == (SPACE,) and SESSION.playback.paused == paused and time.perf_counter() - began >= Tap.SECONDS:
+        STATS["slow_taps"] += 1
+        tap(label, *keys)
 
 
 def _click(label, at, double=False):
@@ -631,10 +636,11 @@ def finish():
     print(json.dumps({
         "solver": ARGS.solver, "visible": ARGS.visible, "ok": not FAILURES, "failures": FAILURES[:20],
         "seconds": round(time.perf_counter() - T0, 1), **STATS,
-        "commands_never_run": sorted(POSSIBLE - set(RAN)),
-        "widgets_never_pressed": sorted(POSSIBLE - set(NO_WIDGET) - PRESSED),
-        "sliders_never_set": sorted(set(SETTINGS.params) - (set() if PM else GAS_PARAMS) - SET),
-        "menu_rows_never_pressed": sorted(ON_MENUS - (set(COMMANDS) - POSSIBLE) - CLICKED),
+        # (what there is, what has been used): two runs of this may share the work
+        "used": {name: (sorted(there), sorted(used)) for name, there, used in (
+            ("commands", POSSIBLE, set(RAN)), ("widgets", POSSIBLE - set(NO_WIDGET), PRESSED),
+            ("sliders", set(SETTINGS.params) - (set() if PM else GAS_PARAMS), SET),
+            ("menu rows", ON_MENUS - (set(COMMANDS) - POSSIBLE), CLICKED))},
     }), flush=True)
     sys.exit(0 if not FAILURES else 1)
 
@@ -1230,6 +1236,13 @@ def solvers():
             press("solver: and back", back, frames=SWITCHING)
         expect(COMMANDS[usual].active(SESSION) and ENG.num_active, f"{back} did not lead back to {usual}")
         paint(f"solver: paint after {back}")
+    for tool, solver in (("attract", other), ("paint", usual)):     # and a hand that is faster than the change
+        press("solver: a tool", f"tool.{tool}")
+        press("solver: another one again", solver, frames=1)
+        paint(f"solver: {tool} while it is on its way")
+        release()
+        step("solver: it is there", SWITCHING)
+        expect(COMMANDS[solver].active(SESSION) and ENG.tool_force == NO_FORCE, f"{tool} has survived the change to {solver}")
 
 
 def interface_sizes():
@@ -1613,12 +1626,13 @@ EVERYTHING = (commands_by_key, commands_by_widget, sliders_at_their_ends, other_
               wheel_and_views, time_and_strokes, tools_in_hand, files, gallery, cards, edits, resolutions, worst_case,
               full_and_empty, every_tool_everywhere, every_scene_at_every_count, interface_sizes, random_walk, without_a_hook,
               solvers, leave)
+TABLES = commands_by_key, commands_by_widget, sliders_at_their_ends, other_widgets
 GRID = every_tool_everywhere, every_scene_at_every_count, interface_sizes
 LONG = commands_by_widget, sliders_at_their_ends, tools_in_hand, resolutions, *GRID
-PARTS = {None: EVERYTHING, "tables": [part for part in EVERYTHING if part not in (*GRID, random_walk)], "grid": GRID,
+PARTS = {"tables": TABLES, "scenes": [part for part in EVERYTHING if part not in (*TABLES, *GRID, random_walk)], "grid": GRID,
          "walk": [random_walk], "tour": (tour, leave)}
 step("the first frames", 3)
-for part in PARTS[ARGS.only]:
+for part in [part for name in ARGS.only for part in PARTS[name]] if ARGS.only else EVERYTHING:
     started = time.perf_counter()
     WIN.draw_every = 2 if part in LONG else 1       # a fifth of their time; what they look at is drawn
     part()

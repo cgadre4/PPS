@@ -13,18 +13,18 @@ import pytest
 from support import DEVICE, Beside
 
 HARNESS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "headless_actions.py")
-TABLES, NBODY_TABLES = ("pm", "--only", "tables"), ("nbody", "--only", "tables")
+TABLES, SCENES, NBODY_TABLES = ("pm", "--only", "tables"), ("pm", "--only", "scenes"), ("nbody", "--only", "tables", "scenes")
 WALK, NBODY_WALK = ("pm", "--only", "walk", "--walk", "150"), ("nbody", "--only", "walk", "--walk", "600")
 LAPTOP_WALK = ("pm", "--only", "walk", "--walk", "450", "--seed", "2")
 SMALL = ("pm", "--only", "tour", "--size", "1280x720")
 GRID, NBODY_GRID = ("pm", "--only", "grid"), ("nbody", "--only", "grid")
-# Three at a time, and only one of them with the mesh of the machine: that of the laptop takes little memory. They mostly wait
-# for Python
-LANES = (TABLES, WALK), (NBODY_TABLES, NBODY_WALK), (GRID, LAPTOP_WALK, NBODY_GRID, SMALL)
-OTHER_SETTINGS = dict.fromkeys((GRID, LAPTOP_WALK, SMALL), {"PPS_PROFILE": "xpu"})
+# One after the other those with the mesh of the machine, which takes gigabytes. Beside them three at a time, the longest first,
+# with that of the laptop or none. With four at a time each takes so much longer that all of them do, too
+LANES = (1, (SCENES, WALK, SMALL)), (3, (NBODY_TABLES, TABLES, GRID, LAPTOP_WALK, NBODY_WALK, NBODY_GRID))
+OTHER_SETTINGS = dict.fromkeys((TABLES, GRID, LAPTOP_WALK, SMALL), {"PPS_PROFILE": "xpu"})
 SCENARIOS = {args: Beside(HARNESS, *args, "--quick", "--particles", "200000", timeout=1800, lane=lane,
                           env=os.environ | OTHER_SETTINGS.get(args, {}))
-             for lane, row in zip([ThreadPoolExecutor(1) for _ in LANES], LANES, strict=True) for args in row}
+             for lane, runs in [(ThreadPoolExecutor(at_once), runs) for at_once, runs in LANES] for args in runs}
 # The laptop's GPU has no memory for two
 BESIDE = SCENARIOS.values() if DEVICE.type == "cuda" else ()
 MOST_SECONDS = 170.0            # for all of them on the desktop, where a command that takes 180 s is stopped
@@ -38,20 +38,20 @@ def result(args):
     lines = [line for line in proc.stdout.splitlines() if line.startswith("{")]
     assert lines, proc.stdout[-2000:] + proc.stderr[-4000:]
     r = json.loads(lines[-1])
-    print(r["seconds"], "s:", r["seconds_of"])
+    print(r["seconds"], "s:", r["seconds_of"], "slow taps:", r["slow_taps"])
     assert r["ok"], "\n".join(r["failures"])
     assert proc.returncode == 0, proc.stderr[-4000:]
     return r
 
 
-@pytest.mark.parametrize("args", [TABLES, NBODY_TABLES], ids=["pm", "nbody"])
-def test_every_action_and_extreme(args):
-    r = result(args)
-    assert r["commands_never_run"] == []
-    assert r["widgets_never_pressed"] == []
-    assert r["menu_rows_never_pressed"] == []
-    assert r["sliders_never_set"] == []
-    assert r["min_zoom"] > 0 and r["max_zoom"] >= 1000.0
+@pytest.mark.parametrize("runs", [(TABLES, SCENES), (NBODY_TABLES,)], ids=["pm", "nbody"])
+def test_every_action_and_extreme(runs):
+    """Everything that any of the runs could use, one of them has used."""
+    runs = [result(args) for args in runs]
+    for kind in runs[0]["used"]:
+        there, used = (set().union(*(r["used"][kind][i] for r in runs)) for i in (0, 1))
+        assert there and there <= used, f"{kind} that nobody has used: {sorted(there - used)}"
+    assert min(r["min_zoom"] for r in runs) > 0 and max(r["max_zoom"] for r in runs) >= 1000.0
 
 
 @pytest.mark.parametrize("args", [WALK, LAPTOP_WALK, NBODY_WALK], ids=["pm", "laptop", "nbody"])
