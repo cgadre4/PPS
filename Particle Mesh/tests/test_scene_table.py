@@ -1,6 +1,7 @@
 """The scenes: every row of the table loads, holds together for two seconds, and is what it says."""
 import functools
 import inspect
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -106,6 +107,18 @@ def test_atoms_do_not_crowd(key, solver):
 def test_balanced_scenes_keep_their_size(key, solver, part):
     radius = simulated(key, solver).radius
     assert max(abs(r / radius[0] - 1.0) for r in radius) < part
+
+
+def test_the_gas_under_gravity_stays_in_the_picture():
+    """The jet heats the star. In ten seconds it filled the window evenly, and sank out of the middle of it."""
+    engine = _loaded("rain", count=100_000)
+    for _ in range(600):
+        engine.step(1.0 / 60.0)
+    engine.settle()
+    pos, star = _live(engine)[0], scene_builders.STAR_RADIUS * math.sqrt(engine.universe_w * engine.universe_h)
+    middle = pos.new_tensor((engine.universe_w / 2.0, engine.universe_h / 2.0))
+    assert len(pos) == 100_000 and (pos.mean(dim=0) - middle).norm() < 0.2 * star
+    assert (pos - middle).norm(dim=1).median() < 0.5 * star
 
 
 # ---- the table

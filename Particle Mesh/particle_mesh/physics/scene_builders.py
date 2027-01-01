@@ -273,12 +273,15 @@ def star_cloud(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area:
 # J0(BESSEL_ZERO r / R) with c^2 = pi G rho0 R^2 / BESSEL_ZERO^2. rho0 is the mean density at the particles (gas_law): in units
 # of N / R^2 it is STAR_SHARE^2 BESSEL_ZERO^2 / (4 pi) for the star and (1 - STAR_SHARE)^2 / (width * length) for the jet.
 BESSEL_ZERO = 2.404825557695773         # the first one of J0
-STAR_RADIUS = 0.192                     # sides of the world
+STAR_RADIUS = 0.13                      # sides of the world
 STAR_SHARE = 0.65
 # In radii of the star: width and length of the jet, and the gap between them. Its speed in that of the scene
 JET_WIDTH, JET_LENGTH, JET_GAP, JET_SPEED = 0.7, 0.8, 0.2, 0.5
 STAR_DENSITY = STAR_SHARE ** 2 * BESSEL_ZERO ** 2 / (4.0 * math.pi) + (1.0 - STAR_SHARE) ** 2 / (JET_WIDTH * JET_LENGTH)
-STAR_SOUND = math.sqrt(math.pi * STAR_DENSITY) / BESSEL_ZERO        # c / sqrt(G N)
+# c / sqrt(G N): so much of what would hold the star up. As rho0 follows the gas, what the jet heats grows without end in full
+# balance and fills the window after 10 s, dark and even. The colder one falls together first, and throws out shells
+STAR_COLD = 0.67
+STAR_SOUND = STAR_COLD * math.sqrt(math.pi * STAR_DENSITY) / BESSEL_ZERO
 
 
 def rain(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: SceneArea) -> list[Disk]:
@@ -299,7 +302,8 @@ def rain(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: Scene
         piece[:, 0] = base[0] + (u - 0.5) * (JET_WIDTH * radius)
         piece[:, 1] = base[1] + radius * (1.0 + JET_GAP + w * JET_LENGTH)
     vel.zero_()
-    vel[star:, 1] = -JET_SPEED * area.speed
+    vel[:star, 1] = (1.0 - STAR_SHARE) * JET_SPEED * area.speed         # so that all of it stays where the camera looks
+    vel[star:, 1] = -STAR_SHARE * JET_SPEED * area.speed
     new_masses(masses, area)
     return []
 
