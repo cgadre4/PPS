@@ -609,9 +609,9 @@ Two reviews read the code of the whole iteration. Each finding was checked first
 
 Its limit of 170 s failed on a busy computer. The commands, widgets and sliders of the particle mesh are tried with the laptop's mesh now; only the situations and one walk have the large one. What nobody has used is looked up over both runs together, so the same things have to be used as before. The price: a slider or a button with a fault that only the 8192 mesh shows is no longer found by the tables, only by the situations and the walk.
 
-All of it took 142, 156 and 157 s in three runs, and 162 s with one process more, which was given up. Before, it was 158 to 252 s. The limit is the same. None of these runs was beside as many other programs as the slowest of before.
+All of it took 142, about 155, 155 and 163 s in four runs, and 162 s with one process more, which was given up. So there are only 7 to 28 s left up to the limit, and a computer that is busy enough will still miss it. Before, it was 158 to 252 s. The limit is the same. None of these runs was beside as many other programs as the slowest of before.
 
-One of the three failed, for a reason of its own: Space pauses only if it is let go within 0.25 s, and a frame and its checks took longer. A delay of 0.3 s at that place gives the same message. The script presses Space again then, and counts it.
+One of the four failed, for a reason of its own: Space pauses only if it is let go within 0.25 s, and a frame and its checks took longer. A delay of 0.3 s at that place gives the same message. The script presses Space again then, and counts it: once in the last run.
 
 ### Files near the limit of 450 lines
 

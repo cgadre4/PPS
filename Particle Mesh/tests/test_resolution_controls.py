@@ -178,8 +178,9 @@ def test_few_particles_wait_for_no_faster_solver(slow_solver, monkeypatch):
     assert app.session.notices.current.text == "No faster solver: RuntimeError: no memory"
 
 
-def test_the_rest_is_prepared_between_frames_while_nobody_works(start):
+def test_the_rest_is_prepared_between_frames_while_nobody_works(start, monkeypatch):
     app, frame = start()
+    monkeypatch.setattr(A.time, "time", lambda: 100.0)        # the frame that counts the last half second prepares nothing
     done, busy = [], [False]
     app._fps_frames = -1 - A.WARM_UP_FRAMES             # as after the start
     app.warming = (done.append(i) or str(i) for i in range(5))
