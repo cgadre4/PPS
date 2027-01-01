@@ -146,6 +146,23 @@ melt and fill their box instead of flying away: the scene Melting block begins w
 Only the particles meet the walls. Forces reach through them, and a pinned mass may stand outside. Nothing ever comes back in at the
 opposite side.
 
+### Holding particles
+
+Grab (key 8) has three ways, which the bar of the tool shows:
+
+- **Hold** takes the particles that are in the circle when you press, and nobody who comes there later. They stand still and move
+  with your hand, also while the time is paused. Nothing acts on them meanwhile, but they still pull on the others. Atoms follow
+  slowly, or they would jump into others. **After release** says how they go on: with the speed that they had (Goes on), or from
+  rest (At rest).
+- **Sweep** drags along what is under the brush, and it keeps that speed.
+- **Calm** brings it to rest.
+
+### Dot size
+
+A particle is a dot with a sharp rim. In the section Appearance, **Dot size** says how wide it is, from 1.3 to 12 pixels of the
+screen. It grows when you zoom in. At the left end it is Automatic: smaller with more particles, and while you paint it changes
+little by little. Atoms are drawn larger there, by their Atom size. The dot size is saved with a scene.
+
 ### Resolution
 
 Two multipliers trade detail for speed. The section Solver and resolution changes them while the app
@@ -192,7 +209,7 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 | `simulation.SOLVER` | what the program starts with: `"pm"` (particle mesh) or `"nbody"` (exact, at most `NBODY_MAX_PARTICLES`; starts with `NBODY_INITIAL_PARTICLES`) |
 | `simulation.UNDO_MEMORY_MB` | GPU memory that undo may use; 100 million particles need 1700 per level. `0`: no undo |
 | `simulation.PHYSICS_CELL_MULTIPLIER`, `RENDER_CELL_MULTIPLIER` | the resolution at the start, see above |
-| `sliders` | `[lowest, highest, start value]` of every slider. At the lowest value of `dot_size` the program chooses how wide the dot of a particle is: 4.8 pixels in a scene of few, less with more particles, single pixels from about 1.6 million on. Lennard-Jones atoms are then as large as they are |
+| `sliders` | `[lowest, highest, start value]` of every slider. At the lowest value of `dot_size` the program chooses how wide the dot of a particle is: 4.8 pixels in a scene of few, less with more particles, single pixels from about 1.6 million on. Lennard-Jones atoms are then drawn larger, by their size |
 | `nbody_sliders` | other start values with the exact solver: its few particles need stronger forces to move as fast |
 
 ### More
