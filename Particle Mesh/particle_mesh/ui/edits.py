@@ -268,6 +268,7 @@ _VALID: Mapping[str, Callable[["Session", object], bool]] = {
     "palette": lambda session, value: isinstance(value, str) and value in session.palettes.names,
     "auto_exposure": lambda session, value: isinstance(value, bool),
     "fps_cap": lambda session, value: is_number(value) and value in session.fps_caps,
+    "grab": lambda session, value: value in ("hold", "drag", "calm"), "let_go": lambda session, value: value in ("on", "rest"),
     "ui_scale": lambda session, value: is_number(value) and UI_SCALES[0] <= value <= UI_SCALES[1],
     "scene_count": lambda session, value: type(value) is int and value in {0, *itertools.chain(*COUNTS.values())}}
 

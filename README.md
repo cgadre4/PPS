@@ -112,8 +112,8 @@ clear and restart are there, too.
 A section whose settings are not what `config.json` says has a round arrow after its name: it takes them back. The button with
 the two parts at the upper right edge hides the settings, and M hides everything but the scene.
 
-The size of the interface, the colours, the frame rate cap, the brush, the strength of the tools, the number of particles of a
-scene and the folded sections are the same again at the next start. "Reset all settings" goes back to `config.json`. So does
+The size of the interface, the colours, the frame rate cap, the brush, the strength of the tools, what Grab does, the number of
+particles of a scene and the folded sections are the same again at the next start. "Reset all settings" goes back to `config.json`. So does
 an entry of `config.json` that you edit, for itself. They are kept in `%APPDATA%\ParticleMesh\settings.json`.
 
 A saved scene is one file with every particle, 17 bytes each: a million make 17 MB, a hundred million 1.7 GB. It keeps the
