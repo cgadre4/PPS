@@ -10,7 +10,7 @@ from collections.abc import Callable
 import torch
 
 from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights
-from particle_mesh.render.tone import Edge
+from particle_mesh.render.tone import SOFT, Edge
 
 # Standard deviation of a particle's footprint, relative to a world unit: neighbours at density 1 just run together
 SPREAD = 0.35
@@ -137,8 +137,11 @@ def edge(scale: float, point: float, cell: int = 1, size: float = SPREAD) -> Edg
     """How the colours are to end the dots of spread(), so that they have a rim about one cell wide instead of fading away. In
     coarse steps, because a table of colours goes with it. Dots as small as those of a million particles stay as they are."""
     sigma, gain = _dot_in_cells(scale, point, cell, size)
+    half = 2.0 ** (-1.5 - round(4.0 * math.log2(sigma)) / 4.0)
+    if half >= 0.5:
+        return SOFT                 # whatever `lone` is: or there would be a new table with every notch of the wheel
     lone = min(1.0, gain * _peak(sigma) ** 2)                   # less in a coarse picture, where a dot has to be fainter
-    return Edge(min(0.5, 2.0 ** (-1.5 - round(4.0 * math.log2(sigma)) / 4.0)), max(round(lone * 64.0), 1) / 64.0)
+    return Edge(half, max(round(lone * 64.0), 1) / 64.0)
 
 
 def spread(counts: torch.Tensor, scale: float, point: float, cell: int = 1,

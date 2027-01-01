@@ -31,7 +31,8 @@ from particle_mesh.view_state import ViewState, ViewWindow
 
 EDGE_WIDTH = 2          # screen pixels of the outline of the mesh or of the walls, on a screen of 2160 lines
 # The standard deviation of a dot relative to the size of the particles, if the force gives them one (Potential.grain), in scenes
-# of at most so many: so the rims of atoms in a crystal nearly touch
+# of at most so many: in a crystal the gaps are then about half as wide as the atoms. With more they shrink fast, but not at once:
+# somebody may be painting them
 ATOM, FEW_ATOMS = 0.22, 100_000
 
 
@@ -241,8 +242,8 @@ class MeshRenderer:
         point, size = view.dot_size / footprint.ACROSS, footprint.SPREAD
         if 0.0 < view.dot_size <= self.settings.param("dot_size").low:
             point = self._smallest.follow(engine.live_count, engine.scene_version)
-            if engine.live_count <= FEW_ATOMS:
-                size = max(size, ATOM * engine.potential.grain(engine.force_params))
+            crowd = max(engine.live_count / FEW_ATOMS, 1.0)
+            size = max(size, ATOM * engine.potential.grain(engine.force_params) / crowd ** 2)
         window, sums, counted, crowd_cell = self.window(camera), None, False, 0
         mode = color_modes.in_use(view.color_by, engine.potential, engine.shows_field)
         if mode.sums:
