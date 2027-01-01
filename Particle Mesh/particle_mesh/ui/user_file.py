@@ -33,22 +33,38 @@ class Sections(Protocol):
     def toggle(self, section: str) -> None: ...
 
 
+class Damaged(Exception):
+    """It is not a file of ours, or not a whole one."""
+
+
 class UserFile:
     """Keeps entries in a JSON file. Nothing else reads or writes it."""
 
     def __init__(self, path: str):
         self.path = path
 
-    def load(self) -> tuple[dict[str, Entry], str]:
-        """(the entries, what is wrong with the file). A file that is not there is no mistake."""
+    def load(self) -> dict[str, Entry]:
+        """The entries. A file that is not there has none. OSError if it cannot be read now, Damaged if it never can."""
         try:
             with open(self.path, encoding="utf-8") as file:
                 text = file.read(MOST_BYTES + 1)
-            return {key: _entry(pair) for key, pair in json.loads(text)["settings"].items()}, ""
+            return {key: _entry(pair) for key, pair in json.loads(text)["settings"].items()}
         except FileNotFoundError:
-            return {}, ""
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
-            return {}, f"{type(error).__name__}: {error}"
+            return {}
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+            raise Damaged(f"{type(error).__name__}: {error}") from None
+
+    def change(self, changes: Mapping[str, Entry | None]) -> None:
+        """Put these entries in, or take out those that are None. The others stay as they are now: a second copy of the program
+        may have written them."""
+        try:
+            before = self.load()
+        except Damaged:
+            before = None
+        entries = {**(before or {}), **changes}
+        entries = {key: entry for key, entry in entries.items() if entry is not None}
+        if entries != before:
+            self.save(entries)
 
     def save(self, entries: Mapping[str, Entry]) -> None:
         """Under another name first, so that there is always a whole one. OSError if that does not work."""
@@ -77,39 +93,47 @@ class Memory:
         self._file, self._session = file, session
         usual = session.edits.usual()
         self._usual = {**{key: usual[key] for key in KEYS}, FOLDED: tuple(sorted(sections.folded))}
+        self._unsaved: set[str] = set()             # the keys whose entries the file does not have as they should be
+        self._due = math.inf                        # when to write
         self._recall(sections)
         self._scene = session.engine.scene_version
         self._seen = self._now(sections)            # in the last frame
         self._own = dict(self._seen)                # what the user has chosen
-        self._written = self._entries()
-        self._due = math.inf                        # when to write
 
     def _recall(self, sections):
-        entries, problem = self._file.load()
-        edits, wrong = self._session.edits, []
+        edits, entries, problem, wrong = self._session.edits, {}, "", []
+        try:
+            entries = self._file.load()
+        except Damaged as error:
+            problem, self._due = str(error), -math.inf      # replaced at once, or every start would say so
+        except OSError as error:
+            problem = f"{type(error).__name__}: {error}"
         for key, (value, replaces) in entries.items():
-            if key not in self._usual or replaces != self._usual[key]:
-                continue                            # of another version, or config.json has been edited
-            if key != FOLDED:
+            if key not in self._usual:
+                continue                            # of another version
+            if replaces != self._usual[key]:        # config.json has been edited
+                self._unsaved.add(key)
+            elif key != FOLDED:
                 if not edits.apply_if_valid(key, value):
-                    wrong.append(edits.name(key))
+                    wrong.append(key)
             elif isinstance(value, tuple) and all(isinstance(section, str) for section in value):
                 for section in sections.folded ^ {section for section in value if sections.get(section)}:
                     sections.toggle(section)
             else:
-                wrong.append("Folded sections")
+                wrong.append(key)
+        if wrong:
+            self._unsaved.update(wrong)
+            self._due = -math.inf                   # likewise
         if problem:
             self._session.notices.say(f"The settings of the last time cannot be read, so they are the usual ones. {problem}",
                                       "warning", seconds=8.0)
         elif wrong:
-            self._session.notices.say(f"Of the last time these make no sense, and are the usual ones: {', '.join(wrong)}",
-                                      "warning", seconds=8.0)
+            names = ", ".join("Folded sections" if key == FOLDED else edits.name(key) for key in wrong)
+            self._session.notices.say(f"Of the last time these make no sense, and are the usual ones: {names}", "warning",
+                                      seconds=8.0)
 
     def _now(self, sections):
         return {**{key: self._session.edits.read(key) for key in KEYS}, FOLDED: tuple(sorted(sections.folded))}
-
-    def _entries(self):
-        return {key: Entry(value, self._usual[key]) for key, value in self._own.items() if value != self._usual[key]}
 
     def update(self, sections: Sections) -> None:
         """Once per frame, at its end."""
@@ -118,14 +142,25 @@ class Memory:
             for key, value in now.items():
                 if value != self._seen[key] and not (key in BY_SCENE and scene != self._scene):
                     self._own[key] = value
+                    self._unsaved.add(key)
             self._seen, self._due = now, clock() + WRITE_AFTER
         self._scene = scene
         if clock() >= self._due:
             self.write()
 
     def write(self) -> None:
-        """Now, if there is anything new, and by the thread of the session's store: Store.finish() waits for it."""
-        self._due, entries = math.inf, self._entries()
-        if entries != self._written:
-            self._written = entries
-            self._session.store.write(lambda: self._file.save(entries))
+        """Now, if there is anything new, and by the thread of the session's store: Store.finish() waits for it. What could not
+        be written is tried again with the next change, and at the end."""
+        damaged, self._due = self._due == -math.inf, math.inf
+        if not self._unsaved and not damaged:
+            return
+        keys, self._unsaved = self._unsaved, set()
+        changes = {key: Entry(self._own[key], self._usual[key]) if self._own[key] != self._usual[key] else None for key in keys}
+
+        def work():
+            try:
+                self._file.change(changes)
+            except Exception:
+                self._unsaved |= keys
+                raise
+        self._session.store.write(work)

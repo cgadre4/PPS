@@ -170,3 +170,53 @@ def test_a_folder_that_cannot_be_written_to(start, tmp_path):
     app.session.edits.apply("ui_scale", 1.2)
     leave(app)
     assert "The settings are not kept for the next time" in app.session.notices.current.text
+
+
+def test_two_copies_of_the_program_keep_what_either_has_changed(start, tmp_path):
+    one, two = start(), start()
+    one.session.edits.apply("palette", "Ice")
+    leave(one)
+    two.session.set_param("brush_radius", 77.0)
+    leave(two)
+    assert kept(tmp_path) == {"palette": "Ice", "brush_radius": 77.0}
+    one.session.edits.apply("palette", one.session.edits.usual()["palette"])
+    leave(one)
+    assert kept(tmp_path) == {"brush_radius": 77.0}
+
+
+def test_what_makes_no_sense_is_only_said_once(start, tmp_path):
+    usual = start().memory._usual
+    for text in (None, "{"):
+        UserFile(str(tmp_path / "settings.json")).save({"fps_cap": Entry(333.0, usual["fps_cap"]),
+                                                        "tool_strength": Entry(2.0, usual["tool_strength"])})
+        if text:
+            (tmp_path / "settings.json").write_text(text)
+        app = start()
+        said = app.session.notices.showing[0].text
+        assert "make no sense" in said or "cannot be read" in said
+        app.memory.update(app.app_ui.inspector)             # one frame
+        app.session.store.finish(app.session)
+        assert kept(tmp_path) == ({} if text else {"tool_strength": 2.0})
+        assert not any("last time" in notice.text for notice in start().session.notices.showing)
+
+
+def test_a_file_that_is_in_use_is_tried_again_and_never_replaced(start, tmp_path, monkeypatch):
+    first = start()
+    choose(first)
+    leave(first)
+    real = builtins.open
+
+    def refuse(path, *args, **options):
+        if str(path).endswith("settings.json"):
+            raise PermissionError("in use")
+        return real(path, *args, **options)
+    monkeypatch.setattr(builtins, "open", refuse)
+    app = start()
+    assert "cannot be read" in app.session.notices.showing[0].text
+    app.session.edits.apply("ui_scale", 0.8)
+    leave(app)
+    assert "not kept for the next time" in app.session.notices.current.text
+    monkeypatch.setattr(builtins, "open", real)
+    assert kept(tmp_path) == CHOSEN
+    leave(app)
+    assert kept(tmp_path) == {**CHOSEN, "ui_scale": 0.8}
