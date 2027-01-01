@@ -92,8 +92,8 @@ def test_what_came_of_it(make_engine):
         assert outcome.done == done < outcome.requested
         assert outcome.reason == f"Full: {capacity:,} of {capacity:,}. Erase or clear to add more"
     engine.clear()
-    assert add_disk(engine, -500.0, CY, 100.0, count=7) == Outcome(7, 0, "Outside the mesh")
-    assert Stroke(engine, 100.0, 7).begin(-500.0, CY).reason == "Outside the mesh"
+    assert add_disk(engine, -500.0, CY, 100.0, count=7) == Outcome(7, 0, "Outside the world")
+    assert Stroke(engine, 100.0, 7).begin(-500.0, CY).reason == "Outside the world"
     assert engine.num_active == 0
 
 

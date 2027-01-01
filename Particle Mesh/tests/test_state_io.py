@@ -132,7 +132,7 @@ def test_another_world(make_engine, path):
     middle = small.grid.world_w / 2
     assert engine.pos[:2].tolist() == [[middle, middle], [middle + 100.0, middle - 50.0]]
     engine = make_engine(0, settings=small)
-    assert restore(engine, state(2, pos=pos[[2, 2]]))[1:3] == (0, "Outside the mesh")
+    assert restore(engine, state(2, pos=pos[[2, 2]]))[1:3] == (0, "Outside the world")
 
 
 def test_more_than_fit(make_engine):

@@ -91,12 +91,12 @@ PARAMS: Mapping[str, ParamSpec] = _table(
     ParamSpec("spring_damping", "engine", "spring_damping", "Damping", 0.0, 0.5, 0.1,
               help="How fast a blob stops wobbling"),
     ParamSpec("spring_reach", "engine", "spring_reach", "Max distance", 1.1, 2.0, 1.5, "x spacing",
-              help="Beyond this a spring lets go. It holds again if the two come back. In a square lattice the diagonals count "
-                   "as neighbours"),
+              help="Beyond this a spring lets go. It holds again if the two come back. The diagonals of a square lattice are "
+                   "longer, and let go that much later"),
     ParamSpec("stickiness", "engine", "stickiness", "Stickiness", 0.0, 3.0, 1.5,
               help="How strongly blobs cling when they touch. 0: they bounce"),
     ParamSpec("spacing", "engine", "spacing", "Spacing", 5.0, 50.0, 12.0, "units", "log",
-              help="The distance of neighbours in a blob"),
+              help="The distance between neighbours in a blob"),
     ParamSpec("epsilon", "engine", "epsilon", "Bond strength", 1.0, 5000.0, 1000.0, scale="log",
               help="Epsilon of Lennard-Jones: how strongly neighbours hold on to each other"),
     ParamSpec("sigma", "engine", "sigma", "Atom size", 5.0, 200.0, 40.0, "units",
@@ -120,7 +120,7 @@ PARAMS: Mapping[str, ParamSpec] = _table(
     ParamSpec("box_size", "engine", "box_size", "Box size", 500.0, 8192.0, 4096.0, "units", "log", top_text="Whole world",
               help="The walls glide in and gather what is outside. Forces reach through them"),
     ParamSpec("wall_bounce", "engine", "wall_bounce", "Bounce", 0.0, 1.0, 1.0,
-              help="1: nothing is lost. 0: it stays at the wall"),
+              help="1: particles keep their speed. 0: they stay at the wall"),
     ParamSpec("time_scale", "controls", "time_scale", "Time scale", 0.01, 10.0, 1.0, "x", "log",
               help="How fast the simulation runs. Larger steps are less exact"),
     # ---- the brush

@@ -156,7 +156,7 @@ def test_a_scene_is_offered_for_atoms_and_charges(session):
     session.load_scene("two_disks")
     choose_force(session, "coulomb")
     assert [(offer.text, offer.action) for offer in offers()] == [
-        ("Coulomb shows best in the scene Charges mix", ("Load it", "scene.charges"))]
+        ("The scene Charges mix suits Coulomb best", ("Load it", "scene.charges"))]
     choose_force(session, "lennard_jones")
     offer, = offers()
     assert offer.action == ("Load it", "scene.crystal")

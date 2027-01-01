@@ -100,6 +100,11 @@ def _has_field(session):
     return session.engine.shows_field
 
 
+def _no_field(session):
+    """Why there is no potential to look at, and no gas."""
+    return "Not with springs" if session.engine.potential.near else MESH_ONLY
+
+
 def _flip(owner, attribute):
     """(run, active) of a switch that is a bool in session.<owner>.<attribute>."""
     def flip(session):
@@ -269,7 +274,8 @@ def _choices():
     for key in (color_modes.AUTO, *color_modes.MODES):
         mode = color_modes.MODES.get(key)
         yield Command(f"color.{key}", f"Show: {mode.label.lower() if mode else 'automatic'}", "View",
-                      mode.help if mode else "Charges where there are any, the speed of a few particles, the density of many",
+                      mode.help if mode else
+                      "Charges where there are any, the speed with springs or exact forces, else the density",
                       run=lambda s, key=key: s.sight.color_by(key),       # which also leads back from the potential
                       active=lambda s, key=key: s.view.color_by == key and not s.view.show_potential,
                       enabled=lambda s, key=key: _color_mode_of(s, key), refusal=CHARGES_ONLY,
@@ -286,7 +292,7 @@ def _choices():
         yield Command(f"gas.{key}", f"Gas: {model.label}", "Gas", model.help,
                       run=lambda s, key=key: s.edits.change("gas", key),
                       active=lambda s, key=key: s.engine.pressure_model == key,
-                      enabled=lambda s: s.engine.has_gas, refusal=MESH_ONLY, short=model.label)
+                      enabled=lambda s: s.engine.has_gas, refusal=_no_field, short=model.label)
     for sign, name in zip(registry.CHARGES, ("plus", "minus", "mixed"), strict=True):
         yield Command(f"charge.{name}", f"Charge: {sign}", "Brush", "What the brush paints when particles have charges",
                       run=lambda s, sign=sign: setattr(s.controls, "brush_charge", sign),
@@ -318,7 +324,7 @@ def _choices():
                       run=_ask_for("physics", multiplier),
                       active=lambda s, m=multiplier: s.engine.physics_multiplier == m,
                       enabled=lambda s, m=multiplier: _has_field(s) and m in s.engine.base_grid.multipliers(),
-                      refusal="Not with this mesh", short=f"x{multiplier}")
+                      refusal=lambda s: "Not with this mesh" if _has_field(s) else _no_field(s), short=f"x{multiplier}")
     for multiplier in RENDER_MULTIPLIERS:
         yield Command(f"render.x{multiplier}", f"Render x{multiplier}", "Resolution",
                       "Screen pixels per cell of the picture, along each side: larger ones are faster",
@@ -360,11 +366,11 @@ def build() -> Mapping[str, Command]:
         Command("walls", "Reflecting walls", "Edit", "A box that throws particles back. Without it, what leaves the world is "
                 "gone", _walls, active=lambda s: s.engine.walls),
         Command("view_density", "Particles", "View", "Show the particles, in the colours chosen for them", _show_density,
-                enabled=_has_field, active=lambda s: not s.view.show_potential, refusal=MESH_ONLY),
+                enabled=_has_field, active=lambda s: not s.view.show_potential, refusal=_no_field),
         Command("view_potential", "Potential", "View", "Show the potential of the field instead of the particles",
-                **_flip("view", "show_potential"), enabled=_has_field, refusal=MESH_ONLY),
+                **_flip("view", "show_potential"), enabled=_has_field, refusal=_no_field),
         Command("arrows", "Force arrows", "View", "Show where the particles are being pulled, and how hard",
-                **_flip("view", "show_field"), enabled=_has_field, refusal=MESH_ONLY),
+                **_flip("view", "show_field"), enabled=_has_field, refusal=_no_field),
         Command("auto_exposure", "Automatic exposure", "View",
                 "Keep the densest places just below white. Off: keep the exposure as it is",
                 lambda s: s.edits.change("auto_exposure", not s.view.auto_exposure), active=lambda s: s.view.auto_exposure),

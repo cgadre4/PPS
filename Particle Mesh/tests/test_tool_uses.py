@@ -578,7 +578,7 @@ def test_where_and_how_many_pins_there_can_be(hand):
     camera = h.session.camera
     before, camera.cam_x = camera.cam_x, -camera.width / camera.zoom
     h.frame({LMB})
-    assert not h.engine.pins and h.session.notices.current.text == "Outside the mesh"
+    assert not h.engine.pins and h.session.notices.current.text == "Outside the world"
     camera.cam_x = before
     for i in range(Pins.MOST + 1):
         h.frame(())

@@ -160,5 +160,5 @@ def take_force(session: "Session", kind: str) -> None:
     force, made_for = engine.potential, registry.POTENTIALS[SCENES[engine.scene.key].potential]
     if force.lattice > made_for.lattice or force.uses_charge > made_for.uses_charge:
         spec = scene_for(engine.potential_type, engine.solver)
-        session.offer = f"{force.label} shows best in the scene {spec.label}"
+        session.offer = f"The scene {spec.label} suits {force.label} best"
         session.notices.say(session.offer, seconds=8.0, action=("Load it", f"scene.{spec.key}"))

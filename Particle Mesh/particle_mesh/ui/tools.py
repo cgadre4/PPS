@@ -87,8 +87,10 @@ def _needs_time(session):
 def _grab_note(session):
     if session.controls.grab != "hold":
         return _needs_time(session)
-    near = session.engine.potential.near
-    return "Pull slowly to take a whole blob along, quickly to tear a piece off" if near else ""
+    if not session.engine.potential.near:
+        return ""
+    return "Paused: what you hold follows your hand when the time goes on" if session.playback.paused else \
+        "Pull slowly to take a whole blob along, quickly to tear a piece off"
 
 
 def _grab(session):

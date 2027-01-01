@@ -154,7 +154,7 @@ def restore(engine: SimulationEngine, state: SavedState) -> Outcome:
         engine.precompute_kernel()
     if laid:
         room = lay(engine, rows[0])
-        reasons.append("Its springs are of another kind: it is one blob now")
+        reasons.append("Its springs were of an older kind: all of it is one blob now, at rest")
     else:
         for piece in zip(*(t.split(CHUNK) for t in rows), strict=True):     # at once, they would be on the device twice
             engine.particles.append(*(t.to(engine.device) for t in piece))

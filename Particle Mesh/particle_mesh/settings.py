@@ -266,7 +266,7 @@ _REMOVED = {("display", "FONT_SIZE"): "delete the line",
             ("sliders", "potential_min_log"): "the colours of the potential follow what is on the screen now",
             ("sliders", "potential_max_log"): "the colours of the potential follow what is on the screen now",
             ("sliders", "time_scale_log"): "use time_scale, which is the factor itself and not its logarithm",
-            ("sliders", "spring_k"): "the springs are others now: stiffness, spring_damping, spring_reach, stickiness, spacing",
+            ("sliders", "spring_k"): "springs are different now: see stiffness, spring_damping, spring_reach, stickiness",
             ("sliders", "pressure"): "use sound_speed, which is relative to the typical speed of the scene"}
 
 

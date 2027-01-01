@@ -23,7 +23,7 @@ def has_nozzle(session: Session) -> bool:
 def no_shape(session: Session, key: str = "") -> str:
     """Why there is no choice of a shape, or why this one, a key of SHAPES, is none. "": there is one."""
     if session.engine.potential.near:
-        return "A blob is as dense everywhere: a cloud would be a disk" if key == "cloud" else ""
+        return "A blob is equally dense everywhere: a cloud would be a disk" if key == "cloud" else ""
     if session.engine.potential.lattice:
         return f"{session.engine.potential.label} atoms are laid as a round piece of crystal"
     return "A stream comes out of a nozzle" if has_nozzle(session) else ""

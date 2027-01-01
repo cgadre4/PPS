@@ -285,6 +285,11 @@ def test_what_is_possible_and_what_is_said(hand):
         assert word in ParamValue(session, key).idle
     assert "blob of about" in readouts.stamp(session) and readouts.brush_count(session).endswith("particles")
     assert TOOLS["drag"].note(session).startswith("Pull slowly")
+    session.playback.toggle()
+    assert TOOLS["drag"].note(session).startswith("Paused")
+    session.playback.toggle()
+    for key in ("view_potential", "arrows", "gas.isothermal", "physics.x2"):
+        assert not can(key) and why(key) == "Not with springs"          # whatever the solver
     add_disk(engine, CX, CY, 100.0)
     h.frame({LMB}, SCENE)
     session.controls.tool = "paint"
