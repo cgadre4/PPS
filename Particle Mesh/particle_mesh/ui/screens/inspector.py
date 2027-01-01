@@ -130,7 +130,7 @@ class _Sections:
         kinds = [f"potential.{key}" for key in registry.POTENTIALS]
         if self._header("force", "Force", self._chosen(kinds)):
             self.widgets.append(IconTiles("force.kind", self.place.take(64, gap=9), self.parts.options(kinds)))
-            self._sliders((*self.session.engine.potential.params, *registry.COMMON_PARAMS))
+            self._sliders(self.session.engine.potential.all_params)
             self._notes("force")
 
     def _gas(self) -> None:

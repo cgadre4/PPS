@@ -65,8 +65,7 @@ def test_every_solver_has_a_name_and_its_own_settings():
     assert settings_for(rain, "pm") is rain and settings_for(pairs, "pm").param("gravity") == rain.param("gravity")
 
 
-@pytest.mark.parametrize("key", ["spiral", "springs"])
-def test_there_and_back_it_moves_as_it_would_have(make_engine, key):
+def test_there_and_back_it_moves_as_it_would_have(make_engine, key="spiral"):
     """200,000 particles become 8000. The disk is as large and as fast a second later as without."""
     results = []
     for switches in (False, True):

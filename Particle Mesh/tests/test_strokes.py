@@ -257,7 +257,7 @@ def _radii(engine, start, centre=(CX, CY)):
     return (engine.pos[start:engine.num_active] - torch.tensor(centre, device=DEVICE)).norm(dim=1)
 
 
-@pytest.mark.parametrize("solver,potential", [("pm", "gravity"), ("nbody", "gravity"), ("pm", "harmonic")])
+@pytest.mark.parametrize("solver,potential", [("pm", "gravity"), ("nbody", "gravity")])
 def test_a_stamp_keeps_its_size(make_engine, solver, potential):
     """2 s with the default brush."""
     engine = make_engine(0, solver)

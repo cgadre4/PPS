@@ -12,8 +12,6 @@ def _pair_accel(make_engine, solver, potential, sep, q=(1, 1), G=1.0):
     eng = make_engine(2, solver)
     eng.potential_type = potential
     eng.G = eng.coulomb = G
-    if potential == 'harmonic':
-        eng.spring_k = 0.1
     eng.gravity_range = 8192.0
     eng.friction = 0.0
     eng.precompute_kernel()
@@ -36,15 +34,6 @@ def test_pm_matches_nbody_inverse_r_law(make_engine, potential, q):
     assert math.copysign(1, a_pm) == math.copysign(1, a_nb)
     assert a_pm == pytest.approx(a_nb, rel=0.15)
     assert abs(a_nb) == pytest.approx(1.0 / sep, rel=0.02)          # |a| = G*m/r with G = m = 1
-
-
-def test_pm_matches_nbody_harmonic(make_engine):
-    """Harmonic springs use the same mean-field (1/N) scaling in both solvers."""
-    sep = 20 * CS
-    a_pm = _pair_accel(make_engine, 'pm', 'harmonic', sep)
-    a_nb = _pair_accel(make_engine, 'nbody', 'harmonic', sep)
-    assert a_pm > 0 and a_nb > 0
-    assert a_pm == pytest.approx(a_nb, rel=0.2)
 
 
 def _clump(make_engine, n, radius, potential='gravity', mixed_charge=False):

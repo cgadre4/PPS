@@ -127,6 +127,7 @@ class Settings:
     solver: str = option("pm", "simulation", "SOLVER", choices=SOLVERS, cast=lower)
     max_particles: int = option(4000000, "simulation", "MAX_PARTICLES", low=1)
     nbody_max_particles: int = option(25000, "simulation", "NBODY_MAX_PARTICLES", low=1)
+    springs_max_particles: int = option(100000, "simulation", "SPRINGS_MAX_PARTICLES", low=1)       # with either solver
     initial_particles: int = option(1000000, "simulation", "initial_particles", low=0)
     nbody_initial_particles: int = option(8000, "simulation", "NBODY_INITIAL_PARTICLES", low=0)     # at most as many as fit
     start_scene: str = option("two_disks", "simulation", "START_SCENE", choices=SCENE_KEYS, cast=lower)
@@ -221,6 +222,11 @@ class Settings:
         return self.nbody_capacity if self.solver == "nbody" else self.max_particles
 
     @property
+    def springs_capacity(self) -> int:
+        """The most particles with springs, whatever the solver."""
+        return min(self.capacity, self.springs_max_particles)
+
+    @property
     def start_count(self) -> int:
         """How many particles there are at the start."""
         return min(self.nbody_initial_particles, self.nbody_capacity) if self.solver == "nbody" else self.initial_particles
@@ -260,6 +266,7 @@ _REMOVED = {("display", "FONT_SIZE"): "delete the line",
             ("sliders", "potential_min_log"): "the colours of the potential follow what is on the screen now",
             ("sliders", "potential_max_log"): "the colours of the potential follow what is on the screen now",
             ("sliders", "time_scale_log"): "use time_scale, which is the factor itself and not its logarithm",
+            ("sliders", "spring_k"): "the springs are others now: stiffness, spring_damping, spring_reach, stickiness, spacing",
             ("sliders", "pressure"): "use sound_speed, which is relative to the typical speed of the scene"}
 
 

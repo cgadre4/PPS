@@ -22,7 +22,7 @@ PARKED = -1.0e6         # both coordinates of a particle that left the mesh and 
 ALIVE_MIN = -5.0e5      # x >= ALIVE_MIN: a live particle (false for NaN too)
 PARKED_KEY = 32767      # sort key of parked particles: the largest int16, shared with no live particle
 
-# The hexagonal lattice that crystals are painted on (physics.spawner.Lattice): site (row, column) lies at
+# The hexagonal lattice that crystals are painted on (physics.lattice.Lattice): site (row, column) lies at
 # x = (column + LATTICE_MARGIN + row % 2 / 2) * spacing and y = (row + 1/2) * ROW_HEIGHT * spacing
 LATTICE_MARGIN = 0.25
 ROW_HEIGHT = 0.75 ** 0.5

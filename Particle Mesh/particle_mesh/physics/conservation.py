@@ -4,9 +4,9 @@ compares them with what they were after the last change that somebody made on pu
 without a wait for the GPU.
 
 Forces that are divided by the crowding, or that a gas, friction or a uniform field add to, have no energy that stays the
-same: then only what is still conserved is compared, and Conservation.text says why. A pinned mass takes up momentum and has
-half of the energy that it shares with the others, and a tool pushes from outside: with them nothing is compared. Walls take
-up momentum, and energy, too, if they do not throw everything back as fast as it came.
+same: then only what is still conserved is compared, and Conservation.text says why. Nor is that of springs measured. A pinned
+mass takes up momentum and has half of the energy that it shares with the others, and a tool pushes from outside: with them
+nothing is compared. Walls take up momentum, and energy, too, if they do not throw everything back as fast as it came.
 """
 import math
 from typing import NamedTuple
@@ -171,4 +171,5 @@ def _reasons(engine):
     def sentence(those):
         alone = len(those) == 1 and those != ["walls"]
         return f"{' and '.join(those)} change{'s' * alone} it" if those else ""
-    return sentence(friction + gas + uniform + walls * (engine.wall_bounce < 1.0)), sentence(friction + uniform + walls)
+    energy = sentence(friction + gas + uniform + walls * (engine.wall_bounce < 1.0))
+    return "not measured with springs" if engine.potential.near else energy, sentence(friction + uniform + walls)

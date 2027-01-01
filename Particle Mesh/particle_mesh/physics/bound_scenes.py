@@ -7,8 +7,9 @@ import math
 import torch
 
 from particle_mesh.kernels.interface import ROW_HEIGHT
+from particle_mesh.physics.lattice import ties
 from particle_mesh.physics.orbits import Disk
-from particle_mesh.physics.scene_builders import VIEW_MARGIN, SceneArea, dome, heat, new_masses, pieces
+from particle_mesh.physics.scene_builders import VIEW_MARGIN, SceneArea, heat, new_masses
 from particle_mesh.physics.spawner import LJ_DISTANCE
 
 # ---------------------------------------------------------------------- atoms
@@ -82,26 +83,59 @@ def melt(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: Scene
 
 # ---------------------------------------------------------------------- springs
 
-# The two blobs: radius and places in heights of the area, how fast they turn, compared with what would hold the rim in place,
-# and their speed past each other in that of two bodies which circle each other. They get no orbit speeds from the first field:
-# that has the pull of the other blob in it, which wins on the near side, and the speeds would jump there
-BLOB, BLOBS_AT, BLOB_TURN, BLOB_PASS = 0.22, (0.45, 0.12), 0.6, 0.5
-# The side that looks at the other blob hardly turns, so that the blobs fold: where that begins, and over what length, in radii
-BLOB_LAZY, BLOB_SOFT = 0.4, 0.1
+# A round blob and a square one, which is turned, run into each other, and a small one falls on them: their parts of the particles
+ROUND, BALL = 0.57, 0.03
+TILT = 0.3                                      # of the square one
+# Where their middles are, and how fast they go, (right, up): in sides of the square one, and in speeds of sound
+BLOBS_AT = (-0.95, -0.14), (0.83, 0.19), (0.36, 1.55)
+BLOBS_GO = (0.275, 0.0), (-0.275, 0.0), (-0.375, -0.9)
+
+
+def _side(count, spacing):
+    """Of the square blob, in world units."""
+    return spacing * math.sqrt((1.0 - ROUND - BALL) * count)
+
+
+def springs_extent(count: int, spacing: float) -> tuple[float, float]:
+    """How much of the world the blobs take, all around its middle: some room for what flies off."""
+    side = _side(count, spacing)
+    return VIEW_MARGIN * 3.6 * side, VIEW_MARGIN * 3.2 * side
 
 
 def springs(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: SceneArea) -> list[Disk]:
-    half, radius = len(pos) // 2, BLOB * area.height
-    speed = BLOB_PASS * area.circling_speed(2.0 * math.hypot(*BLOBS_AT) * area.height)
-    turn = BLOB_TURN * math.sqrt(2.0) * area.circling_speed(radius) / radius
-    for start, end, side in ((0, half, -1.0), (half, len(pos), 1.0)):
-        centre = area.at(side * BLOBS_AT[0], side * BLOBS_AT[1])
-        dome(pos[start:end], radius, centre, area)
-        for p, v in pieces(pos[start:end], vel[start:end]):
-            right, up = (p - p.new_tensor(centre)).unbind(1)
-            # 1 where the rim is next to the other blob
-            near = -side * (right * BLOBS_AT[0] + up * BLOBS_AT[1]) / (math.hypot(*BLOBS_AT) * radius)
-            share = turn * torch.sigmoid((BLOB_LAZY - near) / BLOB_SOFT)
-            v[:, 0], v[:, 1] = -share * up, share * right - side * speed
+    count, spacing = len(pos), area.params.springs.spacing
+    spacing = min(spacing, math.sqrt(0.05 * area.world_w * area.world_h / max(count, 1)))      # nothing may begin outside
+    side, sound = _side(count, spacing), 2.0 * area.speed
+    first, second = int(ROUND * count), count - int(BALL * count)
+    for start, end, place, speed, square in zip((0, first, second), (first, second, count), BLOBS_AT, BLOBS_GO,
+                                                (False, True, False), strict=True):
+        if start == end:
+            continue
+        row, column, x, y = _blob(end - start, square, pos.device)
+        c, s = (math.cos(TILT), math.sin(TILT)) if square else (1.0, 0.0)
+        centre = (area.centre_x + place[0] * side, area.centre_y + place[1] * side)
+        pos[start:end, 0] = (x * c - y * s) * spacing + centre[0]
+        pos[start:end, 1] = (x * s + y * c) * spacing + centre[1]
+        vel[start:end, 0], vel[start:end, 1] = speed[0] * sound, speed[1] * sound
+        if area.ties is not None:
+            area.ties[start:end] = ties(row, column, area.new_body(), square)
+    shake = torch.rand(pos.shape, device=area.generator.device, generator=area.generator).sub_(0.5)
+    pos.add_(shake.to(pos.device), alpha=SHAKE * spacing)
     new_masses(masses, area)
     return []
+
+
+SHAKE = 0.02                # of a spacing: how far from its place somebody may start, so that every seed gives another scene
+
+
+def _blob(count, square, device):
+    """(rows, columns, x, y) of `count` places of a lattice: those nearest to the middle, as a disk or as a square. The columns
+    are those of lattice.ties, x and y in spacings."""
+    half = int(0.5 * math.sqrt(count) * (1.0 if square else 1.3)) + 2
+    line = torch.arange(-half, half + 1, device=device)
+    row, column = (t.reshape(-1) for t in torch.meshgrid(line, line, indexing="ij"))
+    x, y = (column, row) if square else (column + row % 2 / 2.0, row * ROW_HEIGHT)
+    far = torch.maximum(x.abs(), y.abs()) if square else torch.hypot(x, y)
+    nearest = far.sort(stable=True).indices[:count]
+    row, column, x, y = (t[nearest] for t in (row, column, x, y))
+    return row, column if square else column - row // 2, x, y

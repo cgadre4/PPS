@@ -128,7 +128,7 @@ def test_phi_is_the_true_potential(make_engine):
 
 def _pair_velocity(eng, centre, **params):
     """x-velocity given to particle 0 by one step next to particle 1, a quarter mesh to the right, after setting
-    params. That far, so that float32 rounding in the harmonic potential (~r^2) is well below the force."""
+    params."""
     x, y = centre
     for name, value in params.items():
         setattr(eng, name, value)
@@ -138,10 +138,10 @@ def _pair_velocity(eng, centre, **params):
     return eng.vel[0, 0].item()
 
 
-@pytest.mark.parametrize("potential,name", [("gravity", "G"), ("coulomb", "coulomb"), ("harmonic", "spring_k")])
+@pytest.mark.parametrize("potential,name", [("gravity", "G"), ("coulomb", "coulomb")])
 @pytest.mark.parametrize("field_interval", [1, 2])
 def test_strength_acts_on_the_next_step_without_a_rebuild(make_engine, centre, potential, name, field_interval):
-    """G, the Coulomb constant and spring_k scale the gathered force: no kernel rebuild, no delay, and they act
+    """G and the Coulomb constant scale the gathered force: no kernel rebuild, no delay, and they act
     even on a step that reuses the field (FIELD_INTERVAL 2)."""
     eng = make_engine(2)
     eng.friction = 0.0
@@ -179,26 +179,6 @@ def test_pressure_settings_act_on_steps_that_reuse_the_field(make_engine, centre
     eng.set_pressure_model('none')
     assert abs(kick()) < 1e-3 * abs(v1) and eng.solver.gas is None
 
-
-def test_harmonic_mean_field_scale_follows_n(make_engine, centre):
-    """The harmonic 1/N is part of the strength: it follows the particle count without a kernel rebuild."""
-    eng = make_engine(2)
-    eng.friction = 0.0
-    eng.set_potential('harmonic')
-    v2 = _pair_velocity(eng, centre)
-    version = eng.solver.kernel_version
-    # Two more particles on top of particle 0: the pull on it is unchanged, but shared among 4 instead of 2
-    eng.num_active = 4
-    eng.pos[2:4] = torch.tensor(centre)
-    eng.vel[2:4] = 0.0
-    eng.masses[2:4] = 1
-    v4 = _pair_velocity(eng, centre)
-    assert eng.solver.kernel_version == version
-    assert eng.solver.strength == pytest.approx(eng.spring_k / 4)
-    assert v4 == pytest.approx(0.5 * v2, rel=1e-2)
-
-
-# ---------------------------------------------------------------- the density left behind by the fused particle pass
 
 def _count_deposits(eng, monkeypatch):
     """Counts deposits into the solver's own density grid."""

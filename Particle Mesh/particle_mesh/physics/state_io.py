@@ -22,13 +22,14 @@ import torch
 from particle_mesh.number_text import format_number
 from particle_mesh.params import PARAMS
 from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.physics.lattice import lay
 from particle_mesh.physics.orbits import CHUNK
 from particle_mesh.physics.outcome import OUTSIDE, Outcome
 from particle_mesh.physics.pins import Pin, Pins
 from particle_mesh.physics.registry import GAS_MODELS, POTENTIALS
 from particle_mesh.physics.scene_table import set_force
 from particle_mesh.physics.solver_switch import hold_together, some
-from particle_mesh.settings import SOLVERS
+from particle_mesh.settings import SOLVERS, Settings
 
 VERSION = 1
 SUFFIX = ".npz"
@@ -37,6 +38,8 @@ LARGEST = 1e12                  # number in it: anything beyond makes no sense, 
 MOST_CROWDED = 2 ** 31 - 1      # potentials.Crowding rounds to int32
 PIN_SHARE = 0.1                 # of the particles that the solver has room for: no pin is heavier
 BLOCK = 1 << 22                 # bytes that are written in one go
+NO_GAS_WITH_SPRINGS = "Gas pressure is off: there is none with springs"
+RENAMED = {"harmonic": "springs"}       # forces of older files, and what has taken their place
 _ARRAYS = {"pos": (np.dtype("<f4"), 2), "vel": (np.dtype("<f4"), 2), "masses": (np.dtype("int8"), 1)}     # (dtype, axes)
 _TIES = np.dtype("<i4"), 2      # of "ties", which only a scene of springs has: ParticleStore.ties
 
@@ -92,12 +95,19 @@ def collect(engine: SimulationEngine, view: Mapping[str, float | str]) -> SavedS
                                            ties=ties[0] if ties else None)
 
 
-def refusal(state: SavedState, capacity: int) -> str:
-    """Why a solver with room for so many particles cannot go on with this. "": it can."""
-    count = len(state.pos)
-    if count <= capacity or not POTENTIALS[state.potential].lattice:
+def refusal(state: SavedState, settings: Settings) -> str:
+    """Why an engine with these settings cannot go on with this. "": it can."""
+    count, near = len(state.pos), POTENTIALS[state.potential].near
+    capacity, what = (settings.springs_capacity, "particles with springs") if near else (settings.capacity, "atoms")
+    if count <= capacity or not POTENTIALS[state.potential].lattice or _has_to_be_laid(state):
         return ""
-    return f"It has {format_number(count)} atoms, and there is room for {format_number(capacity)}. A part of a crystal is none"
+    return f"It has {format_number(count)} {what}, and there is room for {format_number(capacity)}. A part of " + (
+        "a blob is not the same" if near else "a crystal is none")
+
+
+def _has_to_be_laid(state):
+    """Springs from a file that does not say who is joined to whom: one from before, when every pair was."""
+    return POTENTIALS[state.potential].near and state.ties is None
 
 
 def restore(engine: SimulationEngine, state: SavedState) -> Outcome:
@@ -105,9 +115,10 @@ def restore(engine: SimulationEngine, state: SavedState) -> Outcome:
     Replace everything by a saved state. One edit: the caller records it for undo. In a world of another size the middle
     stays the middle, and what lies outside is left out. If the rest do not all fit, a random choice of them is taken, and the
     force is made stronger so that they move as all of them would. The outcome's reason says so, and which parameters are beyond
-    the configured range. Nothing changes if refusal() has something to say.
+    the configured range. Nothing changes if refusal() has something to say. Springs without ties become one body (lattice.lay).
     """
-    if reason := refusal(state, engine.capacity()):
+    room, laid = engine.capacity(state.potential), _has_to_be_laid(state)
+    if reason := refusal(state, engine.settings):
         return Outcome(len(state.pos), 0, reason)
     pos, keep = torch.from_numpy(state.pos), None
     shift = [(now - then) / 2.0 for now, then in zip((engine.universe_w, engine.universe_h), state.world, strict=True)]
@@ -119,7 +130,7 @@ def restore(engine: SimulationEngine, state: SavedState) -> Outcome:
         keep = inside.nonzero().squeeze(1)
         reasons.append(OUTSIDE if there == 0 else
                        f"{format_number(wanted - there)} of {format_number(wanted)} particles are outside this world")
-    room = min(there, engine.capacity())
+    room = there if laid else min(there, room)
     if room < there:
         chosen = some(there, room, pos.device)
         keep = chosen if keep is None else keep[chosen]
@@ -133,16 +144,22 @@ def restore(engine: SimulationEngine, state: SavedState) -> Outcome:
     engine.clear()
     specs = engine.settings.params
     reasons += [f"{specs[key].label} {specs[key].text(state.params[key])} is beyond the range here"
-                for key in set_force(engine, state.potential, state.gas if engine.solver.has_gas else "none", state.params)]
+                for key in set_force(engine, state.potential, state.gas, state.params)]
     if state.gas != engine.pressure_model:
-        reasons.append("Gas pressure is off: only the mesh has it")
+        reasons.append(NO_GAS_WITH_SPRINGS if engine.potential.near else "Gas pressure is off: only the mesh has it")
     engine.pins.items = _pins(engine, state.pins, shift)
     if room < there:
         reasons += hold_together(engine, there, room, rows[1])
         engine.pins.scale(room / there)
         engine.precompute_kernel()
-    for piece in zip(*(t.split(CHUNK) for t in rows), strict=True):     # at once, they would be on the device twice
-        engine.particles.append(*(t.to(engine.device) for t in piece))
+    if laid:
+        room = lay(engine, rows[0])
+        reasons.append("Its springs are of another kind: it is one blob now")
+    else:
+        for piece in zip(*(t.split(CHUNK) for t in rows), strict=True):     # at once, they would be on the device twice
+            engine.particles.append(*(t.to(engine.device) for t in piece))
+    if state.ties is not None and len(state.ties):
+        engine.editor.new_body(known=int(state.ties[:, 0].max()) // 2)
     engine.sim_time = state.sim_time
     engine.walls = state.walls > 0.0
     engine.box.place(engine, max(state.walls, engine.box.goal(engine)) if engine.walls else 0.0)
@@ -263,6 +280,7 @@ def _read_meta(text: bytes) -> dict[str, Any]:
     if meta["version"] != VERSION:
         newer = "a newer" if meta["version"] > VERSION else "an unknown"
         raise StateError(f"The file was saved by {newer} version of this program")
+    meta["potential"] = RENAMED.get(str(meta.get("potential")), meta.get("potential"))
     for name, table in (("potential", POTENTIALS), ("gas", GAS_MODELS), ("solver", SOLVERS)):
         if not isinstance(meta.get(name), str) or meta[name] not in table:
             raise StateError(f"The file has an unknown {name}: {str(meta.get(name))[:40]!r}")

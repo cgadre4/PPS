@@ -16,7 +16,7 @@ from typing import NamedTuple
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from particle_mesh.physics.spawner import Lattice
+from particle_mesh.physics.lattice import Lattice
 from particle_mesh.ui.dialogs import NO_DIALOGS, Dialogs
 
 IMAGE_PATTERNS = ("*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp")

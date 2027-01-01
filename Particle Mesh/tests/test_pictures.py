@@ -12,7 +12,7 @@ from PIL import Image
 from fakes import CTRL, LMB, RMB, SCENE, Hands
 from particle_mesh.geometry import RENDER_MULTIPLIERS
 from particle_mesh.physics import editor
-from particle_mesh.physics.spawner import Lattice
+from particle_mesh.physics.lattice import Lattice
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.ui import commands, image_loader
 from particle_mesh.ui.dialogs import NO_DIALOGS

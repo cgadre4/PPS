@@ -11,7 +11,7 @@ from particle_mesh.physics.registry import POTENTIALS
 from particle_mesh.physics.scene_table import SCENES, scene_for
 from particle_mesh.physics.solver import LABELS
 from particle_mesh.physics.solver_switch import switch
-from particle_mesh.physics.state_io import SavedState, restore
+from particle_mesh.physics.state_io import NO_GAS_WITH_SPRINGS, SavedState, restore
 
 if TYPE_CHECKING:
     from particle_mesh.ui.session import Session
@@ -138,12 +138,16 @@ def take_solver(session: "Session", kind: str) -> None:
 
 def take_force(session: "Session", kind: str) -> None:
     """Another force law now. Atoms and charges are not much to look at in a scene that was made for another force: then offer
-    one."""
+    one. With springs all that is there is one blob afterwards."""
     engine = session.engine
+    there, gas = engine.live_count > 0, engine.has_gas and engine.pressure_model != "none"
     session.record("another force")
     with session.edits.together():
         engine.set_potential(kind)
         session.sight.check()
+    if engine.potential.near and there:
+        session.notices.say(f"All of it is one blob now, at rest: {format_number(engine.live_count)} particles"
+                            + f". {NO_GAS_WITH_SPRINGS}" * gas, seconds=8.0)
     session.notices.withdraw(session.offer)
     force, made_for = engine.potential, POTENTIALS[SCENES[engine.scene.key].potential]
     if force.lattice > made_for.lattice or force.uses_charge > made_for.uses_charge:

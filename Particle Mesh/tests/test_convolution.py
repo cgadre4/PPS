@@ -20,7 +20,7 @@ from support import DEVICE, FIELD_FORCES, force_params, machine_settings, make_e
 
 PARAMS = force_params(sigma=5.0).unit()
 # rms force error allowed, relative to the rms force. This is float32 rounding in phi, whose range grows with the mesh:
-# measured 4e-6 (gravity) to 1.0e-5 (harmonic) at 64 cells and 1.9e-5 to 3.5e-5 at 256, the same on CPU and CUDA and
+# measured 4e-6 (gravity) to 1.0e-5 (springs between all) at 64 cells and 1.9e-5 to 3.5e-5 at 256, the same on CPU and CUDA and
 # the same as rfft2 / irfft2 in float32.
 MAX_ERROR = {64: 1.5e-5, 256: 5e-5}
 DEVICES = sorted({'cpu', DEVICE.type})

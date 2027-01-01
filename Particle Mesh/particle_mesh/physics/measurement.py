@@ -207,6 +207,9 @@ class Measurement:
         if self._motion_too:
             self.sums[MOMENTUM:SQUARES + 1] = _mesh_sums(engine, push, stride)
             self._rest = self._after_the_mesh(engine, n - engine.particles.escaped[0])
+        elif engine.potential.near:
+            vel, free = _motion(engine, slice(n))
+            self._rest = self._motion_alone(engine, engine.pos[:n].clone(), vel.clone(), free)
         else:
             vel, free = _motion(engine, slice(n))
             self._rest = self._pairs(engine, push, engine.particles.on_mesh(engine.pos[:n]), free, engine.pos[:n] - vel * dt,
@@ -237,6 +240,16 @@ class Measurement:
         charge = mass.float() * live * math.sqrt(potential.strength(params, len(pos)))
         yield
         yield from _pair_energy(pos, charge, table, self.stride, self.sums)
+
+    def _motion_alone(self, engine, pos, vel, free):
+        """What springs between neighbours store, and lose, is not added up: then there is no energy to compare."""
+        yield
+        live = engine.particles.on_mesh(pos)
+        self.sums[COUNT] = live.sum()
+        self._speeds(vel, live)
+        _add(self.sums, pos, vel, torch.zeros_like(vel).unbind(1), (live & free).float(), Push(0.0, 1.0),
+             (engine.universe_w / 2.0, engine.universe_h / 2.0))
+        self.sums[POTENTIAL] = math.nan
 
     def _speeds(self, vel, live):
         """The percentiles of the speeds, as they are: half a step does not matter to them."""
@@ -271,6 +284,8 @@ class Measurement:
 def stride_for(engine: SimulationEngine) -> int:
     """Every so many-th particle is enough, so that no frame takes noticeably longer."""
     n = engine.num_active
+    if engine.potential.near:
+        return 1
     if not engine.shows_field:
         return max(1, math.ceil(n * n / MOST_PAIRS))
     return max(1, math.ceil(n / (SAMPLED_FROM if engine.kernels.fused else SAMPLED_BY_TORCH)))

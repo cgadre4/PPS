@@ -58,7 +58,7 @@ class DirectNBodySolver:
         if self.use_taichi:
             pos, masses = torch.zeros((1, 2), device=self.device), torch.ones(1, dtype=torch.int8, device=self.device)
             for potential in POTENTIALS.values():
-                for inv_range in (0.0, 1.0):
+                for inv_range in (0.0, 1.0) * (not potential.near):
                     nbody_accel(pos, masses, potential.taichi_kind, potential.uses_charge, 1.0, 1.0, 1.0, inv_range)
             yield "the forces"
 

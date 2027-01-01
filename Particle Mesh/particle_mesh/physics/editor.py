@@ -1,6 +1,7 @@
 """
 Everything that adds or removes some of the particles, for the brush, the eraser, pictures and scripts. It is engine.editor.
 """
+import math
 import weakref
 from typing import TYPE_CHECKING
 
@@ -8,6 +9,7 @@ import numpy as np
 import torch
 
 from particle_mesh.physics import spawner
+from particle_mesh.physics.lattice import Lattice, lattice_places
 from particle_mesh.physics.outcome import NOTHING_THERE, OUTSIDE, Outcome, full
 from particle_mesh.physics.registry import CHARGES
 from particle_mesh.runtime.device import Readback, const_tensor, host_buffer, record_event
@@ -17,6 +19,7 @@ if TYPE_CHECKING:
 
 # add_points() takes so many at once: 8 MB, which the CPU copies in less than a millisecond
 PIECE = 1_000_000
+MOST_BODIES = 1 << 30           # their number shares an int32 with the kind of their lattice: ParticleStore.ties
 
 
 class ParticleEditor:
@@ -25,6 +28,7 @@ class ParticleEditor:
         # until Python looks for circles
         self.engine: SimulationEngine = weakref.proxy(engine)
         self._points = self._points_sent = None     # for add_points: pinned memory, and the event of the copy out of it
+        self._bodies = 0                            # the largest number of a body of springs so far
 
     @property
     def is_full(self) -> bool:
@@ -40,7 +44,7 @@ class ParticleEditor:
             self.engine.flush_orbits()      # dropping particles would invalidate their index ranges
         return self.engine.particles.free_slots(self.engine.capacity(), wanted)
 
-    def add_places(self, lattice: spawner.Lattice, sites: np.ndarray, vel_mult: float = 0.0, charge: str = "+",
+    def add_places(self, lattice: Lattice, sites: np.ndarray, vel_mult: float = 0.0, charge: str = "+",
                    drift: tuple[float, float] = (0.0, 0.0)) -> Outcome:
         """Add the particles of a crystal at the sites that Lattice.take returned, where there is room for them. How many
         that are only the GPU knows: the outcome has them `arriving`."""
@@ -48,7 +52,7 @@ class ParticleEditor:
         room = self.free_slots(wanted) if wanted else 0
         if room == 0:
             return Outcome(wanted, 0, self._full() if wanted else "")
-        pos, free = spawner.lattice_places(lattice, sites[:, :room], self.engine.particles, self.engine.kernels)
+        pos, free = lattice_places(lattice, sites[:, :room], self.engine.particles, self.engine.kernels)
         self.spawn(pos, vel_mult, charge, free, drift)
         return Outcome(wanted, -1, "" if room == wanted else self._full(), Readback(free.sum()))
 
@@ -65,6 +69,7 @@ class ParticleEditor:
         vel = spawner.thermal_velocities(count, speed, engine.device)
         if drift != (0.0, 0.0):
             vel += const_tensor(drift, vel.device, vel.dtype)
+        engine.near.hurry(math.hypot(*drift))
         return self.add(pos, vel, self.new_masses(count, charge), wanted)
 
     def add(self, pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor,
@@ -83,11 +88,17 @@ class ParticleEditor:
     @property
     def crystal_spacing(self) -> float:
         """Distance between neighbours in the crystals that potentials on a lattice are painted as."""
-        return spawner.LJ_DISTANCE * self.engine.sigma
+        return self.engine.spacing if self.engine.potential.near else spawner.LJ_DISTANCE * self.engine.sigma
 
-    def new_lattice(self) -> spawner.Lattice:
+    def new_body(self, known: int = 0) -> int:
+        """A number for a body of springs that no other has had. It is never used again, also not after an undo: what comes back
+        then may have it. known: there may be bodies with numbers up to this."""
+        self._bodies = max(self._bodies, known) % (MOST_BODIES - 1) + 1
+        return self._bodies
+
+    def new_lattice(self) -> Lattice:
         """The places of the crystals, none of them taken."""
-        return spawner.Lattice(self.engine.universe_w, self.engine.universe_h, self.crystal_spacing)
+        return Lattice(self.engine.universe_w, self.engine.universe_h, self.crystal_spacing)
 
     def end_erasing(self) -> None:
         """Call when an erase stroke has ended. The scene may be less crowded now, so that is measured again."""

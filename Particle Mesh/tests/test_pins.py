@@ -64,8 +64,7 @@ def test_nothing_is_thrown_out(make_engine, solver, mass, time_scale):
 
 @pytest.mark.parametrize("kind", [key for key in FIELD_FORCES if key != "lennard_jones"])
 def test_both_solvers_have_the_same_law(make_engine, kind):
-    """On circles around a pin. The field of springs grows with the distance from everything, so in single precision it scatters
-    by 1 % at 20 cells, that of a pin no more than that of particles: there only the mean of a circle can be held to 2 %."""
+    """On circles around a pin."""
     engine = make_engine(0)
     engine.set_potential(kind)
     drop(engine, 10)
@@ -86,8 +85,7 @@ def test_both_solvers_have_the_same_law(make_engine, kind):
         across = (ay * torch.cos(angle) - ax * torch.sin(angle)) / size
         wanted = -(px * torch.cos(angle) + py * torch.sin(angle)) / size
         assert abs(float((inwards - wanted).mean())) < 5e-3 and abs(float(across.mean())) < 5e-3
-        if kind != "harmonic" or cells >= 60.0:
-            assert float((torch.hypot(ax - px, ay - py) / size).max()) < 0.02
+        assert float((torch.hypot(ax - px, ay - py) / size).max()) < 0.02
         assert bool((wanted > 0.0).all())       # a negative charge pulls a positive one
 
 

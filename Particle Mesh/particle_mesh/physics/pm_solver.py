@@ -6,8 +6,8 @@ A fused kernel backend leaves the density of the moved particles behind, so the 
 remembers which state of the particles its density belongs to (ParticleStore.key) and deposits again whenever anything
 else has written to them.
 
-The convolution works with the unit-strength force law (G = 1, spring_k = 1, epsilon = 1). Everything that merely scales
-the field (Potential.strength: G, the Coulomb constant, spring_k / N, epsilon) multiplies the gathered force instead, so
+The convolution works with the unit-strength force law (G = 1, epsilon = 1). Everything that merely scales
+the field (Potential.strength: G, the Coulomb constant, epsilon) multiplies the gathered force instead, so
 changing it takes effect on the next step without rebuilding a kernel.
 """
 import functools

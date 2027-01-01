@@ -10,7 +10,7 @@ from torch.utils._python_dispatch import TorchDispatchMode
 from particle_mesh import kernels as K
 from particle_mesh.kernels import taichi_launch
 from particle_mesh.kernels.interface import SUMS
-from particle_mesh.physics.registry import POTENTIALS
+from particle_mesh.kernels.taichi_near import GROUP
 from particle_mesh.physics.snapshots import snapshot
 from particle_mesh.physics.strokes import Stroke
 from particle_mesh.physics.warm_up import steps
@@ -20,7 +20,7 @@ from particle_mesh.render.ggui_window import join
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState
-from support import DEVICE, add_disk
+from support import DEVICE, FIELD_FORCES, add_disk
 
 pytestmark = [pytest.mark.machine,
               pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
@@ -28,6 +28,7 @@ pytestmark = [pytest.mark.machine,
 
 # Every Taichi kernel of the package, with the values its template arguments can take. A new kernel needs an entry here
 # and in a warm_up().
+NEAR_KERNELS = {"load_kernel": [()], "group_kernel": [(count,) for count in range(1, GROUP + 1)], "store_kernel": [()]}
 PM_KERNELS = {
     "advance_local_kernel": list(itertools.product((True, False), (True, False))),
     "deposit_kernel": [()],
@@ -44,10 +45,12 @@ PM_KERNELS = {
     "tidy_disk_kernel": [()],
     "column_conv": [()],                # these two on the 8192 mesh only
     "inverse_rows": [()],
+    **NEAR_KERNELS,
 }
-NBODY_KERNELS = {"nbody_accel_kernel": [(row.taichi_kind, row.uses_charge, screened) for row in POTENTIALS.values()
+NBODY_KERNELS = {"nbody_accel_kernel": [(row.taichi_kind, row.uses_charge, screened) for row in FIELD_FORCES.values()
                                         for screened in (True, False)], "mark_occupied_kernel": [()],
-                 "hold_kernel": [()], "splat_view_kernel": [()], "splat_sums_kernel": PM_KERNELS["splat_sums_kernel"]}
+                 "hold_kernel": [()], "splat_view_kernel": [()], "splat_sums_kernel": PM_KERNELS["splat_sums_kernel"],
+                 **NEAR_KERNELS}
 NOT_ON_CUDA = {"advance_kernel"}
 ON_REQUEST = {"column_conv_4096"}        # solver.prepare_faster()
 
@@ -143,7 +146,7 @@ def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
     assert eng.num_active == 2000 and torch.equal(eng.pos[:2000], before) and eng.step_count == 0
     done = set(compiled())
     eng.sorting.interval = 1
-    for potential, gas in (("gravity", "none"), ("coulomb", "isothermal"), ("lennard_jones", "polytropic")):
+    for potential, gas in (("gravity", "none"), ("coulomb", "isothermal"), ("lennard_jones", "polytropic"), ("springs", "none")):
         eng.set_potential(potential)
         eng.set_pressure_model(gas)
         for window in (renderer.window(camera), None):

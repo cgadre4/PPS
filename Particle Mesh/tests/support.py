@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import torch
 
+from particle_mesh.kernels.interface import SpringLaw
 from particle_mesh.physics import spawner
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.orbits import Disk
@@ -34,7 +35,7 @@ WORLD_W, WORLD_H = int(GRID.world_w), int(GRID.world_h)
 VIEW = TEST_SETTINGS.view
 # The forces that every particle feels from every other, through a field or one by one. What tests a law or a field takes these;
 # a force between neighbours only (`near`) has neither.
-FIELD_FORCES = {key: potential for key, potential in POTENTIALS.items() if not getattr(potential, "near", False)}
+FIELD_FORCES = {key: potential for key, potential in POTENTIALS.items() if not potential.near}
 
 
 def forbid_dialogs():
@@ -109,7 +110,7 @@ def add_disk(engine, x, y, radius, count=5000, vel_mult=0.0, charge="+") -> Outc
     if not engine.particles.reaches_inside(x, y, radius):
         return Outcome(count, 0, outside(engine.particles.box))
     if engine.potential.lattice:
-        lattice = spawner.Lattice(engine.universe_w, engine.universe_h, editor.crystal_spacing)
+        lattice = editor.new_lattice()
         return editor.add_places(lattice, lattice.take(x, y, radius), vel_mult, charge)
     room = editor.free_slots(count)
     start = end = engine.num_active
@@ -187,8 +188,9 @@ def dense_disk(eng, x, y, radius, count):
 
 def force_params(**values):
     """ForceParams with round numbers, all but `values`."""
-    return ForceParams(**{"gravity": 1.0, "coulomb": 1.0, "spring_k": 0.1, "epsilon": 1000.0, "sigma": 40.0,
-                          "softening_length": 1.5, "force_range": math.inf, **values})
+    return ForceParams(**{"gravity": 1.0, "coulomb": 1.0, "epsilon": 1000.0, "sigma": 40.0,
+                          "softening_length": 1.5, "force_range": math.inf,
+                          "springs": SpringLaw(20_000.0, 0.1, 1.5, 1.5, 12.0), **values})
 
 
 def force_law(potential, distance, params):

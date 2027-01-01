@@ -42,7 +42,7 @@ QUICK = {"adapters", "camera", "commands", "controls", "emitters", "geometry", "
 STEPS_APART = (
     {"conservation", "exposure", "gas", "scene_table", "scenes", "tool_uses"},
     {"color_modes", "footprint", "force_tools", "hand", "hold", "indexed_image", "kernels", "near", "particle_pass", "physics",
-     "physics_units", "pins", "potential_stability", "step_guard", "step_paths", "strokes", "walls"})
+     "physics_units", "pins", "potential_stability", "springs", "step_guard", "step_paths", "strokes", "walls"})
 STEPS = set.union(*STEPS_APART)
 # These measure whether the GPU is still busy. They come first, and no other process uses it before they are through
 UNDISTURBED = "no_waits"

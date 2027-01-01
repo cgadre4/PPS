@@ -17,6 +17,11 @@ def is_compiled(kernel: Callable, templates: tuple = ()) -> bool:
     return (kernel, templates) in _COMPILED
 
 
+def mark_compiled(kernel: Callable, templates: tuple = ()) -> None:
+    """Whoever cannot start one the way that compile_kernel does has done it."""
+    _COMPILED.add((kernel, templates))
+
+
 def compile_kernel(kernel: Callable, arrays: Sequence[torch.Tensor], scalars: tuple = (),
                    templates: tuple = ()) -> None:
     """Compile this specialisation of a kernel, if it has not been yet, by launching it for zero elements on one-element

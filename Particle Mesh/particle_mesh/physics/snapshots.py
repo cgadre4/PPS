@@ -50,7 +50,8 @@ def restore(engine: SimulationEngine, saved: Snapshot) -> None:
     engine.sim_time, engine.scene = saved.sim_time, saved.scene
     engine.box.place(engine, saved.walls)
     engine.solver.changed()
+    engine.near.changed()
     engine.potential_type = saved.potential
-    if not engine.solver.is_ready(engine.law):      # not within the next steps: atoms of another size would fly apart
+    if not engine.mover.is_ready(engine.law):      # not within the next steps: atoms of another size would fly apart
         engine.precompute_kernel()
     engine.sorting.soon(engine.step_count)

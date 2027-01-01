@@ -22,9 +22,13 @@ def some(count: int, wanted: int, device: torch.device) -> torch.Tensor:
 
 def no_room(engine: SimulationEngine, kind: str) -> str:
     """Why this scene cannot go on with that solver. "": it can. A part of a crystal is none, so all atoms have to fit."""
-    if not engine.potential.lattice or engine.live_count <= (most := settings_for(engine.settings, kind).capacity):
+    if not engine.potential.lattice:
         return ""
-    return (f"{LABELS[kind]}: at most {most:,} atoms. The scene \"{scene_for(engine.potential.key, engine.solver).label}\" "
+    target = settings_for(engine.settings, kind)
+    most, what = (target.springs_capacity, "particles with springs") if engine.potential.near else (target.capacity, "atoms")
+    if engine.live_count <= most:
+        return ""
+    return (f"{LABELS[kind]}: at most {most:,} {what}. The scene \"{scene_for(engine.potential.key, engine.solver).label}\" "
             "has fewer")
 
 

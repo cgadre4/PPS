@@ -102,7 +102,7 @@ class Session:
     @property
     def step_dt(self) -> float:
         """How many seconds the step of this frame simulates."""
-        return self.controls.time_scale / self.settings.fps_target
+        return self.engine.step_length(self.controls.time_scale / self.settings.fps_target)
 
     # ------------------------------------------------------------------ parameters
 

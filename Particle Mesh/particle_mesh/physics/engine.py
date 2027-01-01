@@ -4,11 +4,13 @@ from collections.abc import Callable, Generator
 import torch
 
 from particle_mesh.kernels import Push, make_backend
-from particle_mesh.kernels.interface import NO_FORCE
+from particle_mesh.kernels.interface import NO_FORCE, SpringLaw
 from particle_mesh.physics import registry
 from particle_mesh.physics.box import Box
 from particle_mesh.physics.editor import ParticleEditor
 from particle_mesh.physics.hand import Hand
+from particle_mesh.physics.lattice import lay
+from particle_mesh.physics.near import NearForces, step_length
 from particle_mesh.physics.orbits import Orbits
 from particle_mesh.physics.outcome import Outcome
 from particle_mesh.physics.particles import ParticleStore
@@ -38,7 +40,11 @@ class SimulationEngine:
     friction: float
     sound_speed: float              # of the gas, in units of the scene's typical speed (Potential.speed_scale)
     gamma: float
-    spring_k: float
+    stiffness: float                # of the springs: kernels.interface.SpringLaw
+    spring_damping: float
+    spring_reach: float
+    stickiness: float
+    spacing: float
     epsilon: float
     sigma: float
     softening_length: float
@@ -80,6 +86,7 @@ class SimulationEngine:
         self.crowding = Crowding(self.device)
         self.pins = Pins()                      # heavy bodies that never move
         self.solver: Solver | None = None
+        self.near: NearForces | None = None     # what moves the particles under a force between neighbours: mover
         self.warming: Callable[[], Generator | None] = lambda: None     # warm_up.steps() of this solver, while somebody has it
         self.orbits = Orbits()                  # new particles that wait for the next field to get their orbit speeds
         self.step_count = 0
@@ -121,7 +128,9 @@ class SimulationEngine:
             empty_cache(self.device)
         self.settings = settings
         self._make_mesh()
-        self.particles = ParticleStore(self.capacity(), self.grid, self.device, self.kernels, sorts=self.solver.has_field)
+        self.particles = ParticleStore(settings.capacity, self.grid, self.device, self.kernels, sorts=self.solver.has_field,
+                                       most_tied=settings.springs_capacity)
+        self.particles.tie(self.potential.near)
         self.sorting = SortSchedule(settings.sort_interval, settings.sort_interval_gas)
         self.sorting.forget_order()
         self.sim_time = 0.0             # seconds simulated so far
@@ -130,6 +139,12 @@ class SimulationEngine:
         """Make everything that depends on self.grid, except the kernel (precompute_kernel)."""
         self.solver = make_solver(self.settings.solver, self.settings, self.grid, self.device, self.kernels,
                                   self.crowding, self.pins)
+        self.near = NearForces(self.settings, self.grid, self.device, self.solver)
+
+    @property
+    def mover(self) -> Solver | NearForces:
+        """What moves the particles under the present force."""
+        return self.near if self.potential.near else self.solver
 
     @property
     def field(self) -> FieldSolver:
@@ -190,7 +205,7 @@ class SimulationEngine:
             parts.close()               # it holds the solver and the particles
         if self.solver is not None:
             self.solver.release()
-        self.solver = None
+        self.solver = self.near = None
         self.kernels.release_buffers()
 
     def _use_mesh(self, multiplier):
@@ -245,6 +260,7 @@ class SimulationEngine:
             raise RuntimeError("some particles have left the mesh: call settle() before filling the arrays")
         self.particles.cancel_sort()
         self.particles.num_active = n
+        self.near.changed()
 
     @property
     def live_count(self) -> int:
@@ -266,7 +282,7 @@ class SimulationEngine:
     def precompute_kernel(self) -> None:
         """Build the field kernel for the present parameters now, in one go (N-body has none). For the start, another
         potential or another mesh; steps follow a parameter that changes by themselves."""
-        self.solver.rebuild(self.law)
+        self.mover.rebuild(self.law)
 
     # ------------------------------------------------------------------ commands (called by the GUI panel)
 
@@ -291,11 +307,13 @@ class SimulationEngine:
         """Call it once per frame, before set_potential() or a restore() that leads to another potential: it builds the field
         kernel, a stage per call, and returns whether that is done. Both work without it, but then they take 20 ms. For the
         active one: forget about any other."""
-        return self.solver.prepare_potential(registry.POTENTIALS[kind], self.force_params)
+        potential = registry.POTENTIALS[kind]
+        return (self.near if potential.near else self.solver).prepare_potential(potential, self.force_params)
 
     def set_potential(self, kind: str) -> None:
         """Switch to another interaction, a key of registry.POTENTIALS. Resets every particle's mass or charge (random
-        +/-1 charges for Coulomb, 1 otherwise) and replaces the kernel immediately. The active one again: nothing."""
+        +/-1 charges for Coulomb, 1 otherwise) and replaces the kernel immediately. Springs make one body of all that is there
+        (lattice.lay), and there is no gas with them. The active one again: nothing."""
         if kind not in registry.POTENTIALS:
             raise ValueError(f"Unknown potential: {kind}")
         if kind == self.potential_type:
@@ -305,7 +323,14 @@ class SimulationEngine:
         self.potential_type = kind
         self.pins.suit(self.potential)
         self.crowding.reset()
-        self.masses[:self.num_active] = self.editor.new_masses(self.num_active)
+        if self.potential.near:
+            lay(self, self.pos[:self.num_active])
+        else:
+            self.particles.tie(False)
+            self.masses[:self.num_active] = self.editor.new_masses(self.num_active)
+        if not self.has_gas:
+            self.pressure_model = 'none'
+        self.solver.changed()
         self.scene_version += 1
         self.precompute_kernel()
 
@@ -320,19 +345,22 @@ class SimulationEngine:
         """The gas as it is set now."""
         return Pressure(self.pressure_model, self.sound_speed, self.gamma)
 
-    def capacity(self) -> int:
+    def capacity(self, kind: str | None = None) -> int:
         """
-        Maximum number of active particles for the current solver.
+        Maximum number of active particles for the current solver and this potential. None: the present one.
         """
-        return self.solver.capacity
+        near = registry.POTENTIALS[kind or self.potential_type].near
+        return self.settings.springs_capacity if near else self.settings.capacity
 
     @property
     def force_params(self) -> ForceParams:
         """The parameters of the force laws as they are now."""
         off = self.gravity_range >= self.force_range_off
-        return ForceParams(gravity=self.G, coulomb=self.coulomb, spring_k=self.spring_k, epsilon=self.epsilon, sigma=self.sigma,
+        return ForceParams(gravity=self.G, coulomb=self.coulomb, epsilon=self.epsilon, sigma=self.sigma,
                            softening_length=self.softening_length,
-                           force_range=math.inf if off else self.gravity_range)
+                           force_range=math.inf if off else self.gravity_range,
+                           springs=SpringLaw(self.stiffness, self.spring_damping, self.spring_reach, self.stickiness,
+                                             self.spacing))
 
     @property
     def law(self) -> Law:
@@ -343,7 +371,7 @@ class SimulationEngine:
         """Give new disks their orbit speeds right now with a separate field evaluation. Only needed when particles are
         about to be reordered or erased before the next step (the normal path reuses the step's field)."""
         if self.orbits.disks:
-            self.solver.apply_orbits(self.particles, self.law, self.orbits)
+            self.mover.apply_orbits(self.particles, self.law, self.orbits)
 
     def clear(self) -> None:
         """Remove all particles and pins, and start the time again."""
@@ -354,29 +382,35 @@ class SimulationEngine:
         self.scene_version += 1
         self.sim_time = 0.0
         self.solver.changed()
+        self.near.changed()
 
     def restart(self) -> Outcome:
         """The scene that it began with again, or the one that has been loaded since: exactly the same particles, but the present
         force law and parameters."""
         return fill_scene(self, self.scene)
 
+    def step_length(self, dt: float) -> float:
+        """How much time step(dt) takes: less than dt if springs are too stiff for it."""
+        return step_length(self.law, dt)
+
     def step(self, dt: float, window: ViewWindow | None = None) -> torch.Tensor | None:
         """
-        Advance the simulation by dt. window: the part of the world on screen (view_state.ViewWindow), if the caller
+        Advance the simulation by step_length(dt). window: the part of the world on screen (view_state.ViewWindow), if the caller
         wants to draw the particles. Returns their counts per render cell, (window.width, window.height), when the
         step's own particle pass could draw them (PM with fused kernels), else None: use kernels.splat_view then.
         """
+        law = self.law
+        dt = step_length(law, dt)
         self.sim_time += dt
         walls = self.box.follow(self, dt)
-        law = self.law
-        self.solver.follow(law)
+        self.mover.follow(law)
         if self.num_active == 0:
             self.crowding.reset()
             return None
         # Exponential friction decay: stays in (0, 1] for any friction * dt, so it never flips a velocity's sign. The uniform
         # field is folded into the kick of either solver
         push = Push(dt, math.exp(-self.friction * dt), uniform=self.uniform_acceleration, tool=self.tool_force, walls=walls)
-        counts = self.solver.step(self.particles, law, push, self.orbits, window, self.step_count, self.sorting)
+        counts = self.mover.step(self.particles, law, push, self.orbits, window, self.step_count, self.sorting)
         self.step_count += 1
         if self.potential.crowded:
             self.crowding.poll()
@@ -391,11 +425,11 @@ class SimulationEngine:
         """
         self.box.follow(self, 0.0)
         law = self.law
-        self.solver.follow(law)
+        self.mover.follow(law)
         if self.num_active == 0:
             self.crowding.reset()
             return
-        self.solver.refresh(self.particles, law, dt, self.orbits, need_field)
+        self.mover.refresh(self.particles, law, dt, self.orbits, need_field)
         if self.potential.crowded:
             self.crowding.poll()
 

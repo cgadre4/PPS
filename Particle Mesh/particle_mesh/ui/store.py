@@ -388,7 +388,7 @@ class Store:
         else:
             path, state = result
             name = os.path.basename(path)
-            if reason := state_io.refusal(state, settings_for(session.settings, state.solver).capacity):
+            if reason := state_io.refusal(state, settings_for(session.settings, state.solver)):
                 self._over(session, f"{name} is not opened. {reason}", "warning", 8.0)
                 return
             self._over(session, f"{self._what}...")             # the next frame says so, and the one after does it

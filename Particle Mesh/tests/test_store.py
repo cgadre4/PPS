@@ -335,7 +335,7 @@ def test_fewer_particles_pull_as_much_together_and_atoms_are_refused(make_engine
         version=1, potential="gravity", gas="isothermal", params={"gravity": 2.0}, solver="nbody", world=(WORLD_W, WORLD_H),
         sim_time=0.0, crowding=None, pos=(rng.random((count, 2)) * 100.0 + CX).astype(np.float32),
         vel=np.ones((count, 2), np.float32), masses=np.ones(count, np.int8), view={}, pins=((CX, CY, 80.0),))
-    assert state_io.refusal(saved, 1000) == ""
+    assert state_io.refusal(saved, engine.settings) == ""
     outcome = state_io.restore(engine, saved)
     assert outcome.done == 1000 and engine.G == pytest.approx(8.0) and engine.pins.items == (Pin(CX, CY, 20.0),)
     assert "only the mesh has it" in outcome.reason and float(engine.vel[0, 0]) == 1.0

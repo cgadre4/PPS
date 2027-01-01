@@ -25,6 +25,7 @@ class Hand:
         self.at = 0.0, 0.0              # the middle of what it holds: where it took that, and where it has carried it since
         self.radius = 0.0
         self._began = 0.0, 0.0
+        self._speed = 0.0               # of the fastest particle at that time, if a near force had to know it
 
     @staticmethod
     def holds(engine: "SimulationEngine") -> bool:
@@ -38,20 +39,30 @@ class Hand:
         engine.kernels.hold(engine.particles, TAKE, x, y, radius)
         engine.particles.held_from = HELD
         self.at = self._began = x, y
+        self._speed = engine.near.speed
         self.radius = radius
 
     def carry(self, engine: "SimulationEngine", x: float, y: float, steps: bool = True) -> None:
         """Bring what it holds towards (x, y), as far as that goes within one step. steps: one follows now, whose pass adds up the
-        density anew. Until then the others feel what was there before."""
+        density anew. Until then the others feel what was there before. With springs it waits for a step: what is joined to it has
+        to follow, or it would end up in the middle of others."""
+        near = engine.potential.near
+        if near and not steps:
+            return
         most = OF_AN_ATOM * engine.sigma if engine.potential.crowded else math.inf
+        if near:
+            most = engine.near.furthest(engine.force_params.springs)
         (x, y), (left, bottom, right, top) = (x - self.at[0], y - self.at[1]), self._room(engine)
         part = min(1.0, most / max(math.hypot(x, y), GRAIN))
         x, y = (round((min(max(at + part * way, low), high) - at) / GRAIN) * GRAIN for at, way, low, high in
                 ((self.at[0], x, left, right), (self.at[1], y, bottom, top)))
         if x == y == 0.0:
             return
-        engine.kernels.hold(engine.particles, CARRY, x, y)
         self.at = self.at[0] + x, self.at[1] + y
+        if near:
+            engine.near.carry(x, y)
+            return
+        engine.kernels.hold(engine.particles, CARRY, x, y)
         if not steps:
             increment_version(engine.pos)       # ParticleStore.key() cannot see what a Taichi kernel writes
             engine.solver.changed()
@@ -68,3 +79,7 @@ class Hand:
         if self.holds(engine):
             engine.kernels.hold(engine.particles, LET_GO, 0.0 if at_rest else 1.0, 0.0)
             engine.particles.held_from = math.inf
+            if self._speed is None:
+                engine.near.changed()
+            elif not at_rest:
+                engine.near.hurry(self._speed)

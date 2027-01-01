@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from particle_mesh.number_text import is_number
 from particle_mesh.physics.history import Value
-from particle_mesh.physics.registry import COMMON_PARAMS, GAS_MODELS
+from particle_mesh.physics.registry import GAS_MODELS
 from particle_mesh.physics.scene_table import COUNTS, SCENES, SceneChoice
 from particle_mesh.render import color_modes
 from particle_mesh.settings import UI_SCALES
@@ -221,8 +221,10 @@ class Edits:
         return values | {"palette": session.palettes.names[fresh["view"].palette]}
 
     def _different(self, keys):
-        usual = self.usual()
-        return {key: usual[key] for key in keys if self.read(key) != usual[key]}
+        """Not the spacing of springs that are there: it would tear them apart, or press them together."""
+        usual, engine = self.usual(), self._session.engine
+        fixed = "spacing" if engine.potential.near and engine.live_count else None
+        return {key: usual[key] for key in keys if key != fixed and self.read(key) != usual[key]}
 
     def differs(self, section: str) -> bool:
         """Whether a setting of this section of the inspector (SECTIONS) is not what config.json says."""
@@ -273,7 +275,7 @@ _VALID: Mapping[str, Callable[["Session", object], bool]] = {
 
 # The settings in each section of the inspector
 SECTIONS: Mapping[str, Callable[["Session"], Iterable[str]]] = {
-    "force": lambda session: (*session.engine.potential.params, *COMMON_PARAMS),
+    "force": lambda session: session.engine.potential.all_params,
     "gas": lambda session: ("gas", "sound_speed", "polytropic_gamma"),
     "field": lambda session: ("uniform_gravity_mag", "uniform_gravity_angle"),
     "boundary": lambda session: ("walls", "box_size", "wall_bounce"),

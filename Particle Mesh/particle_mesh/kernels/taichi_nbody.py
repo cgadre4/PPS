@@ -3,7 +3,7 @@ import taichi as ti
 
 from particle_mesh.kernels.interface import LJ_CORE
 
-GRAVITY, COULOMB, HARMONIC, LENNARD_JONES = range(4)        # `kind` of nbody_accel_kernel: Potential.taichi_kind
+GRAVITY, COULOMB, LENNARD_JONES = range(3)      # `kind` of nbody_accel_kernel: Potential.taichi_kind
 
 
 @ti.kernel
@@ -40,8 +40,6 @@ def nbody_accel_kernel(
                 f = strength * mj * screen * inv_r * inv_r
             elif ti.static(kind == COULOMB):
                 f = -strength * mj * screen * inv_r * inv_r
-            elif ti.static(kind == HARMONIC):
-                f = strength * mj * screen
             else:
                 ti.static_assert(kind == LENNARD_JONES, "no such force law: see Potential.taichi_kind")
                 inv_rf = ti.min(inv_r, max_inv_rf)          # the force stays constant inside the core

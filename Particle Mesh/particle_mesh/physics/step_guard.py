@@ -38,7 +38,7 @@ def _look(engine):
 
 def warm_up(engine: SimulationEngine) -> Iterator[str]:
     """torch loads the code of an operation when it is first needed."""
-    if engine.num_active > 0 and engine.step_count > 0:
+    if engine.num_active > 0 and engine.step_count > 0 and not engine.potential.near:
         _look(engine)
         yield "the length of a step"
 
@@ -58,6 +58,9 @@ class StepGuard:
         """Call it in every frame, after the step."""
         steps, seconds = engine.step_count - self._steps, engine.sim_time - self._time
         self._steps, self._time = engine.step_count, engine.sim_time
+        if engine.potential.near:           # whose steps are cut as short as they have to be
+            self._scene, self._arriving, self.too_large = None, None, ""
+            return
         atoms = engine.potential.crowded
         if engine.scene_version != self._scene:
             self._scene, self._arriving, self.too_large = engine.scene_version, None, ""

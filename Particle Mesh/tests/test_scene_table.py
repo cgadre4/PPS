@@ -33,6 +33,7 @@ DT = 1.0 / 120.0
 COUNT, NBODY_COUNT = 20_000, 2_000
 STEPS = 240
 LATTICES = [key for key, spec in SCENES.items() if POTENTIALS[spec.potential].lattice]
+ATOMS = [key for key in LATTICES if POTENTIALS[SCENES[key].potential].crowded]
 EVERY = pytest.mark.parametrize("key", SCENES)
 # Every scene with every solver that can show it
 CASES = [(key, "pm") for key in SCENES] + [(key, "nbody") for key, spec in SCENES.items() if spec.nbody_count is not None]
@@ -95,10 +96,10 @@ def test_a_scene_holds_together(key, solver):
 @pytest.mark.parametrize("key,solver", CASES)
 def test_a_step_is_short_enough_for_a_scene(key, solver):
     run = simulated(key, solver)
-    assert run.said == {""} and run.turned > 0.0
+    assert run.said == {""} and (run.turned > 0.0) != POTENTIALS[run.spec.potential].near      # which cuts its steps itself
 
 
-@pytest.mark.parametrize("key,solver", [case for case in CASES if case[0] in LATTICES])
+@pytest.mark.parametrize("key,solver", [case for case in CASES if case[0] in ATOMS])
 def test_atoms_do_not_crowd(key, solver):
     assert simulated(key, solver).crowding == 1
 
@@ -230,10 +231,12 @@ def test_filling_changes_no_force(key, potential):
     engine.set_pressure_model("isothermal")
     before = engine.force_params, engine.pressure, engine.solver.kernel_version
     outcome = fill_scene(engine, SceneChoice(key, 2000))
-    assert outcome.done == engine.num_active == 2000
+    assert outcome.done == engine.num_active
+    # As springs a scene of another force has one particle for each place of the lattice
+    assert engine.num_active == 2000 or engine.potential.near and SCENES[key].potential != potential and engine.num_active > 500
     assert (engine.force_params, engine.pressure, engine.solver.kernel_version) == before
     assert engine.potential_type == potential and (engine.potential.orbits or not engine.orbits.disks)
-    charges = engine.masses[:2000]
+    charges = engine.masses[:engine.num_active]
     assert set(charges.tolist()) == ({1, -1} if engine.potential.uses_charge else {1})
     assert bool(torch.isfinite(engine.vel[:2000]).all())
 
@@ -279,12 +282,12 @@ def test_what_does_not_fit_is_said():
     engine = make_engine(0, max_particles=1000)
     outcome = load_scene(engine, SceneChoice("spiral", 5000))
     assert outcome[:2] == (5000, 1000) and "1,000" in outcome.reason and engine.num_active == 1000
-    atoms = SCENES[LATTICES[0]]
+    atoms = SCENES[ATOMS[0]]
     outcome = load_scene(make_engine(0), SceneChoice(atoms.key, 10 * atoms.counts[1]))
     assert outcome.done == atoms.counts[1] and outcome.reason == f"{atoms.label} has {atoms.counts[1]:,} particles at most"
 
 
-@pytest.mark.parametrize("key", LATTICES)
+@pytest.mark.parametrize("key", ATOMS)
 def test_large_atoms_stay_on_the_mesh(key):
     """A restart after the user has made them as large as they get."""
     engine = make_engine(0)
@@ -300,7 +303,7 @@ def test_large_atoms_stay_on_the_mesh(key):
     assert engine.num_active == count == SCENES[key].counts[0]
 
 
-@pytest.mark.parametrize("key", LATTICES)
+@pytest.mark.parametrize("key", ATOMS)
 def test_atoms_suit_the_mesh(key):
     """20 cells or more for each, so that it does not heat them, and the crystal no larger than one of small atoms."""
     engine = make_engine(0)

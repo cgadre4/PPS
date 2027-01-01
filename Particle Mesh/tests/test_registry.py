@@ -98,24 +98,20 @@ def test_a_new_row_is_found_by_everything(dummy):
 # ---- how painted particles start
 
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
-def test_a_spring_disk_turns_whether_or_not_it_is_flushed(make_engine, solver):
-    """An erase stroke elsewhere measures the field on its own, and used to measure that of gravity."""
+def test_a_disk_turns_whether_or_not_it_is_flushed(make_engine, solver):
+    """An erase stroke elsewhere measures the field on its own."""
     def speeds(erase):
         torch.manual_seed(3)
         engine = make_engine(0, solver)
-        engine.set_potential("harmonic")
-        engine.precompute_kernel()
         add_disk(engine, WORLD_W / 2, WORLD_H / 2, 300.0, count=5000, vel_mult=1.0)
         if erase:
             engine.editor.remove_particles(WORLD_W / 2 + 1500.0, WORLD_H / 2, 100.0)
             assert not engine.orbits.disks
         engine.step(1e-7)
-        r = (engine.pos[:5000] - torch.tensor([WORLD_W / 2, WORLD_H / 2], device=DEVICE)).norm(dim=1)
-        return engine.vel[:5000].clone(), r, engine.spring_k ** 0.5
-    waited, r, frequency = speeds(erase=False)
-    flushed, _, _ = speeds(erase=True)
-    assert torch.allclose(flushed, waited, rtol=1e-3, atol=0.5)      # float32, in a potential of 1e11
-    assert torch.allclose(waited.norm(dim=1), frequency * r, rtol=0.05, atol=1.5)       # all turn at the same rate
+        return engine.vel[:5000].clone()
+    waited, flushed = speeds(erase=False), speeds(erase=True)
+    assert torch.allclose(flushed, waited, rtol=1e-3, atol=1e-3 * float(waited.norm(dim=1).max()))
+    assert float(waited.norm(dim=1).median()) > 0.0
 
 
 @pytest.mark.parametrize("kind", ["coulomb", "lennard_jones"])

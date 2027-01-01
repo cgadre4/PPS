@@ -10,7 +10,7 @@ import torch
 
 from particle_mesh.kernels import taichi_near
 from particle_mesh.kernels.interface import Particles, Push, SpringLaw
-from particle_mesh.kernels.taichi_launch import compile_kernel, launch
+from particle_mesh.kernels.taichi_launch import compile_kernel, is_compiled, launch, mark_compiled
 from particle_mesh.kernels.taichi_near import GROUP, SKIN, SQRT2, STICK_WIDTH, WAY
 from particle_mesh.runtime.device import taichi_shares_memory
 
@@ -100,10 +100,10 @@ class NearKernels:
     def _compile_group(self, count, scalars):
         """The kernel clears its cells also for no particle at all, so taichi_launch.compile_kernel, which has arrays of one
         element, cannot start it."""
-        if count not in _compiled:
+        if not is_compiled(taichi_near.group_kernel, (count,)):
             x = self._arrays()
             taichi_near.group_kernel(x.a, x.t, x.b, x.u, x.start, x.fill, x.rows, x.cells, 0, 1, 1, *scalars, count)
-            _compiled.add(count)
+            mark_compiled(taichi_near.group_kernel, (count,))
 
     @staticmethod
     def _group_scalars(law, push, dt, hand):
@@ -148,6 +148,3 @@ class NearKernels:
             if parks:
                 particles.escaped += escaped.to(self._device)
         return self._top
-
-
-_compiled = set()                       # numbers of substeps for which there is a group_kernel

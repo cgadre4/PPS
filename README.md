@@ -26,7 +26,7 @@ With an NVIDIA card, the first start takes about 25 s longer, while the GPU kern
 ## Particle Mesh
 
 Up to 100 million particles (on an RTX 5090) that attract or repel each other: gravity, Lennard-Jones, springs or
-Coulomb charges, with optional gas pressure. There are two solvers: a particle mesh for many particles, and exact
+Coulomb charges, with optional gas pressure. Springs join neighbours to soft bodies, which stick or break when they collide. There are two solvers: a particle mesh for many particles, and exact
 pairwise forces for up to 25,000. One can change between them while a scene runs. The world has open edges: what leaves it is gone.
 Or it has walls that throw everything back.
 
@@ -124,7 +124,7 @@ Rest the pointer on anything to read what it does. What does nothing at the mome
 
 What the brush paints depends on the force:
 
-- **Gravity, springs:** a disk with a soft edge that turns and holds its size (Spin 1).
+- **Gravity:** a disk with a soft edge that turns and holds its size (Spin 1).
 - **Coulomb:** positive charges, which push each other apart. The bar of the tool switches to negative or
   mixed ones.
 - **Lennard-Jones:** a piece of crystal, about 40 particles with the default brush, wherever there is room. A held brush
@@ -189,6 +189,7 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 | `display.HOLD_UPLOAD_HEAP` | `"auto"` fills about 200 MB of GPU memory that slow down the picture's upload otherwise, which about halves the frame time at 4K with a few million particles. Only on NVIDIA cards under Windows without Resizable BAR. Other programs cannot use that memory meanwhile; `false` turns it off |
 | `simulation.initial_particles`, `MAX_PARTICLES` | particles at the start, and at most |
 | `simulation.START_SCENE` | what the program begins with: `"two_disks"` (two galaxies that fall past each other), `"rectangle"` (evenly filled), `"spiral"`, `"collapse"`, `"ring"`, `"star_cloud"`, `"charges"`, `"plasma"`, `"crystal"`, `"melt"`, `"springs"` or, only with the particle mesh, `"rain"` |
+| `simulation.SPRINGS_MAX_PARTICLES` | particles at most with springs, which join neighbours only. Another scene becomes one blob of them when springs are chosen |
 | `simulation.SOLVER` | what the program starts with: `"pm"` (particle mesh) or `"nbody"` (exact, at most `NBODY_MAX_PARTICLES`; starts with `NBODY_INITIAL_PARTICLES`) |
 | `simulation.UNDO_MEMORY_MB` | GPU memory that undo may use; 100 million particles need 1700 per level. `0`: no undo |
 | `simulation.PHYSICS_CELL_MULTIPLIER`, `RENDER_CELL_MULTIPLIER` | the resolution at the start, see above |
