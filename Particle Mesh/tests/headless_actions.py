@@ -511,6 +511,9 @@ def press(label, *command_ids, frames=1):
         if id_.startswith(("potential.", "color.")):    # the legend follows two frames later, and it moves other things
             _until_the_force_acts(label)
             step(label, 3)
+        elif id_.startswith("scene.") and SESSION.pending.waits:        # that of springs comes some frames later
+            _until_the_force_acts(label)
+            step(label)
     if frames > 1:
         step(label, frames - 1)
 
@@ -651,7 +654,7 @@ def wait_rebuild(label):
     """Frames until the kernel follows the parameters: enough for the one that is being built and the one after it
     (physics.kernel_build)."""
     def current():
-        return not ENG.solver.has_field or ENG.field.kernel_params == ENG.potential.shape(ENG.force_params)
+        return not ENG.shows_field or ENG.field.kernel_params == ENG.potential.shape(ENG.force_params)
     for _ in range(2 * STAGES):
         if current():
             return
@@ -769,7 +772,7 @@ def sliders_at_their_ends():
         press(f"potential {kind}", f"potential.{kind}", frames=FRAMES)
         paint(f"{kind}: spawn")
         erase(f"{kind}: erase", 1)
-        if PM:                      # with the range that follows the picture, and with one that stays
+        if ENG.shows_field:         # with the range that follows the picture, and with one that stays
             both_views(f"{kind}: views", FRAMES)
             look(f"{kind}: views")
             press(f"{kind}: views, their ranges stay", "auto_exposure", frames=FRAMES)
@@ -781,7 +784,9 @@ def sliders_at_their_ends():
                 paint(f"{kind}: paint {charge}")
             press(f"{kind}: show the charge", "color.charge", frames=FRAMES)
             look(f"{kind}: show the charge")
-        here = [key for key in (*potential.params, *shared) if key != "pin_mass" or TOOLS["pin"].enabled(SESSION)]
+        not_here = {*registry.COMMON_PARAMS} - {*potential.all_params}      # springs have no range and no softening
+        here = [key for key in (*potential.params, *shared)
+                if key not in not_here and (key != "pin_mass" or TOOLS["pin"].enabled(SESSION))]
         for key in here:
             if not ParamValue(SESSION, key).enabled():      # it is grey, and stays where it is
                 before = SESSION.param(key)
@@ -805,6 +810,13 @@ def sliders_at_their_ends():
             value = ParamValue(SESSION, key)
             expect(math.isclose(value.get(), value.default), f"{kind}: {key} is {value.get()} and not its default")
         wait_rebuild(f"{kind}: defaults (rebuilt)")
+        for lattice, end in (("square", "min"), ("hexagonal", "max"), ("hexagonal", "default")) if potential.near else ():
+            press(f"{kind}: {lattice}", "clear", f"lattice.{lattice}")      # the spacing can be changed in an empty world
+            expect(slide(f"{kind}: spacing {end}", spacing=end), f"{kind}: there is no slider for the spacing")
+            spec = ParamValue(SESSION, "spacing").spec
+            expect(ENG.spacing == {"min": spec.low, "max": spec.high}.get(end, ParamValue(SESSION, "spacing").default),
+                   f"{kind}: the spacing is {ENG.spacing} at its {end}")
+            paint(f"{kind}: spacing {end} + spawn", FRAMES)
     # The last one has charges. Without them the colours cannot stand for them
     press("colours of the charge", "color.charge")
     expect(VIEW.color_by == "charge", "the colours do not stand for the charge")
@@ -1366,7 +1378,7 @@ def resolutions():
     step("another resolution while painting", 4, held={LMB}, cursor=SCENE, to=(0.8, 0.7))
     release()
     _expect_resolution(2, 2)
-    for kind in registry.POTENTIALS:
+    for kind in [kind for kind, potential in registry.POTENTIALS.items() if not potential.near]:
         press(f"{kind} with another mesh", f"potential.{kind}")
         for physics in reversed(sizes):
             resolution(physics, 1)
@@ -1620,7 +1632,7 @@ def _some_history():
 def _some_resolution():
     """Another mesh and picture at once, now and then with a button down."""
     ids = [f"render.x{RNG.choice(RENDER_MULTIPLIERS)}"]
-    if PM:
+    if PM and ENG.shows_field:                      # springs have no mesh to choose
         ids.append(f"physics.x{RNG.choice(ENG.base_grid.multipliers())}")
     held = RNG.choice([(), (), {LMB}, {RMB}])
     if held:
