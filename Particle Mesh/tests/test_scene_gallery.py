@@ -133,6 +133,7 @@ def test_a_surprise_is_another_scene_each_time(session):
     for _ in range(20):
         before = session.engine.scene
         commands.run(session, "scene.surprise")
+        session.finish_change()                 # the first one with springs is not there at once
         assert session.engine.scene.key not in (before.key, "rain") and session.engine.scene.seed != before.seed
 
 

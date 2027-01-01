@@ -113,7 +113,7 @@ def test_quitting_asks_once_if_something_would_be_lost(rig):
         session.quit = False
         commands.run(session, "quit")
         return session.quit
-    session.history.record, session.engine.restart = lambda edit: True, lambda: None
+    session.history.record, session.engine.restart = lambda edit: True, lambda: Outcome(0, 0)
     session.engine.num_active = session.engine.live_count = 10
     assert quits()
     session.record("paint")

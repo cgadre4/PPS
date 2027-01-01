@@ -210,7 +210,8 @@ def test_a_heavy_blob_on_a_floor_gains_no_energy(square, radius, pull):
         assert now < last + 1e-3 * pull * radius            # a heap in which some still tremble goes up and down by 2e-4
         last = now
     assert int(store.escaped) == 0
-    assert float(store.vel.double().pow(2).sum(1).mean().sqrt()) < 0.4 * math.sqrt(2.0 * pull * radius), "it comes to rest"
+    # It comes to rest. Sideways its pieces may slide on: the floor has no friction
+    assert float(store.vel[:, 1].double().pow(2).mean().sqrt()) < 0.1 * math.sqrt(2.0 * pull * radius)
 
 
 @pytest.mark.parametrize("stiffness", [1000.0, 100_000.0])
