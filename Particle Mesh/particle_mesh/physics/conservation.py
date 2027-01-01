@@ -233,6 +233,8 @@ class _Measurement:
         self.sums[COUNT] = count
         yield
         n = engine.num_active
+        if n == 0:                          # the scene has been cleared since
+            return
         some = slice(0, n, -(-n // SPEED_SAMPLE))
         self._speeds(engine.vel[some], engine.pos[some, 0] >= ALIVE_MIN)
 

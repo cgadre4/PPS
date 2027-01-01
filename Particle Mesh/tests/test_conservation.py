@@ -190,6 +190,15 @@ def test_a_large_scene_is_only_sampled(make_engine, monkeypatch):
     assert watch.latest.motion == pytest.approx(totals(engine).motion, rel=0.05)
 
 
+def test_a_scene_that_is_cleared_while_it_is_prepared(make_engine):
+    engine = make_engine(1000)
+    parts = conservation.warm_up(engine)
+    next(parts)
+    next(parts)
+    engine.clear()
+    assert list(parts) == []
+
+
 def test_an_empty_scene(make_engine):
     engine = make_engine(0)
     assert totals(engine) == (0, (0.0, 0.0), *[0.0] * 8)
