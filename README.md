@@ -100,6 +100,10 @@ Around the scene are:
 Saving, opening, pictures, the frame rate cap and the size of buttons and texts are behind the three dots. In a small window,
 clear and restart are there, too.
 
+The size of the interface, the colours, the frame rate cap, the brush, the strength of the tools, the number of particles of a
+scene and the folded sections are the same again at the next start. "Reset all settings" goes back to `config.json`. So does
+an entry of `config.json` that you edit, for itself. They are kept in `%APPDATA%\ParticleMesh\settings.json`.
+
 A saved scene is one file with every particle, 17 bytes each: a million make 17 MB, a hundred million 1.7 GB. It keeps the
 force and its settings, the pinned masses, the colours and the view, and brings its solver with it. The simulation goes on
 while it is written. A file that comes from elsewhere can do no harm: what makes no sense in it is not used.

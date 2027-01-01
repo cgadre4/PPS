@@ -148,7 +148,7 @@ class Store:
         self._jobs: SimpleQueue[tuple[Callable[[], Any], Callable[..., None]]] = SimpleQueue()
         self._done: SimpleQueue[tuple[Callable[..., None], Any]] = SimpleQueue()
         self._thread: threading.Thread | None = None
-        self._waits = 0                         # pictures that are not written yet
+        self._waits = 0                         # pictures and settings that are not written yet
 
     # ------------------------------------------------------------------ what the user asks for
 
@@ -182,6 +182,11 @@ class Store:
             self._waits += 1
             self._start(lambda: write_png(shot, _free_name(folder)), self._has_drawn)
         session.renderer.take_shot(panels, write)
+
+    def write(self, work: Callable[[], None]) -> None:
+        """Have the thread write something small that nobody has asked for: only a mistake is said."""
+        self._waits += 1
+        self._start(work, self._has_written)
 
     def _is_free(self, session):
         if self._what:
@@ -365,7 +370,12 @@ class Store:
         if take_state(session, state, os.path.basename(path)):
             self.path = path
 
-    # ------------------------------------------------------------------ pictures
+    # ------------------------------------------------------------------ settings and pictures
+
+    def _has_written(self, session, result):
+        self._waits -= 1
+        if isinstance(result, StateError):
+            session.notices.say(f"The settings are not kept for the next time. {result}", "warning", seconds=8.0)
 
     def _has_drawn(self, session, result):
         self._waits -= 1

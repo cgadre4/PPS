@@ -2,6 +2,7 @@
 import ast
 import dataclasses
 import gc
+import os
 import weakref
 from types import SimpleNamespace
 
@@ -75,11 +76,16 @@ def test_nothing_but_the_program_itself_opens_a_dialog():
         win32.DIALOGS.open(None, "Choose", "Pictures", ("*.png",))
 
 
-def test_the_program_itself_has_the_real_dialogs(monkeypatch):
+def test_the_program_itself_has_the_real_dialogs_and_folders(monkeypatch, tmp_path):
+    monkeypatch.setenv("PPS_USER_FILE", str(tmp_path / "mine.json"))
     given = []
     monkeypatch.setattr(A, "build_app", lambda *_, **options: given.append(options) or SimpleNamespace(run=lambda: None))
     A.main(TEST_SETTINGS)
-    assert given[0]["dialogs"] is win32.DIALOGS
+    assert given[0]["dialogs"] is win32.DIALOGS and given[0]["user_file"].path == str(tmp_path / "mine.json")
+    assert given[0]["pictures_folder"].endswith("Particle Mesh") and not os.listdir(tmp_path)
+    monkeypatch.delenv("PPS_USER_FILE")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    assert A.user_file_path().endswith("settings.json") and os.path.isabs(A.user_file_path())
     assert _modules_that_name("DIALOGS") == {"particle_mesh.app", "particle_mesh.ui.win32"}
 
 

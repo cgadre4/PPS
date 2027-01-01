@@ -10,6 +10,7 @@ import functools
 import gc
 import os
 import sys
+import tempfile
 from types import SimpleNamespace
 
 import pytest
@@ -26,6 +27,8 @@ import support
 
 bootstrap.init_taichi(support.machine_settings().taichi_backend)
 
+# Nor does one read or write the settings of the user, should it start app.main()
+os.environ["PPS_USER_FILE"] = os.path.join(tempfile.gettempdir(), "pps tests", "settings.json")
 REAL_DIALOGS = support.forbid_dialogs()      # no test opens a window on the desktop
 
 

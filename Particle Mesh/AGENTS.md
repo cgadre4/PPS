@@ -111,7 +111,7 @@ At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1
 - **Profiles:** `profiles.<name>` overrides keys of the base sections. The name is `$PPS_PROFILE`, else the torch build's tag (`cuda`, `xpu`, `cpu`), read without importing torch. The base values are the laptop's: 2048² mesh with cells of 4 (an 8192-wide world), 2880×1800, at most 4M particles; that mesh fits its 16 MB last-level cache. `cuda` has an 8192² mesh with cells of 1 over the same world, 100M. Both machines take the size of the window from the monitor.
 - Keys that need an explanation:
   - `WIDTH`, `HEIGHT`: a number, or `"auto"`: that of the main monitor (`monitor.py`), and the base value where that is not known. `Settings` holds the number.
-  - `UI_SCALE` (0.75 to 2): times the size that suits the height of the window, but no larger than everything fits (`ui/scale.fitting_scale`). What the user sets while the app runs is in `controls.ui_scale` and is not written to the file.
+  - `UI_SCALE` (0.75 to 2): times the size that suits the height of the window, but no larger than everything fits (`ui/scale.fitting_scale`). What the user sets while the app runs is in `controls.ui_scale`, and in his own file (`ui/user_file.py`).
   - `FPS_TARGET`: a frame simulates 1/FPS_TARGET s at time scale 1, whatever the real rate. `FPS_CAP`: 0 is none, `null` the same as the target.
   - `MOTION`: menus, messages and the help fade in within 0.12 s, and the colours of what the pointer is on change within 0.08 s (`ui/kit/tokens.Motion`); the camera glides. `false`: all of it at once.
   - `OVERLAP_FRAMES`: show each frame one late while the GPU computes the next. `"auto"`: with CUDA and the fused kernels, where it saves 0.9-1.6 ms (§13).
@@ -158,6 +158,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `ui/edits.py` | `Edits` (`session.edits`): reads and sets every setting by a key, records its changes for undo, compares it with `config.json`, sets it back |
 | `ui/pending.py` | what takes longer than a frame: another force, another solver. Any edit makes what still waits happen first |
 | `ui/store.py` | saving and opening scenes, and pictures of the window, without a frame that waits: a copy on the device, pieces of 16 MB, a thread. The numbers below it: `physics/state_io.py`, `render/screenshot.py` |
+| `ui/user_file.py` | what the app remembers from one start to the next: eight settings and the folded sections, each with the value of `config.json` that it replaced. If that one has been edited since, it wins. Only `app.main()` passes the real path (`$PPS_USER_FILE`, else `%APPDATA%/ParticleMesh/settings.json`): benchmarks and tests start from `config.json` |
 | `ui/scale.py` | how large the cards are in a window |
 | `ui/dialogs.py` | what asks the user for a file. `NO_DIALOGS` unless one is told otherwise, and only `app.main()` passes the real ones (`win32.DIALOGS`) |
 | `ui/input.py`, `win32.py`, `router.py`, `canvas_layer.py` | what keys and mouse report, the window hook, which layer gets it, what the mouse does in the scene |

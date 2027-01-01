@@ -95,9 +95,9 @@ built = []              # the App: main() returns it only at the end
 build_app = A.build_app
 
 
-def build_and_keep(*args, dialogs, pictures_folder, **kwargs):
+def build_and_keep(*args, dialogs, pictures_folder, user_file, **kwargs):
     assert dialogs is win32.DIALOGS                 # what main() has for the user, and nobody gets here
-    assert os.path.basename(pictures_folder) == "Particle Mesh"
+    assert os.path.basename(pictures_folder) == "Particle Mesh" and user_file.path
     built.append(build_app(*args, dialogs=NO_DIALOGS, **kwargs))
     return built[0]
 

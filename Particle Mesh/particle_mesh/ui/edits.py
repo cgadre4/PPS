@@ -2,6 +2,7 @@
 The settings as something that can be undone, compared with config.json and set back: each has a key, a value and a name.
 Part of the ui.session.Session.
 """
+import itertools
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -9,8 +10,9 @@ from typing import TYPE_CHECKING
 
 from particle_mesh.physics.history import Value
 from particle_mesh.physics.registry import COMMON_PARAMS, GAS_MODELS
-from particle_mesh.physics.scene_table import SCENES, SceneChoice
+from particle_mesh.physics.scene_table import COUNTS, SCENES, SceneChoice
 from particle_mesh.render import color_modes
+from particle_mesh.settings import UI_SCALES
 from particle_mesh.ui.state import Controls
 from particle_mesh.view_state import ViewState
 
@@ -254,7 +256,10 @@ def _is_number(value):
 _VALID: Mapping[str, Callable[["Session", object], bool]] = {
     "color_by": lambda session, value: isinstance(value, str) and (value == color_modes.AUTO or value in color_modes.MODES),
     "palette": lambda session, value: isinstance(value, str) and value in session.palettes.names,
-    "auto_exposure": lambda session, value: isinstance(value, bool)}
+    "auto_exposure": lambda session, value: isinstance(value, bool),
+    "fps_cap": lambda session, value: _is_number(value) and value in session.fps_caps,
+    "ui_scale": lambda session, value: _is_number(value) and UI_SCALES[0] <= value <= UI_SCALES[1],
+    "scene_count": lambda session, value: type(value) is int and value in {0, *itertools.chain(*COUNTS.values())}}
 
 # The settings in each section of the inspector
 SECTIONS: Mapping[str, Callable[["Session"], Iterable[str]]] = {

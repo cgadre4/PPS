@@ -40,6 +40,7 @@ from particle_mesh.ui.scale import fitting_scale
 from particle_mesh.ui.session import FIRST_STEPS, Session
 from particle_mesh.ui.start_screen import show_start
 from particle_mesh.ui.state import Controls, ResolutionRequest
+from particle_mesh.ui.user_file import Memory, UserFile
 from particle_mesh.view_state import ViewState
 
 WINDOW_TITLE = "PyTorch + Taichi Flexible Physical Sandbox"
@@ -91,6 +92,7 @@ class App:
         self._next: tuple[AppUi, UiTiles | UiPlane] | None = None       # the same in another size, until all of it is painted
         self.router = Router((self.app_ui, self.canvas_layer), functools.partial(keymap.run, session))
         self.hook = None                # ui.win32.WindowHook, set by build_app
+        self.memory: Memory | None = None       # what the user has set, for the next start. Set by build_app
         self.upload_heap = None         # runtime.upload_heap.UploadHeapHold, set by build_app
         self.warming: Iterator[str] = iter(())      # what later frames may need, a part per item. Set by build_app
         self._solver = self.engine.solver.key       # that everything here was made for
@@ -239,6 +241,8 @@ class App:
         else:
             self.mesh_renderer.render_empty(canvas, engine, self.camera, self.interface)
 
+        if self.memory is not None:
+            self.memory.update(self.app_ui.inspector)
         if self.session.quit:
             self.window.running = False
         self.window.show()
@@ -251,6 +255,8 @@ class App:
             while self.window.running:
                 self.frame()
                 limiter.wait(self.controls.fps_cap)
+            if self.memory is not None:
+                self.memory.write()
             self.session.store.finish(self.session)         # a save that goes on
         finally:
             self.close()
@@ -301,14 +307,16 @@ def has_glass(choice: bool | str, engine: SimulationEngine) -> bool:
 
 def build_app(settings: Settings, window_factory: WindowFactory | None = None,
               engine_factory: Callable[[Settings], SimulationEngine] = SimulationEngine, warm_up: bool = True,
-              dialogs: Dialogs = NO_DIALOGS, pictures_folder: str | None = None) -> App:
+              dialogs: Dialogs = NO_DIALOGS, pictures_folder: str | None = None,
+              user_file: UserFile | None = None) -> App:
     """
     Wires the app together: everything it makes gets its sizes and start values from `settings`. Requires
     bootstrap.init_taichi() first (the engine reads the active arch).
     window_factory: by default a window with our shader (ggui_window). engine_factory(settings) makes the
     engine. warm_up: prepare what the first frames need, and the rest while they run (App.warming), so that no first use of
     anything stalls; False: nothing, for tests. dialogs: what asks the user for a file. pictures_folder: where pictures of the
-    window go. Only main() passes the real ones: nothing else may open a window, or write among the user's files.
+    window go. user_file: where some settings are kept for the next start; None: they are not, and the app starts as `settings`
+    says. Only main() passes the real ones: nothing else may open a window, or read and write among the user's files.
     """
     # Before the window, whose first uploads would otherwise go into that heap. Released by App.close, or at exit
     upload_heap = hold_upload_heap(settings.hold_upload_heap, get_torch_device())
@@ -345,12 +353,21 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
     session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, dialogs=dialogs,
                       pictures_folder=pictures_folder)
     app = App(window, session, InputReader(window, settings.width, settings.height, hook))
+    if user_file is not None:
+        app.memory = Memory(user_file, session, app.app_ui.inspector)
     session.sight.reset(seconds=0.0)         # only the app knows what its cards leave free
     session.notices.say(FIRST_STEPS, seconds=12.0)
     app.hook, app.warming = hook, warming
     session.pictures.loader.owner = session.store.owner = hook.hwnd if hook is not None else None
     app.upload_heap = upload_heap
     return app
+
+
+def user_file_path() -> str:
+    """Where the settings of the user are kept: $PPS_USER_FILE, if that is set."""
+    folder = (os.path.join(os.environ["APPDATA"], "ParticleMesh") if sys.platform == "win32" and os.environ.get("APPDATA") else
+              os.path.join(os.path.expanduser("~"), ".config", "particle-mesh"))
+    return os.environ.get("PPS_USER_FILE") or os.path.join(folder, "settings.json")
 
 
 def main(settings: Settings | None = None, window_factory: WindowFactory | None = None, warm_up: bool = True) -> App:
@@ -363,6 +380,7 @@ def main(settings: Settings | None = None, window_factory: WindowFactory | None 
     bootstrap.configure_torch_env()
     bootstrap.init_taichi(settings.taichi_backend)
     app = build_app(settings, window_factory, warm_up=warm_up, dialogs=win32.DIALOGS,
-                    pictures_folder=os.path.join(win32.pictures_folder(), "Particle Mesh"))
+                    pictures_folder=os.path.join(win32.pictures_folder(), "Particle Mesh"),
+                    user_file=UserFile(user_file_path()))
     app.run()
     return app
