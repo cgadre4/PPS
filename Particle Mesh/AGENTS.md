@@ -25,14 +25,14 @@ An interactive, GPU-accelerated 2D particle sandbox (gravity, Lennard-Jones, spr
 This folder lives inside the `PPS` repo (`../`), which also holds `Ep1/` (unrelated tutorial work). The uv project (`pyproject.toml`, `uv.lock`, `.venv`) is at the repo root. Which document has what:
 
 - `../README.md`: the user's side. Update it when controls, settings or the cost of the multipliers change.
-- `AUDIT.md`: what was measured, tried and rejected. §21 has the newest numbers, §15 how the simulation and the picture work in detail, with the reasons, §17 to §20 speed, physics, tools and files. Read the part about a module before you change it. §6–14 and §16 (the user interface) are in `../docs/audit-iterations-1-4.md`, §1–5 in `../docs/audit-early.md`.
+- `AUDIT.md`: what was measured, tried and rejected. §21 has the newest numbers, §15 how the simulation and the picture work in detail, with the reasons, §17 to §20 speed, physics, tools and files, §24 to §26 walls, the holding hand, dots and springs. Read the part about a module before you change it. §6–14 and §16 (the user interface) are in `../docs/audit-iterations-1-4.md`, §1–5 in `../docs/audit-early.md`.
 - `mono_code/`: old single-file versions, for reference. Don't edit them unless asked.
 
 ## Tables: where to add things
 
 | To add | Edit | What follows by itself |
 |---|---|---|
-| a potential | a row of `physics/registry.POTENTIALS`, which names its icon, and the same law in `kernels/taichi_nbody.nbody_accel_kernel` (`taichi_kind`; `test_nbody.py` compares them) | command, button, both solvers, the action test. Nothing else may test for a potential's name: ask `engine.potential` |
+| a potential | a row of `physics/registry.POTENTIALS`, which names its icon, and the same law in `kernels/taichi_nbody.nbody_accel_kernel` (`taichi_kind`; `test_nbody.py` compares them) | command, button, both solvers, the action test. Nothing else may test for a potential's name: ask `engine.potential`. One that only acts between neighbours (`near`) has no `attraction` and no place in `nbody_accel_kernel`: springs are the only one, and their law is `kernels/taichi_near.pair` |
 | a gas model | a row of `physics/registry.GAS_MODELS` | command, button |
 | a parameter (slider) | a row of `params.PARAMS`, its `[min, max, default]` under `sliders` in `config.json`, the attribute on its owner (`engine`, `controls` or `view`), and its place: a slider in a section of `ui/screens/inspector.py`, or `params` of a tool. One of a force law gets its slider by itself and is also a field of `ForceParams`, and part of `ForceParams.unit` and `strength` if it only scales the force (any other makes another field kernel when it changes) | range check, start value, `session.param` and `set_param`, log scale, text (`low_text`, `top_text`: a word for an end of the range). If its name or range depends on the force: a row of `ui/adapters.VARIANTS` |
 | a command | a row in `ui/commands.build()`, its key in `ui/keymap._KEYS`, its place on a card in `ui/screens/` or in a menu of `ui/menus.py` (`test_screens.py` fails without one) | the help, the tooltip, the notice when it is not possible, the action test. Its icon: `ui/adapters.ICONS` |
@@ -62,7 +62,7 @@ uv run python main.py              # from this folder; the same as python -m par
 
 - torch has one build per GPU vendor: three conflicting extras in `../pyproject.toml`, `cuda` (the RTX 5090 desktop), `xpu` (the Intel Arc B390 laptop) and `cpu`. `../setup_env.py` detects the GPU and runs `uv sync --extra <name>`. A bare `uv sync` removes the build: run `setup_env.py` again. The start-up banner warns if the build does not fit the machine.
 - Taichi is held below 1.8: `kernels/taichi_launch.py` and `render/ggui_present.py` depend on 1.7.4 internals.
-- Devices (`runtime/`): torch takes CUDA, else XPU, else CPU. Taichi takes CUDA if torch has it, else Vulkan → OpenGL → CUDA → CPU. The particle kernels (`kernels.make_backend`) are Taichi's where both share memory, else torch's. `simulation.TAICHI_BACKEND` and `KERNEL_BACKEND` override that.
+- Devices (`runtime/`): torch takes CUDA, else XPU, else CPU. Taichi takes CUDA if torch has it, else Vulkan → OpenGL → CUDA → CPU. The particle kernels (`kernels.make_backend`) are Taichi's where both share memory, else torch's. `simulation.TAICHI_BACKEND` and `KERNEL_BACKEND` override that. Those of the springs are always Taichi's.
 - Don't set `PYTORCH_CUDA_ALLOC_CONF` for other builds than CUDA: PyTorch applies it to XPU too, where it is 15-20 % slower.
 
 ### Tests
@@ -79,6 +79,8 @@ uv run python main.py              # from this folder; the same as python -m par
 |---|---|
 | physics against exact results, both solvers, all edges | `test_physics*`, `test_boundaries`, `test_nbody`, `test_convolution`, `test_deconvolution`, `test_field_kernels`, `test_potential_stability`, `test_conservation`, `test_step_guard` |
 | kernels: torch against Taichi, sorting, parking | `test_kernels`, `test_particle_pass`, `test_particle_store`, `test_taichi_launch`, `test_step_paths` |
+| springs: the law against the sum over all pairs, who is joined to whom, blobs in the hand, the path of the laptop (`headless_vulkan.py`) | `test_near`, `test_ties`, `test_springs`, `test_blobs` |
+| walls, and the hand that holds | `test_walls`, `test_box`, `test_hand`, `test_hold` |
 | brush, crystals, scenes, gas, what is said when something fails | `test_strokes`, `test_crystal`, `test_scenes`, `test_gas`, `test_outcomes`, `test_scene_table`, `test_scene_gallery`, `test_pictures` |
 | picture: tone, dots, exposure, colours, legend, potential, arrows | `test_tone`, `test_footprint`, `test_exposure`, `test_color_modes`, `test_legend`, `test_palettes`, `test_potential_view`, `test_render*`, `test_pin_marks`, `test_presenter`, `test_indexed_image` |
 | files: scenes, pictures of the window, what the app remembers | `test_state_io`, `test_store`, `test_user_file` |
@@ -123,10 +125,11 @@ At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1
   - `GLASS`: the picture shows through the cards, blurred (`render/glass.py`); otherwise they are darker and flat. `"auto"`: with CUDA and the mesh solver.
   - `HOLD_UPLOAD_HEAP`: without Resizable BAR, GGUI puts every image into a small CPU-visible GPU heap, which costs ~9 ms of a 4K frame. `build_app` fills that heap before the window exists, all but `LEAVE_FREE` (5 MiB; 3 and 7 are both worse, §13). Other programs cannot use it meanwhile.
   - `FFT_KERNEL`: `"auto"` takes the fused Taichi column kernel for 8192² on CUDA. It compiles for ~25 s on a machine's first start, then loads in ~1 s. 4096² has a kernel of its own, which `App` fetches when a scene has 8M particles or more (`solver.prepare_faster`, §17).
-  - `SORT_INTERVAL`: steps between sorts by tile (12 with CUDA, 50 otherwise); `SORT_INTERVAL_GAS` (6): the same for an isothermal gas of 50 million particles and more. `FIELD_INTERVAL`: steps that share one field (1). `UNDO_MEMORY_MB`: for undo and redo together, 17 bytes per particle and level.
+  - `SORT_INTERVAL`: steps between sorts by tile (12 with CUDA, 50 otherwise); `SORT_INTERVAL_GAS` (6): the same for an isothermal gas of 50 million particles and more. `FIELD_INTERVAL`: steps that share one field (1). `UNDO_MEMORY_MB`: for undo and redo together, 17 bytes per particle and level, 25 with springs.
   - `PHYSICS_CELL_MULTIPLIER` (1, 2, 4, 8) and `RENDER_CELL_MULTIPLIER` (1, 2, 4): start values; the section "Solver and resolution" changes them. Lennard-Jones needs σ ≳ 20 cells.
   - `nbody_sliders`: start values of single sliders for `SOLVER: "nbody"`. The mass of a scene is its number of particles, so 8,000 need 100 times the G of a million to move as fast.
   - `SOLVER`: `"pm"` or `"nbody"`, at the start. The user can change it at any time (`solver.pm`, `solver.nbody`; `Session.set_solver`). N-body is O(N²): at most 25,000 particles; it starts with 8,000 so that there is room to paint. `NBODY_KERNEL: "torch"` is the reference, 30-100× slower.
+  - `SPRINGS_MAX_PARTICLES`: with springs, for either solver, if that has not less room itself: 1M with CUDA, else 100,000. Ask `engine.capacity()`, which knows the force.
 
 ## Architecture
 
@@ -138,7 +141,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 |---|---|
 | `geometry.py`, `monitor.py`, `number_text.py`, `params.py`, `config_values.py`, `settings.py`, `view_state.py` | `GridSpec` and `ViewSpec`; how large the main monitor is; numbers as text, the only formatter; the parameter table; what a key of the file may hold; `Settings`, which has the keys; `ViewState` (what is shown and how) and `ViewWindow` (the part of the world on screen) |
 | `runtime/` | `bootstrap` (the only `ti.init`), `device` (`AsyncCounter`, `Readback`: device values without a wait), `upload_heap` |
-| `kernels/` | the protocols `ParticleKernels` and, for the fused backend, `FusedKernels`; the two backends (`taichi_particles`, `taichi_grid`, `taichi_nbody`; `torch_impl`), the FFT convolution, grid operations, `launch` for every Taichi kernel |
+| `kernels/` | the protocols `ParticleKernels` and, for the fused backend, `FusedKernels`; the two backends (`taichi_particles`, `taichi_grid`, `taichi_nbody`; `torch_impl`), the FFT convolution, grid operations, `launch` for every Taichi kernel. `near.py` and `taichi_near.py`: the springs, for every device |
 | `physics/engine.py`, `particles.py` | `SimulationEngine`: parameters, `step`; `ParticleStore`: the arrays, sorting, parking |
 | `physics/box.py` | `Box` (`engine.box`): where the reflecting walls are now, and how they glide to where `engine.walls` and `engine.box_size` want them. `ParticleStore.box` and `bounds` follow it: whoever adds particles asks `inside`, `reaches_inside` or `contains_disk`; whoever takes some away or pushes them asks `on_mesh` or `reaches_mesh` |
 | `physics/hand.py` | `Hand` (`engine.hand`): takes the particles in a circle, carries them, lets go. `tool_uses.HoldUse` moves it |
@@ -149,7 +152,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `physics/solver_switch.py` | `switch`: another solver for the scene that goes on, with its particles, and a strength that lets them move as before. `engine.use_solver` only exchanges the machinery and leaves an empty world; undo uses it, too. Do not keep `engine.solver`, `engine.particles` or `engine.settings`: all three are others afterwards. The app's side is `App._follow_solver` |
 | `physics/pm_solver.py`, `gas_law.py`, `kernel_build.py`, `potentials.py`, `nbody_solver.py`, `registry.py` | the two solvers, field kernels made in stages, crowding, the tables |
 | `physics/state_io.py` | a scene as a `.npz` file: `describe` and `collect`, `write`, `read`, `refusal`, `restore`. Whatever a file holds is checked or cut to its range, and wrong particles never reach the device |
-| `physics/near.py`, `lattice.py` | `NearForces` (`engine.near`): the springs, which need no field and do not care which solver is there. `engine.mover` is whoever moves the particles now. Who belongs to which body, and where in it, is in `ParticleStore.ties`, which every edit and sort keeps; `lay` makes one body at rest of a whole scene |
+| `physics/near.py`, `lattice.py` | `NearForces` (`engine.near`): the springs, which need no field and do not care which solver is there. `engine.mover` is whoever moves the particles now. Who belongs to which body, and where in it, is in `ParticleStore.ties`, which every edit and sort keeps. `BodyLattice`: the places of one body, for a stroke, a throw or a picture; `lay` makes one body at rest of a whole scene |
 | `physics/pins.py` | `Pins` (`engine.pins`): heavy bodies that never move. Both solvers ask it: the mesh adds them to the density for the time of the solve |
 | `physics/conservation.py`, `measurement.py` | `Conservation` (`session.conservation`): energy, momentum and spin, compared with what they were after the last change made on purpose. Only while somebody calls `update`, which `App.frame` does while the card with all numbers is open; a part of the work per frame. The sums themselves: `measurement`, whose `measure` waits, for tests and tools |
 | `physics/step_guard.py` | `StepGuard` (`session.step_guard`): warns when the time step is too long for the speeds and forces of the scene. A look every 60 steps |
@@ -199,6 +202,7 @@ colour -> non-blocking copy to a host slot on a stream of its own; meanwhile the
 | CPU + CPU | `TorchConvolution` | `advance_kernel` | parked | serial |
 | XPU, or `KERNEL_BACKEND: "torch"` | `TorchConvolution` | one pass per task | deleted every step | serial |
 | N-body, any device | – | – | counted every step, deleted a step or two later | as with the mesh |
+| Springs, either solver, any device | – | `taichi_near`: load, groups of up to 4 substeps, store | as with that solver | as with the mesh; the renderer counts |
 
 ### Physics in short
 
@@ -207,7 +211,7 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 | | Law |
 |---|---|
 | gravity, Coulomb | `a = G·m/r` (the 2D law), softened: `G·m·d/(d² + ε²)`. Coulomb with its own constant and the product of the charges |
-| springs | between neighbours only: two of one body whose places on its lattice are adjacent are joined, `a = k·(r − spacing)` and its damping, until they are further apart than `spring_reach`; any other two push each other away and stick a little (`stickiness`). In up to 32 substeps per step |
+| springs | between neighbours only: two of one body whose places on its lattice are adjacent are joined. With `x = r − rest`: `a = k·x` while they are too close, `k·x·(1 − (x/w)²)` beyond, and nothing from `x = w` on, where `w = (spring_reach − 1)·spacing`. Besides, a damping along the line between them, and a harder push closer than one spacing. `rest` is the spacing, or √2 of it for a diagonal of a square. Any other two have the same law with `k·stickiness` for the pull and a `w` of at most 0.4 spacings. In up to 32 substeps per step |
 | Lennard-Jones | `24ε/r·(2(σ/r)¹² − (σ/r)⁶)`, constant within 0.9σ, divided by the crowding |
 | force range | multiplies the force by `exp(−r/range)`; at the slider's top end there is no screening |
 | gas | `a = −∇P/ρ` on a smoothed density. Isothermal `P = c²ρ`; polytropic `P = c²ρ·min((ρ/ρ0)^(γ−1), cap)`; `c = sound_speed · Potential.speed_scale` |
@@ -225,9 +229,11 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 
 ### Rules that are easy to break
 
-**Nothing in a frame waits for the GPU.** `.item()`, `bool(tensor)`, boolean masks, indexing with a 0-dim tensor and `torch.tensor(..., device=...)` all do; use scalars, `const_tensor`, `AsyncCounter`, `Readback`. Known exceptions: the first sort on another mesh, particles that leave the mesh in N-body, a stroke across the edge of the mesh, making room when the arrays are full, a kernel built at once.
+**Nothing in a frame waits for the GPU.** `.item()`, `bool(tensor)`, boolean masks, indexing with a 0-dim tensor and `torch.tensor(..., device=...)` all do; use scalars, `const_tensor`, `AsyncCounter`, `Readback`. Known exceptions: the first sort on another mesh, particles that leave the mesh in N-body, a stroke across the edge of the mesh, making room when the arrays are full, a kernel built at once, the first step of springs after other particles have come (`NearForces._look`).
 
-**Never pass XPU tensors to Taichi kernels.** Taichi copies them to the host and back: 115 ms per step instead of 11.5 on the B390. Particle work goes through `engine.kernels`, frames and overlays through host buffers. The one exception is N-body (8 bytes per particle).
+**Never pass XPU tensors to Taichi kernels.** Taichi copies them to the host and back: 115 ms per step instead of 11.5 on the B390. Particle work goes through `engine.kernels`, frames and overlays through host buffers. The exceptions are N-body (8 bytes per particle) and springs (24 bytes in and 16 out, `kernels/near.py`).
+
+**On Vulkan, a Taichi kernel that writes an array of torch's has to read it as well**, unless it writes every element. Taichi 1.7.4 (`runtime/gfx/runtime.cpp`) only copies an array to the device if the kernel reads it, but copies all of it back if the kernel writes to it: what was left out comes back as whatever was in that memory. So write the old value again, as `store_kernel` does for who is held. Where Taichi and torch share memory there is no copy, so this does not show.
 
 **Particles** (`ParticleStore`):
 - Only the first `num_active` rows are in use: slice `[:num_active]`. Sorting and deleting swap the arrays, so keep no reference to them across a step.
@@ -236,11 +242,13 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 - **Stale density:** the solver trusts the density of the last pass only while torch's write counters are unchanged. A Taichi kernel that moves particles has to call `stamp_density` or `torch.autograd.graph.increment_version(pos)`.
 - Who is held has its own velocity times 2^64 (`kernels.interface.HELD`), which goes along through sorts. So whoever reads `vel` uses `interface.moving(vel, particles.held_from)`, or `is_held` in a kernel, and sees 0 for them; `held_from` is infinite while nobody is held.
 - `masses` is also the charge: ±1 with Coulomb, 1 otherwise.
+- `ties` is there only with springs, else `None`. It holds two int32 per particle: twice the number of its body, plus 1 if the lattice is square (0: joined to nobody), and its row and column, each plus 20,000, in 16 bits. Hexagonal columns run along a slanted line (`lattice.ties`). There is no list of bonds: who is joined follows from the ties and the distance in every substep, so nothing has to be repaired after an edit, and a spring that has let go holds again. The number of a new body comes from `engine.editor.new_body()`, and is never used twice. Whoever copies or reorders particles takes `ParticleStore.arrays`, which has the ties if there are any.
 - New particles go through `engine.editor` (`ParticleEditor.add`, `spawn` or `add_places`); edits by the user through the `Session` methods, which record them for undo. What such an edit changes besides the particles goes into `with session.edits.together():`. A setting that the user changes goes through `session.edits.change`.
 
 **World:**
 - The boundary is open (what leaves the mesh is gone), or has reflecting walls: both are the user's choice, and open is the default. The walls act on particles only, in the pass that moves them (`Push.walls`); the field does not know them. Nothing wraps around, and there are no images: don't bring back wrapped FFTs or CIC indices, minimum images or unpadded smoothing. The CIC deconvolution stays, too.
-- Springs (`Potential.near`) have no field, gas, pins or force range. A step can be shorter than what was asked for: `engine.step_length(dt)` is how long it is. Whoever sets speeds by hand calls `engine.near.hurry(speed)` or `changed()`, or the substeps are too long for them.
+- Springs (`Potential.near`) have no field, gas, pins or force range: ask `engine.shows_field` and `engine.has_gas`, not the solver. A step can be shorter than what was asked for: `engine.step_length(dt)` is how long it is. Whoever sets speeds by hand calls `engine.near.hurry(speed)` or `changed()`, or the substeps are too long for them. The constants in `kernels/near.py` and `taichi_near.py` belong together: `SKIN` is how far two particles can come closer between two sorts into cells, and `STEP` and `RUBBING` are what keeps a heap from gaining energy. `test_near.py` has the corners of the sliders and a heavy blob on a floor.
+- The spacing of springs must not change while there are particles: it would tear them apart. The body `engine.near.still` stands still while it is painted; `Stroke.end()` frees it.
 - One force law: every field kernel is the sampled potential of `Potential.attraction`, the N-body law, softening and screening included. G, the Coulomb constant and ε only scale the field and act at once (`Potential.strength`). Range, softening and σ need a new kernel, built over seven steps (`KernelBuild`); until then the old one stays in use. Another force chosen by the user waits for its kernel, too (`Session.force`, `engine.prepare_potential`), and acts in one step when that is there. Any other edit makes it act at once first.
 - Anything cached that depends on the mesh has `engine.grid_version` in its key, never the solver, which would keep the old grids alive.
 - Friction is `exp(-friction·dt)`. Its default is 0: with any more, disks sink into themselves.
@@ -271,11 +279,13 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 
 ## Known issues
 
-- Nothing of the present picture, brush and gas has run on the Intel Arc. Its path (torch kernels, serial frames) is tested on the desktop only. Frame times were never measured in a visible window.
+- Nothing of the present picture, brush and gas has run on the Intel Arc. Its path (torch kernels, serial frames; springs with Taichi on Vulkan) is tested on the desktop only. Frame times were never measured in a visible window.
 - With 1M particles and physics x4 a frame takes 0.4 ms more than it did with ImGui (`33467cc`): there the CPU is the limit. Dragging a slider costs 0.5 to 1.4 ms per frame, and the first change of force makes one frame 5 to 8 ms longer (`AUDIT.md` §21, §23).
 - Scenes of a few 100,000 particles get a little darker far inside (to about 0.7 at zoom 32 for 200,000), because only single dots are left in view.
 - At 16M particles and more with gravity the gas is weaker than asked, because of the time step.
 - An isothermal gas draws a grain of short ridges, like a fingerprint, at rest and in moving disks ("Two galaxies" with 1M). The cause was not looked into.
+- The kernels of the springs are compiled a part per frame when the force is chosen. The scene Spring blobs and a file with springs do not wait for that, as far as one can read in the code: if they are the first springs since the start, one frame may take a second.
+- Blobs that collide throw out pieces, but hardly any single particles (`AUDIT.md` §26).
 - Below about two cells the mesh's force is too weak and its direction a few percent off.
 - The window does not react while kernels are compiled: ~25 s on a machine's first start.
 - What misses its goal is in `AUDIT.md` §21. The ends of §12, §13, §14 and §16 (`../docs/audit-iterations-1-4.md`) list what else was known then, and ideas for more speed.

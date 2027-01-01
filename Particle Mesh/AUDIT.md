@@ -1,6 +1,6 @@
 # Particle Mesh: what was measured, tried and rejected
 
-§15 and §18 say how it works now, with the reasons; §17 to §23 are about iteration 5, §24 and §25 about iteration 6, and §21 has the newest numbers. What came before is in [`docs/audit-iterations-1-4.md`](../docs/audit-iterations-1-4.md) (§6 to §14 and §16) and [`docs/audit-early.md`](../docs/audit-early.md) (§1 to §5, the first audit of October 2026). The numbers of the sections stay, so "AUDIT 2.3" or "AUDIT §13" in the code is one of those.
+§15 and §18 say how it works now, with the reasons; §17 to §23 are about iteration 5, §24 to §26 about iteration 6. §21 has the numbers of iteration 5, §26 is the place for those of iteration 6. What came before is in [`docs/audit-iterations-1-4.md`](../docs/audit-iterations-1-4.md) (§6 to §14 and §16) and [`docs/audit-early.md`](../docs/audit-early.md) (§1 to §5, the first audit of October 2026). The numbers of the sections stay, so "AUDIT 2.3" or "AUDIT §13" in the code is one of those.
 
 ---
 
@@ -753,4 +753,80 @@ A review of the dots found one mistake that mattered: with the smaller dots, up 
 
 ### Speed
 
-Not measured yet. It is measured once, for the whole iteration, before the merge.
+Measured once for the whole iteration, before the merge: see the end of §26.
+
+## 26. Springs between neighbours (2027-01-01)
+
+The user wanted blobs of particles on a square or hexagonal lattice, with springs only between adjacent ones, which let go beyond a maximum distance: two blobs that collide may stick, and may throw something out. The springs of before joined every particle to every other one. They are gone, because two forces called springs would confuse.
+
+### Who is joined to whom (`ParticleStore.ties`)
+
+- Each particle knows its body and its place on the lattice of that body. Two of one body whose places are adjacent are joined while they are close enough; any other two only push each other and cling a little. On a square lattice the diagonals count as adjacent, or it would have no resistance to shear and fold into a hexagonal one.
+- So there is no list of bonds, and nothing to repair after a sort, an erasure, an undo or a file. What follows from it: a spring that has let go holds again if the two come back.
+- Whether blobs stick depends on speed, place and stickiness, not on dice. What the user called a chance is that.
+- One press of the brush, one throw or one picture is one body. Its lattice begins where the button went down and is turned with the block or the line. Places closer than 0.8 spacings to a particle stay empty. While the button is down the body stands still, whatever hits it.
+
+### The law (`taichi_near.pair`)
+
+- With `x = r - rest`: `k x` while two are too close, `k x (1 - (x/w)^2)` beyond, 0 from `w` on. `w` is the maximum distance less one spacing; for two that are not joined at most 0.4 spacings, and their pull is multiplied by the stickiness. The damping acts along the line between the two, so momentum is conserved.
+- Closer than one spacing, `5 k (1 - r)^2` is added to the push, in spacings. The prototype also divided that by r. Then a heavy blob on a floor gained energy until it exploded, with a third of the substep, too. Walls that put a particle on the wall, instead of folding it back, did the same: in a corner many came to lie in one point.
+- Two in exactly one place have no direction. The one from the lower slot goes left.
+
+### Substeps (`kernels/near.py`)
+
+- A step is cut into as many substeps as stiffness, damping, stickiness above 1.5 and the fastest particle need, at most 32. Where 32 are not enough for the springs, the step gets shorter, so the time goes slower, and a note under the force says so. With the usual springs that begins at a time scale of 5.7. No particle gets faster than 0.15 spacings per substep of the finest division: 6,912 units per second at the usual settings.
+- The top speed comes from the steps before, without a wait. Whoever makes particles fast says so (`NearForces.hurry`, `changed`).
+- Every four substeps the particles are sorted into cells so large that whoever can touch a particle in the meantime is in its own cell or one of the eight around it. In a row of three cells at most 256 are looked at, which bounds the work where thousands lie in a heap.
+- The kernels work in `ti.ndarray`s of their own, the same on every device, about 75 MB for a million particles. Taichi does not give that memory back, so there is one set for the whole process, made when springs are first used.
+
+### Around it
+
+- The engine asks `engine.mover`, which is `NearForces` or the solver. So both solvers give the same motion, up to the rounding, which a collision amplifies: until shortly after the first hit they agree within 0.05 units.
+- Another scene, a restart of one, or a file with the former springs becomes one body at rest: a particle for each place of the lattice that has one near it (`lattice.lay`). If there are more places than room, the spacing grows.
+- No gas, pins, force range or stream. The energy is not measured, momentum and spin are.
+- The spacing is only for an empty world. "Back to the usual settings" leaves it out as long as there are particles.
+- Compiled in the warm-up, the kernels made every start 1.1 s longer, with a warm cache, too. Now that happens when springs are chosen, a part per frame, or in the warm-up of a program that starts with them.
+- At rest the particles tremble by about 0.2 units per second, and that had all the colours of the speed. With springs the scale ends at 0.5 % of the speed of a throw over one radius, or above.
+
+### What blobs do
+
+Looked at in pictures: two blobs of 2,500 particles with the usual settings, which meet a little off the middle. By their speed towards each other, as a part of the speed of sound (1,697 units per second):
+
+| | 0.1 | 0.3 | 0.5 | 1 | 2 |
+|---|---|---|---|---|---|
+| hexagonal | bounce | stick | stick | pieces | pieces |
+| square | hang together | part, a few change sides | part, a few change sides | one lump | pieces |
+
+A throw over one radius has half the speed of sound. With a stickiness of 1 blobs stick clearly less often. What flies off is mostly clumps; single particles were 0 to 3 per collision, and not clearly more with less stickiness.
+
+### A fault of the laptop's path
+
+With Taichi on Vulkan, blobs burst when they were let go: whoever was held or being painted got a random speed. `store_kernel` left out the speed of those that are held. Taichi 1.7.4 copies an array of torch's to the device only if the kernel reads it, and all of it back if the kernel writes to it (`runtime/gfx/runtime.cpp`). The kernel now reads the old speed and writes it again. `tests/headless_vulkan.py` paints, holds and throws that way, twice, because the memory is only stale the second time.
+
+### What the tests hold
+
+The sum over all pairs with NumPy, particle by particle; momentum within 1e-5; a blob at rest keeps its shape, and a square comes back after a shear; without damping the energy of a collision stays within 2 % of the motion; at the ends of the ranges of stiffness, damping, reach and stickiness, in both lattices and at a time scale of 0.2, 1 and 10, a collision gains at most 5 %; a heap of up to 25,000 on a floor gains none.
+
+### Speed
+
+Measured once for the whole iteration, before the merge: see the table below.
+
+<!-- Empty: to be filled from GATES.md of iteration 6, with the method, both commits, and which rows missed their goal. -->
+
+| ms per frame | `9da05b7` | now | median of the pairs | goal |
+|---|---|---|---|---|
+| 1M | | | | +0.3 at most |
+| 100M | | | | +0.3 at most |
+| 1M, physics x4 | | | | +0.3 at most |
+| exact forces, 8,000 | | | | +0.3 at most |
+| springs, 10,000, slow blobs | – | | – | 6 |
+| springs, 100,000, slow blobs | – | | – | 6 |
+| springs, 1M, slow blobs | – | | – | 7.5, and 16.7 at most |
+| springs, 1M, fast collision | – | | – | 10 |
+
+### Not tested
+
+- The Intel Arc. Only its path ran here, with Taichi on Vulkan on the RTX 5090, torch on the CPU or CUDA, and up to 100,000 particles.
+- The first use of springs on a computer without Taichi's cache takes longer than 1.1 s. How long was not measured.
+- The scene Spring blobs and a file with springs go around "Getting ready: springs", by reading. If they are the first springs since the start, one frame may take about a second.
+- Painting over the edge of another blob gives a small jolt: nobody moved more than 4.5 units in the one case that was looked at.
