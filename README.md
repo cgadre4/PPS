@@ -50,6 +50,8 @@ not over a sphere. In space it is 1/r².
 | Right button | **Erase**. All particles under the brush, whatever the tool is |
 | Middle drag, Space + left drag | **Pan** |
 | Wheel | **Zoom to the pointer**. Out until the whole world is in view |
+| Ctrl + wheel | **Density, or strength of a tool**. Of what the tool adds, or how hard it pushes. The pointer says what came of it. It counts at once, also while you paint |
+| Shift + wheel | **Size**. That of the brush or of the picture, or the mass of a pin |
 | Ctrl + left drag, Up/Down | **Smooth zoom**. The drag about where it began, the keys about the pointer |
 | Ctrl + right drag | **Size, or mass of a pin**. The size is that of the brush, or of the picture |
 | Shift + drag a slider | **Fine steps** |
@@ -62,7 +64,7 @@ not over a sphere. In space it is 1/r².
 | 5 | **Attract**. Pulls everything under the brush towards its middle |
 | 6 | **Repel**. Blows everything under the brush away |
 | 7 | **Swirl**. Turns everything under the brush into a whirl, to the left or to the right |
-| 8 | **Grab**. What is under the brush moves with your hand, and keeps that speed when you let go. Or it comes to rest there |
+| 8 | **Grab**. Hold: what is in the circle stops and moves with your hand, while it still pulls on everything else. Let go, and it goes on as it did before, or from rest. Sweep: what is under the brush moves along and keeps that speed. Calm: it comes to rest |
 | 9 | **Throw**. Drag and let go: what the brush adds flies off that way, the faster the longer the drag. Or hold to pour a stream |
 | 0 | **Pin**. Click: a heavy mass that pulls and never moves, up to 16 of them. A click on one removes it, and so does the eraser |
 | Space | **Pause**. Stop the time, or let it go on. You can paint and erase meanwhile |

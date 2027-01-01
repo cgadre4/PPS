@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Sequence
 
 from particle_mesh.ui.dialogs import Dialogs
-from particle_mesh.ui.kit.events import KeyPress
+from particle_mesh.ui.kit.events import KeyPress, Wheel
 
 WM_SETFOCUS = 0x0007
 WM_KILLFOCUS = 0x0008
@@ -50,7 +50,7 @@ class WindowHook:
     def __init__(self, hwnd: int):
         from ctypes import wintypes
         self.hwnd = hwnd
-        self._notches = 0.0
+        self._wheel = Wheel()
         self._keys = []
         self._text = ""
         self._focused, self._lost_focus, self._closes = True, False, False
@@ -77,7 +77,7 @@ class WindowHook:
     def _window_proc(self, hwnd, msg, wparam, lparam, subclass_id, ref_data):
         if msg == WM_MOUSEWHEEL:
             # The high word of wParam is the signed wheel delta, in multiples of WHEEL_DELTA per notch
-            self._notches += ctypes.c_short((wparam >> 16) & 0xFFFF).value / WHEEL_DELTA
+            self._note_wheel(ctypes.c_short((wparam >> 16) & 0xFFFF).value / WHEEL_DELTA)
         elif msg == WM_KEYDOWN:
             self._note_key(wparam, lparam)
         elif msg == WM_CHAR:
@@ -98,6 +98,13 @@ class WindowHook:
 
     def _down(self, code):
         return self._key_state(code) < 0
+
+    def _note_wheel(self, notches):
+        """By the keys that are down, not by what the message says of them: for two fingers that spread on a touchpad Windows
+        reports a wheel with Ctrl, and that is to zoom."""
+        key = ("ctrl" if self._down(VK_CONTROL) and not self._down(VK_ALT) else        # with Alt it is AltGr: see below
+               "shift" if self._down(VK_SHIFT) else "plain")
+        self._wheel = self._wheel._replace(**{key: getattr(self._wheel, key) + notches})
 
     def _note_key(self, code, flags):
         name = KEY_NAMES.get(code)
@@ -122,10 +129,9 @@ class WindowHook:
             self._attached = False
             self._remove(self.hwnd, self._proc, _SUBCLASS_ID)
 
-    def take_wheel(self) -> float:
-        """Wheel notches, positive = away from the user; fractional for high-resolution wheels and touchpads."""
-        notches, self._notches = self._notches, 0.0
-        return notches
+    def take_wheel(self) -> Wheel:
+        wheel, self._wheel = self._wheel, Wheel()
+        return wheel
 
     def take_keys(self) -> list[KeyPress]:
         """The keys that went down, in order. What is still down, and what was released, is for GGUI to say."""

@@ -1,7 +1,7 @@
 """
 The scene as the lowest layer of the user interface: what the mouse does on it. Zoom is the mouse wheel (towards the cursor),
-Ctrl+left drag, or the up/down arrows; the size of the brush is Ctrl+right drag; middle drag and Space+left drag pan. The
-left button uses the chosen tool (ui.tools), the right one always erases.
+Ctrl+left drag, or the up/down arrows; the size of the brush is Shift+wheel or Ctrl+right drag, its density or strength
+Ctrl+wheel; middle drag and Space+left drag pan. The left button uses the chosen tool (ui.tools), the right one always erases.
 """
 import enum
 import math
@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 
 from particle_mesh.render.camera import EASE_SECONDS
 from particle_mesh.render.ring import Ring
-from particle_mesh.ui.adapters import ParamValue
+from particle_mesh.ui.adapters import HIDDEN, ParamValue
 from particle_mesh.ui.kit import tokens
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.router import Input, Router
@@ -21,6 +21,9 @@ from particle_mesh.ui.tools import ERASER, TOOLS, Tool
 DRAG_RATE = 5.0
 # Up/Down arrow zoom speed, ln(zoom factor) per second: 1.02x per frame at 120 FPS, now independent of the frame rate
 KEY_ZOOM_RATE = 120.0 * math.log(1.02)
+# Per wheel notch: of the density or the strength, with Ctrl; and of the size, with Shift
+AMOUNT_STEP, SIZE_STEP = 1.3, 1.2
+SAID_SECONDS = 0.8              # so long the words at the pointer stay that say what came of it
 # Zoom factor per wheel notch, towards the cursor
 WHEEL_ZOOM_STEP = 1.2
 # By ui.tools.Tool.ring. "warning" is for a tool that adds particles, when it cannot
@@ -90,6 +93,7 @@ class CanvasLayer:
         self.ring: Ring | None = None                           # the brush in this frame
         self.tag: tuple[str, float, float] | None = None        # words about it, and the place of their middle in pixels
         self._state = self._before = PointerState(0.0, 0.0)     # in this frame, and in the one before
+        self._said = "", 0.0                                    # what the wheel has changed, and until when that is shown
         self._rests: tuple[float, float] | None = None          # where the mouse is that has not moved yet
         self._moved = False
         self._started = False                                   # a drag begins in this frame
@@ -162,8 +166,12 @@ class CanvasLayer:
             camera.zoom_around_mouse(self._anchor[0], camera.height - self._anchor[1], growth)
         elif gesture is Gesture.SIZE and tool.size is not None:
             session.set_param(tool.size, session.param(tool.size) * growth)
-        if state.wheel:
-            camera.zoom_around_mouse(x, y, WHEEL_ZOOM_STEP ** state.wheel, EASE_SECONDS)
+        if state.wheel.plain:
+            camera.zoom_around_mouse(x, y, WHEEL_ZOOM_STEP ** state.wheel.plain, EASE_SECONDS)
+        for notches, what, key, step in ((state.wheel.ctrl, "density", tool.amount, AMOUNT_STEP),
+                                         (state.wheel.shift, "size", tool.size, SIZE_STEP)):
+            if notches:
+                self._said = self._multiply(tool, what, key, step ** notches), state.time + SAID_SECONDS
         session.sight.move(frame.seconds)
         session.look_for_answers(busy=self._use is not None)            # which may end the drag
 
@@ -173,11 +181,30 @@ class CanvasLayer:
             self._go_on(spot if router.over(self) else None, frame.seconds)
         self._show_brush(tool, gesture, size, router.over(self))
 
+    def _multiply(self, tool, what, key, factor):
+        """Make a setting of a tool so many times as large, as no edit: nothing in the scene changes. Returns what there is to say
+        about it. what: how to call it if the tool has none."""
+        if key is None:
+            return f"{tool.label} has no {what}"
+        value = ParamValue(self.session, key)
+        if HIDDEN.get(key, lambda session: False)(self.session):
+            return f"{tool.label} has no {value.label.lower()} now"
+        if value.idle:
+            return value.idle
+        self.session.set_param(key, value.get() * factor)
+        return f"{value.label} {self._words(tool, key)}"
+
+    def _words(self, tool, key):
+        """The value of a setting, and how many particles the tool adds with it."""
+        value = ParamValue(self.session, key)
+        return ", ".join([value.text(value.get()), *([tool.adds(self.session)] if tool.adds else [])])
+
     def _show_brush(self, tool, gesture, size, over_scene):
         """The ring around the pointer, unless it would only be in the way: over the panels, while the view moves, and
         before the mouse has been touched at all."""
-        self.ring = self.tag = None
-        camera, outline = self.session.camera, None
+        camera, outline, (said, until) = self.session.camera, None, self._said
+        gap, says = TAG_GAP * camera.height, over_scene and self._state.time < until
+        self.ring, self.tag = None, (said, self._state.x, self._state.y + gap) if says else None
         if tool.outline is not None:
             outline = tool.outline(self.session)
             if outline is None:
@@ -200,10 +227,9 @@ class CanvasLayer:
             (outline.width / 2, outline.height / 2, outline.angle, outline.hole) if outline else (size, 0.0, 0.0, 0.0))
         self.ring = Ring((x, y), half_width, RING_COLORS["warning" if refused else tool.ring], half_height, angle, hole,
                          tool.mark(self.session), (self._state.x - x, self._state.y - y) if aim is not None else None)
-        if resizes:
+        if resizes or says:
             below = half_width * abs(math.sin(angle)) + half_height * math.cos(angle) if half_height else half_width
-            words = [ParamValue(self.session, tool.size).text(size), *([tool.adds(self.session)] if tool.adds else [])]
-            self.tag = ", ".join(words), x, y + below + TAG_GAP * camera.height
+            self.tag = self._words(tool, tool.size) if resizes else said, x, y + below + gap
 
     def _go_on(self, spot, seconds):
         """The tool at work. It begins as soon as the pointer is over the scene, and rests while it is not."""

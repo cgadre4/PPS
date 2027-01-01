@@ -84,13 +84,18 @@ class ParamValue:
         return self.spec.label
 
     @property
+    def idle(self) -> str:
+        """Why it does nothing now. "": it does something."""
+        return self._idle(self._session)
+
+    @property
     def help(self) -> str:
         """What it does. If that is nothing now, first why."""
-        idle = self._idle(self._session)
+        idle = self.idle
         return f"{idle}. {self.spec.help}" if idle else self.spec.help
 
     def enabled(self) -> bool:
-        return not self._idle(self._session)
+        return not self.idle
 
     @property
     def default(self) -> float:

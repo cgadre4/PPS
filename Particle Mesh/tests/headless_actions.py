@@ -88,7 +88,7 @@ from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.dialogs import Dialogs
 from particle_mesh.ui.input import GGUI_KEYS, InputReader
 from particle_mesh.ui.keymap import KEYMAP
-from particle_mesh.ui.kit.events import KeyPress
+from particle_mesh.ui.kit.events import KeyPress, Wheel
 from particle_mesh.ui.kit.popovers import TOASTS
 from particle_mesh.ui.kit.tokens import Motion
 from particle_mesh.ui.kit.widgets.buttons import SectionHeader
@@ -326,7 +326,7 @@ def step(label, frames=1, held=(), cursor=None, to=None, wheel=0.0, keys=(), tex
     down = [key for key in held if key in GGUI_KEYS and key not in WIN.held]
     HOOK.keys += [*keys, *(KeyPress(GGUI_KEYS[key], CTRL in held, SHIFT in held) for key in down)]
     HOOK.text += text
-    HOOK.notches += wheel
+    HOOK.wheel = Wheel(**{"ctrl" if CTRL in held else "shift" if SHIFT in held else "plain": wheel})
     start = cursor or WIN.cursor
     end = to or start
     for i in range(frames):
@@ -700,7 +700,7 @@ def without_a_hook():
     drag("no hook: pan", {SPACE, LMB}, (0.3, 0.3), (0.7, 0.7))
     press("no hook: a menu", "reset_view")
     HOOK.keys.clear()
-    HOOK.text, HOOK.notches, APP.reader = "", 0.0, reader
+    HOOK.text, HOOK.wheel, APP.reader = "", Wheel(), reader
 
 
 def _rows_of_the_menus():
@@ -959,6 +959,26 @@ def wheel_and_views():
         look(f"show {key}")
     press("automatic colours", "color.auto")
     reset_view()
+
+
+def the_wheel_with_a_key():
+    """Density and size of each tool, at the pointer; over a card neither of them, nor does it scroll."""
+    for key, tool in TOOLS.items():
+        press(f"wheel: {key}", f"tool.{key}")
+        for held, param in ((CTRL, tool.amount), (SHIFT, tool.size)):
+            before = param and SESSION.param(param)
+            for notches in (-1, 3):
+                step(f"wheel with {held}: {key}", 2, held={held}, cursor=SCENE, wheel=notches)
+                expect(APP.canvas_layer.tag is not None, f"wheel with {held}: {key}: it says nothing")
+            hidden = param == "tool_strength" and APP.controls.grab == "hold" and key == "drag"
+            expect(param is None or hidden or SESSION.param(param) != before, f"wheel with {held}: {key}: {param} stayed")
+            if param is not None and not hidden:
+                SESSION.set_param(param, before)
+    zoom, scroll, density = CAM.zoom, UI.inspector.scroll, SESSION.param("spawn_density")
+    press("wheel: paint", "tool.paint")
+    step("wheel with Ctrl over the panel", 2, held={CTRL}, cursor=panel(), wheel=-3)
+    expect((CAM.zoom, UI.inspector.scroll, SESSION.param("spawn_density")) == (zoom, scroll, density),
+           "wheel with Ctrl over the panel did something")
 
 
 def time_and_strokes():
@@ -1583,7 +1603,8 @@ def _some_key():
 
 
 def _some_wheel():
-    step("wheel", RNG.randint(1, 3), cursor=_anywhere(), wheel=RNG.choice([-30, -5, -1, 1, 5, 30]))
+    step("wheel", RNG.randint(1, 3), held=RNG.choice([(), (), {CTRL}, {SHIFT}]), cursor=_anywhere(),
+         wheel=RNG.choice([-30, -5, -1, 1, 5, 30]))
 
 
 def _some_history():
@@ -1651,9 +1672,9 @@ def random_walk():
 # ====================================================================== all of it
 
 EVERYTHING = (commands_by_key, commands_by_widget, sliders_at_their_ends, other_widgets, place_pictures, brush_and_zoom,
-              wheel_and_views, time_and_strokes, tools_in_hand, files, gallery, cards, edits, resolutions, worst_case,
-              full_and_empty, every_tool_everywhere, every_scene_at_every_count, interface_sizes, random_walk, without_a_hook,
-              solvers, leave)
+              wheel_and_views, the_wheel_with_a_key, time_and_strokes, tools_in_hand, files, gallery, cards, edits, resolutions,
+              worst_case, full_and_empty, every_tool_everywhere, every_scene_at_every_count, interface_sizes, random_walk,
+              without_a_hook, solvers, leave)
 TABLES = commands_by_key, commands_by_widget, sliders_at_their_ends, other_widgets
 GRID = every_tool_everywhere, every_scene_at_every_count, interface_sizes
 LONG = commands_by_widget, sliders_at_their_ends, tools_in_hand, resolutions, *GRID

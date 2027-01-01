@@ -104,7 +104,7 @@ class AppUi:
 
     def pointer(self, state: PointerState, active: bool) -> None:
         # While a slider is held only that changes at once, and it is painted here. The other cards may follow in turns
-        if (state.left or state.right or state.middle) and not self.ui.holding or state.wheel:
+        if (state.left or state.right or state.middle) and not self.ui.holding or any(state.wheel):
             self._schedule.wake()
         began = perf_counter()
         self.ui.pointer(state if active else state._replace(x=AWAY, y=AWAY))

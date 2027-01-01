@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from fakes import LMB, PANEL, RMB, FakeClock, FakeHook, Hands
+from fakes import CTRL, LMB, PANEL, RMB, SHIFT, FakeClock, FakeHook, Hands
 from particle_mesh.kernels.interface import NO_FORCE
 from particle_mesh.physics import emitters, state_io
 from particle_mesh.physics.force_tools import FORCE_TOOLS
@@ -13,7 +13,7 @@ from particle_mesh.physics.pins import Pins
 from particle_mesh.ui import brush, commands
 from particle_mesh.ui.dialogs import Dialogs
 from particle_mesh.ui.image_loader import ImageLoader
-from particle_mesh.ui.kit.events import KeyPress
+from particle_mesh.ui.kit.events import KeyPress, Wheel
 from particle_mesh.ui.pending import take_state
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.state import ResolutionRequest
@@ -469,6 +469,23 @@ def test_a_stream_pours_while_it_is_held(thrower, solver):
     assert h.levels == 1
     h.session.undo()
     assert engine.num_active == 0
+
+
+@pytest.mark.parametrize("key,param", [(CTRL, "spawn_density"), (SHIFT, "brush_radius")])
+def test_a_wheel_in_a_stroke_counts_at_once(hand, key, param):
+    """More come from then on, whatever the press began with."""
+    def spray(notches):
+        h = hand("paint", count=0)
+        h.session.set_param("spawn_density", 0.01)
+        h.session.set_param("spawn_rate", h.session.settings.param("spawn_rate").high)
+        h.frame({LMB}, SCENE, frames=2)
+        before = h.engine.num_active
+        h.hook.wheel = Wheel(**{"ctrl" if key == CTRL else "shift": notches})
+        h.frame({LMB}, SCENE, frames=30)
+        return h.engine.num_active - before
+    usual, more = spray(0.0), spray(2.0)
+    factor = 1.3 ** 2 if param == "spawn_density" else 1.2 ** 4
+    assert usual > 0 and more == pytest.approx(factor * usual, rel=0.05)
 
 
 def test_a_stream_runs_dry_when_the_world_is_full(make_engine):

@@ -73,7 +73,7 @@ class PaintUse:
             self._record(spot)
             if self._away:
                 self._stroke.lift(spot.x, spot.y)
-            self._stroke.radius = spot.radius
+            self._stroke.radius, self._stroke.count_per_disk = spot.radius, brush.count(self._session)
             self._session.tell(self._stroke.spray(spot.x, spot.y, seconds))
         self._away = spot is None
 
