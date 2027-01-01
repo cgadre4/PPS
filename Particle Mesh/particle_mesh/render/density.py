@@ -31,6 +31,7 @@ class Picture(NamedTuple):
     mode: ColorMode = color_modes.MODES["density"]      # what the colours stand for
     sums: torch.Tensor | None = None    # what the mode needs for that (kernels.splat_sums)
     crowd_cell: int = 0             # how much larger the cells of the sums are (color_modes.crowd_cell). 0: the same cells
+    least: float = 0.0              # where the scale of a mode ends at the earliest
     few: bool = False               # in at most colormap.MOST colours, if the mode can do that
 
 
@@ -54,7 +55,7 @@ class DensityPicture:
 
     def draw(self, picture: Picture, color_map: torch.Tensor, view: ViewState) -> Indexed:
         """The particles in the colours of a palette."""
-        counts, scale, cell, point, size, typical, scene, mode, sums, crowd_cell, few = picture
+        counts, scale, cell, point, size, typical, scene, mode, sums, crowd_cell, least, few = picture
         first = self._scene is None
         if scene != self._scene:
             self._scene = scene
@@ -85,7 +86,7 @@ class DensityPicture:
                                     tone.floor(share, typical, scale * cell))
             image = tone.color_counts(counts, table, None if hue else self._few())
         if hue:
-            image = hue.color(image.image(), sums, crowd_cell, view.auto_exposure, first, few and mode.even)
+            image = hue.color(image.image(), sums, crowd_cell, view.auto_exposure, first, few and mode.even, least)
             self.scale = hue.scale
         else:
             self.scale = ColorScale(Legend(mode.label, mode.unit, 1.0 / excess, curve.top / excess, "log"),
@@ -153,9 +154,9 @@ class _HueScale:
         rows = self.mode.bar(torch.linspace(0.0, 1.0, length, device=self._shades.device)).round_().int()
         return self._shades[rows.mul_(color_modes.LEVELS).add_(color_modes.BAR_LEVEL)]
 
-    def color(self, image, sums, crowd_cell, automatic, wait, few):
+    def color(self, image, sums, crowd_cell, automatic, wait, few, least):
         """Give a grey image the hues for these sums (Picture.crowd_cell: how large their cells are). As long as the scale is
-        not known, that is that of `unknown`. few: with few_shades."""
+        not known, that is that of `unknown`. few: with few_shades. least: Picture.least."""
         mode, part = self.mode, thinned
         if crowd_cell:
             means, part = _means(sums, 1), lambda means: means
@@ -173,7 +174,7 @@ class _HueScale:
                 if few:
                     return self._in_few(torch.full(image.shape, float(mode.unknown), device=image.device), image)
                 return Indexed((image & 0xFF).add_(mode.unknown * color_modes.LEVELS), self._shades)
-            top = 2.0 ** known[0]
+            top = max(2.0 ** known[0], least)
             self.scale = self._scale_to(top)
         last = len(self._shades) // color_modes.LEVELS - 1
         rows = mode.row(means, top).nan_to_num_(mode.unknown).clamp_(0, last)

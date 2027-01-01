@@ -58,6 +58,17 @@ def draw(mode, store, window=WINDOW, palette=0):
     return unpack(image)
 
 
+def test_a_scale_that_may_not_end_too_early():
+    """What hardly moves is shown as slow, if the picture says what slow is (Picture.least)."""
+    store = crowd()
+    for least, end in (0.0, None), (1e4, 1e4):
+        picture, mode = DensityPicture(), MODES["speed"]
+        counts, sums = KERNELS.splat_view(store.pos, store.num_active, WINDOW), KERNELS.splat_sums(store, WINDOW, mode.sums)
+        picture.draw(Picture(counts.clone(), WINDOW.scale, mode=mode, sums=sums, least=least), COLORS.get(0), ViewState())
+        high = picture.scale.legend.high
+        assert high == end if end else 10.0 < high < 1e3
+
+
 # ---- the sums
 
 @pytest.mark.parametrize("what", SUMS)

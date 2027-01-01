@@ -34,6 +34,9 @@ EDGE_WIDTH = 2          # screen pixels of the outline of the mesh or of the wal
 # of at most so many: in a crystal the gaps are then about half as wide as the atoms. With more they shrink fast, but not at once:
 # somebody may be painting them
 ATOM, FEW_ATOMS = 0.22, 100_000
+# Springs come to rest, and then their last trembling would have all the colours of speed: the scale ends at this part of the
+# speed of a short throw or above
+CALM = 0.005
 
 
 class MeshRenderer:
@@ -258,9 +261,11 @@ class MeshRenderer:
             counts = None           # or they would be blurred twice, as counts and among the sums
         elif counts is None:
             counts = self.kernels.splat_view(engine.pos, engine.num_active, window)
+        speeds = engine.potential.near and mode.unit == "units/s"
+        least = CALM * engine.potential.speed_scale(engine.force_params, 1) if speeds else 0.0
         picture = Picture(counts, window.scale, self.picture.cell, point, size,
                           engine.live_count / (self.picture.screen_w * self.picture.screen_h),
-                          engine.scene_version, mode, sums, crowd_cell, self._numbers and not engine.shows_field)
+                          engine.scene_version, mode, sums, crowd_cell, least, self._numbers and not engine.shows_field)
         return self._density.draw(picture, color_map, view)
 
     def _potential_image(self, engine, camera, color_map, view):
