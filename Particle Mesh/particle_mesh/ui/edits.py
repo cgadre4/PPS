@@ -29,6 +29,7 @@ OTHERS = {"gas": "Gas pressure", "even_disks": "Uniform disks", "brush_charge": 
           "grab": "Grab", "start_turning": "Start turning", "color_by": "Colour by", "palette": "Colours",
           "auto_exposure": "Automatic exposure", "fps_cap": "Frame rate cap",
           "ui_scale": "Interface size", "scene_count": "Particles of a scene", "camera": "View", "pins": "Pinned masses",
+          "walls": "Reflecting walls",
           "file": "File"}
 # Those of them that belong to the scene: config.json knows nothing of them
 _OF_THE_SCENE = "camera", "pins", "file"
@@ -36,7 +37,7 @@ _OF_THE_SCENE = "camera", "pins", "file"
 _NAMES = {"uniform_gravity_mag": "Uniform field"}
 # Those of them whose changes can be undone one by one, with all parameters but those of the brush: all of the inspector. If
 # those of the brush were, undo after painting would first go through its sizes
-_UNDONE = "gas", "color_by", "palette", "auto_exposure"
+_UNDONE = "gas", "walls", "color_by", "palette", "auto_exposure"
 
 
 class Edits:
@@ -216,7 +217,7 @@ class Edits:
         fresh = {"controls": Controls.from_settings(settings), "view": ViewState.from_settings(settings)}
         values: dict[str, Value] = {key: spec.default for key, spec in settings.params.items()}
         for key, (owner, attribute) in _ATTRIBUTES.items():
-            values[key] = getattr(fresh[owner], attribute) if owner in fresh else {"gas": "none", "even_disks": False}[key]
+            values[key] = getattr(fresh[owner], attribute) if owner in fresh else {"gas": "none"}.get(key, False)
         return values | {"palette": session.palettes.names[fresh["view"].palette]}
 
     def _different(self, keys):
@@ -250,7 +251,8 @@ class Edits:
 
 # Where the session keeps what is no parameter
 _ATTRIBUTES: Mapping[str, tuple[str, str]] = {
-    "gas": ("engine", "pressure_model"), "even_disks": ("engine", "uniform_spawn"), "brush_charge": ("controls", "brush_charge"),
+    "gas": ("engine", "pressure_model"), "even_disks": ("engine", "uniform_spawn"), "walls": ("engine", "walls"),
+    "brush_charge": ("controls", "brush_charge"),
     **{key: ("controls", key) for key in ("shape", "paint", "throw", "whirl", "grab", "start_turning")},
     "color_by": ("view", "color_by"), "auto_exposure": ("view", "auto_exposure"), "fps_cap": ("controls", "fps_cap"),
     "ui_scale": ("controls", "ui_scale"), "scene_count": ("controls", "scene_count")}
@@ -274,5 +276,6 @@ SECTIONS: Mapping[str, Callable[["Session"], Iterable[str]]] = {
     "force": lambda session: (*session.engine.potential.params, *COMMON_PARAMS),
     "gas": lambda session: ("gas", "sound_speed", "polytropic_gamma"),
     "field": lambda session: ("uniform_gravity_mag", "uniform_gravity_angle"),
+    "boundary": lambda session: ("walls", "box_size", "wall_bounce"),
     "look": lambda session: ("color_by", "palette", "exposure", "contrast", "auto_exposure"),
 }

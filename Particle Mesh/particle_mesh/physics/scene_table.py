@@ -58,6 +58,7 @@ class SceneSpec:
     nbody_count: int | None = 8_000                 # None: not with the exact solver
     suits: Callable[[float], int] | None = None     # instead of counts[0], if that depends on the size of a cell of the mesh
     span: float = 1.0                               # where the particles may be, relative to the start window
+    walls: bool = False                             # whether it begins with walls around it: box.Box
     color_by: str = "auto"                          # a key of render.color_modes.MODES, or "auto"
     palette: str | None = None                      # a name of render.palettes.PALETTES. None: the user's
     # Whether velocities and masses have nothing to do with the positions, within each disk or, if there are none, in the
@@ -118,7 +119,7 @@ SCENES: Mapping[str, SceneSpec] = MappingProxyType({spec.key: spec for spec in (
               takes=lambda width, height, world: bound_scenes.crystal_extent(CRYSTAL_AREA)),
     SceneSpec("melt", "Melting block", "One end of a crystal is hot and boils away. A coarse mesh heats all of it", "repel",
               bound_scenes.melt, potential="lennard_jones", params=_atoms, counts=(CRYSTAL, CRYSTAL),
-              nbody_count=CRYSTAL, suits=_atoms_for, span=2.0, color_by="speed",
+              nbody_count=CRYSTAL, suits=_atoms_for, span=2.0, walls=True, color_by="speed",
               takes=lambda width, height, world: bound_scenes.melt_extent(CRYSTAL_AREA)),
     SceneSpec("springs", "Spring blobs", "Two turning blobs circle each other and fold themselves up", "spring",
               bound_scenes.springs, potential="harmonic", params=_by_count({"spring_k": 3.0, "gravity_range": 1500.0}),
@@ -191,8 +192,8 @@ def set_force(engine: "SimulationEngine", potential: str, gas: str, params: Mapp
 
 
 def fill_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
-    """Replace the particles by those of a scene, and only them. Force, parameters and gas stay as they are: for a restart, for
-    the start of the program with the user's settings, and for the tests, whose base scene is "rectangle"."""
+    """Replace the particles by those of a scene, and only them. Force, parameters, gas and walls stay as they are: for a restart,
+    for the start of the program with the user's settings, and for the tests, whose base scene is "rectangle"."""
     spec = _spec(choice)
     if reason := refusal(engine.solver, spec):
         return Outcome(choice.count, 0, reason)
@@ -215,6 +216,7 @@ def fill_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
             engine.particles.sort()
     engine.orbits.disks.extend(disks)
     engine.sorting.restart(engine.step_count)
+    engine.box.enclose(engine)
     if n < choice.count:
         most = f"{spec.label} has {n:,} particles at most" if n == spec.counts[1] else full(n, engine.capacity())
         return Outcome(choice.count, n, most)
@@ -222,21 +224,22 @@ def fill_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
 
 
 def load_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
-    """Replace everything by a scene: force, parameters, gas, particles; the time starts again. One edit: the caller records it
-    for undo."""
+    """Replace everything by a scene: force, parameters, gas, walls, particles; the time starts again. One edit: the caller
+    records it for undo."""
     spec = _spec(choice)
     if reason := refusal(engine.solver, spec):
         return Outcome(choice.count, 0, reason)
     engine.clear()
+    engine.walls = spec.walls
     set_force(engine, spec.potential, spec.gas, spec.params(
         _fitting_count(engine, spec, choice.count), engine.grid.cell_size if engine.solver.has_field else None))
     return fill_scene(engine, choice)
 
 
 def start_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
-    """What the program begins with: with the configured parameters, unless the scene needs another force or a gas."""
+    """What the program begins with: with the configured parameters, unless the scene needs another force, a gas or walls."""
     spec = _spec(choice)
-    same = spec.potential == engine.potential_type and spec.gas == engine.pressure_model
+    same = (spec.potential, spec.gas, spec.walls) == (engine.potential_type, engine.pressure_model, engine.walls)
     if spec.suits and choice.count > spec.counts[1]:            # the configured number is not one for atoms
         choice = choice._replace(count=suggested_count(engine, spec))
     return (fill_scene if same else load_scene)(engine, choice)

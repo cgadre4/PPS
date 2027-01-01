@@ -69,6 +69,7 @@ pairwise forces for up to 25,000. One can change between them while a scene runs
 | Ctrl+Y, Ctrl+Shift+Z, Y | **Redo**. Bring back what was undone |
 | C | **Clear**. Remove all particles |
 | T | **Restart**. The scene again as it began. The force and all settings stay |
+| W | **Reflecting walls**. A box that throws particles back. Without it, what leaves the world is gone |
 | Ctrl+N | **Scenes**. The gallery: twelve scenes, each with its force and colours, and with how many particles they begin |
 | Ctrl+S | **Save**. The scene with its force, its settings and the view, to the file that it is from. A scene that has none yet asks for a name |
 | Ctrl+Shift+S | **Save as...**. The same, to another file |

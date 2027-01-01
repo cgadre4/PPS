@@ -161,6 +161,11 @@ def _reset_view(session):
     session.notices.say("View reset")
 
 
+def _walls(session):
+    session.edits.change("walls", not session.engine.walls)
+    _say_without_panels(session, "Reflecting walls" if session.engine.walls else "No walls")
+
+
 def _no_history(usual):
     return lambda session: usual if session.settings.undo_memory_mb else "It is turned off in the configuration file"
 
@@ -339,6 +344,8 @@ def build() -> Mapping[str, Command]:
                 lambda s: s.store.picture(s, panels=True), **_PNG),
         Command("settings.reset", "Reset all settings", "Edit", "Everything on the sliders, the gas, the colours and the size of "
                 "the panels back to the usual settings. The scene and its force stay", Session.reset_settings),
+        Command("walls", "Reflecting walls", "Edit", "A box that throws particles back. Without it, what leaves the world is "
+                "gone", _walls, active=lambda s: s.engine.walls),
         Command("view_density", "Particles", "View", "Show the particles, in the colours chosen for them", _show_density,
                 enabled=_has_field, active=lambda s: not s.view.show_potential, refusal=MESH_ONLY),
         Command("view_potential", "Potential", "View", "Show the potential of the field instead of the particles",

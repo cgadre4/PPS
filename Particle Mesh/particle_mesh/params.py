@@ -99,6 +99,10 @@ PARAMS: Mapping[str, ParamSpec] = _table(
               help="The same acceleration everywhere"),
     ParamSpec("uniform_gravity_angle", "engine", "uniform_gravity_angle", "Field angle", 0.0, 360.0, 270.0, "deg",
               help="Where the uniform field points: 0 is right, 90 is up"),
+    ParamSpec("box_size", "engine", "box_size", "Box size", 500.0, 8192.0, 4096.0, "units", "log", top_text="Whole world",
+              help="The walls glide in and gather what is outside. Forces reach through them"),
+    ParamSpec("wall_bounce", "engine", "wall_bounce", "Bounce", 0.0, 1.0, 1.0,
+              help="1: nothing is lost. 0: it stays at the wall"),
     ParamSpec("time_scale", "controls", "time_scale", "Time scale", 0.01, 10.0, 1.0, "x", "log",
               help="How fast the simulation runs. Larger steps are less exact"),
     # ---- the brush

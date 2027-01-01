@@ -58,6 +58,7 @@ class SavedState(NamedTuple):
     masses: np.ndarray                  # (n,) int8, +1 or -1
     view: Mapping[str, float | str]     # the caller's, only stored. True and False are fine, too
     pins: tuple[tuple[float, float, float], ...] = ()       # x, y, mass: physics.pins.Pin. Files from before have none
+    walls: float = 0.0                  # the side of the box that they are in now: physics.box.Box. 0: they are in none
 
 
 # ---------------------------------------------------------------------- the engine's side
@@ -69,7 +70,8 @@ def describe(engine: SimulationEngine, view: Mapping[str, float | str]) -> Saved
     nothing = (np.zeros((0, 2)[:axes], dtype) for dtype, axes in _ARRAYS.values())
     return SavedState(VERSION, engine.potential_type, engine.pressure_model, params, engine.solver.key,
                       (float(engine.universe_w), float(engine.universe_h)), float(engine.sim_time), None, *nothing, dict(view),
-                      tuple(tuple(map(float, pin)) for pin in engine.pins.items))
+                      tuple(tuple(map(float, pin)) for pin in engine.pins.items),
+                      float(engine.box.side or max(engine.particles.size)) if engine.walls else 0.0)
 
 
 def crowded(tile: float | None, held: float) -> tuple[float, float] | None:
@@ -108,7 +110,7 @@ def restore(engine: SimulationEngine, state: SavedState) -> Outcome:
     shift = [(now - then) / 2.0 for now, then in zip((engine.universe_w, engine.universe_h), state.world, strict=True)]
     if any(shift):
         pos = pos + torch.tensor(shift, dtype=pos.dtype)
-    inside = engine.particles.inside(pos)
+    inside = engine.particles.on_mesh(pos)
     reasons, wanted, there = [], len(pos), int(inside.sum())
     if there < wanted:
         keep = inside.nonzero().squeeze(1)
@@ -137,6 +139,8 @@ def restore(engine: SimulationEngine, state: SavedState) -> Outcome:
     for piece in zip(*(t.split(CHUNK) for t in rows), strict=True):     # at once, they would be on the device twice
         engine.particles.append(*(t.to(engine.device) for t in piece))
     engine.sim_time = state.sim_time
+    engine.walls = state.walls > 0.0
+    engine.box.place(engine, max(state.walls, engine.box.goal(engine)) if engine.walls else 0.0)
     if state.crowding is not None:
         tile, held = state.crowding
         engine.crowding.restore((tile, torch.tensor(held, device=engine.device), round(held)))
@@ -267,11 +271,14 @@ def _read_meta(text: bytes) -> dict[str, Any]:
     pins = meta.get("pins", [])
     if not isinstance(pins, list) or len(pins) > Pins.MOST or not all(map(_is_pin, pins)):
         raise StateError("The file has pinned masses that make no sense")
+    walls = meta.get("walls", 0.0)
+    if not _is_number(walls) or walls < 0.0:
+        raise StateError("The file has walls that make no sense")
     known = {key: float(value) for key, value in params.items() if key in PARAMS and PARAMS[key].owner == "engine"}
     return {"version": VERSION, "potential": meta["potential"], "gas": meta["gas"], "params": known, "solver": meta["solver"],
             "world": tuple(map(float, world)), "sim_time": float(meta["sim_time"]),
             "crowding": crowding and tuple(map(float, crowding)), "view": view,
-            "pins": tuple(tuple(map(float, pin)) for pin in pins)}
+            "pins": tuple(tuple(map(float, pin)) for pin in pins), "walls": float(walls)}
 
 
 def _is_number(value):

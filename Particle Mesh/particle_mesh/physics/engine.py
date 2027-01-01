@@ -6,6 +6,7 @@ import torch
 from particle_mesh.kernels import Push, make_backend
 from particle_mesh.kernels.interface import NO_FORCE
 from particle_mesh.physics import registry
+from particle_mesh.physics.box import Box
 from particle_mesh.physics.editor import ParticleEditor
 from particle_mesh.physics.orbits import Orbits
 from particle_mesh.physics.outcome import Outcome
@@ -26,8 +27,8 @@ class SimulationEngine:
     """
     The simulation: its particles, its parameters and the solver that moves them.
 
-    The boundary is open, and that is the only mode: particles that leave the physics mesh are deleted (nothing wraps
-    around to the opposite edge), and forces come from an isolated (zero-padded) field solve with no periodic images.
+    The boundary is open: particles that leave the physics mesh are deleted. By choice there are walls that throw them back (box).
+    Nothing ever wraps around to the opposite edge, and forces come from an isolated (zero-padded) field solve without images.
     """
     # The parameters: those of params.PARAMS whose owner is the engine. They start with the settings' values
     G: float
@@ -42,6 +43,8 @@ class SimulationEngine:
     softening_length: float
     uniform_gravity_mag: float
     uniform_gravity_angle: float
+    box_size: float                 # of the walls, while there are some
+    wall_bounce: float              # the part of the speed across a wall that a particle keeps
 
     def __init__(self, settings: Settings, device: torch.device | None = None):
         """
@@ -64,6 +67,8 @@ class SimulationEngine:
                 setattr(self, spec.attribute, spec.default)
         self.force_range_off = settings.param("gravity_range").high
 
+        self.walls = False              # whether there are any
+        self.box = Box()                # where they are
         self.uniform_spawn = False
         self.tool_force = NO_FORCE      # what a tool of force_tools does under the cursor, in every step until it is let go
 
@@ -98,6 +103,7 @@ class SimulationEngine:
         problem = _problem_of(self._take_solver, settings_for(old, kind))
         if problem:         # not in an except block: see set_physics_multiplier
             self._take_solver(old)
+        self.box.place(self, self.box.side)
         self.grid_version += 1
         self.scene_version += 1
         return problem or ""
@@ -359,6 +365,7 @@ class SimulationEngine:
         step's own particle pass could draw them (PM with fused kernels), else None: use kernels.splat_view then.
         """
         self.sim_time += dt
+        walls = self.box.follow(self, dt)
         law = self.law
         self.solver.follow(law)
         if self.num_active == 0:
@@ -366,7 +373,7 @@ class SimulationEngine:
             return None
         # Exponential friction decay: stays in (0, 1] for any friction * dt, so it never flips a velocity's sign. The uniform
         # field is folded into the kick of either solver
-        push = Push(dt, math.exp(-self.friction * dt), uniform=self.uniform_acceleration, tool=self.tool_force)
+        push = Push(dt, math.exp(-self.friction * dt), uniform=self.uniform_acceleration, tool=self.tool_force, walls=walls)
         counts = self.solver.step(self.particles, law, push, self.orbits, window, self.step_count, self.sorting)
         self.step_count += 1
         if self.potential.crowded:
@@ -380,6 +387,7 @@ class SimulationEngine:
         need_field, for the potential view and the force arrows, the field follows the particles and the parameters. dt:
         what step() would get; the gas depends on it.
         """
+        self.box.follow(self, 0.0)
         law = self.law
         self.solver.follow(law)
         if self.num_active == 0:

@@ -189,7 +189,7 @@ class FakeEngine:
         self.editor = SimpleNamespace(is_full=False)
         self.potential = SimpleNamespace(crowded=False, lattice=False, signed=False)
         self.scene = SceneChoice("rectangle", 0)
-        self.pressure_model, self.uniform_spawn = "none", False
+        self.pressure_model, self.uniform_spawn, self.walls = "none", False, False
         self.pins = Pins()
         for spec in PARAMS.values():
             if spec.owner == "engine":

@@ -23,7 +23,7 @@ from particle_mesh.runtime.device import AsyncCounter, Readback, const_tensor, h
 MAX_TILES = 1 << 16         # sort keys are int16
 # finish_sort() waits for the GPU after having returned this often without success: the order gets worse with every step
 SORT_PATIENCE = 5
-# extent() looks at no more particles than this, and leaves out this share of them on each side
+# extent() looks at no more particles than this, and leaves out this share of them on each side if nobody says otherwise
 EXTENT_SAMPLE = 200_000
 EXTENT_SHARE = 0.01
 
@@ -73,6 +73,7 @@ class ParticleStore:
         self._tracked = weakref.WeakSet()
         self._sort = None               # the _Sort that has begun, if any
         self._sort_checks = 0           # how often finish_sort() has looked at it
+        self.box: tuple[float, float, float, float] | None = None       # left, bottom, right, top of the walls: box.Box sets it
         self.regrid(grid)
 
         self.pos = torch.zeros((capacity, 2), device=device)
@@ -91,7 +92,6 @@ class ParticleStore:
         self.cancel_sort()
         self.grid = grid
         self.size = (grid.world_w, grid.world_h)
-        self.bounds = (0.0, 0.0, *self.size)        # where particles may be added: left, bottom, right, top
         # Particles are sorted by tiles of tile x tile cells: the finest whose count fits an int16 key (8 cells on
         # 2048^2, 32 on 8192^2). int16 argsort is ~1.7x faster than float cell keys (AUDIT §8 F13) and ~2x faster than
         # int32 (AUDIT §9 B3).
@@ -124,6 +124,11 @@ class ParticleStore:
         """Whether any point of a disk is on the mesh."""
         return _reaches((0.0, 0.0, *self.size), x, y, radius)
 
+    @property
+    def bounds(self) -> tuple[float, float, float, float]:
+        """Where particles may be added: left, bottom, right, top."""
+        return self.box or (0.0, 0.0, *self.size)
+
     def inside(self, positions: torch.Tensor) -> torch.Tensor:
         """The same for where particles may be added (bounds)."""
         (x, y), (left, bottom, right, top) = positions.unbind(1), self.bounds
@@ -139,13 +144,14 @@ class ParticleStore:
         margin, (left, bottom, right, top) = radius + self.grid.cell_size, self.bounds
         return left + margin <= x <= right - margin and bottom + margin <= y <= top - margin
 
-    def extent(self) -> Readback:
-        """Where the particles are, but for the outermost few: [left, right, bottom, top] in world units, infinite if all
-        slots are parked; at least one has to be in use. Does not wait for the GPU: it is there some frames later."""
+    def extent(self, share: float = EXTENT_SHARE) -> Readback:
+        """Where the particles are, but for this share of them on each side: [left, right, bottom, top] in world units,
+        infinite if all slots are parked; at least one has to be in use. Does not wait for the GPU: it is there some frames
+        later."""
         along = self.pos[:self.num_active:-(-self.num_active // EXTENT_SAMPLE) or 1].t()
         along = torch.where(along >= ALIVE_MIN, along, torch.inf)           # parked ones last
         last = torch.isfinite(along).sum(dim=1, keepdim=True) - 1
-        skipped = (last * EXTENT_SHARE).long()
+        skipped = (last * share).long()
         return Readback(along.sort(dim=1).values.gather(1, torch.cat((skipped, last - skipped), dim=1).clamp_(min=0)).view(4))
 
     def tick(self) -> None:

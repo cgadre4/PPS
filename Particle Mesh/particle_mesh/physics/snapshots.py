@@ -18,6 +18,7 @@ class Snapshot(NamedTuple):
     disks: tuple[Disk, ...]     # those that still wait for their speeds
     sim_time: float
     scene: SceneChoice
+    walls: float                # box.Box.side
 
     @property
     def nbytes(self) -> int:
@@ -33,7 +34,7 @@ def snapshot_bytes(engine: SimulationEngine) -> int:
 def snapshot(engine: SimulationEngine) -> Snapshot:
     """A copy of everything that an edit can change. It does not wait for the device, and changes nothing."""
     return Snapshot(engine.settings.solver, engine.particles.save(), engine.potential_type, engine.crowding.save(),
-                    tuple(engine.orbits.disks), engine.sim_time, engine.scene)
+                    tuple(engine.orbits.disks), engine.sim_time, engine.scene, engine.box.side)
 
 
 def restore(engine: SimulationEngine, saved: Snapshot) -> None:
@@ -47,6 +48,7 @@ def restore(engine: SimulationEngine, saved: Snapshot) -> None:
     engine.crowding.restore(saved.crowding)
     engine.scene_version += 1
     engine.sim_time, engine.scene = saved.sim_time, saved.scene
+    engine.box.place(engine, saved.walls)
     engine.solver.changed()
     engine.potential_type = saved.potential
     if not engine.solver.is_ready(engine.law):      # not within the next steps: atoms of another size would fly apart

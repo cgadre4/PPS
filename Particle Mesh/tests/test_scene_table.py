@@ -188,6 +188,7 @@ def test_loading_replaces_everything():
     engine = make_engine(3000)
     engine.set_potential("coulomb")
     engine.set_pressure_model("polytropic")
+    engine.walls = True
     for name in ("friction", "sigma", "gravity_range", "uniform_gravity_mag", "softening_length"):
         engine.set_param(name, 3.0)
     engine.step(DT)
@@ -195,7 +196,7 @@ def test_loading_replaces_everything():
     for key in ("rectangle", LATTICES[0], "spiral"):
         load_scene(engine, SceneChoice(key, 2000))
         spec, params = SCENES[key], engine.settings.params
-        assert engine.potential_type == spec.potential and engine.pressure_model == spec.gas
+        assert engine.potential_type == spec.potential and engine.pressure_model == spec.gas and engine.walls == spec.walls
         wanted = {name: param.default for name, param in params.items() if param.owner == "engine"} | dict(spec.params(2000, 4.0))
         for name, value in wanted.items():
             assert getattr(engine, params[name].attribute) == pytest.approx(params[name].clamp(value))

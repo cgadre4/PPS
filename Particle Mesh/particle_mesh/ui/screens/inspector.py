@@ -22,10 +22,10 @@ from particle_mesh.ui.screens.layout import INSPECTOR, PAD, Places
 from particle_mesh.ui.screens.parts import Parts
 from particle_mesh.ui.session import Session
 
-HEAD, SWITCH, DIAL, SIGN = 38, 34, 52, 24        # heights
+HEAD, SWITCH, DIAL, SIGN = 31, 34, 52, 24        # heights
 COLORS = [f"color.{key}" for key in (color_modes.AUTO, *color_modes.MODES)]
 COLOR_COLUMNS = 3
-FOLDED_FIRST = "resolution", "field", "gas"      # in a window that has no room for all of them
+FOLDED_FIRST = "boundary", "resolution", "field", "gas"      # in a window that has no room for all of them
 
 
 def fold_what_does_not_fit(panel: Panel) -> None:
@@ -42,7 +42,7 @@ def inspector(parts: Parts, places: Places) -> Panel:
         """Which widgets there are depends on this."""
         engine = session.engine
         notes = tuple(key for keys in readouts.NOTES.values() for key in keys if parts.readings.text(key))
-        return engine.solver.key, engine.potential_type, engine.pressure_model, notes, frozenset(parts.folded)
+        return engine.solver.key, engine.potential_type, engine.pressure_model, engine.walls, notes, frozenset(parts.folded)
 
     return Panel("inspector", places.inspector, build=lambda panel: _Sections(parts, panel).all(), structure=structure,
                  fit=True, color=parts.color, folded=parts.folded)
@@ -83,6 +83,7 @@ class _Sections:
         if self.session.engine.has_gas:
             self._gas()
         self._field()
+        self._boundary()
         self._look()
         self._resolution()
         return self.widgets
@@ -147,6 +148,13 @@ class _Sections:
             dial, rest = self.place.take(DIAL, gap=4).split_left(DIAL, 18)
             self.widgets += [Dial("uniform_gravity_angle", dial, self.parts.value("uniform_gravity_angle")),
                              self.parts.slider("uniform_gravity_mag", rest.split_top(T.ROW)[0])]
+
+    def _boundary(self) -> None:
+        engine, size = self.session.engine, self.parts.value("box_size")
+        if self._header("boundary", "Boundary", lambda: f"Reflecting, {size.text(size.get())}" if engine.walls else "Open"):
+            self._switch("walls")
+            if engine.walls:
+                self._sliders(("box_size", "wall_bounce"))
 
     def _look(self) -> None:
         palettes = [f"palette.{palette.name.lower()}" for palette in PALETTES]
