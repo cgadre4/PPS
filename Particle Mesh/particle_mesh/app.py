@@ -224,6 +224,8 @@ class App:
             counts = engine.step(dt, window)
             self._fps_simulated += dt
             self.session.step_guard.update(engine)
+            if self.app_ui.details.visible and self.controls.ui_open:       # only for who looks: it takes a while
+                self.session.conservation.update(engine, now)
         else:
             engine.refresh(dt, need_field=view.show_potential or view.show_field)
 

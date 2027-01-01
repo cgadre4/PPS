@@ -204,7 +204,7 @@ def test_an_empty_scene(make_engine):
     assert totals(engine) == (0, (0.0, 0.0), *[0.0] * 8)
     watch = Conservation()
     watch.update(engine, 0.0)
-    assert watch.latest is None and watch.drift is None and watch.left == 0 and watch.text == ""
+    assert watch.latest is None and watch.drift is None and watch.left == 0 and watch.energy_text == "not known yet"
 
 
 # ---- the baseline
@@ -238,7 +238,7 @@ def test_the_comparison(run):
     assert baseline.particles == 2000 and run.watch.latest is not baseline and run.watch.left == 0
     drift = run.watch.drift
     assert abs(drift.energy) < 1.0 and drift.momentum < 0.5
-    assert run.watch.text == f"Energy {drift.energy:+.2f} %, momentum {drift.momentum:.2f} %"
+    assert run.watch.energy_text == f"{drift.energy:+.2f} %" and run.watch.momentum_text == f"{drift.momentum:.2f} %"
     run(10)
     assert run.watch._baseline is baseline
 
@@ -276,14 +276,15 @@ def test_changes_on_purpose_start_it_again(run, change):
     before = run.settle_down()
     CHANGES[change](run.engine, run.watch)
     run(1)
-    assert run.watch._baseline is None and run.watch.drift is None and run.watch.text == ""
+    assert run.watch._baseline is None and run.watch.drift is None and run.watch.momentum_text == "not known yet"
     run(SETTLING_STEPS - 1)
     assert run.watch._baseline is None
     run(2 * round(INTERVAL / 0.1) + 2)
     assert run.watch._baseline not in (None, before)
     drift = run.watch.drift
     if change in ("gas", "friction", "uniform field"):
-        assert drift.energy is None and run.watch.text.startswith("Energy is not conserved: ")
+        assert drift.energy is None and run.watch.energy_text == f"{change} changes it"
+        assert run.watch.momentum_text == (f"{drift.momentum:.2f} %" if change == "gas" else f"{change} changes it")
         assert (drift.momentum is None) == (change != "gas")
     else:
         assert abs(drift.energy) < 2.0 and drift.momentum < 1.0
@@ -313,13 +314,13 @@ def test_particles_that_leave(run):
     run(14)
     assert engine.sorting.last > sorts + 6 and engine.num_active == 1999          # two sorts later
     assert run.watch._baseline is baseline and run.watch.left == 1
-    assert run.watch.drift is not None and run.watch.text.endswith(", 1 particle left")
+    assert run.watch.drift is not None and run.watch.left == 1 and run.watch.energy_text.endswith(" %")
     for _ in range(2):
         slot = engine.pos[:engine.num_active, 0].argmin()
         engine.vel[slot, 0] = -1e5
         run(14)
     assert run.watch._baseline is baseline and run.watch.left == 3
-    assert run.watch.drift is None and run.watch.text == "3 particles left"
+    assert run.watch.drift is None and run.watch.left == 3 and run.watch.energy_text == "too many have left"
 
 
 @BOTH
@@ -355,21 +356,21 @@ def test_what_a_sample_shows():
 
 
 @pytest.mark.parametrize("why,start,end", [
-    ("masses are pinned", lambda e: e.pins.add(Pin(CX, CY, 1e4), e.potential), lambda e: e.pins.clear()),
-    ("a tool pushes", lambda e: setattr(e, "tool_force", ToolForce(CX, CY, 500.0, 10.0)),
+    ("pins change it", lambda e: e.pins.add(Pin(CX, CY, 1e4), e.potential), lambda e: e.pins.clear()),
+    ("a tool changes it", lambda e: setattr(e, "tool_force", ToolForce(CX, CY, 500.0, 10.0)),
      lambda e: setattr(e, "tool_force", NO_FORCE))])
 def test_nothing_is_compared_with(run, why, start, end):
     run.settle_down()
     start(run.engine)
     run(1)
-    assert run.watch.text == f"Not compared while {why}" and run.watch.drift is None
+    assert run.watch.energy_text == run.watch.momentum_text == why and run.watch.drift is None
     run(SETTLING_STEPS + 2 * round(INTERVAL / 0.1) + 5)
-    assert run.watch.text == f"Not compared while {why}" and run.watch.drift is None and run.watch.latest.typical > 0.0
+    assert run.watch.energy_text == why and run.watch.drift is None and run.watch.latest.typical > 0.0
     end(run.engine)
     run(1)
-    assert run.watch._baseline is None and run.watch.text == ""
+    assert run.watch._baseline is None and run.watch.energy_text == "not known yet"
     run.settle_down()
-    assert run.watch.text.startswith("Energy ")
+    assert run.watch.energy_text.endswith(" %")
 
 
 def test_it_can_look_away(run):
@@ -401,7 +402,7 @@ def test_an_update_never_waits(run, monkeypatch):
             pytest.fail("waited for the GPU")
     monkeypatch.setattr(conservation, "Readback", Slow)
     run(40)
-    assert len(Slow.made) == 1 and run.watch.latest is None and run.watch.text == ""
+    assert len(Slow.made) == 1 and run.watch.latest is None and run.watch.energy_text == "not known yet"
     Slow.made[0].ready = True
     run(1)
     assert run.watch.latest.particles == 2000

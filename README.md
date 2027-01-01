@@ -95,7 +95,7 @@ Around the scene are:
 - on the left the tools;
 - on the right the forces, gas, colours, the solver and the resolution;
 - at the bottom the numbers of the simulation, the settings of the tool, and what the colours stand for. A click on the
-  numbers shows all of them.
+  numbers shows all of them, with how well energy and momentum have been conserved since your last edit.
 
 Saving, opening, pictures, the frame rate cap and the size of buttons and texts are behind the three dots. In a small window,
 clear and restart are there, too.

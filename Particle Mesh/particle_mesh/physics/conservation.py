@@ -328,8 +328,8 @@ class Conservation:
         self._running: _Measurement | None = None
         self._arriving: tuple[Readback, _Measurement] | None = None
         self._prepared = False                  # what it needs besides the sums, and what takes 1 ms to compute
-        self._why: tuple[str, str] = "", ""     # why energy and momentum need not stay the same
-        self._not_while = ""                    # why nothing is compared at all
+        self._why: tuple[str, str] = "", ""     # what changes energy and momentum, as a sentence: "" if nothing should
+        self._not_while = ""                    # the same for what makes any comparison useless
 
     def edited(self) -> None:
         """The user has done something to the particles. For the engine, an erased one is like one that has left the mesh."""
@@ -389,21 +389,24 @@ class Conservation:
                      _percent(math.hypot(now.momentum_noise, then.momentum_noise), fastest))
 
     @property
-    def text(self) -> str:
-        """The comparison as the user reads it. "": there is nothing to say yet."""
-        if self._not_while:
-            return f"Not compared while {self._not_while}"
-        then, drift = self._baseline, self.drift
-        if then is None:
-            return ""
-        gone = f"{self.left:,} particle{'' if self.left == 1 else 's'} left" if self.left else ""
+    def energy_text(self) -> str:
+        """How much the energy has changed since the baseline, or why there is no number, as the user reads it."""
+        drift, why = self.drift, self._why[0]
         if drift is None:
-            return gone
-        why = self._why[0] or ("the force follows the crowding" if drift.energy is None else "")
-        parts = [f"Energy {_shown(drift.energy, drift.energy_noise, '+')}" if drift.energy is not None
-                 else f"Energy is not conserved: {why}",
-                 f"momentum {_shown(drift.momentum, drift.momentum_noise)}" if drift.momentum is not None else "", gone]
-        return ", ".join(part for part in parts if part)
+            return self._no_number
+        return why or ("crowding changes it" if drift.energy is None else _shown(drift.energy, drift.energy_noise, "+"))
+
+    @property
+    def momentum_text(self) -> str:
+        """The same for the momentum."""
+        drift, why = self.drift, self._why[1]
+        return self._no_number if drift is None else why or _shown(drift.momentum, drift.momentum_noise)
+
+    @property
+    def _no_number(self):
+        then = self._baseline
+        return self._not_while or ("too many have left" if then is not None and self.left > LEFT_LIMIT * then.particles
+                                   else "not known yet")
 
 
 def _shown(percent, noise, sign=""):
@@ -426,12 +429,15 @@ def _scene_of(engine):
 
 def _pushed_by(engine):
     """Why nothing is to be compared: "" if it is."""
-    return "masses are pinned" if engine.pins else "a tool pushes" if engine.tool_force is not NO_FORCE else ""
+    return "pins change it" if engine.pins else "a tool changes it" if engine.tool_force is not NO_FORCE else ""
 
 
 def _reasons(engine):
     """Why the energy and why the momentum need not stay the same: "" if they should."""
-    friction = "friction" if engine.friction > 0.0 else ""
-    uniform = "a uniform field" if any(engine.uniform_acceleration) else ""
-    gas = "gas pressure" if engine.pressure.active and engine.solver.has_gas else ""
-    return " and ".join(filter(None, (friction, gas, uniform))), friction or uniform
+    friction = ["friction"] * (engine.friction > 0.0)
+    uniform = ["uniform field"] * any(engine.uniform_acceleration)
+    gas = ["gas"] * (engine.pressure.active and engine.solver.has_gas)
+
+    def sentence(those):
+        return f"{' and '.join(those)} change{'s' * (len(those) == 1)} it" if those else ""
+    return sentence(friction + gas + uniform), sentence(friction + uniform)

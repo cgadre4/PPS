@@ -119,6 +119,18 @@ def test_the_window_asks_before_it_closes_over_something(crash):
     assert detached == [1] and app.hook is None
 
 
+def test_energy_is_only_added_up_for_who_looks():
+    app = build_app(SMALL, window_factory=FakeWindow, warm_up=False)
+    app.reader.read = lambda: Input(PointerState(300.0, 200.0), seconds=0.01)
+    looked, app.session.conservation.update = [], lambda engine, now: looked.append(engine)
+    for opened, expected in ((False, 0), (True, 3), (False, 3)):
+        app.app_ui._parts.opened = {"details"} if opened else set()
+        app.app_ui._follow()
+        for _ in range(3):
+            app.frame()
+        assert len(looked) == expected
+
+
 def test_the_app_starts_with_the_configured_cell_sizes():
     app = build_app(dataclasses.replace(SMALL, physics_multiplier=2, render_multiplier=4, fps_cap=0.0),
                     window_factory=FakeWindow)

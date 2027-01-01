@@ -66,7 +66,8 @@ def _session(**state):
     """A session of numbers only. state: those that differ, by the last part of their name."""
     values = {"live_count": 1234567, "sim_time": 12.345, "has_field": True, "sound_speed": (0.0, 0.0), "active": False,
               "crowded": False, "value": 1, "fps": 100.0, "speed": 1.0, "time_scale": 1.0, "fps_cap": 120.0,
-              "label": "Particle mesh", "sigma": 40.0, "cell": TEST_SETTINGS.grid.cell_size, "too_large": "", **state}
+              "label": "Particle mesh", "sigma": 40.0, "cell": TEST_SETTINGS.grid.cell_size, "too_large": "", "left": 0,
+              "measured": True, **state}
     engine = SimpleNamespace(
         live_count=values["live_count"], capacity=lambda: 10 ** 8, sim_time=values["sim_time"], physics_multiplier=2,
         solver=SimpleNamespace(has_field=values["has_field"], has_gas=values["has_field"], label=values["label"],
@@ -77,6 +78,8 @@ def _session(**state):
         editor=SimpleNamespace(crystal_spacing=45.0))
     return SimpleNamespace(engine=engine, fps=values["fps"], speed=values["speed"], settings=TEST_SETTINGS,
                            step_guard=SimpleNamespace(too_large=values["too_large"]),
+                           conservation=SimpleNamespace(energy_text="+0.12 %", momentum_text="friction changes it",
+                                                        left=values["left"], latest=values["measured"]),
                            controls=SimpleNamespace(fps_cap=values["fps_cap"], radius=150.0), param=lambda key: values[key],
                            renderer=SimpleNamespace(picture=TEST_SETTINGS.view), camera=SimpleNamespace(zoom=1.0))
 
@@ -99,6 +102,9 @@ CASES = [
     ("sim_time", {}, "12.35 s", None),
     ("mesh", {}, "2048 x 2048, cell 4 (x2)", {"has_field": False}),
     ("picture", {}, "2880 x 1800 (x1)", None),
+    ("energy", {}, "+0.12 %", {"live_count": 0}),
+    ("momentum", {}, "friction changes it", {"live_count": 0}),
+    ("left", {"left": 12345}, "12,345", {"measured": None}),
     ("crowding", {"crowded": True, "value": 190}, "Dense scene: force divided by 190", {"crowded": True}),
     ("crowding", {"crowded": True, "value": 190}, None, {"crowded": True, "value": 190, "live_count": 0}),
     ("sound_speed", {"active": True, "sound_speed": (30.0, 80.0)}, "Limited by the time step: 30 of 80 units/s",

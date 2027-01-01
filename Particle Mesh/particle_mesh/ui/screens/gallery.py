@@ -51,7 +51,7 @@ def gallery(parts: Parts, places: Places) -> Panel:
             widgets.append(PictureTile(f"scene.{key}", place, parts.action(f"scene.{key}"), partial(picture, key),
                                        partial(note, session, spec)))
         row = Row(Rect(PAD, foot, WIDTH - 2 * PAD, T.CTRL_H))
-        return [*widgets, *(Button(key, row.take(width, T.CTRL_H), parts.action(key)) for key, width in
+        return [*widgets, *(Button(key, row.take(width, T.CTRL_H, gap=8), parts.action(key)) for key, width in
                             (("scene.surprise", 148), ("open", 96), ("save", 80))),
                 Text("hint", row.rest(), "Esc closes this", "label", T.TEXT_3, "r")]
 

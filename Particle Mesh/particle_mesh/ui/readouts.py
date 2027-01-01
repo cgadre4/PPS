@@ -159,6 +159,13 @@ READOUTS: tuple[Readout, ...] = (
     Readout("mesh", "Physics mesh", "Cells of the grid that the forces come from. More of them resolve finer structures",
             _mesh),
     Readout("picture", "Picture", "In pixels, before it is enlarged to the screen", _picture),
+    Readout("energy", "Energy", "Its change since the last edit, in percent of what is in the motion. It should stay the same. "
+            "If something adds or takes energy, that is named instead",
+            lambda s: s.conservation.energy_text if s.engine.live_count else ""),
+    Readout("momentum", "Momentum", "The same for the sum of all momenta",
+            lambda s: s.conservation.momentum_text if s.engine.live_count else ""),
+    Readout("left", "Left the world", "Particles that have left it since the last edit. Nothing comes back from there",
+            lambda s: f"{s.conservation.left:,}" if s.conservation.latest is not None else ""),
     Readout("crowding", "Force", "Many particles share one place. With the full force they would fly apart", _crowding,
             _warning, "Limits"),
     Readout("atoms", "Atoms", "The mesh does not resolve atoms of fewer than 20 cells, and heats them. Larger atoms help, or "
