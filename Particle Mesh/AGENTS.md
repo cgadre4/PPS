@@ -140,7 +140,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `runtime/` | `bootstrap` (the only `ti.init`), `device` (`AsyncCounter`, `Readback`: device values without a wait), `upload_heap` |
 | `kernels/` | the protocols `ParticleKernels` and, for the fused backend, `FusedKernels`; the two backends (`taichi_particles`, `taichi_grid`, `taichi_nbody`; `torch_impl`), the FFT convolution, grid operations, `launch` for every Taichi kernel |
 | `physics/engine.py`, `particles.py` | `SimulationEngine`: parameters, undo states, `step`; `ParticleStore`: the arrays, sorting, parking; `SortSchedule` (`engine.sorting`): when it sorts |
-| `physics/warm_up.py` | what an engine compiles and loads: a first part before its first step, the others one per frame (`App.warming`). They end with the solver that they are for (`engine.warming`), which they would keep alive |
+| `physics/warm_up.py` | what an engine compiles and loads: a first part before its first step, the others one per frame (`App.warming`). They end with the solver that they are for (`engine.warming`), which they would keep alive. After the start the scene stands still until they are through or the user does something (`App.opening`): a script that starts the app and counts steps or seconds has to know that. |
 | `physics/editor.py` | `ParticleEditor` (`engine.editor`): everything that adds or removes some of the particles: `spawn`, `add_points`, `remove_particles`. Tests add disks with `support.add_disk` |
 | `physics/solver.py` | `Solver` and `FieldSolver`: what `engine.solver` can do, and what the views read from `engine.field`; `make_solver`, the only place that knows which solver a setting means. The others ask it: `has_field`, `has_gas`, `parks` (`test_layering.py`) |
 | `physics/solver_switch.py` | `switch`: another solver for the scene that goes on, with its particles, and a strength that lets them move as before. `engine.use_solver` only exchanges the machinery and leaves an empty world; undo uses it, too. Do not keep `engine.solver`, `engine.particles` or `engine.settings`: all three are others afterwards. The app's side is `App._follow_solver` |
@@ -264,9 +264,10 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 ## Known issues
 
 - Nothing of the present picture, brush and gas has run on the Intel Arc. Its path (torch kernels, serial frames) is tested on the desktop only. Frame times were never measured in a visible window.
-- With 1M particles and physics x4 a frame takes 0.4 ms more than it did with ImGui (`33467cc`): there the CPU is the limit. Dragging a slider costs 0.5 to 1.4 ms per frame, and the first change of force makes one frame 8 ms longer (`AUDIT.md` §21).
+- With 1M particles and physics x4 a frame takes 0.4 ms more than it did with ImGui (`33467cc`): there the CPU is the limit. Dragging a slider costs 0.5 to 1.4 ms per frame, and the first change of force makes one frame 5 to 8 ms longer (`AUDIT.md` §21, §23).
 - Scenes of a few 100,000 particles get a little darker far inside (to about 0.7 at zoom 32 for 200,000), because only single dots are left in view.
 - At 16M particles and more with gravity the gas is weaker than asked, because of the time step.
+- An isothermal gas draws a grain of short ridges, like a fingerprint, at rest and in moving disks ("Two galaxies" with 1M). The cause was not looked into.
 - Below about two cells the mesh's force is too weak and its direction a few percent off.
 - The window does not react while kernels are compiled: ~25 s on a machine's first start.
 - What misses its goal is in `AUDIT.md` §21. The ends of §12, §13, §14 and §16 (`../docs/audit-iterations-1-4.md`) list what else was known then, and ideas for more speed.

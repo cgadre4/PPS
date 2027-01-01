@@ -108,7 +108,7 @@ The passes of a step and what differs between devices: AGENTS.md. The CPU does w
 
 ### No stall on first use
 
-`build_app(warm_up=True)` prepares everything a frame can need, because otherwise the first use of gas pressure alone would hold up a frame for 200 ms. Every `warm_up()` below the engine is an iterator of parts, and an item is the name of the part that was just done. The first part is all that the first frames launch, and only that is behind the start card. `App` then does one part per frame, for about 2 s, except while a button is down, a menu is open or something is being typed (`App.warming`). Whatever needs a kernel sooner compiles it itself. A change of the mesh does what is left at once. Another solver ends it, however that change comes about, because a generator that waits holds the old solver and its particles: `engine.warming` refers to it weakly, and `_release_mesh` closes it.
+`build_app(warm_up=True)` prepares everything a frame can need, because otherwise the first use of gas pressure alone would hold up a frame for 200 ms. Every `warm_up()` below the engine is an iterator of parts, and an item is the name of the part that was just done. The first part is all that the first frames launch, and only that is behind the start card. `App` then does one part per frame, for about 1.5 s, except while a button is down, a menu is open or something is being typed (`App.warming`). After the start the scene waits for that (`App.opening`). Whatever needs a kernel sooner compiles it itself. A change of the mesh does what is left at once. Another solver ends it, however that change comes about, because a generator that waits holds the old solver and its particles: `engine.warming` refers to it weakly, and `_release_mesh` closes it.
 - `engine.warm_up()`, or `physics/warm_up.steps(engine)` in parts: the FFT kernels and every specialisation of every particle kernel (`TaichiBackend.warm_up`), or the N-body kernels (`DirectNBodySolver.warm_up`). Also after a change of the mesh, where it finds nothing left to do.
 - `MeshRenderer.warm_up()`: every way to colour the particles, the potential view and the force arrows once, undrawn, because torch loads an operation's code when it is first used. The potential and the arrows also get a small made-up slope: before the first step there is no field, and an empty one skips most of the operations.
 - A new kernel, template argument or view belongs in there. `tests/test_warm_up.py` fails for a kernel it does not know, and for one that is still uncompiled after `warm_up()`.
@@ -212,7 +212,7 @@ With a gas every particle also reads the grid of the pressure, so its place in t
 | 100M, frames 60 to 160 | −0.40 [−1.18, +0.53], 6 of 7 |
 | 100M, frames 160 to 800 | −0.49 [−2.27, +0.62], 5 of 7 |
 
-- The kernel takes 7 s to compile once per machine, and then 0.7 s to load at every start. torch's way stays in `TaichiConvolution.solve` for as long as it is not there.
+- The kernel takes 7 s to compile once per machine, and then 0.7 s to load at every start. It was loaded between two frames at first, with torch's way until then. Now it is loaded before the first picture (§23).
 
 ### Three numbers in a texel, and an atlas without the help
 
@@ -268,7 +268,7 @@ How much longer a frame is while a slider is dragged, than one at rest. 6 runs b
 
 ### The first picture before everything is warm
 
-Preparing every kernel took a second, in front of the first picture. Now `warm_up()` is made of named parts everywhere (§15), and only the first of them is behind the start card.
+Preparing every kernel took a second, in front of the first picture. Now `warm_up()` is made of named parts everywhere (§15), and only the first of them is behind the start card. §23 has what changed later: the kernel of the rows is in that first part, and the scene stands still until the others are through.
 
 | Start to the first picture, warm caches | `b1a01c1` | Now | Difference |
 |---|---|---|---|
@@ -328,7 +328,7 @@ Measured with the finished code on the 8192 mesh and with 1/120 s: the largest c
 - **The smoothing is at least 4.6 world units** (`MIN_SMOOTHING`). With the lower sound speed 2.8 would have been enough for a million particles, but then the pressure needs all 8192² cells: 0.9 ms more per step with an isothermal gas, 2.2 with a polytropic one. It also makes the gas the same on every mesh: the 2048 one gives the numbers above within 2 points.
 - **More than a million particles.** With 0.25 at every count the start scene kept only 99.0 % at 4M and 96.1 % at 16M: everything moves faster there, so more happens in six seconds. The sound speed is now multiplied by `(1M / N)^(1/6)` above a million (`registry.calmer`): 0.79 at 4M, 0.63 at 16M, 0.46 at 100M. The balanced scenes divide by it, because their size depends on it.
 - **The sheet at other counts.** At 200k it has hardly begun to fall after 1.5 s, and the gas changes that by 1.1 to 1.4 %, which **misses** the 5 %. At 4M and 16M it has fallen through itself by then, and the gas changes it by 19 to 38 %.
-- A polytropic gas whose reference follows it has no size of its own, like an isothermal one. The star of "Gas under gravity" is balanced at the start with the jet counted in, and the jet is as dense as it has to be for the star not to swell (`STAR_DENSITY`). Over 6 s the scene loses 2.3 to 2.6 %, it was 1.4 %.
+- A polytropic gas whose reference follows it has no size of its own, like an isothermal one. The star of "Gas under gravity" is balanced at the start with the jet counted in, and the jet is as dense as it has to be for the star not to swell (`STAR_DENSITY`). Over 6 s the scene loses 2.3 to 2.6 %, it was 1.4 %. After 10 s it was an even fog, so the star is colder now (§23).
 - **The time of a frame** of the whole app against `b1a01c1`, median of 7 pairs: 1M isothermal 10.9 -> 9.8 ms and polytropic 11.5 -> 10.1, 16M isothermal 11.4 -> 10.9 (its pairs spread widely), 100M isothermal 26.4 -> 24.9.
 
 ### Undo for settings
@@ -470,7 +470,7 @@ Twelve scenes and ten tools, offscreen at 1280x720, 1920x1080 and 3840x2160. Wha
 - **Scenes of a fixed size** (crystal, melting block, star with a jet) reached under the cards in small windows. `SceneSpec.takes` tells the start view how much room they need.
 - **Two blobs on springs** began with a bright line across each. Their orbit speeds came from a field with the pull of the other blob in it, and jumped to 0 where that is stronger. Now each turns as the springs alone ask for, and its side towards the other one more slowly.
 - **Colours.** A scene without a palette kept the one of the scene before. It gets the last one that the user chose.
-- **Left as it is:** particles at rest under a gas show a grain like a fingerprint.
+- **Left as it is:** particles under an isothermal gas show a grain like a fingerprint, at rest and in the moving disks of "Two galaxies".
 
 ## 20. Cards as a whole, files, settings and colours (2027-01-01)
 
@@ -620,3 +620,56 @@ One of the four failed, for a reason of its own: Space pauses only if it is let 
 ### Left for the next iteration
 
 Its forces and tools need a value for the edge of the world in `Push`, a place to change velocities before the pass over the particles, and potentials that have no field on the mesh. None of these was made in advance: their shape depends on what will use them.
+
+## 23. The start, the gas scene and the words (2027-01-01)
+
+A third review looked at speed and at the picture. Times: RTX 5090, 8192 mesh, 4K, offscreen, `c4045a2` against this version in alternating processes, while other programs ran.
+
+### The start no longer jerks
+
+The first picture came early, then one frame took 0.7 s for the kernel of the rows, and the scene jerked at 10 FPS for two seconds. That kernel is loaded behind the start card now, and the time of the scene begins when everything else is prepared, or as soon as the user presses a key or a button. Seven rounds, 1M, medians. One round before them was for warming up and is left out; there the new version was 0.25 s slower than `b1a01c1`.
+
+| | `b1a01c1` | `c4045a2` | Now |
+|---|---|---|---|
+| start to the first picture | 5.46 s | 4.54 s | 5.04 s |
+| start until every frame is short | not measured | 6.93 s | 6.64 s |
+| frames above 15 ms while the scene moves | not measured | 27 to 30, the longest 0.65 to 0.81 s | none |
+| longest frame while it stands | | | 0.15 to 0.17 s |
+
+- Against `b1a01c1` the first picture comes 0.30 s earlier (the median of the pairs, −0.92 to +0.33, 5 of 7), and 0.63 s later than in `c4045a2`. The goal of 5.0 s is missed by a little.
+- Until every frame is short it takes 0.10 s less than in `c4045a2` by the median of the pairs, 5 of 7: as good as nothing. The gain is that the scene does not jerk.
+- A change from the exact forces to a mesh that has not been used yet blocks for 2.1 s instead of 1.4, and the frame of 0.66 s after it is gone: the longest is 0.16 s (3 runs each). The scene goes on there meanwhile.
+
+### The budget of the cards
+
+The first change of force let the interface work for 8 ms in one frame, although it has 2. Giving the widgets their places did not count, a new layout was handed over in the frame that had just painted its last piece, and the messages got the whole budget again. Now all of it counts. Seven pairs:
+
+| Slowest of the next 45 frames | before | now | difference |
+|---|---|---|---|
+| first change, the interface alone | 8.24 ms | 5.19 ms | −3.19 ms, 6 of 7 |
+| first change, whole frame over the median | +6.34 ms | +5.35 ms | −0.91 ms, 4 of 7: not proven |
+| later changes, the interface alone | 5.60 ms | 4.94 ms | −0.73 ms, 7 of 7 |
+| later changes, whole frame over the median | +4.48 ms | +4.49 ms | none |
+
+The goal of +4.5 ms for the first change is still missed.
+
+**Tried and dropped, because nothing came of it:**
+
+- Messages that only move when the cards are hidden, instead of being painted anew: −0.07 ms [−2.3, +1.0] in the slowest frame with a message, 4 of 7 pairs.
+- Asking all cards in one of 12 frames instead of 4 while nobody does anything: −0.03 ms in the median and −0.01 in the mean with 1M and physics x4, 8 of 14 blocks.
+- Smaller pieces of a layout: the one that takes 2 ms at 4K is the upper edge of a card with the shadow of its neighbour, whatever its height. Plain ones take 0.2 to 0.4 ms.
+
+### Gas under gravity
+
+The star was in balance, but the reference density of a polytropic gas follows the gas, so what the jet heated grew without end. After 10 s it filled the window evenly and was dark, with 16 % of the particles gone. Now the sound speed is 0.67 of what balances it (`STAR_COLD`): star and jet fall together first and throw out shells around a bright core. The star is smaller (`STAR_RADIUS`), which brings the camera closer, and moves against the jet, so that their centre stays in the middle.
+
+At 1920×1080 with 4M the 99th percentile of the brightness, in linear light, is 0.39 to 0.63 from 1.5 to 30 s (it was 0.11 to 0.16 from 6 s on), and no particle leaves. At 1280×720 with 4M and at 4K with 16M it is 0.43 to 0.63. Drag was tried, too: with 0.1 per second the gas shrinks to a dot within 30 s.
+
+### Words and menus
+
+- The menu behind the three dots shows all of its rows where the window has room. It hid the last three, Quit among them. Where it has to scroll it ends in the middle of a row. A row that says what it does next ("Hide the panels") has no tick.
+- Choosing a scene says nothing while its card shows the name. What came of opening a file or of another solver takes the place of its announcement. A picture says its folder, not the whole path. No text on the screen names `config.json` or a key of it any more.
+
+### Tests
+
+3,401 passed and 5 skipped on the default profile (56 to 76 s, and 101 s when the computer was busiest), 3,392 and 14 on the `xpu` profile. The action tests found nothing, but `test_they_end_in_time` failed in two of three runs: 172, 177 and 157 s, with a limit of 170. Two runs of `c4045a2` in between took 184 and 170 s, and the first of them failed, too. So it is the busy computer and not this change. The limit stays as it is.
