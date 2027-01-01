@@ -221,14 +221,15 @@ class Panel:
         elif self._bar:
             self._bar.panel = self._bar = None
 
-    def paint_some(self, deadline: float = math.inf) -> bool:
-        """Paints the widgets that are not painted yet, until time.perf_counter() is past the deadline. Whether it had
-        to stop before the last one."""
+    def paint_some(self, deadline: float = math.inf, least: int = 0) -> bool:
+        """Paints the widgets that are not painted yet, until time.perf_counter() is past the deadline, but so many at
+        least. Whether it had to stop before the last one."""
         for widget in self.widgets:
             if widget.shown is None:
-                if time.perf_counter() > deadline:
+                if least <= 0 and time.perf_counter() > deadline:
                     return True
                 self._draw(widget)
+                least -= 1
         return False
 
     @property

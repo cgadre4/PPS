@@ -92,20 +92,23 @@ class Surface:
 
     def settle(self, budget: float = math.inf) -> bool:
         """Brings the image up to date with the list of panels: which there are, where, in what order, which are hidden.
-        False: this call has used up its budget, in seconds, and there is more to do."""
+        False: this call has used up its budget, in seconds, and there is more to do. With any budget at all something
+        gets done, however slow the computer is."""
         self.lay_out()
         wanted = {id(p): p for p in self.panels if p.visible}
         deadline = time.perf_counter() + budget
         for panel in wanted.values():
-            if panel.paint_some(deadline):
+            if panel.paint_some(deadline, least=int(budget > 0.0)):
                 return False
         fits = [i for i, (p, box) in self._shown.items() if wanted.get(i) is p and p.box == box and p.attached]
         if not list(self._shown) == list(wanted) == fits:
             self._change(wanted, fits)
         while self._unlaid:
-            if time.perf_counter() > deadline:
+            if budget <= 0.0:
                 return False
             self._compose(self._unlaid.pop(0))
+            if self._unlaid and time.perf_counter() > deadline:
+                return False
         return True
 
     def _change(self, wanted: dict[int, Panel], fits: list[int]) -> None:

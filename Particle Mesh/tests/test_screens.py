@@ -239,6 +239,7 @@ def test_no_card_lies_on_another_and_no_text_is_cut(interface, monkeypatch, solv
     engine, window = ui.session.engine, ui.ui.window
     monkeypatch.setattr(engine, "crowding", SimpleNamespace(value=16, reset=lambda: None))
     monkeypatch.setattr(engine, "sigma", 40.0)                          # and every other note
+    monkeypatch.setattr(engine, "precompute_kernel", lambda: None)      # nothing moves
     ui.session.step_guard = SimpleNamespace(too_large=TOO_LARGE)
     for potential, tool in itertools.product(registry.POTENTIALS, TOOLS):
         engine.set_potential(potential)
@@ -544,14 +545,15 @@ def test_the_help(interface):
 def test_the_gallery_fits_every_window(interface, solver, size, factor):
     ui = interface(solver, size, factor)
     ui.session.controls.page = "gallery"
-    draw(ui)
+    ui._follow_page()
     panel = ui.ui.floating.overlay.panel
+    panel.refresh()
     assert panel.rect.fitted(ui.ui.window.inset(8)) == panel.rect and _cut(panel, ui.ui.scale) == []
     for a, b in itertools.combinations(panel.widgets, 2):
         assert not a.rect.overlaps(b.rect), (a.key, b.key)
     for choice in panel.get("count").options:
         choice.run()
-        draw(ui)
+        panel.refresh()
         assert _cut(panel, ui.ui.scale) == []
 
 

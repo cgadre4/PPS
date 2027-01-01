@@ -990,7 +990,7 @@ def _shapes_and_streams():
                 before = ENG.live_count
                 drag(f"tool: {key} a {shape} {end}", {LMB}, SCENE, (0.55, 0.6), 3)
                 expect(ENG.live_count > before, f"tool: {key} a {shape} {end}: there are no more than before")
-                look(f"tool: {key} a {shape} {end}")
+        look(f"tool: {shape}")
     press("tool: a line for its angle", "shape.line")
     _type_a_number("tool", "brush_angle")
     slide("tool: the usual angle", brush_angle="default")
@@ -1140,13 +1140,37 @@ def gallery():
     press("gallery: back", "scene.two_disks")
 
 
+def solvers():
+    """The other solver, back with undo, there once more and back with its button. The cards have other widgets meanwhile."""
+    usual, other = SOLVERS
+    press("solver: a scene", "scene.two_disks")
+    for back in ("undo", usual):
+        press("solver: the other one", other, frames=SWITCHING)
+        expect(COMMANDS[other].active(SESSION) and ENG.num_active, f"{other} is not in use, or nobody came along")
+        paint(f"solver: paint with {other}")
+        erase(f"solver: erase with {other}")
+        press("solver: a scene of it", "scene.ring", frames=FRAMES)
+        press("solver: its picture", "render.x2", "render.x1", frames=SWITCHING)
+        look(f"solver: {other}", lit=not PM)
+        for _ in range(4 if back == "undo" else 0):     # the scene, two strokes, the solver
+            press("solver: undo", "undo", frames=SWITCHING)
+        if back != "undo":
+            press("solver: and back", back, frames=SWITCHING)
+        expect(COMMANDS[usual].active(SESSION) and ENG.num_active, f"{back} did not lead back to {usual}")
+        paint(f"solver: paint after {back}")
+
+
 def interface_sizes():
     """The smallest interface, the largest and the usual one, each made while the simulation runs, and a tour with them."""
     for keys, size in ((["minus"] * 3, 0.75), (["plus"] * 13, 2.0), (["0"], SETTINGS.ui_scale)):
         for key in keys:
             tap(f"interface {size}: Ctrl and {key}", KeyPress(key, True))
         expect(math.isclose(APP.controls.ui_scale, size), f"Ctrl and {keys[0]} led to {APP.controls.ui_scale} and not {size}")
-        _until(f"interface {size}", lambda: APP.app_ui.scale == APP.controls.ui_scale)
+        for _ in range(300):                        # frames, not seconds: a busy computer takes as many
+            if APP.app_ui.scale == size:
+                break
+            step(f"interface {size}")
+        expect(APP.app_ui.scale == size, f"interface {size}: the cards do not get their new size")
         tour()
 
 

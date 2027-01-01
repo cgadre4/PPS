@@ -505,6 +505,16 @@ def test_a_change_just_before_a_card_is_hidden_is_told():
     assert not old.dirty
 
 
+def test_something_is_painted_in_every_frame_of_a_slow_computer():
+    """Or a card that is new would never come while other programs are busy. Without any budget it has to wait."""
+    surface = Surface("cards", 260, 170, 1.0)
+    lines = [Text(str(i), Rect(8, 8 + 12 * i, 80, 12), "Words") for i in range(5)]
+    surface.panels = [Panel("new", Rect(20, 20, 180, 100), lines)]
+    assert not any(surface.settle(0.0) for _ in range(20))
+    calls = next(i for i in range(20) if surface.settle(1e-12))
+    assert calls >= 4 and surface.take()
+
+
 def crossing_cards():
     surface = Surface("cards", 260, 170, 1.0)
     surface.panels = [Panel("low", Rect(20, 20, 180, 80), [Slider("s", Rect(16, 20, 148, 44), value())]),
