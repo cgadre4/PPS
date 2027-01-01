@@ -60,7 +60,7 @@ def view_card(parts: Parts, places: Places) -> Panel:
             widgets.append(Segmented("view", row.take(row.rect.w - icons - 12, T.CTRL_H, gap=12),
                                      parts.options(("view_density", "view_potential"))))
         row.gap = 1
-        widgets += icon_buttons(row, parts.action("help"), parts.action("toggle_panel"), more)
+        widgets += icon_buttons(row, parts.action("help"), parts.action("toggle_settings"), more)
         panel.place(places.top_right(row.x + 7))
         return widgets
 

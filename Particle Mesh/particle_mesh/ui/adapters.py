@@ -130,7 +130,9 @@ ICONS: Mapping[str, str] = MappingProxyType({
     "play_pause": "pause", "single_step": "step", "undo": "undo", "redo": "redo", "clear": "trash", "restart": "restart",
     "view_density": "density", "view_potential": "potential", "arrows": "arrows", "color_by_next": "eye",
     "palette_previous": "palette", "palette_next": "palette", "fit": "fit", "zoom_in": "plus", "zoom_out": "minus",
-    "image.browse": "image", "toggle_panel": "panel", "help": "help", "cancel": "close", "quit": "quit",
+    "save": "save", "save_as": "save", "open": "open", "picture.scene": "camera", "picture.window": "camera",
+    "image.browse": "image", "toggle_panel": "panel", "toggle_settings": "panel", "help": "help", "cancel": "close",
+    "quit": "quit",
     "scene.gallery": "galaxies", "scene.surprise": "dice", "scene.again": "restart",
     **{f"potential.{key}": potential.icon for key, potential in POTENTIALS.items()},
     **{f"tool.{key}": tool.icon for key, tool in TOOLS.items()},
@@ -141,7 +143,8 @@ ICONS: Mapping[str, str] = MappingProxyType({
 
 # The icon and the name of a switch whose button shows what the next press does, while it is on
 WHILE_ACTIVE: Mapping[str, tuple[str, str]] = MappingProxyType({
-    "play_pause": ("play", "Go on"), "toggle_panel": ("panel", "Hide the panels")})
+    "play_pause": ("play", "Go on"), "toggle_panel": ("panel", "Hide the panels"),
+    "toggle_settings": ("panel", "Hide the settings")})
 
 
 class CommandAction:

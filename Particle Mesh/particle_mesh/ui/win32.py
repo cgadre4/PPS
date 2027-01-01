@@ -1,12 +1,12 @@
 """
 Input that GGUI does not report, straight from the Windows message loop: the mouse wheel, every key press with its
-modifiers and repeats, typed text, and that the window has lost the focus. Taichi 1.7 GGUI (ti.ui.Window) only knows
-letters, arrows, Esc, Tab, Return, Backspace, Space and the modifiers, as keys that are down or not.
+modifiers and repeats, typed text, that the window has lost the focus and that it is to be closed. Taichi 1.7 GGUI
+(ti.ui.Window) only knows letters, arrows, Esc, Tab, Return, Backspace, Space and the modifiers, as keys that are down or not.
 
-The window procedure of the GGUI (GLFW) window is subclassed (comctl32 SetWindowSubclass), and every message is still
-passed on to GLFW. The hook runs on the thread that pumps the window's messages (the main thread, inside
-GGUI's event polling), so it only takes notes; ui.input reads them once per frame. Elsewhere, or if the window cannot be
-found, attach() returns None, and ui.input makes do with what GGUI reports. The file dialogs are here, too.
+The window procedure of the GGUI (GLFW) window is subclassed (comctl32 SetWindowSubclass), and every message but the one
+that closes the window is still passed on to GLFW. The hook runs on the thread that pumps the window's messages (the main
+thread, inside GGUI's event polling), so it only takes notes; ui.input and the app read them once per frame. Elsewhere, or if
+the window cannot be found, attach() returns None, and ui.input makes do with what GGUI reports. The file dialogs are here, too.
 """
 import atexit
 import ctypes
@@ -20,6 +20,7 @@ from particle_mesh.ui.kit.events import KeyPress
 
 WM_SETFOCUS = 0x0007
 WM_KILLFOCUS = 0x0008
+WM_CLOSE = 0x0010
 WM_KEYDOWN = 0x0100
 WM_CHAR = 0x0102
 WM_MOUSEWHEEL = 0x020A
@@ -52,7 +53,7 @@ class WindowHook:
         self._notches = 0.0
         self._keys = []
         self._text = ""
-        self._focused, self._lost_focus = True, False
+        self._focused, self._lost_focus, self._closes = True, False, False
         self._attached = False
         comctl = ctypes.WinDLL("comctl32")
         lresult = ctypes.c_ssize_t
@@ -86,6 +87,11 @@ class WindowHook:
         elif msg in (WM_SETFOCUS, WM_KILLFOCUS):
             self._focused = msg == WM_SETFOCUS
             self._lost_focus |= not self._focused
+        elif msg == WM_CLOSE:
+            # There is no time limit: this runs where the frames do, so it could not help a program that hangs, and after a
+            # long frame it would close without a question. Windows offers to end a window that does not answer
+            self._closes = True
+            return 0
         elif msg == WM_NCDESTROY:
             self.detach()
         return self._default(hwnd, msg, wparam, lparam)
@@ -130,6 +136,11 @@ class WindowHook:
         """Whether the user has gone to another window. GLFW lets go of all keys and buttons then."""
         lost, self._lost_focus = self._lost_focus, False
         return lost
+
+    def take_close(self) -> bool:
+        """Whether the user wants the window closed. Nothing else does it while this hook is attached."""
+        closes, self._closes = self._closes, False
+        return closes
 
     def take_text(self) -> str:
         """The characters that were typed, as the keyboard layout has them."""

@@ -140,7 +140,8 @@ class Scene:
         controls.ui_open = not controls.ui_open
         notices.say("There is something to tell")
         self.now += 1.0
-        self.app_ui.pointer(PointerState(*self.app_ui.ui.find("toggle_panel").centre(), time=self.now), True)
+        button = self.app_ui.ui.find("more") if self.app_ui.ui.cards.is_open else self.app_ui.ui.find("toggle_panel")
+        self.app_ui.pointer(PointerState(*button.centre(), time=self.now), True)
         self.app_ui.draw(self.interface, self.now)
         self.now += 0.02
         self.app_ui.pointer(PointerState(0.0, 0.0, time=self.now), True)

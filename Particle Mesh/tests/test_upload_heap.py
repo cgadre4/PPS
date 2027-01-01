@@ -194,7 +194,7 @@ def test_the_app_releases_it_however_it_ends(hold_with, crash):
     vulkan = FakeVulkan()
     app = App.__new__(App)
     app.upload_heap = hold_with(vulkan)
-    app.controls, app.memory = SimpleNamespace(fps_cap=0.0), None
+    app.controls, app.memory, app.hook = SimpleNamespace(fps_cap=0.0), None, None
     app.window, finished = SimpleNamespace(running=True), []
     app.session = SimpleNamespace(store=SimpleNamespace(finish=finished.append))
 

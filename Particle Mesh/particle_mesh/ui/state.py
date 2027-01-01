@@ -41,7 +41,8 @@ class Controls:
     whirl: str = "left"     # which way round the swirl turns: "left" or "right"
     grab: str = "drag"      # what the hand does to what it holds: "drag" or "calm", of physics.force_tools.FORCE_TOOLS
     start_turning: bool = False     # a picture gets orbit speeds about its middle, if the potential has orbits
-    ui_open: bool = True    # panel visible
+    ui_open: bool = True    # all cards are there
+    settings_open: bool = True      # the one with the settings among them
     ui_scale: float = 1.0   # how large the panels are, relative to what suits the window
     page: str = ""          # what lies over everything: a key of ui.app_ui.PAGES, or "": nothing
     scene_count: int = 0    # particles of the next scene, one of scene_table.COUNTS; 0: what suits it

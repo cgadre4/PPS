@@ -163,8 +163,9 @@ class AppUi:
         ui, scale = self.ui, self.ui.scale
         if not self.session.controls.ui_open:
             return 0.0, 0.0, float(ui.width), float(ui.height)
+        right = self.inspector.rect.x - GAP if self.session.controls.settings_open else ui.window.right
         return ((self.tool_rail.rect.right + GAP) * scale, ui.height - (self.options.bar.rect.y - GAP) * scale,
-                (self.inspector.rect.x - GAP) * scale, ui.height - (self.scene_card.rect.bottom + GAP) * scale)
+                right * scale, ui.height - (self.scene_card.rect.bottom + GAP) * scale)
 
     def _resting(self) -> bool:
         """See PaintSchedule."""
@@ -176,6 +177,7 @@ class AppUi:
         """Shows the cards that belong to the state of the session."""
         session, opened = self.session, self._parts.opened
         self.ui.cards.open(session.controls.ui_open)
+        self.inspector.visible = session.controls.settings_open
         self.options.bar.refresh()              # what is left for the card depends on it
         self.options.card.visible = "options" in opened and self.options.has_more
         alone = self._parts.one_at_a_time and self.options.card.visible

@@ -170,6 +170,22 @@ def test_reset_and_undo_of_the_reset(session):
     assert settings_of(session) == now
 
 
+def test_reset_of_one_section(session):
+    for key, value in OTHER.items():
+        session.edits.apply(key, value)
+    changed, usual = settings_of(session), session.edits.usual()
+    assert f"Contrast {session.edits.text('contrast', usual['contrast'])}" in session.edits.usual_texts("look")
+    session.reset_section("look", "Appearance")
+    now = settings_of(session)
+    assert {key for key in now if now[key] != changed[key]} == set(SECTIONS["look"](session))
+    assert not session.edits.differs("look") and session.edits.usual_texts("look") == "" and session.edits.differs("force")
+    assert session.notices.current.text == "Appearance: as in config.json" and depths(session.history) == (1, 0)
+    session.reset_section("look", "Appearance")
+    assert depths(session.history) == (1, 0)                # there was nothing to do
+    session.undo()
+    assert settings_of(session) == changed and session.notices.current.text == "Undone: Appearance"
+
+
 def test_every_section_has_the_settings_of_the_inspector(session):
     assert {"exposure", "contrast", "gravity", "sigma", "gas", "palette"} <= session.edits.undone
     assert not {"brush_radius", "time_scale", "spawn_velocity", "fps_cap", "camera"} & session.edits.undone

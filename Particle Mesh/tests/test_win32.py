@@ -84,6 +84,25 @@ def test_hook_passes_every_message_on(hwnd):
 
 
 @windows_only
+def test_closing_the_window_is_for_the_program_to_do():
+    """However long the last frame was. Once the hook is gone the window closes as any other."""
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32")
+    user32.IsWindow.restype = wintypes.BOOL
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.IsWindow.argtypes = [wintypes.HWND]
+    h = user32.CreateWindowExW(0, "STATIC", TITLE + " 3", 0, 0, 0, 8, 8, None, None, None, None)
+    hook = WH.attach(TITLE + " 3")
+    assert not hook.take_close()
+    for _ in range(2):
+        assert _send(h, WH.WM_CLOSE) == 0
+        assert hook.take_close() and not hook.take_close() and user32.IsWindow(h)
+    hook.detach()
+    _send(h, WH.WM_CLOSE)
+    assert not hook.take_close() and not user32.IsWindow(h)
+
+
+@windows_only
 def test_hook_detaches_when_the_window_is_destroyed():
     from ctypes import wintypes
     user32 = ctypes.WinDLL("user32")

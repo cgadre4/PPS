@@ -89,6 +89,36 @@ def test_the_program_itself_has_the_real_dialogs_and_folders(monkeypatch, tmp_pa
     assert _modules_that_name("DIALOGS") == {"particle_mesh.app", "particle_mesh.ui.win32"}
 
 
+@pytest.mark.parametrize("crash", [False, True])
+def test_the_window_asks_before_it_closes_over_something(crash):
+    """Also after a frame of 20 s. When the program is over, or has crashed, nobody asks any more."""
+    app = build_app(SMALL, window_factory=FakeWindow, warm_up=False)
+    now, closes, detached, session = [0.0], [], [], app.session
+    session.clock = session.notices._clock = lambda: now[0]
+    app.reader.read = lambda: Input(PointerState(300.0, 200.0), seconds=0.01)
+    app.hook = SimpleNamespace(take_close=lambda: closes.pop() if closes else False, detach=lambda: detached.append(1))
+    app.window.running = session.edited = True
+
+    def frame(seconds, close=True):
+        now[0] += seconds
+        closes[:] = [close]
+        app.frame()
+        return app.window.running
+    assert frame(0.01, close=False) and not session.notices.current.text.startswith("This scene")
+    assert frame(20.0) and "Quit again to close it" in session.notices.current.text
+    assert frame(20.0), "the question was long ago"
+    if crash:
+        def broken():
+            raise RuntimeError
+        app.frame = broken
+        with pytest.raises(RuntimeError):
+            app.run()
+    else:
+        assert not frame(1.0)
+        app.run()
+    assert detached == [1] and app.hook is None
+
+
 def test_the_app_starts_with_the_configured_cell_sizes():
     app = build_app(dataclasses.replace(SMALL, physics_multiplier=2, render_multiplier=4, fps_cap=0.0),
                     window_factory=FakeWindow)

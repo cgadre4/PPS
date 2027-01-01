@@ -17,6 +17,7 @@ from particle_mesh.ui import commands
 from particle_mesh.ui.adapters import CommandAction, ParamValue
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.commands import COMMANDS
+from particle_mesh.ui.edits import SECTIONS
 from particle_mesh.ui.kit import fonts
 from particle_mesh.ui.kit.cards import HIDDEN_TURNS, TURNS
 from particle_mesh.ui.kit.events import KeyPress, PointerState
@@ -37,7 +38,7 @@ SIZES = [((3840, 2160), 1.0), ((2880, 1800), 1.0), ((2560, 1440), 1.0), ((1920, 
          ((3840, 2160), 2.0), ((2880, 1800), 2.0)]
 SOLVERS = "pm", "nbody"
 # What belongs to the user interface alone: it opens something, and is in no table
-OWN = {"more", "status", "options.more", "options.menu"}
+OWN = {"more", "status", "options.more", "options.menu", *(f"{section}.reset" for section in SECTIONS)}
 LEGEND = Legend("Density", "per px at zoom 1", 1.0, 87.0, "log")
 
 
@@ -432,7 +433,7 @@ def test_the_panels_follow_the_session(interface):
     press(ui, "tool.erase")
     draw(ui)
     assert session.controls.tool == "erase" and ui.ui.find("options.name").text == "Erase"
-    press(ui, "toggle_panel")
+    commands.run(session, "toggle_panel")                       # by its key
     assert {panel.name for panel in follow(ui)} == {"bare toggle_panel", "bare tool", "bare legend"}
     session.controls.tool = "move"                              # by its key
     draw(ui)
@@ -445,6 +446,38 @@ def test_the_panels_follow_the_session(interface):
     press(ui, "toggle_panel")
     draw(ui)
     assert ui.ui.find("options.name").text == "Paint"
+
+
+def test_the_settings_go_by_themselves_and_leave_their_place(interface):
+    ui = interface()
+    draw(ui)
+    left, bottom, right, top = ui.free_area()
+    press(ui, "toggle_settings")
+    others = {panel.name for panel in follow(ui)}
+    assert "inspector" not in others and {"view", "options", "status", "tools"} <= others
+    assert ui.free_area()[2] == ui.ui.width > right and ui.free_area()[:2] == (left, bottom) and not ui.inspector.visible
+    press(ui, "toggle_settings")
+    assert "inspector" in {panel.name for panel in follow(ui)} and ui.free_area() == (left, bottom, right, top)
+
+
+def test_a_section_that_was_changed_has_a_sign_that_takes_it_back(interface):
+    ui = interface()
+    session = ui.session
+    session.edits.reset()                                       # the engine is not fresh
+    draw(ui)
+    signs = {section: ui.inspector.get(f"{section}.reset") for section in ("force", "gas", "field", "look")}
+    assert ui.inspector.get("resolution.reset") is None and not any(sign.action.active() for sign in signs.values())
+    x, y = signs["look"].rect.centre
+    at = ui.inspector.rect.x + x, ui.inspector.rect.y + y - ui.inspector.scroll
+    assert ui.inspector.widget_at(*at).key == "look"            # that is the header's, as long as there is no sign
+    session.set_param("contrast", 2.0)
+    draw(ui)
+    assert ui.inspector.widget_at(*at) is signs["look"] and "Contrast" in signs["look"].tip().help
+    assert not signs["force"].action.active()
+    press(ui, "look.reset")
+    draw(ui)
+    assert session.param("contrast") == session.settings.param("contrast").default and ui.inspector.is_open("look")
+    assert ui.inspector.widget_at(*at).key == "look" and session.can_undo
 
 
 def test_the_cards_take_turns_while_nothing_is_done(interface, monkeypatch):

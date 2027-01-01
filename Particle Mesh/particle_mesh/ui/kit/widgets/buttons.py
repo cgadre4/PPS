@@ -105,6 +105,26 @@ class IconButton(Pressable):
         c.icon(*self.rect.centre, self.action.icon, self.icon_size, color)
 
 
+class Sign(IconButton):
+    """A small IconButton that is only there while its action is active."""
+
+    def _shows(self) -> bool:
+        return self.action.active()
+
+    def hit(self, x: float, y: float) -> bool:
+        return self._shows() and super().hit(x, y)
+
+    def enabled(self) -> bool:
+        return self._shows()
+
+    def _face(self) -> tuple[T.Color | None, T.Color]:
+        return T.FILL_3 if self.pressed else T.FILL_2 if self.hover else None, T.TEXT if self.hover else T.TEXT_3
+
+    def draw(self, c: Ctx) -> None:
+        if self._shows():
+            super().draw(c)
+
+
 class ToolButton(IconButton):
     """An IconButton with its number key in the corner."""
 
@@ -165,10 +185,11 @@ class SectionHeader(Widget):
     """The title of a section of a panel. A press folds or unfolds it: the panel is laid out again (Panel.is_open)."""
     interactive = True
 
-    def __init__(self, key: str, rect: Rect, title: str, note: str | Callable[[], str] = ""):
-        """note: a few words at the right end, such as the state of what is folded away."""
+    def __init__(self, key: str, rect: Rect, title: str, note: str | Callable[[], str] = "", taken: float = 0.0):
+        """note: a few words at the right end, such as the state of what is folded away. taken: so much room after the
+        title is for another widget."""
         super().__init__(key, rect)
-        self.title, self.note = title, note
+        self.title, self.note, self.taken = title, note, taken
 
     def _note(self) -> str:
         return self.note() if callable(self.note) else self.note
@@ -183,7 +204,7 @@ class SectionHeader(Widget):
         x, y, w, h = self.rect
         cy, note, lit = y + h / 2, self._note(), self.hover or self.pressed
         n = c.text(x + w - 24, cy, note, "label", T.TEXT_3, "r", room=w / 2) if note else 0
-        c.text(x, cy, self.title, "strong", T.TEXT, room=w - n - 34)
+        c.text(x, cy, self.title, "strong", T.TEXT, room=w - n - 34 - self.taken)
         icon = "chevron" if self.panel.is_open(self.key) else "chevron-right"
         c.icon(x + w - 8, cy, icon, 16, T.TEXT if lit else T.TEXT_3, 2)
 

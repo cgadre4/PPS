@@ -173,8 +173,8 @@ def test_every_frame_of_a_change_is_one_mixture(interface, motion):  # noqa: F81
         session.engine.set_potential("lennard_jones")
     for _ in range(40):
         draw()
-    buttons = [panel.get("toggle_panel").centre() for panel in (*ui.ui.panels, *ui.ui.cards.bare.panels)
-               if panel.get("toggle_panel")]
+    buttons = [found.centre() for panel in (*ui.ui.panels, *ui.ui.cards.bare.panels)
+               if (found := panel.get("toggle_settings") or panel.get("toggle_panel"))]
     assert len(buttons) == 2
     assert ROOM < 352 * 700 * ui.ui.scale ** 2, "the settings do not fit into one frame"
     for name, change, layouts in (("hide", lambda: setattr(session.controls, "ui_open", False), 0),

@@ -221,18 +221,24 @@ class Edits:
         """Whether a setting of this section of the inspector (SECTIONS) is not what config.json says."""
         return bool(self._different(SECTIONS[section](self._session)))
 
-    def reset(self) -> bool:
-        """All settings back to what config.json says, as one change. Not the force, the scene or the view. Returns whether
-        there was anything to do."""
+    def usual_texts(self, section: str) -> str:
+        """What reset(section) would change, and to what: for the user to read."""
+        usual = self._different(SECTIONS[section](self._session))
+        return ", ".join(f"{self.name(key)} {self.text(key, value)}" for key, value in usual.items())
+
+    def reset(self, section: str | None = None, label: str = "all settings") -> bool:
+        """All settings back to what config.json says, or those of a section, as one change called `label`. Not the force, the
+        scene or the view. Returns whether there was anything to do."""
         self._session.finish_change()
         self.end_change()
-        usual = self._different(key for key in self.keys if key not in _OF_THE_SCENE)
+        usual = self._different([key for key in self.keys if key not in _OF_THE_SCENE] if section is None else
+                                SECTIONS[section](self._session))
         if not usual:
             return False
         before = {key: self.read(key) for key in usual}
         for key, value in usual.items():
             self.apply(key, value)
-        self._session.history.record_change("all settings", before, usual)
+        self._session.history.record_change(label, before, usual)
         return True
 
 

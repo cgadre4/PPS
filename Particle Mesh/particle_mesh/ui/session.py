@@ -358,6 +358,11 @@ class Session:
         """All of them, as config.json says. The scene stays as it is."""
         self.notices.say("All settings are as in config.json" if self.edits.reset() else "All settings are as they were")
 
+    def reset_section(self, section: str, title: str) -> None:
+        """The settings of one section of the inspector (edits.SECTIONS), as config.json says. title: what it is called."""
+        if self.edits.reset(section, title):
+            self.notices.say(f"{title}: as in config.json")
+
     def change_speed(self, faster: bool) -> None:
         """The next time scale of playback.SPEEDS, as far as the configured range goes."""
         speed = next_speed(self.param("time_scale"), faster)
@@ -371,8 +376,12 @@ class Session:
             raise ValueError(f"FPS cap {cap!r}: use one of {self.fps_caps}")
         self.controls.fps_cap = cap
 
+    def toggle_settings(self) -> None:
+        """Hide the card of the settings, or show it again. The scene has its place meanwhile."""
+        self.controls.settings_open = not self.controls.settings_open
+
     def toggle_panels(self) -> None:
-        """Hide the panels, or show them again. How to get them back is said once."""
+        """Hide all cards, or show them again. How to get them back is said once."""
         self.controls.ui_open = not self.controls.ui_open
         if self.controls.ui_open:
             self.notices.withdraw(HOW_TO_RETURN)

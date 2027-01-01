@@ -8,19 +8,21 @@ from particle_mesh.physics.scene_table import COUNTS
 from particle_mesh.render import color_modes
 from particle_mesh.render.palettes import PALETTES
 from particle_mesh.ui import readouts
+from particle_mesh.ui.edits import SECTIONS
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.layout import Column, Rect
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.widgets.base import Widget
-from particle_mesh.ui.kit.widgets.buttons import SectionHeader, Toggle
+from particle_mesh.ui.kit.widgets.buttons import SectionHeader, Sign, Toggle
 from particle_mesh.ui.kit.widgets.choices import IconTiles, Segmented, Swatches
 from particle_mesh.ui.kit.widgets.readouts import Divider
 from particle_mesh.ui.kit.widgets.sliders import Dial
 from particle_mesh.ui.kit.widgets.text import Text
 from particle_mesh.ui.screens.layout import INSPECTOR, PAD, Places
 from particle_mesh.ui.screens.parts import Parts
+from particle_mesh.ui.session import Session
 
-HEAD, SWITCH, DIAL = 38, 34, 52         # heights
+HEAD, SWITCH, DIAL, SIGN = 38, 34, 52, 24        # heights
 COLORS = [f"color.{key}" for key in (color_modes.AUTO, *color_modes.MODES)]
 COLOR_COLUMNS = 3
 FOLDED_FIRST = "resolution", "field", "gas"      # in a window that has no room for all of them
@@ -44,6 +46,28 @@ def inspector(parts: Parts, places: Places) -> Panel:
 
     return Panel("inspector", places.inspector, build=lambda panel: _Sections(parts, panel).all(), structure=structure,
                  fit=True, color=parts.color, folded=parts.folded)
+
+
+class _Reset:
+    """An Action: the settings of a section as config.json says. Its help names them."""
+    icon, shortcut = "restart", ""
+
+    def __init__(self, session: Session, section: str, title: str):
+        self.id, self.label = f"{section}.reset", "Back to the usual settings"
+        self._session, self._section, self._title = session, section, title
+
+    @property
+    def help(self) -> str:
+        return self._session.edits.usual_texts(self._section)
+
+    def run(self) -> None:
+        self._session.reset_section(self._section, self._title)
+
+    def enabled(self) -> bool:
+        return True
+
+    def active(self) -> bool:
+        return self._session.edits.differs(self._section)
 
 
 class _Sections:
@@ -71,8 +95,13 @@ class _Sections:
             self.place.skip(5)
             self.widgets.append(Divider(f"{key}.line", Rect(0, self.place.y, INSPECTOR, 1)))
             self.place.skip(5)
-        is_open = self.panel.is_open(key)
-        self.widgets.append(SectionHeader(key, self.place.take(HEAD), title, "" if is_open else summary))
+        is_open, place = self.panel.is_open(key), self.place.take(HEAD)
+        resets = key in SECTIONS
+        self.widgets.append(SectionHeader(key, place, title, "" if is_open else summary, SIGN * resets))
+        if resets:
+            left = place.x + self.parts.width(title, "strong") + 6
+            self.widgets.append(Sign(f"{key}.reset", Rect(left, place.centre[1] - SIGN / 2, SIGN, SIGN),
+                                     _Reset(self.session, key, title), icon_size=15))
         return is_open
 
     def _sliders(self, keys: Iterable[str]) -> None:

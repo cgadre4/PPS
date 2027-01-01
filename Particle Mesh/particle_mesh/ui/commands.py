@@ -357,6 +357,8 @@ def build() -> Mapping[str, Command]:
                 refusal="Nothing turns under this force"),
         Command("image.browse", "Choose a picture...", "Picture", "Take a picture from any folder",
                 lambda s: s.pictures.choose(None)),
+        Command("toggle_settings", "Show the settings", "Program", "The card at the right edge. M hides all of them",
+                Session.toggle_settings, active=lambda s: s.controls.settings_open),
         Command("toggle_panel", "Show the panels", "Program", "Without them there is only the scene",
                 Session.toggle_panels, active=lambda s: s.controls.ui_open),
         Command("help", "Keys and mouse", "Program", "What every key and every button does",

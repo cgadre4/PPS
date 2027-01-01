@@ -43,7 +43,7 @@ from particle_mesh.ui.state import Controls, ResolutionRequest
 from particle_mesh.ui.user_file import Memory, UserFile
 from particle_mesh.view_state import ViewState
 
-WINDOW_TITLE = "PyTorch + Taichi Flexible Physical Sandbox"
+WINDOW_TITLE = "Particle Mesh"
 BACKGROUND = (0.0, 0.0, 0.0)         # as an empty place in a picture
 WARM_UP_FRAMES = 3                  # that do not count for the frame rate
 FIRST_START = 6.0                   # seconds that the first part of the warm-up only takes if it has to compile
@@ -241,6 +241,8 @@ class App:
         else:
             self.mesh_renderer.render_empty(canvas, engine, self.camera, self.interface)
 
+        if self.hook is not None and self.hook.take_close():
+            self.session.ask_to_quit()
         if self.memory is not None:
             self.memory.update(self.app_ui.inspector)
         if self.session.quit:
@@ -266,6 +268,9 @@ class App:
         if self.upload_heap is not None:
             self.upload_heap.close()
             self.upload_heap = None
+        if self.hook is not None:
+            self.hook.detach()              # or nobody could close the window of a program that has ended with an exception
+            self.hook = None
 
 
 def prepare_faster(engine: SimulationEngine) -> str:

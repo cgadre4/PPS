@@ -365,6 +365,9 @@ def _close_what_is_open():
 MENUS = {"scene.": "scene", "count.": "scene", "image.": "options.menu", "fps_cap.": "more", "ui_scale.": "more",
          "reset_view": "more", "quit": "more", "settings.reset": "more", "save": "more", "open": "more", "picture.": "more"}
 IN_THE_MENU_OF_A_SMALL_WINDOW = "clear", "restart"
+# What does not need the card of the settings, so that the walk goes on without it for a while
+ON_TOP = "toggle_settings", "undo", "redo", "clear", "play_pause", "single_step", "help", "fit", "brush_radius", "spawn_density"
+MENU_ROWS = "scene", "image", "fps_cap", "ui_scale", "save", "save_as", "open", "picture", "quit", "reset_view"
 
 
 def _settle(name):
@@ -415,6 +418,11 @@ def _reach(name):
     _close_what_is_open()
     if not APP.controls.ui_open and name != "toggle_panel":
         tap("show the panels", 'm')
+    if name == "toggle_panel" and APP.controls.ui_open:         # the button is only there while they are hidden
+        _open("open the menu more", "more")
+        return place_of(UI, name)
+    if not APP.controls.settings_open and name not in ON_TOP and name.partition(".")[0] not in ("tool", *MENU_ROWS):
+        _open("show the settings", "toggle_settings")
     if "details" in UI._parts.opened and name != "status":      # that card lies over others, and has lines of the same names
         _open("close the numbers", "status")
     if name.startswith("image."):
@@ -1054,6 +1062,13 @@ def cards():
     _click("the sign of the program", place_of(UI, "logo")[1])
     expect(ENG.num_active <= before, "clicks on the cards painted something")
 
+    press("hide the settings", "toggle_settings")
+    expect(not UI.inspector.visible, "the card of the settings is still there")
+    paint("spawn where the settings were", cursor=(0.95, 0.5))
+    press("show the settings", "toggle_settings")
+    slide("a setting that is not the usual one", contrast="max")
+    _click("back to the usual settings", place_of(UI, "look.reset")[1])
+    expect(not SESSION.edits.differs("look"), "the sign of the section did not take its settings back")
     tap("hide panels (M)", 'm')
     expect(not APP.controls.ui_open, "M did not hide the panels")
     before = ENG.num_active
