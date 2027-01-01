@@ -4,17 +4,21 @@ everything a user can do, checking after every frame that nothing crashed and th
 run in a process of its own: GGUI allows one window per process).
 
     uv run python tests/headless_actions.py <pm|nbody> [--particles N] [--walk N] [--seed N]
-                                                          [--only tour|walk] [--size WxH] [--torch-kernels]
+                                                          [--only PART] [--size WxH] [--torch-kernels]
                                                           [--visible] [--quick]
 
-Three parts:
+The parts:
   the tables    every command by its key and by its widget, every row of the menus, every slider at both of its ends, typed and
                 reset
   the scenes    what takes more than one press: drags, strokes, limits of the camera, meshes, a full and an empty world
+  the grid      every tool with each of its choices at three places and while paused, every scene with three numbers of
+                particles, and a tour of every card, menu and tool and of the help with the smallest and the largest interface
   the walk      --walk (1500) actions at random, the same ones for the same --seed
 
---only walk leaves out all but the walk. --only tour: only every card, every menu, the help and every tool, which is one of the
-scenes, too, where it is made with the smallest and the largest interface. --size: of the window, instead of the machine's.
+After every table and scene all of it is undone, as far as that goes, and done again.
+
+--only tables (with the scenes), grid or walk leaves out the others. --only tour: the tour with the usual interface, which suits
+another --size of the window than the machine's.
 
 --torch-kernels uses the kernels of the Intel GPUs; with PPS_PROFILE=xpu this is the laptop's way through the program.
 --visible opens a real window and presents every frame (window.show()); otherwise the window is offscreen. --quick runs fewer
@@ -47,7 +51,7 @@ parser.add_argument("solver", choices=["pm", "nbody"])
 parser.add_argument("--particles", type=int, default=None)
 parser.add_argument("--walk", type=int, default=1500, help="actions of the random walk")
 parser.add_argument("--seed", type=int, default=1, help="of the random walk")
-parser.add_argument("--only", choices=["tour", "walk"], help="this part, instead of all")
+parser.add_argument("--only", choices=["tables", "grid", "walk", "tour"], help="this part, instead of all")
 parser.add_argument("--size", type=lambda text: tuple(map(int, text.split("x"))), help="of the window, as 1280x720")
 parser.add_argument("--torch-kernels", action="store_true")
 parser.add_argument("--visible", action="store_true")
@@ -74,6 +78,7 @@ from particle_mesh.physics import registry
 from particle_mesh.physics.emitters import SHAPES
 from particle_mesh.physics.force_tools import FORCE_TOOLS
 from particle_mesh.physics.kernel_build import STAGES
+from particle_mesh.physics.scene_table import SCENES, count_for, counts_on_offer
 from particle_mesh.render.ui_tiles import TILE, UiTiles
 from particle_mesh.ui import commands, paint_schedule, store
 from particle_mesh.ui.adapters import ParamValue
@@ -91,7 +96,7 @@ from particle_mesh.ui.kit.widgets.sliders import Dial
 from particle_mesh.ui.menus import EDIT_MENU, MORE_MENU, PICTURE_MENU
 from particle_mesh.ui.screens.gallery import count_choices
 from particle_mesh.ui.session import QUIT_SECONDS
-from particle_mesh.ui.tools import TOOLS
+from particle_mesh.ui.tools import CHARGES, TOOLS
 from support import NO_WIDGET, forbid_dialogs, lit_fraction, machine_settings
 
 forbid_dialogs()
@@ -138,7 +143,7 @@ DIALOGS = Dialogs(open=_file_for, save=lambda *_: SAVED)
 APP = build_app(SETTINGS, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible, read_back=False),
                 dialogs=DIALOGS, pictures_folder=PHOTOS)
 ENG, CAM, WIN, SESSION, VIEW = APP.engine, APP.camera, APP.window, APP.session, APP.view
-assert SESSION.pictures.loader.dialogs is DIALOGS
+assert SESSION.pictures.loader.dialogs is SESSION.store.dialogs is DIALOGS and APP.memory is None     # nothing of the user's
 HOOK = FakeHook()
 APP.reader = InputReader(WIN, CAM.width, CAM.height, HOOK)
 
@@ -197,7 +202,7 @@ LEAVE_WITHIN = 6                    # steps
 COMPARE_EVERY = 50                  # frames between two comparisons of the tiles with the cards, each of which takes a while
 COMPARED = 0                        # the frame of the last one
 BUTTONS = {LMB, RMB, MMB}
-STATS = {"steps": 0, "frames": 0, "presses": 0, "slides": 0, "compared": 0, "max_active": 0,
+STATS = {"steps": 0, "frames": 0, "presses": 0, "slides": 0, "compared": 0, "ways_back": 0, "max_active": 0,
          "min_zoom": CAM.zoom, "max_zoom": CAM.zoom, "seconds_of": {}}
 T0 = time.perf_counter()
 
@@ -253,8 +258,11 @@ def _check_cards():
                 if card.visible and _beyond(card.rect, ui.window)]
     if len(ui.floating.messages) > TOASTS:
         problems.append(f"{len(ui.floating.messages)} messages at once")
-    if APP.router.owner is not None and not BUTTONS & WIN.held:
-        problems.append("a layer still has the drag, but no button is down")
+    if not BUTTONS & WIN.held:
+        if APP.router.owner is not None:
+            problems.append("a layer still has the drag, but no button is down")
+        if ENG.tool_force != NO_FORCE:
+            problems.append("a tool still pulls, but no button is down")
     if STATS["frames"] >= COMPARED + COMPARE_EVERY and isinstance(APP.interface, UiTiles):
         wrong = _wrong_tiles()
         if wrong is not None:
@@ -1238,6 +1246,7 @@ def interface_sizes():
 
 def edits():
     """What undo and redo bring back."""
+    paint("something to undo in the end")
     press("clear", "clear")
     expect(not ENG.num_active, "clear left particles")
     press("undo", "undo", frames=2)
@@ -1375,6 +1384,112 @@ def leave():
     expect(not WIN.running, "quit button: the second one did not close the window")
 
 
+# ====================================================================== the grid
+
+def _places():
+    """Three places of the window while it shows the whole world: in the scene, at the left edge of the mesh, and beyond it."""
+    left, right = (CAM.screen_to_world(x * CAM.width, 0.0)[0] for x in (0.0, 1.0))
+    edge = -left / (right - left)
+    expect(0.05 < edge < 0.45, f"the edge of the mesh is at {edge:.2f} of the window")
+    return {"in the scene": (0.5, 0.6), "at the edge": (edge, 0.5), "beyond the edge": (0.7 * edge, 0.5)}
+
+
+def every_tool_everywhere():
+    """Each choice of each tool, at three places and while paused, when a single step comes in the middle. The panels are hidden
+    in the middle of the first drag and come back in the middle of the second."""
+    def whole_world():
+        CAM.go_to(ENG.universe_w / 2.0, ENG.universe_h / 2.0, CAM.min_zoom, seconds=0.0)
+    _close_what_is_open()
+    whole_world()
+    places = _places()
+    for tool in TOOLS.values():
+        for choice in [id_ for group in tool.choices for id_ in group if id_ != "image.browse"] or [None]:
+            what = f"{tool.key}, {choice}" if choice else tool.key
+            press(f"{what}: the force", "potential.coulomb" if choice in CHARGES else "potential.gravity")
+            tap(f"{what}: make room", 'c')
+            first = [] if choice is None or choice in tool.choices[0] or tool.key == "picture" else [tool.choices[0][0]]
+            press(what, f"tool.{tool.key}", *first, *[choice] * (choice is not None))       # some go only with the first of all
+            whole_world()
+            for where, (x, y) in places.items():
+                end = (x + 0.04, y + 0.07)
+                step(f"{what} {where}", 2, held={LMB}, cursor=(x, y))
+                if where != "beyond the edge":
+                    step(f"{what} {where}: hide or show the panels", held={LMB}, keys=[KeyPress("m")])
+                step(f"{what} {where}", 3, held={LMB}, to=end)
+                release(end)
+            tap(f"{what}: pause", SPACE)
+            now = ENG.sim_time
+            step(f"{what} while paused", 2, held={LMB}, cursor=SCENE)
+            expect(ENG.sim_time == now, f"{what}: the time went on while paused")
+            step(f"{what} while paused: one step", 2, held={LMB}, keys=[KeyPress("n")])
+            expect(ENG.sim_time > now or not ENG.num_active, f"{what}: a single step did nothing")
+            release()
+            tap(f"{what}: go on", SPACE)
+            expect(not SESSION.playback.paused and APP.controls.ui_open, f"{what}: still paused, or without panels")
+    left_out = {id_ for tool in TOOLS.values() for group in tool.choices for id_ in group} - CLICKED - {"image.browse"}
+    expect(not left_out, f"these choices were not made: {sorted(left_out)}")
+    press("the usual force, tool and settings", "potential.gravity", "tool.paint", "settings.reset")
+    others = {key: value for key, value in SESSION.edits.usual().items() if SESSION.edits.read(key) != value}
+    expect(not others, f"the settings are not the usual ones after a reset: {others}")
+    reset_view()
+
+
+def every_scene_at_every_count():
+    """The fewest particles on offer, as many as suit each scene, and the most."""
+    offered = counts_on_offer(ENG.solver)
+    for count in (offered[0], 0, offered[-1]):
+        press(f"scenes with {count or 'what suits them'}", f"count.{count}")
+        for key, spec in SCENES.items():
+            what = f"scene {key} with {count or 'what suits it'}"
+            if not COMMANDS[f"scene.{key}"].enabled(SESSION):
+                expect(not PM, f"{what}: it is not on offer")
+                continue
+            press(what, f"scene.{key}", frames=2)
+            wanted = count_for(ENG, spec, count)
+            expect(ENG.scene.key == key and ENG.scene.count <= wanted, f"{what}: it is {ENG.scene}, not {wanted}")
+            expect(0 < ENG.num_active <= wanted, f"{what}: {ENG.num_active} particles")
+            tap(f"{what}: hide the panels", 'm')
+            look(what)
+            tap(f"{what}: show the panels", 'm')
+    press("the usual scene", "count.0", "scene.two_disks")
+
+
+# ====================================================================== and back
+
+def _state():
+    """What undo and redo have to bring back."""
+    ENG.settle()
+    return ENG.settings.solver, ENG.potential.key, ENG.scene, ENG.num_active, ENG.pins.items, {
+        key: SESSION.edits.read(key) for key in sorted(SESSION.edits.undone)}
+
+
+def way_back(part):
+    """Undo as far as it goes, with the panels hidden, and redo all of it: then everything is as it was."""
+    def at_rest():
+        return not SESSION.pending.waits and not SESSION.store.busy
+    _close_what_is_open()
+    _until(f"{part}: at rest", at_rest, 60.0)
+    if not SESSION.playback.paused:
+        tap(f"{part}: pause", SPACE)
+    step(f"{part}: the last disks get their speeds", 2)
+    before, steps = _state(), {}
+    tap(f"{part}: hide the panels", 'm')
+    for id_, key in (("undo", "z"), ("redo", "y")):
+        steps[id_] = 0
+        while COMMANDS[id_].enabled(SESSION) and steps[id_] < 200:
+            step(f"{part}: {id_} {steps[id_]}", keys=[KeyPress(key, ctrl=True)])
+            _until(f"{part}: {id_} {steps[id_]}", at_rest)
+            steps[id_] += 1
+        if id_ == "undo":
+            tap(f"{part}: show the panels", 'm')
+    if steps["redo"] == steps["undo"]:          # with little memory the farthest edits are forgotten on the way
+        after = _state()
+        expect(after == before, f"{part}: after {steps} it is {after}, not {before}")
+        STATS["ways_back"] += 1
+    SESSION.history._undo.clear()               # or the next table would go all of this way again
+    tap(f"{part}: go on", SPACE)
+
+
 # ====================================================================== the walk
 
 WALK_KEYS = [(keys, id_) for keys, id_ in GGUI_CHORDS if id_ not in ("quit", "cancel")]
@@ -1491,12 +1606,19 @@ def random_walk():
 # ====================================================================== all of it
 
 EVERYTHING = (commands_by_key, commands_by_widget, sliders_at_their_ends, other_widgets, place_pictures, brush_and_zoom,
-              wheel_and_views, time_and_strokes, tools_in_hand, files, gallery, cards, interface_sizes, edits, resolutions,
-              worst_case, full_and_empty, random_walk, without_a_hook, solvers, leave)
+              wheel_and_views, time_and_strokes, tools_in_hand, files, gallery, cards, edits, resolutions, worst_case,
+              full_and_empty, every_tool_everywhere, every_scene_at_every_count, interface_sizes, random_walk, without_a_hook,
+              solvers, leave)
+GRID = every_tool_everywhere, every_scene_at_every_count, interface_sizes
+LONG = commands_by_widget, sliders_at_their_ends, tools_in_hand, resolutions, *GRID
+PARTS = {None: EVERYTHING, "tables": [part for part in EVERYTHING if part not in (*GRID, random_walk)], "grid": GRID,
+         "walk": [random_walk], "tour": (tour, leave)}
 step("the first frames", 3)
-for part in {"tour": (tour, leave), "walk": (random_walk,)}.get(ARGS.only, EVERYTHING):
+for part in PARTS[ARGS.only]:
     started = time.perf_counter()
-    WIN.draw_every = 2 if part in (interface_sizes, resolutions) else 1     # a fifth of their time; what they look at is drawn
+    WIN.draw_every = 2 if part in LONG else 1       # a fifth of their time; what they look at is drawn
     part()
+    if part not in (tour, random_walk, leave):
+        way_back(part.__name__)
     STATS["seconds_of"][part.__name__] = round(time.perf_counter() - started, 1)
 finish()
