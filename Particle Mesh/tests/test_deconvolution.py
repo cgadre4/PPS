@@ -7,8 +7,7 @@ import torch
 
 from particle_mesh.physics.kernel_build import KernelBuild
 from particle_mesh.physics.pm_solver import CIC_DECONV_MAX_GAIN
-from particle_mesh.physics.registry import POTENTIALS
-from support import CS, DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, force_law, make_engine
+from support import CS, DEVICE, FIELD_FORCES, TEST_SETTINGS, WORLD_H, WORLD_W, force_law, make_engine
 
 CX, CY = WORLD_W / 2.0, WORLD_H / 2.0
 
@@ -106,7 +105,7 @@ def test_lennard_jones_kernel_is_not_deconvolved(eng):
     s.cic_deconvolve = True
     params = eng.force_params.unit()
     scale = 1.0 / s.grid.isolated_size ** 2 / s.phi_unit
-    for potential in POTENTIALS.values():
+    for potential in FIELD_FORCES.values():
         plain = KernelBuild(eng.solver.pot_manager, potential, params, scale).finish()
         assert torch.allclose(s.effective_kernel(potential, params), plain) == (potential.key == 'lennard_jones')
 

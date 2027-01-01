@@ -52,7 +52,7 @@ def test_the_spin_is_heat_where_nothing_turns(session):
     assert (value.label, value.get()) == ("Spin", -1.0)
     choose_force(session, "coulomb")
     value.set(0.5)
-    choose_force(session, "harmonic")
+    choose_force(session, "gravity")
     assert (value.label, value.get()) == ("Spin", 0.5)
 
 

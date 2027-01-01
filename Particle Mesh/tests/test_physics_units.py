@@ -7,12 +7,13 @@ import torch
 from support import CS, WORLD_H, WORLD_W, add_disk
 
 
-def _pair_accel(make_engine, solver, potential, sep, q=(1, 1), G=1.0, spring_k=0.1):
+def _pair_accel(make_engine, solver, potential, sep, q=(1, 1), G=1.0):
     """Acceleration of the left particle of a pair after one tiny step from rest."""
     eng = make_engine(2, solver)
     eng.potential_type = potential
     eng.G = eng.coulomb = G
-    eng.spring_k = spring_k
+    if potential == 'harmonic':
+        eng.spring_k = 0.1
     eng.gravity_range = 8192.0
     eng.friction = 0.0
     eng.precompute_kernel()

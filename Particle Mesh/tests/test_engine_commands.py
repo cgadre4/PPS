@@ -1,10 +1,11 @@
 """Engine commands used by the GUI panel, and the N-body startup cap the engine now applies itself."""
 import pytest
 
+from particle_mesh.physics.registry import POTENTIALS
 from support import TEST_SETTINGS, WORLD_H, WORLD_W
 
 
-@pytest.mark.parametrize("kind", ["gravity", "lennard_jones", "harmonic"])
+@pytest.mark.parametrize("kind", [key for key, potential in POTENTIALS.items() if not potential.uses_charge])
 def test_set_potential_resets_masses_to_one(make_engine, kind):
     eng = make_engine(500)
     eng.set_potential("coulomb")
@@ -25,7 +26,7 @@ def test_set_potential_coulomb_randomises_charges(make_engine):
 def test_set_potential_rebuilds_kernel(make_engine):
     eng = make_engine(100)
     before = eng.solver.kernel_version
-    eng.set_potential("harmonic")
+    eng.set_potential("coulomb")
     assert eng.solver.kernel_version == before + 1
     assert eng.solver._field_dirty
 

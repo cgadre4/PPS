@@ -10,8 +10,7 @@ from particle_mesh.geometry import GridSpec
 from particle_mesh.physics import kernel_build, potentials
 from particle_mesh.physics.kernel_build import STAGES, KernelBuild
 from particle_mesh.physics.potentials import PotentialsManager
-from particle_mesh.physics.registry import POTENTIALS
-from support import DEVICE, force_params
+from support import DEVICE, FIELD_FORCES, force_params
 
 
 def test_kernels_are_half_spectrum_and_real_where_possible(make_engine):
@@ -21,18 +20,18 @@ def test_kernels_are_half_spectrum_and_real_where_possible(make_engine):
     s = eng.solver.pot_manager.isolated_size
     for force_range in (100.0, math.inf):
         params = force_params(force_range=force_range)
-        for potential in POTENTIALS.values():
+        for potential in FIELD_FORCES.values():
             K = KernelBuild(eng.solver.pot_manager, potential, params).finish()
             assert K.shape == (s, s // 2 + 1) and not K.is_complex() and K.dtype == torch.float32
 
 
-@pytest.mark.parametrize("potential", ["gravity", "harmonic", "lennard_jones"])
+@pytest.mark.parametrize("potential", FIELD_FORCES)
 @pytest.mark.parametrize("chunk", [1, 1 << 22])
 def test_the_kernel_is_the_transform_of_the_whole_sampled_grid(potential, chunk, monkeypatch):
     """It is built from a quarter of the grid and mirrored, in chunks of rows (chunk 1: one row at a time)."""
     monkeypatch.setattr(potentials, "_SAMPLE_CHUNK", chunk)
     pm = PotentialsManager(GridSpec(48, 64, 4.0), DEVICE)
-    params, potential = force_params(force_range=300.0, sigma=20.0).unit(), POTENTIALS[potential]
+    params, potential = force_params(force_range=300.0, sigma=20.0).unit(), FIELD_FORCES[potential]
     kernel = KernelBuild(pm, potential, params).finish()
     offsets = pm._offsets(128)
     assert offsets.abs().max() == 64 * 4.0
@@ -125,7 +124,7 @@ def test_another_potential_ends_a_build(make_engine):
     eng.set_param("softening_length", 9.0)
     eng.step(1e-4)
     assert eng.solver._build is not None
-    eng.set_potential("harmonic")
+    eng.set_potential("coulomb")
     assert eng.solver._build is None and eng.solver.kernel_params == eng.potential.shape(eng.force_params)
 
 
@@ -135,7 +134,7 @@ def test_a_build_that_is_dropped_halfway_is_gone_at_once(make_engine):
     eng.precompute_kernel()
     gc.disable()
     try:
-        for end in (lambda: eng.set_potential("harmonic"), lambda: eng.set_physics_multiplier(2)):
+        for end in (lambda: eng.set_potential("coulomb"), lambda: eng.set_physics_multiplier(2)):
             eng.set_param("softening_length", eng.softening_length + 1.0)
             eng.step(1e-4)
             build = weakref.ref(eng.solver._build)

@@ -153,13 +153,14 @@ def test_the_reference_follows_the_particles(make_engine):
 # ---- what keeps it stable
 
 def test_the_sound_speed_is_relative_to_the_scene(make_engine):
-    """Half of sqrt(G N), squared; with springs half of 1000 sqrt(k)."""
+    """Half of sqrt(G N), squared; with charges half of sqrt(C N)."""
     eng, gas = _gas_after_a_step(make_engine, 20000)
     assert gas.strength == pytest.approx(0.25 * eng.G * 20000)
     assert eng.solver.sound_speed == pytest.approx((math.sqrt(gas.strength),) * 2)
-    eng.set_potential("harmonic")
+    eng.coulomb = 3.0 * eng.G
+    eng.set_potential("coulomb")
     eng.step(DT)
-    assert eng.solver.sound_speed[1] == pytest.approx(500.0 * math.sqrt(eng.spring_k))
+    assert eng.solver.sound_speed[1] == pytest.approx(0.5 * math.sqrt(eng.coulomb * 20000))
 
 
 @pytest.mark.parametrize("model,room", [("isothermal", 1.0), ("polytropic", 1.5)])

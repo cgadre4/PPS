@@ -8,7 +8,7 @@ import torch
 from particle_mesh.physics import orbits, scene_builders
 from particle_mesh.physics.scene_table import SCENES, SceneChoice, fill_scene
 from particle_mesh.settings import _OPTIONS, MESH_SCENES
-from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, force_law
+from support import DEVICE, FIELD_FORCES, TEST_SETTINGS, WORLD_H, WORLD_W, force_law
 
 DT = 1.0 / 120.0
 WIDTH, HEIGHT = TEST_SETTINGS.width, TEST_SETTINGS.height
@@ -144,7 +144,7 @@ def test_a_scene_starts_in_the_order_of_its_tiles(make_engine, scene):
             assert bool((part.diff() >= 0).all())
 
 
-@pytest.mark.parametrize("potential", ["harmonic", "coulomb", "lennard_jones"])
+@pytest.mark.parametrize("potential", FIELD_FORCES)
 def test_a_restart_under_another_force(start, potential):
     """Disks turn only where there are orbits; their way past each other is slower than a circle would be."""
     engine = start(5000)
@@ -153,7 +153,8 @@ def test_a_restart_under_another_force(start, potential):
     assert len(engine.orbits.disks) == (2 if engine.potential.orbits else 0)
     if engine.potential.orbits:
         distance = float((CENTRES[1] - CENTRES[0]).norm())
-        pull = force_law(potential, distance, engine.force_params) / 2      # mean field, from the half of all particles
+        params = engine.force_params         # from the half of all particles
+        pull = 2500 * engine.potential.strength(params, 5000) * force_law(potential, distance, params.unit())
         speed = math.hypot(*engine.orbits.disks[0].drift) / math.hypot(0.34, 0.94)
         assert speed == pytest.approx(0.6 * math.sqrt(pull * distance / 2), rel=1e-3)
     else:

@@ -7,10 +7,10 @@ import torch
 from particle_mesh.kernels import nbody_accel
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.registry import POTENTIALS
-from support import DEVICE, TEST_SETTINGS, add_disk, force_params
+from support import DEVICE, FIELD_FORCES, TEST_SETTINGS, add_disk, force_params
 
 
-@pytest.mark.parametrize("potential", POTENTIALS.values(), ids=list(POTENTIALS))
+@pytest.mark.parametrize("potential", FIELD_FORCES.values(), ids=list(FIELD_FORCES))
 @pytest.mark.parametrize("force_range", [300.0, math.inf], ids=["screened", "unscreened"])
 def test_taichi_kernel_matches_torch(potential, force_range):
     dev = DEVICE
@@ -32,7 +32,7 @@ def test_the_kernels_refuse_what_they_do_not_know():
     """Instead of taking it for the last one that they have."""
     pos, masses = torch.zeros((2, 2), device=DEVICE), torch.ones(2, dtype=torch.int8, device=DEVICE)
     with pytest.raises(Exception, match="no such force law"):
-        nbody_accel(pos, masses, len(POTENTIALS), False, 1.0, 1.0, 1.0, 0.0)
+        nbody_accel(pos, masses, 99, False, 1.0, 1.0, 1.0, 0.0)
 
 
 def test_engine_uses_fused_kernel_by_default(make_engine):
@@ -59,7 +59,7 @@ def test_nbody_mode_builds_nothing_of_the_pm_solver(make_engine, centre):
     assert 0 < eng.num_active < before and bool(torch.isfinite(eng.vel[:eng.num_active]).all())
 
 
-@pytest.mark.parametrize("potential", POTENTIALS.values(), ids=list(POTENTIALS))
+@pytest.mark.parametrize("potential", FIELD_FORCES.values(), ids=list(FIELD_FORCES))
 def test_nbody_tiling_matches_single_tile(potential):
     """AUDIT 3.5: row tiling must not change the result."""
     dev = DEVICE

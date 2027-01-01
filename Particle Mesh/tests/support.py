@@ -32,6 +32,9 @@ GRID = TEST_SETTINGS.grid
 CS = GRID.cell_size
 WORLD_W, WORLD_H = int(GRID.world_w), int(GRID.world_h)
 VIEW = TEST_SETTINGS.view
+# The forces that every particle feels from every other, through a field or one by one. What tests a law or a field takes these;
+# a force between neighbours only (`near`) has neither.
+FIELD_FORCES = {key: potential for key, potential in POTENTIALS.items() if not getattr(potential, "near", False)}
 
 
 def forbid_dialogs():

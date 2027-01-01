@@ -308,7 +308,7 @@ def shown(session):
 def test_the_automatic_mode_follows_the_potential_both_ways(make_engine, solver, usual):
     session = make_session(make_engine(100, solver))
     seen = []
-    for potential in ("gravity", "coulomb", "gravity", "lennard_jones", "coulomb", "harmonic"):
+    for potential in ("gravity", "coulomb", "gravity", "lennard_jones", "coulomb", "lennard_jones"):
         choose_force(session, potential)
         seen.append(shown(session))
     assert seen == [usual, "charge", usual, usual, "charge", usual] and session.view.color_by == "auto"

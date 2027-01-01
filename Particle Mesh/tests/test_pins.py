@@ -6,7 +6,7 @@ import torch
 
 from particle_mesh.physics.pins import CELLS, Pin, Pins
 from particle_mesh.physics.registry import POTENTIALS
-from support import CS, DEVICE, GRID, WORLD_H, WORLD_W, add_disk, depths, make_session
+from support import CS, DEVICE, FIELD_FORCES, GRID, WORLD_H, WORLD_W, add_disk, depths, make_session
 
 DT = 1.0 / 120.0
 X, Y = WORLD_W / 2 + 0.3 * CS, WORLD_H / 2 - 0.2 * CS
@@ -62,7 +62,7 @@ def test_nothing_is_thrown_out(make_engine, solver, mass, time_scale):
     assert float((after[-1] - before[-1]).abs()) < math.log(2.0)            # nobody can get twice as far away
 
 
-@pytest.mark.parametrize("kind", ["gravity", "coulomb", "harmonic"])
+@pytest.mark.parametrize("kind", [key for key in FIELD_FORCES if key != "lennard_jones"])
 def test_both_solvers_have_the_same_law(make_engine, kind):
     """On circles around a pin. The field of springs grows with the distance from everything, so in single precision it scatters
     by 1 % at 20 cells, that of a pin no more than that of particles: there only the mean of a circle can be held to 2 %."""
