@@ -30,12 +30,17 @@ class KeyPress(NamedTuple):
 class Dirty(NamedTuple):
     """A rectangle that changed. `layer` "cards" is one image of the size of the screen. Every other layer is a popover,
     whose image lies in the box `of`. A part with another box than before takes the place of what the layer showed, and
-    an empty array means that it is gone."""
+    an empty array means that it is gone. What changes the cards and is too large for one frame comes in parts that
+    belong `together`: none of them may be shown before the one that is the `last`. eases: from what was there to all of
+    that little by little, as Cards.before says."""
     layer: str
     x: int                      # screen pixels
     y: int
     pixels: np.ndarray          # (h, w, 4) premultiplied RGBA8, contiguous
     of: tuple[int, int, int, int]           # x0, y0, x1, y1 of the whole layer
+    together: bool = False
+    last: bool = True
+    eases: bool = False
 
 
 class Touch(NamedTuple):

@@ -256,7 +256,7 @@ def legend_card(parts: Parts, places: Places, shown: ShownLegend) -> Panel:
 def bare_legend_card(parts: Parts, places: Places, shown: ShownLegend) -> Panel:
     """Only the colours, for when the panels are hidden."""
     return Panel("bare legend", places.bottom_right(places.ramp + 2 * PAD, over_all=True),
-                 [_color_bar(shown, Rect(PAD, 8, places.ramp, 44), places.roomy)], color=parts.color)
+                 [_color_bar(shown, Rect(PAD, 8, places.ramp, 44), places.roomy)], color=T.SURFACE_SOLID)
 
 
 def legend_ticks(legend: Legend, all_of_them: bool = True) -> list[tuple[float, str]]:

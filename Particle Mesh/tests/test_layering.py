@@ -84,8 +84,8 @@ def test_nobody_asks_which_solver_it_is(module, path):
         assert getattr(node, "attr", getattr(node, "id", "")) != "solver_type", f"{module}, line {node.lineno}"
 
 
-WIDGETS = "ui", "panel", "widgets", "popovers", "floating", "surface", "painter"          # of particle_mesh.ui.kit
-DRAWS = "app_ui", "start_screen", "screens", "kit"                                       # of particle_mesh.ui
+WIDGETS = "ui", "panel", "widgets", "popovers", "floating", "cards", "surface", "painter"     # of particle_mesh.ui.kit
+DRAWS = "app_ui", "paint_schedule", "start_screen", "screens", "kit"                     # of particle_mesh.ui
 
 
 @pytest.mark.parametrize("module,path", [row for row in MODULES if row[0].startswith("particle_mesh.ui.")

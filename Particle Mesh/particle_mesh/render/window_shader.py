@@ -13,7 +13,9 @@ counted along y first, and puts together what the screen shows.
 
 The first two come from the GPU, the others from the CPU. render/compose.py does the same with torch.
 """
+import contextlib
 import math
+from collections.abc import Iterator
 
 from particle_mesh.render import spirv
 from particle_mesh.render.ring import ARROW, PIECE, TURNED, RingNumbers
@@ -23,6 +25,9 @@ TILE = 8                                # pixels
 GLASS = 16                              # screen pixels per texel of the glass picture
 FROSTED = 0.8                           # a card is glass where it is more opaque than this; its shadow and its edge are not
 LAYERS = "toasts", "menu", "tooltip", "overlay"         # above the cards, from the lowest up
+# Laid out like layers, but mixed with the cards: a part of them as it was before the last change, and the cards that stand in
+# the place of all others while those are hidden. These are not glass
+BEFORE, BARE = "before", "bare"
 
 # The header
 ROWS = 0                                # of the picture, in texels along x
@@ -33,10 +38,13 @@ GLASS_AT = 5                            # first texel of the glass picture. 0: t
 ATLAS = 6                               # first texel of the tiles
 RING_COLOR = 7                          # packed. 0: no ring. See also RING
 DIM = 8                                 # how dark everything under the layers is, 0 to 255
-LAYER = 9                               # of the first layer; the others follow
+CARDS_OPACITY = 9                       # of all cards together, 0 to 255
+OLD = 10                                # of BEFORE, as for a layer. Its opacity is how much of it is still seen
+INSTEAD = OLD + 6                       # of BARE. Its opacity is that in what the other cards leave
 LAYER_MAP, LAYER_X, LAYER_Y, LAYER_ACROSS, LAYER_DOWN, LAYER_OPACITY = range(6)
 # first texel of its map or 0, place and size in tiles (y down), opacity 0 to 255
 LAYER_FIELDS = 6
+LAYER = INSTEAD + LAYER_FIELDS          # of the first layer; the others follow
 ABOVE = LAYER + LAYER_FIELDS * len(LAYERS)              # 1: there is something to draw over the cards, a layer or the dim
 CELLS_UP = ABOVE + 1                    # the height of a picture of numbers in pixels: its last texels may be partly empty
 RING = CELLS_UP + 1                     # the first of ring.RingNumbers
@@ -50,6 +58,12 @@ NO_ANGLE = 1 / 64                       # pixels: the very middle has no angle, 
 def color_rows(half: int, count: int) -> int:
     """How many rows of an image that is `half` texels high so many colours take."""
     return -(-count // half)
+
+
+def bare_share(cards: float, bare: float) -> float:
+    """How much the bare cards cover of what the others leave, if they are so visible. Where one comes as the other goes, a
+    frame is then a mixture of the two pictures."""
+    return min(bare / (1.0 - cards), 1.0) if cards < 1.0 else 0.0
 
 
 def glass_size(width: int, height: int) -> tuple[int, int]:
@@ -77,11 +91,12 @@ def program() -> bytes:
             }
             vec4 c = H(NUMBERS) != 0 ? looked up : textureLod(image, its place, clamped to the rows of the picture, 0.0);
             if (H(RING_COLOR) != 0) c = the line of the ring, its mark and its arrow over its halo over c;      // _to_ring
-            if (H(MAP) != 0) {
-                vec4 u = tile(H(MAP), (screen.x + 7) >> 3, pixel);
-                if (H(GLASS_AT) != 0 && u.a > FROSTED) c = the glass picture;
-                c = u + (1 - u.a) * c;                      // all of the interface is premultiplied
-            }
+            vec4 full = on(tile(H(MAP), (screen.x + 7) >> 3, pixel), c);                    // if there are cards to be seen
+            if (there is an old part, and the pixel is inside of it)
+                full = mix(full, on(tile(its map, its width, pixel - its corner), c), how much of it is still seen);
+            if (there are bare cards, and the pixel is inside of them)
+                c = their colour, as much of it as is seen, over c;
+            c = mix(c, full, opacity of the cards);
             if (H(ABOVE) != 0) {
                 c = vec4(0, 0, 0, dim) + (1 - dim) * c;
                 for each layer that is there, where the pixel is inside of it:
@@ -89,6 +104,11 @@ def program() -> bytes:
                     c = u + (1 - u.a) * c;
             }
             color = c;
+        }
+
+        vec4 on(vec4 u, vec4 c) {                           // a card over the picture
+            if (H(GLASS_AT) != 0 && u.a > FROSTED) c = the glass picture;
+            return u + (1 - u.a) * c;                       // all of the interface is premultiplied
         }
 
         vec4 tile(int map, int across, ivec2 p) {           // p: pixels, y down
@@ -102,10 +122,11 @@ def program() -> bytes:
     op, join, call = code.op, code.join, code.call
     op("Function", "void", "main", 0, "function")
     op("Label", "start")
-    for name in ("shown", "piece"):
+    vectors = "shown", "piece", "cards", "behind"
+    for name in vectors:
         op("Variable", "local vec4", name, 7)
     op("Variable", "local float", "away", 7)
-    shown, piece = (spirv.Variable(code, name, "vec4") for name in ("shown", "piece"))
+    shown, piece, full, behind = (spirv.Variable(code, name, "vec4") for name in vectors)
     away = spirv.Variable(code, "away", "float")
     uv = code.value("Load", "vec2", "uv")
     sampler = code.value("Load", "sampler2D", "image")
@@ -180,23 +201,44 @@ def program() -> bytes:
         pixel = pixel.to_int()
         x, y = pixel[0], height - 1 - pixel[1]                  # the interface counts from above
         atlas, cards = header(ATLAS), header(MAP)
+
+        @contextlib.contextmanager
+        def inside(fields: int) -> Iterator[Value]:
+            """If this layer is there and the pixel is inside of it: puts its pixel into `piece`. Gives its opacity."""
+            where = header(fields + LAYER_MAP)
+            with code.when(where.is_set()):
+                left, top, across, down = (header(fields + k) for k in (LAYER_X, LAYER_Y, LAYER_ACROSS, LAYER_DOWN))
+                inner_x, inner_y = x - left * TILE, y - top * TILE
+                with code.when((inner_x >> 3).within(across) & (inner_y >> 3).within(down)):
+                    tile(where, across, inner_x, inner_y, atlas)
+                    yield header(fields + LAYER_OPACITY).to_float() / 255.0
+
+        def on_the_picture() -> Value:
+            """The card in `piece` over what is shown, or over the glass."""
+            card, glass = piece.get(), header(GLASS_AT)
+            behind.set(shown.get())
+            with code.when(glass.is_set() & (card[3] > FROSTED)):
+                behind.set(_glass(code, uv, width, height, lambda i: at(glass + i)))
+            return over(card, behind.get())
+
+        def mix(one: Value, other: Value, part: Value) -> Value:
+            return one * (1.0 - part) + other * part
+
         with code.when(cards.is_set()):
             tile(cards, (width + TILE - 1) >> 3, x, y, atlas)
-            card, glass = piece.get(), header(GLASS_AT)
-            with code.when(glass.is_set() & (card[3] > FROSTED)):
-                shown.set(_glass(code, uv, width, height, lambda i: at(glass + i)))
-            shown.set(over(card, shown.get()))
+            full.set(on_the_picture())
+            with inside(OLD) as part:
+                full.set(mix(full.get(), on_the_picture(), part))
+        with inside(INSTEAD) as opacity:
+            shown.set(over(piece.get() * opacity, shown.get()))
+        with code.when(cards.is_set()):
+            shown.set(mix(shown.get(), full.get(), header(CARDS_OPACITY).to_float() / 255.0))
 
         with code.when(header(ABOVE).is_set()):
             shown.set(over(black(header(DIM).to_float() / 255.0), shown.get()))
             for layer in range(LAYER, ABOVE, LAYER_FIELDS):
-                where = header(layer + LAYER_MAP)
-                with code.when(where.is_set()):
-                    left, top, across, down = (header(layer + k) for k in (LAYER_X, LAYER_Y, LAYER_ACROSS, LAYER_DOWN))
-                    inner_x, inner_y = x - left * TILE, y - top * TILE
-                    with code.when((inner_x >> 3).within(across) & (inner_y >> 3).within(down)):
-                        tile(where, across, inner_x, inner_y, atlas)
-                        shown.set(over(piece.get() * (header(layer + LAYER_OPACITY).to_float() / 255.0), shown.get()))
+                with inside(layer) as opacity:
+                    shown.set(over(piece.get() * opacity, shown.get()))
         op("Store", "color", shown.get())
 
     op("Return")

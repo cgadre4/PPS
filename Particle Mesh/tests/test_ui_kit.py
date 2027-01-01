@@ -355,7 +355,7 @@ def test_a_choice_repaints_only_the_options_that_changed(name):
         widget.hover, widget.part = hover, part
         assert repainted() == pieces
     widget.options[2].run()
-    assert repainted() == 2
+    assert repainted() == (2 if name == "swatches" else 1)      # the ground of the active one moves across the others
     widget.focused = True
     assert repainted() == 1
 
@@ -498,7 +498,7 @@ def test_a_change_just_before_a_card_is_hidden_is_told():
     old.visible, new.visible = False, True
     assert not surface.settle(-1.0)
     for budget in (0, math.inf):
-        for _, x, y, pixels, _ in surface.take():
+        for _, x, y, pixels, _, *_ in surface.take():
             plane[y:y + pixels.shape[0], x:x + pixels.shape[1]] = pixels
         assert np.array_equal(plane, surface.pixels)
         surface.settle(budget)
@@ -533,7 +533,7 @@ def test_cards_may_lie_over_one_another():
     slider.hover = True
     slider.value.set(8)
     surface.panels[0].refresh()
-    for _, x, y, pixels, _ in surface.take():
+    for _, x, y, pixels, _, *_ in surface.take():
         plane[y:y + pixels.shape[0], x:x + pixels.shape[1]] = pixels
     assert np.array_equal(plane, surface.pixels) and np.array_equal(plane, painted_whole(surface))
 

@@ -73,7 +73,7 @@ from particle_mesh.physics.emitters import SHAPES
 from particle_mesh.physics.force_tools import FORCE_TOOLS
 from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.render.ui_tiles import TILE, UiTiles
-from particle_mesh.ui import app_ui, commands
+from particle_mesh.ui import commands, paint_schedule
 from particle_mesh.ui.adapters import ParamValue
 from particle_mesh.ui.app_ui import PAGES
 from particle_mesh.ui.canvas_layer import RING_COLORS
@@ -218,12 +218,12 @@ def _beyond(rect, window):
 
 def _wrong_tiles():
     """The layers whose tiles, which the window draws, are not what the kit has painted. None: something is on its way."""
-    tiles, cards, wrong = APP.interface, UI.ui._cards, []
+    tiles, cards, wrong = APP.interface, UI.ui.cards.surface, []
     if not cards.told or any(card.dirty for card in cards.panels):
         return None
     if not np.array_equal(tiles.image()[:tiles.height, :tiles.width], cards._packed):
         wrong.append("cards")
-    for layer in UI.ui.floating.layers:
+    for layer in (UI.ui.cards.bare, *UI.ui.floating.layers):
         place, image = tiles._layers.get(layer.name), layer._surface
         if place and image and layer._painted and layer._told:
             x0, y0, x1, y1 = place.box
@@ -238,7 +238,7 @@ def _check_cards():
     global COMPARED
     ui = UI.ui
     floating = [card for layer in ui.floating.layers if layer.open for card in layer.panels]
-    problems = [f"the card {card.name!r} is not all on the screen: {card.rect}" for card in (*ui.panels, *floating)
+    problems = [f"the card {card.name!r} is not all on the screen: {card.rect}" for card in (*ui.cards.live, *floating)
                 if card.visible and _beyond(card.rect, ui.window)]
     if len(ui.floating.messages) > TOASTS:
         problems.append(f"{len(ui.floating.messages)} messages at once")
@@ -373,13 +373,13 @@ def _settle(name):
 def _wait_for_another_size():
     """Cards of another size are painted a little at a time (interface_sizes). Here all of it in one frame, or the walk would
     be longer."""
-    usual, app_ui.BUDGET, app_ui.ROOM = (app_ui.BUDGET, app_ui.ROOM), math.inf, math.inf
+    usual, paint_schedule.BUDGET, paint_schedule.ROOM = (paint_schedule.BUDGET, paint_schedule.ROOM), math.inf, math.inf
     for _ in range(8):
         if APP.app_ui.scale == APP.controls.ui_scale:
             break
         _close_what_is_open()
         release()
-    app_ui.BUDGET, app_ui.ROOM = usual
+    paint_schedule.BUDGET, paint_schedule.ROOM = usual
     expect(APP.app_ui.scale == APP.controls.ui_scale, "the cards do not get their new size")
 
 
@@ -1049,7 +1049,7 @@ def cards():
     paint("spawn where the settings were", cursor=(0.95, 0.5))
     expect(ENG.num_active > before, "nothing was painted where the settings were")
     tap("another tool", KeyPress("2"))
-    expect(UI._tool_mark.visible, "nothing shows which tool it is")
+    expect(UI._tool_mark.visible and UI.ui.cards.bare.told, "nothing shows which tool it is")
     tap("the first tool", KeyPress("1"))
     press("show the panels with the button", "toggle_panel")
     expect(APP.controls.ui_open, "a click on the button did not show the panels")
@@ -1107,8 +1107,7 @@ def tour():
     press(f"{at}: the first tool", "tool.paint")
     for is_open in (False, True):
         tap(f"{at}: hide or show the panels", 'm')
-        step(f"{at}: hide or show the panels", FRAMES)
-        expect(UI.inspector.visible == is_open, f"{at}: M did not hide or show the panels")
+        _until(f"{at}: hide or show the panels", lambda on=is_open: UI.ui.cards.opacity == on, seconds=1.0)
     reset_view()
     look(f"{at}: after the tour")
 

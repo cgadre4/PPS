@@ -659,7 +659,7 @@ def test_folding_makes_the_card_smaller():
 
 
 def paste(planes, dirty):
-    for layer, x, y, pixels, _ in dirty:
+    for layer, x, y, pixels, _, *_ in dirty:
         h, w = pixels.shape[:2]
         assert pixels.flags.c_contiguous
         if layer == "cards":
@@ -803,7 +803,7 @@ def test_menu_and_tooltip_stay_inside_the_window(corner, size):
     ui.refresh(3.0)
     menu = ui.floating.menu.panel
     assert menu.rect.fitted(window.inset(8)) == menu.rect and not menu.rect.overlaps(ui.rect_of("b"))
-    for _, x, y, pixels, _ in ui.take_dirty():
+    for _, x, y, pixels, *_ in ui.take_dirty():
         assert x >= 0 and y >= 0 and x + pixels.shape[1] <= 640 and y + pixels.shape[0] <= 480
 
 
@@ -1116,7 +1116,7 @@ def test_a_new_layout_is_painted_in_stages_behind_the_old_one(monkeypatch):
     assert np.array_equal(plane, before)
 
 
-def test_a_large_change_is_handed_out_from_the_top_down():
+def test_a_large_change_is_handed_out_in_pieces_that_belong_together():
     d = Desk()
     plane = d.ui._cards.pixels.copy()
     d.click("look")
@@ -1129,7 +1129,11 @@ def test_a_large_change_is_handed_out_from_the_top_down():
     while dirty := d.ui.take_dirty(room=20_000):
         paste(planes, dirty)
         handed.append(sum(p.pixels.shape[0] * p.pixels.shape[1] for p in dirty))
-    assert len(handed) > 3 and max(handed) <= 20_000 and np.array_equal(plane, d.ui._cards.pixels)
+        group = [p for p in dirty if p.together]
+        assert group and all(p.eases for p in group)
+        last = [p.last for p in group]
+        assert not any(last[:-1]) and last[-1] == d.ui.cards.surface.told
+    assert len(handed) > 3 and max(handed) <= 30_000 and np.array_equal(plane, d.ui._cards.pixels)
 
 
 def test_a_card_that_is_shown_again_is_not_painted_again(monkeypatch):

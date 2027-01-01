@@ -173,6 +173,40 @@ def test_a_layer_comes_in_parts_and_changes_in_place():
     assert tiles.used == 0
 
 
+def test_a_prepared_change_shows_at_once_and_the_old_picture_goes_slowly(monkeypatch):
+    monkeypatch.setattr(ui_tiles, "LAYER_ROOM", 600)
+    monkeypatch.setattr(ui_tiles, "RESERVE", 0)
+    tiles, plane = UiTiles(400, 400, 1.0), np.zeros((400, 400), np.uint32)
+    plane[80:240, 40:200] = noise(1, 400, 20)
+    tiles.put(dirty(plane))
+    copy, old, new = Copy(tiles), plane.copy(), noise(2, 400, 20)
+    copy.follow()
+    for top in range(0, 160, 40):
+        tiles.prepare(dirty(new[top:top + 40], 44, 80 + top))
+        plane[300:310, 300 + top:310 + top] = 0xFF00FF00 + top
+        tiles.put(dirty(plane[300:310, 300 + top:310 + top], 300 + top, 300))       # something else goes on
+        old[300:310] = plane[300:310]
+        copy.follow()
+        assert np.array_equal(tiles.image()[:400, :400], old)
+    tiles.switch(True)
+    plane[80:240, 44:204] = new
+    copy.follow()
+    before = tiles._layers[W.BEFORE]
+    assert np.array_equal(tiles.image()[:400, :400], plane)
+    assert before.box == (40, 80, 208, 240) and np.array_equal(tiles.image(W.BEFORE), old[80:240, 40:208])
+    size = tiles.size
+    tiles.put(dirty(noise(3, 256, 32), 0, 0))           # needs the slots: the old picture goes before the atlas grows
+    assert W.BEFORE not in tiles._layers and tiles.size == size
+    tiles.prepare(dirty(np.zeros((400, 400))))                  # its map would not fit: no old picture, but all at once
+    tiles.switch(True)
+    assert W.BEFORE not in tiles._layers and not tiles.image().any() and tiles.used == 0 and tiles._users.sum() == 1
+    tiles.switch(True)
+    header = np.zeros(W.SIZE, np.uint32)
+    tiles.place("cards", 0.0)
+    tiles.write_header(header, 1000)
+    assert not header[[W.MAP, W.CARDS_OPACITY]].any() and not tiles.cards_seen
+
+
 def test_the_header():
     tiles = UiTiles(400, 301, 1.0)
     tiles.put(dirty(np.zeros((301, 400))))
@@ -180,7 +214,7 @@ def test_the_header():
     tiles.write_header(header, 1000)
     assert (header[W.MAP], header[W.WIDTH], header[W.HEIGHT]) == (1000, 400, 301)
     assert header[W.ATLAS] == 1000 + 50 * 38 + ui_tiles.LAYER_ROOM
-    assert not header[[W.RING_COLOR, W.DIM, W.ABOVE]].any()
+    assert not header[[W.RING_COLOR, W.DIM, W.ABOVE]].any() and header[W.CARDS_OPACITY] == 255
     tiles.ring(Ring((10.5, -2.0), 20.0, (1, 2, 3)))
     tiles.dim(0.5)
     tiles.show("menu", dirty(noise(1, 6, 3), 16, 40))
@@ -192,7 +226,7 @@ def test_the_header():
     assert header.astype(np.int32)[W.RING:].tolist() == [168, 303 * 16, 320, 0, 1 << 14, *[0] * (W.SIZE - W.RING - 5)]
     menu = header[W.LAYER + W.LAYER_FIELDS:][:W.LAYER_FIELDS]
     assert header[W.ABOVE] == 1 and menu.tolist() == [1000 + 50 * 38, 2, 5, 3, 2, 64]
-    assert header[W.LAYER] == 0 and header[W.LAYER + 2 * W.LAYER_FIELDS] == 0
+    assert not header[[W.OLD, W.INSTEAD, W.LAYER, W.LAYER + 2 * W.LAYER_FIELDS, W.LAYER + 3 * W.LAYER_FIELDS]].any()
     tiles.show("menu", GONE)
     tiles.show("menu", dirty(noise(1, 6, 3), 16, 40))                   # begins anew
     tiles.write_header(header, 1000)

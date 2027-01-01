@@ -108,7 +108,7 @@ def place_of(app_ui, name):
     """(widget, where the cursor of the window has to be) for the widget that runs this command, sets this parameter or has
     this key, once its card has scrolled there. None: there is none on the screen."""
     modal = app_ui.ui.floating.modal
-    for panel in modal.panels if modal else reversed(app_ui.ui.panels):
+    for panel in modal.panels if modal else reversed(app_ui.ui.cards.live):
         for widget in panel.widgets if panel.visible else ():
             rect = widget.rect
             options = [option.id for option in getattr(widget, "options", ())]

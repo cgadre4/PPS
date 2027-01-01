@@ -162,6 +162,45 @@ def test_each_layer_at_each_opacity(screen):
         assert screen.apart(picture) <= 1.0 and np.array_equal(screen.frame, frames[0])
 
 
+@pytest.mark.parametrize("frosted", [False, True])
+def test_the_cards_change_and_go_as_one(screen, frosted):
+    """A change that is prepared is not seen before switch(). Then every frame is a mixture of the old picture and the new one,
+    the same in all places, and so is every frame while the cards go."""
+    w, h = screen.width, screen.height
+    picture, glass = colors(w, h, contrast=100), colors(*W.glass_size(w, h), seed=2, contrast=100) if frosted else None
+    new = drawing(0, 0, w, h, seed=8).pixels
+
+    def frame(**opacity):
+        for layer, part in opacity.items():
+            screen.tell("place", layer, part)
+        assert screen.apart(picture, glass) <= 1.0
+        return screen.frame[:, ::-1].transpose(1, 0, 2)         # y down
+
+    old = frame()
+    for top, bottom in (40, 104), (104, 192):
+        screen.tell("prepare", SimpleNamespace(x=80, y=top, pixels=np.ascontiguousarray(new[top:bottom, 80:400])))
+        screen.tell("put", SimpleNamespace(x=480, y=200, pixels=np.ascontiguousarray(new[200:210, 480:490])))
+        seen = frame()
+        assert np.array_equal(seen[:200, :480], old[:200, :480]) and np.array_equal(seen[210:], old[210:])
+    old = seen
+    screen.tell("switch", True)
+    assert np.abs(frame() - old).max() <= 1.0, "it begins with the old picture"
+    half, there = frame(before=128 / 255), frame(before=0.0)
+    changed = (there != old).any(2)
+    assert changed[40:192, 80:400].mean() > 0.3
+    changed[40:192, 80:400] = False
+    assert not changed.any() and np.abs(half - (old * 128 + there * 127) / 255).max() <= 1.5
+    gone = frame(cards=0.0)
+    assert np.abs(gone - bytes_of(picture)[:, ::-1].transpose(1, 0, 2)).max() <= 1.0
+    assert np.abs(frame(cards=51 / 255) - (gone * 0.8 + there * 0.2)).max() <= 1.5
+    assert np.array_equal(frame(cards=1.0), there)
+    screen.tell("show", W.BARE, drawing(330, 60, 200, 150, seed=9))             # what comes in their place as they go
+    bare = frame(cards=0.0, bare=1.0)
+    assert (bare != gone).any(2)[60:210, 330:530].mean() > 0.3
+    assert np.abs(frame(cards=51 / 255, bare=204 / 255) - (bare * 0.8 + there * 0.2)).max() <= 1.5
+    assert np.array_equal(frame(cards=1.0, bare=0.0), there)
+
+
 def test_the_interface_is_always_the_newest(screen):
     """Of overlapped frames the picture is the one before. Only what has changed goes to the window, also when the atlas
     grows and when the kind of the picture changes."""
@@ -212,7 +251,7 @@ def test_a_card_is_glass_only_where_it_is_opaque(screen):
 
 
 def test_join():
-    w, h = 30, 120
+    w, h = 30, 160
     picture, glass = numbers(w, h), colors(2, 6)
     joined = join(picture, glass)
     texels = joined.texels.cpu().numpy().reshape(-1).view(np.uint32)
@@ -227,7 +266,7 @@ def test_join():
         join(colors(40, 20))            # the header would not fit
 
 
-@pytest.mark.parametrize("h", [180, 181, 182])
+@pytest.mark.parametrize("h", [240, 241, 242])
 def test_join_three_numbers(h):
     w, picture, glass = 30, numbers(30, h, 3), colors(2, 6)
     joined = join(picture._replace(index=torch.stack((picture.index, picture.index), 2)[..., 0]), glass)    # not contiguous

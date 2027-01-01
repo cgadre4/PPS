@@ -65,6 +65,10 @@ class Places(NamedTuple):
     def top_right(self, width: float) -> Rect:
         return Rect(self.window.right - MARGIN - width, MARGIN, width, BAR)
 
+    def bare_buttons(self, count: int) -> Rect:
+        """So many cards with one button each, side by side in the upper right corner."""
+        return self.top_right(count * (BAR + GAP) - GAP)
+
     def rail_columns(self, tools: int, groups: int) -> int:
         """In how many columns so many tools stand, 1 or 2. One reaches from the middle no further down than to the cards at the
         bottom, a second row of them included."""

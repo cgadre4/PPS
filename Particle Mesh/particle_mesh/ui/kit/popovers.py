@@ -28,6 +28,22 @@ TIP_WIDTH = 280
 TOASTS, TOAST_WIDTH = 3, 480
 
 
+class Fade:
+    """How visible something is that comes and goes. It starts fast, ends slowly, and may turn round anywhere."""
+
+    def __init__(self, opacity: float, moves: bool = True):
+        """moves: False: at once."""
+        self.opacity, self.moves = opacity, moves
+
+    def move(self, comes: bool, passed: float) -> None:
+        """passed: seconds."""
+        self.opacity = 1.0 - self._less(1.0 - self.opacity, passed) if comes else self._less(self.opacity, passed)
+
+    def _less(self, distance, passed):
+        """What is left of the way."""
+        return max(0.0, math.sqrt(distance) - passed / T.Motion.FADE) ** 2 if self.moves else 0.0
+
+
 class Layer:
     """One floating image. Once it is painted it fades in, and out when it is hidden. A fade only changes `opacity`."""
 
@@ -36,7 +52,7 @@ class Layer:
         is hidden, so that it opens at once. moves: False: no fades."""
         self.name, self.width, self.height, self.kept, self.moves = name, width, height, kept, moves
         self.open = False
-        self.opacity = 0.0
+        self._fade = Fade(0.0, moves)
         self.panels: list[Panel] = []
         self._surface: Surface | None = None
         self._painted = self._told = False      # all of the image is there; and somebody has it
@@ -48,14 +64,19 @@ class Layer:
         """The only card of a layer that has one."""
         return self.panels[0] if self.open else None
 
-    def load(self, panels: Sequence[Panel], scale: float) -> None:
+    @property
+    def opacity(self) -> float:
+        return self._fade.opacity
+
+    def load(self, panels: Sequence[Panel], scale: float, places: Sequence[Rect] = ()) -> None:
         """Replaces what is on it. All of it is laid out at once, so widgets can be found right away. Until it is
-        painted the screen shows what was there before."""
+        painted the screen shows what was there before. places: where else cards of it may be later."""
         self.panels = list(panels)
-        x0 = min(round(p.rect.x * scale) for p in panels)
-        y0 = min(round(p.rect.y * scale) for p in panels)
-        x1 = max(round(p.rect.right * scale) for p in panels)
-        y1 = max(round(p.rect.bottom * scale) for p in panels)
+        places = [*places, *(p.rect for p in panels)]
+        x0 = min(round(place.x * scale) for place in places)
+        y0 = min(round(place.y * scale) for place in places)
+        x1 = max(round(place.right * scale) for place in places)
+        y1 = max(round(place.bottom * scale) for place in places)
         m = round(T.SHADOW * scale)
         self._surface = Surface(self.name, x1 - x0 + 2 * m, y1 - y0 + 2 * m, scale, x0 - m, y0 - m)
         self._surface.panels = self.panels
@@ -80,6 +101,10 @@ class Layer:
     def hide(self) -> None:
         self.open = False
 
+    def vanish(self) -> None:
+        """Hides it at once."""
+        self.open, self._fade.opacity = False, 0.0
+
     def look_again(self) -> None:
         """What is on it may have changed although it is hidden."""
         self._painted = False
@@ -94,10 +119,8 @@ class Layer:
         """Paints for so many seconds at most and moves the fade on. False: there is more to paint."""
         passed = max(0.0, time - self._time) if self._time is not None else 0.0
         self._time = time
-        if self.open and self._told and self._painted:
-            self.opacity = 1.0 - self._less(1.0 - self.opacity, passed)
-        elif not self.open:
-            self.opacity = self._less(self.opacity, passed)
+        if not self.open or self._told and self._painted:
+            self._fade.move(self.open, passed)
         if self._surface is None or not (self.open or self.kept):
             return True
         if self.open or not self._painted:
@@ -106,11 +129,6 @@ class Layer:
                 panel.refresh()
         self._painted = self._surface.settle(budget)
         return self._painted
-
-    def _less(self, distance: float, passed: float) -> float:
-        """What is left of the way of a fade after so many seconds. It starts fast and ends slowly, and may turn round
-        anywhere."""
-        return max(0.0, math.sqrt(distance) - passed / T.Motion.FADE) ** 2 if self.moves else 0.0
 
     def take(self, room: float = math.inf) -> list[Dirty]:
         """What changed: all of the image if it is a new one, and an empty one when it is gone. room: as in
@@ -121,7 +139,7 @@ class Layer:
         if not self._painted:
             return []
         out, screen = [], (0, 0, self.width, self.height)
-        for _, x, y, pixels, of in self._surface.take(room if self.kept else math.inf):
+        for _, x, y, pixels, of, *_ in self._surface.take(room if self.kept else math.inf):
             seen = intersect(of, screen)
             if part := seen and intersect((x, y, x + pixels.shape[1], y + pixels.shape[0]), seen):
                 cut = pixels[part[1] - y:part[3] - y, part[0] - x:part[2] - x]

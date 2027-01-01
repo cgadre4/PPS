@@ -142,8 +142,7 @@ class Floating:
     def _turn_to(self, name):
         """This page takes the place of the other one on the screen."""
         if name != self._page:
-            self.overlay.hide()
-            self.overlay.opacity = 0.0
+            self.overlay.vanish()
             self._page, self._wanted = name, False
             self.overlay.hand_out_again()
 

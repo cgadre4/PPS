@@ -9,7 +9,7 @@ from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import KeyPress, Tip, Touch
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.model import Action
-from particle_mesh.ui.kit.widgets.base import Ctx, Widget
+from particle_mesh.ui.kit.widgets.base import Ctx, Glide, Widget
 
 
 class Choice(Widget):
@@ -102,6 +102,19 @@ class Segmented(Choice):
         """columns: 0: all in one row."""
         super().__init__(key, rect, options)
         self.columns = columns or len(options)
+        self._mark = Glide()            # the ground of the active one, from the corner of the widget
+
+    def glide(self, seconds: float | None) -> bool:
+        i = self.active()
+        place = tuple(self.option_rect(i).moved(-self.rect.x, -self.rect.y)) if i >= 0 else ()
+        return self._mark.follow(place, seconds)
+
+    def state(self) -> Hashable:
+        return *super().state(), self._mark.at
+
+    def changed(self) -> list[Rect]:
+        moves = self.shown is not None and self.shown[-1][-1] != self._mark.at
+        return [self.rect] if moves else super().changed()
 
     def option_rect(self, i: int) -> Rect:
         x, y, w, h = self.rect
@@ -110,12 +123,16 @@ class Segmented(Choice):
 
     def draw(self, c: Ctx) -> None:
         c.fill(self.rect, T.FILL_1, T.R_CTRL)
+        if not self._mark.at:
+            self.glide(None)
+        if self._mark.at:
+            ground = T.FILL_3 if self.options[self.active()].enabled() else T.FILL_1
+            c.fill(Rect(*self._mark.at).moved(self.rect.x, self.rect.y), ground, T.R_SEG)
         for i, option in enumerate(self.options):
             box = self.option_rect(i)
             active, lit, on, pressed = self._look_of(i)
-            if active or lit:
-                fill = T.FILL_3 if active and on else T.FILL_2 if pressed else T.FILL_1
-                c.fill(box, fill, T.R_SEG)
+            if lit and not active:
+                c.fill(box, T.FILL_2 if pressed else T.FILL_1, T.R_SEG)
             self._draw_option(c, box, option, active, lit, on)
 
     @staticmethod

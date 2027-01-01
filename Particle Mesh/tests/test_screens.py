@@ -18,10 +18,10 @@ from particle_mesh.ui.adapters import CommandAction, ParamValue
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.kit import fonts
+from particle_mesh.ui.kit.cards import HIDDEN_TURNS, TURNS
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.panel import Panel
-from particle_mesh.ui.kit.ui import TURNS
 from particle_mesh.ui.kit.widgets.base import Ctx
 from particle_mesh.ui.menus import MORE_MENU, PICTURE_MENU
 from particle_mesh.ui.pictures import Pictures
@@ -75,6 +75,11 @@ class Nowhere:
     def put(self, dirty):
         self.layers.append("cards")
 
+    prepare = put
+
+    def switch(self, eases):
+        pass
+
     def show(self, layer, dirty):
         self.layers.append(layer)
 
@@ -97,10 +102,10 @@ def follow(ui):
     """The cards as they are after a frame, without painting them."""
     ui._follow_legend(ui.clock.now)
     ui._follow()
-    for panel in ui.ui.panels:
+    for panel in ui.ui.cards.live:
         if panel.visible:
             panel.refresh()
-    return [panel for panel in ui.ui.panels if panel.visible]
+    return [panel for panel in ui.ui.cards.live if panel.visible]
 
 
 def press(ui, key):
@@ -385,7 +390,7 @@ def test_another_size_takes_the_place_of_what_is_shown_when_all_of_it_is_there(i
 @pytest.mark.parametrize("size,factor", [((3840, 2160), 1.0), ((2880, 1800), 1.0), ((1920, 1080), 1.0), ((3840, 2160), 1.7)])
 @pytest.mark.parametrize("solver", SOLVERS)
 def test_all_of_it_fits_into_the_atlas(interface, solver, size, factor):
-    """As it is at the start: a larger one would have to be uploaded again as a whole. Only the help makes it grow, once."""
+    """As it is at the start: a larger one would have to be uploaded again as a whole. Only the help may make it grow, once."""
     ui = interface(solver, size, factor)
     tiles = UiTiles(*size, ui.ui.scale)
     draw(ui, 2, tiles)
@@ -397,6 +402,10 @@ def test_all_of_it_fits_into_the_atlas(interface, solver, size, factor):
     draw(ui, 20, tiles)
     assert ui.ui.floating.menu.open and len(ui.ui.floating.messages) == 3
     draw(ui, 120, tiles)
+    for change in (*(lambda f=f: ui.inspector.toggle(f) for f in tuple(ui.inspector.folded)),      # with the old pictures
+                   lambda: setattr(ui.session.controls, "ui_open", False), lambda: setattr(ui.session.controls, "ui_open", True)):
+        change()
+        draw(ui, 12, tiles)
     assert tiles.size == before
     def turn_to(page, dim):
         ui.session.controls.page = page
@@ -407,7 +416,6 @@ def test_all_of_it_fits_into_the_atlas(interface, solver, size, factor):
         draw(ui, 10, tiles)
         assert ui.ui.dim == dim
     turn_to("help", 0.5)
-    assert tiles.size > before
     before = tiles.size
     turn_to("", 0.0)
     turn_to("help", 0.5)
@@ -452,7 +460,7 @@ def test_the_cards_take_turns_while_nothing_is_done(interface, monkeypatch):
         return len(looks)
 
     def all_asked():
-        return {panel for panel in ui.ui.panels if panel.visible} <= set(looks)
+        return {panel for panel in ui.ui.cards.live if panel.visible} <= set(looks)
 
     busy = frame()
     assert all_asked()
@@ -472,7 +480,12 @@ def test_the_cards_take_turns_while_nothing_is_done(interface, monkeypatch):
             frame()
         ui.session.controls.ui_open = is_open
         frame()
-        assert all_asked() and any(panel.name == "options" for panel in looks) == is_open
+        assert all_asked()
+    ui.session.controls.ui_open = False                         # hidden ones are kept up to date, in more turns
+    for _ in range(20):
+        frame()
+    asked = [frame() for _ in range(HIDDEN_TURNS)]
+    assert max(asked) <= 6 and sum(panel.visible for panel in ui.ui.panels) <= sum(asked)
 
 
 def test_the_camera_knows_what_is_free(interface):

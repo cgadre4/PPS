@@ -83,6 +83,6 @@ class Motion:
     TOOLTIP_AGAIN = 0.10                    # when another one was open just before
     TOOLTIP_MEMORY = 0.40                   # how long "just before" lasts
     TOAST = 4.0
-    FADE = 0.12                             # of what opens and closes over the cards
+    FADE = 0.12                             # of what opens, closes and folds, and of what slides to another place
     HOVER = 0.08                            # of the colours of what the pointer is on
     DOUBLE_CLICK = 0.35

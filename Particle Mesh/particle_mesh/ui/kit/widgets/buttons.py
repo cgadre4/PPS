@@ -6,7 +6,7 @@ from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import KeyPress, Tip, Touch
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.model import Action
-from particle_mesh.ui.kit.widgets.base import Ctx, Widget
+from particle_mesh.ui.kit.widgets.base import Ctx, Glide, Widget
 
 
 class Pressable(Widget):
@@ -131,6 +131,16 @@ class Toggle(Pressable):
     """A label and a switch; the whole row is the target."""
     labelled = True
 
+    def __init__(self, *args, **options):
+        super().__init__(*args, **options)
+        self._knob = Glide()
+
+    def glide(self, seconds: float | None) -> bool:
+        return self._knob.follow((24.0 if self.action.active() else 10.0,), seconds)
+
+    def state(self) -> Hashable:
+        return super().state(), self._knob.at
+
     def focus_shape(self) -> tuple[Rect, float]:
         return self.rect.inset(-6, 0), T.R_CTRL
 
@@ -143,10 +153,12 @@ class Toggle(Pressable):
             track = T.ACCENT_HOVER if lit else T.ACCENT
         else:
             track = T.TEXT_OFF if active else T.FILL_3 if on and lit else T.TRACK if on else T.FILL_2
-        left = x + w - 34
+        if not self._knob.at:
+            self.glide(None)
+        left, (knob,) = x + w - 34, self._knob.at
         c.fill(Rect(left, cy - 10, 34, 20), track, 10)
-        c.circle(left + (24 if active else 10), cy + .4, 8, T.SHADE)
-        c.circle(left + (24 if active else 10), cy, 7.5, T.KNOB if on else T.KNOB_OFF)
+        c.circle(left + knob, cy + .4, 8, T.SHADE)
+        c.circle(left + knob, cy, 7.5, T.KNOB if on else T.KNOB_OFF)
 
 
 class SectionHeader(Widget):

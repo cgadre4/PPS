@@ -3,35 +3,24 @@ An image with cards on it. The fixed cards of the screen share one, because blen
 3.0 ms on the GPU and one merged image 0.38 ms (measured in the UI spike). Every popover has one of its own.
 
 It lays the shadows and the empty cards, on which the panels then show their widgets, and it knows which rectangles
-changed since they were last taken. A new layout is first painted by its panel, out of sight, for as many calls of
-settle() as its budget makes of that. Until then the image shows what it did. Cards may lie over one another, in the
-order of the list: a card hides what is under it, and what is repainted under another one costs more.
+changed since they were last taken (handover.py). A new layout is first painted by its panel, out of sight, for as many
+calls of settle() as its budget makes of that. Until then the image shows what it did. Cards may lie over one another,
+in the order of the list: a card hides what is under it, and what is repainted under another one costs more.
 """
 import itertools
 import math
 import time
-from collections.abc import Iterable
 
 import numpy as np
 
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import Dirty
+from particle_mesh.ui.kit.handover import Handover, merged
 from particle_mesh.ui.kit.painter import Box, Painter, intersect, round_rect_mask, shadow_mask
 from particle_mesh.ui.kit.panel import Panel, within
 
 BAND = 8                    # rows: a large change is cut at multiples of this, as high as a tile of render/ui_tiles.py
 SLICE = 150_000             # pixels that are laid at a time: 0.6 ms at most
-
-
-def merged(boxes: Iterable[Box]) -> list[Box]:
-    """The boxes with those that overlap joined into one."""
-    out: list[Box] = []
-    for box in boxes:
-        while (other := next((o for o in out if intersect(o, box)), None)) is not None:
-            out.remove(other)
-            box = min(box[0], other[0]), min(box[1], other[1]), max(box[2], other[2]), max(box[3], other[3])
-        out.append(box)
-    return out
 
 
 def slices(box: Box) -> list[Box]:
@@ -52,8 +41,7 @@ class Surface:
         self._shown: dict[int, tuple[Panel, Box]] = {}      # what the image shows, from the lowest up, and where
         self._above: dict[Box, list[Box]] = {}              # place of a card: those of the cards that lie over it
         self._unlaid: list[Box] = []                        # where the image is not up to date yet
-        self._dirty: list[Box] = []
-        self._untold = True                                 # nobody has been given any of it
+        self._handover = Handover(self.pixels)
 
     @property
     def area(self) -> Box:
@@ -74,11 +62,11 @@ class Surface:
     @property
     def told(self) -> bool:
         """Whether take() has handed out everything."""
-        return not self._untold and not self._dirty
+        return self._handover.told
 
     def forget_told(self) -> None:
         """Nobody has any of it now: take() begins again with everything."""
-        self._untold = True
+        self._handover.start_again()
 
     # ---- up to date
 
@@ -106,7 +94,9 @@ class Surface:
         while self._unlaid:
             if budget <= 0.0:
                 return False
-            self._compose(self._unlaid.pop(0))
+            region = self._unlaid.pop(0)
+            self._compose(region)
+            self._handover.add(region, laid=True)
             if self._unlaid and time.perf_counter() > deadline:
                 return False
         return True
@@ -159,33 +149,22 @@ class Surface:
                 painter.stroke(*p.box[:2], *p.size, T.HAIRLINE, r, line)
                 painter.upper_edge(*p.box[:2], *p.size, T.EDGE_LIGHT, r, line)
                 p.lie(part)
-        self._dirty.append(region)
 
     # ---- for the caller
 
     def take(self, room: float = math.inf) -> list[Dirty]:
         """Copies of the rectangles that changed since the last call, the first time of everything. room: about how many
-        pixels at most. The rest comes with the next calls, from the top down."""
-        if self._untold:
-            self._untold, self._dirty = False, [self.area]
+        pixels at most. The rest comes with the next calls."""
         complete = all(panel.attached for panel, _ in self._shown.values())
         for panel, place in self._shown.values():
             painted, panel.dirty = panel.dirty, []
             for box in painted:
-                if not any(intersect(box, card) for card in self._above.get(place, ())):
-                    self._dirty.append(box)
-                elif complete:
-                    self._compose(box)              # it was painted over a card that lies above it
-                else:
-                    panel.dirty.append(box)         # that card is just being painted
-        boxes, self._dirty = merged(self._dirty), []
+                if any(intersect(box, card) for card in self._above.get(place, ())):
+                    if not complete:
+                        panel.dirty.append(box)     # a card above it is just being painted
+                        continue
+                    self._compose(box)              # it was painted over that card
+                self._handover.add(box)
         of = self.x, self.y, self.x + self.area[2], self.y + self.area[3]
-        out = []
-        for x0, y0, x1, y1 in sorted(boxes, key=lambda box: box[3] - box[1]):      # what is small goes first
-            end = min(y1, max(y0, (y0 + int(min(room / (x1 - x0), y1))) // BAND * BAND)) if room < math.inf else y1
-            if end > y0:
-                out.append(Dirty(self.name, self.x + x0, self.y + y0, self.pixels[y0:end, x0:x1].copy(), of))
-                room -= (end - y0) * (x1 - x0)
-            if end < y1:
-                self._dirty.append((x0, end, x1, y1))
-        return out
+        return [Dirty(self.name, self.x + box[0], self.y + box[1], pixels, of, *group)
+                for box, pixels, *group in self._handover.take(room, ready=not self._unlaid)]

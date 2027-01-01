@@ -112,6 +112,27 @@ def shortcut_keys(shortcut: str) -> list[str]:
     return [k.strip() for k in keys if k] + ["+"] * shortcut.endswith("+")
 
 
+class Glide:
+    """A part of a widget that moves to its new place instead of jumping there: a few numbers, such as a position."""
+
+    def __init__(self):
+        self.at: tuple[float, ...] = ()         # where it is now. Empty: nowhere
+        self._begin = self._target = self.at
+        self._passed = 0.0
+
+    def follow(self, target: tuple[float, ...], seconds: float | None) -> bool:
+        """Goes on towards the target for so many seconds; None: is there at once. Whether it is still under way."""
+        if target != self._target:
+            self._begin, self._target, self._passed = self.at, target, 0.0
+        if seconds is None or len(self._begin) != len(target) or self.at == target:
+            self.at = target
+            return False
+        self._passed += seconds
+        left = max(0.0, 1.0 - self._passed / T.Motion.FADE) ** 2
+        self.at = tuple(b + (a - b) * left for a, b in zip(self._begin, target, strict=True)) if left else target
+        return left > 0.0
+
+
 class Widget:
     interactive = False         # reacts to the mouse and the keyboard
     holds = False               # looks pressed until the button is up, wherever the cursor goes
@@ -171,6 +192,10 @@ class Widget:
     def focus_shape(self) -> tuple[Rect, float]:
         """The outline of the focus ring and its radius."""
         return self.rect.inset(-3), T.R_CTRL + 3
+
+    def glide(self, seconds: float | None) -> bool:
+        """Moves its parts on that take their time (Glide.follow). Whether one of them is still under way."""
+        return False
 
     def draw(self, c: Ctx) -> None:
         """Paint it. At most tokens.REACH pixels outside the rectangle, or it is cut there."""

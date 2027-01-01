@@ -67,6 +67,7 @@ class Panel:
         self._view: Viewport | None = None      # what the widgets are painted into
         self._new = True                        # the widgets are others than those in the viewport
         self._fades: list[_Fade] = []
+        self._gliding: list[Widget] = []        # those with a part under way: Widget.glide()
         self._time: float | None = None         # of the last frame, if things may move: see animate()
         self._bar: ScrollBar | None = None      # only if it scrolls
         self.folded: set[str] = set() if folded is None else folded     # the sections that are
@@ -213,6 +214,7 @@ class Panel:
             self._view.offset = min(view.offset, self._view.limit) if view else 0
             self._new = False
             self._fades.clear()
+            self._gliding.clear()
             for widget in self.widgets:
                 widget.shown = None
         if scrolls:
@@ -280,6 +282,8 @@ class Panel:
         """The widget, or only what of it lies inside `part`."""
         bounds = self._bounds(widget.rect)
         clip = intersect(bounds, part) if bounds and part else bounds
+        if widget.shown is None:
+            widget.glide(None)                  # a new one is where it belongs
         if clip:
             c = Ctx(Painter(self._view.content, clip), self.scale, 0, 0)
             widget.draw(c)
@@ -298,6 +302,8 @@ class Panel:
             x0, y0, x1, y1 = self.box
             self._show((x1 - round(ScrollBar.ZONE * self.scale), y0, x1, y1))
             return
+        if widget.glide(None if self._time is None else 0.0) and widget not in self._gliding:
+            self._gliding.append(widget)
         # A number that lies on it and is another one now would go into the same fade: both could be read at once
         fades = self._time is not None and widget.shown is not None and widget.rest() == widget.shown_rest and not any(
             other.shown is not None and other.rect.overlaps(widget.rect) and other.rest() != other.shown_rest
@@ -338,11 +344,15 @@ class Panel:
         self._show((left + part[0], top + part[1], left + part[2], top + part[3]))
 
     def animate(self, time: float, moves: bool) -> None:
-        """Once per frame while it is visible, before anything is asked of the image: moves its fades on. moves: False:
-        there are none, everything changes at once."""
-        self._time = time if moves else None
-        if self.stale or not self._fades:
+        """Once per frame while it is visible, before anything is asked of the image: moves its fades on, and what
+        glides. moves: False: there are none, everything changes at once."""
+        before, self._time = self._time, time if moves else None
+        if self.stale or not (self._fades or self._gliding):
             return
+        gliding, self._gliding = self._gliding, []
+        for widget in gliding:
+            widget.glide(time - before if moves and before is not None else None)
+            self.redraw(widget)
         fades, self._fades = self._fades, []
         for fade in fades:
             left = 1.0 - (time - fade.since) / T.Motion.HOVER if moves else 0.0

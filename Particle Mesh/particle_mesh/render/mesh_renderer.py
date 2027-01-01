@@ -187,7 +187,7 @@ class MeshRenderer:
         """Everything up to the window, which has to wait for the frame before."""
         if isinstance(ui, UiPlane):
             image, ui = blend(image, ui), None
-        glass = None if self._glass is None else self._glass.picture(image, window, look)
+        glass = None if self._glass is None else self._glass.picture(image, window, look, ui is None or ui.cards_seen)
         self._presenter.submit(image, lines, glass, ui)
 
     # Pictures are (picture.width, picture.height) on the sim device: GGUI's [x, y] layout

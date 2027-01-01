@@ -26,12 +26,16 @@ class Glass:
         self._of: tuple[ViewWindow, Hashable] | None = None         # what the picture was made of
         self._age = 0
 
-    def picture(self, image: Indexed | torch.Tensor, window: ViewWindow | None, look: Hashable = None) -> torch.Tensor:
+    def picture(self, image: Indexed | torch.Tensor, window: ViewWindow | None, look: Hashable = None,
+                seen: bool = True) -> torch.Tensor:
         """
         W.glass_size texels, packed RGBA8, [x, y] like the image. Most calls return the one from before. window: where the
         camera is. look: whatever makes all of the image another one when it changes: the scene, the colours, the exposure.
+        seen: False: no card shows it just now, so any will do.
         """
         self._age += 1
+        if not seen and self._picture is not None:
+            return self._picture
         if self._of is None or self._of[1] != look or self._age >= (EVERY if self._of[0] == window else EVERY_MOVING):
             self._picture, self._of, self._age = self._blurred(image), (window, look), 0
         return self._picture
