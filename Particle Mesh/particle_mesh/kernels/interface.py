@@ -67,7 +67,7 @@ def tool_weight(distance_squared: torch.Tensor, radius: float) -> torch.Tensor:
 
 def apply_tool(pos: torch.Tensor, vel: torch.Tensor, force: ToolForce, dt: float) -> None:
     """Change the velocities of (n, 2) particles, in place, by what the tool does to them in dt. The reference for
-    taichi_particles._push_particle, and what does it without fused kernels."""
+    taichi_particles.pushed_by_tool, and what does it without fused kernels."""
     if force.radius <= 0.0:
         return
     for p, v in zip(pos.split(TOOL_CHUNK), vel.split(TOOL_CHUNK), strict=True):
@@ -81,6 +81,16 @@ def apply_tool(pos: torch.Tensor, vel: torch.Tensor, force: ToolForce, dt: float
             part = torch.expm1(w.mul_(-force.drag * dt))        # exactly 0 where the weight is
             v[:, 0] += part * (v[:, 0] - force.vx)
             v[:, 1] += part * (v[:, 1] - force.vy)
+
+
+class SpringLaw(NamedTuple):
+    """Springs between neighbours (kernels.near, taichi_near.pair). Who is joined to whom is in ParticleStore.ties. The force is
+    that on a particle of mass 1."""
+    stiffness: float            # k, 1/s^2
+    damping: float              # of the critical one, along the line between two particles
+    reach: float                # in spacings, more than 1: a spring that is stretched to this lets go
+    stickiness: float           # of two particles that are not joined, relative to a spring. 0: they only repel
+    spacing: float              # the resting distance, in world units
 
 
 # What is faster than this is not thrown back by a wall but lost: taken with infinity, the minimum and the maximum that end
@@ -103,7 +113,7 @@ class Walls(NamedTuple):
 
 def reflect(pos: torch.Tensor, vel: torch.Tensor, walls: Walls) -> None:
     """Throw (n, 2) particles that have moved out of the box back into it, in place. Those with a speed that is no number stay
-    outside. The reference for taichi_particles._thrown_back, and what does it without fused kernels."""
+    outside. The reference for taichi_particles.thrown_back, and what does it without fused kernels."""
     finite = (vel.abs() < TOO_FAST).all(dim=1)          # false for NaN
     for k, low, high in (0, walls.left, walls.right), (1, walls.bottom, walls.top):
         x, side = pos[:, k], high - low
@@ -179,6 +189,7 @@ class Particles(Protocol):
     pos: torch.Tensor           # (capacity, 2), like vel
     vel: torch.Tensor
     masses: torch.Tensor
+    ties: torch.Tensor | None   # (n, 2) int32: see physics.particles.ParticleStore
     num_active: int             # slots in use
     escaped: torch.Tensor       # one int32: how many of them are parked
     held_from: float            # from this |vx| on they are held. Infinite: nobody is

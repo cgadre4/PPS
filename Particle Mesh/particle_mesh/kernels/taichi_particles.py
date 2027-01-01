@@ -42,7 +42,7 @@ RUN = 128            # particles that a thread of measure_kernel looks at
 
 
 @ti.func
-def _thrown_back(x, v, low, high, bounce):
+def thrown_back(x, v, low, high, bounce):
     """One coordinate of a particle outside the box, and its speed along it, after the walls: interface.reflect."""
     side = high - low
     beyond = high - bounce * (x - high)
@@ -54,6 +54,25 @@ def _thrown_back(x, v, low, high, bounce):
     if turns > 1.0:
         way = bounce
     return ti.min(ti.max(low + side * (1.0 - ti.abs(1.0 - turns)), low), high * BELOW), v * way
+
+
+@ti.func
+def pushed_by_tool(x, y, vx, vy, dt, tool_x, tool_y, tool_radius, tool_pull, tool_turn, tool_drag, tool_vx, tool_vy):
+    """The velocity of a particle after what a tool does to it in dt: interface.apply_tool. It costs nothing while no tool is
+    held."""
+    if tool_radius > 0.0:
+        dx = tool_x - x
+        dy = tool_y - y
+        s = 1.0 - (dx * dx + dy * dy) / (tool_radius * tool_radius)
+        if s > 0.0:
+            w = s * s
+            g = PEAK / tool_radius * w * dt
+            vx += g * (tool_pull * dx + tool_turn * dy)
+            vy += g * (tool_pull * dy - tool_turn * dx)
+            part = ti.exp(-tool_drag * w * dt) - 1.0
+            vx += part * (vx - tool_vx)
+            vy += part * (vy - tool_vy)
+    return vx, vy
 
 
 @ti.func
@@ -86,26 +105,15 @@ def _push_particle(p, pos: ti.template(), vel: ti.template(), mass: ti.template(
             ay += py
         vx = (vel[p, 0] + ax * dt) * damping
         vy = (vel[p, 1] + ay * dt) * damping
-        if tool_radius > 0.0:                   # interface.apply_tool. It costs nothing while no tool is held
-            dx = tool_x - x
-            dy = tool_y - y
-            s = 1.0 - (dx * dx + dy * dy) / (tool_radius * tool_radius)
-            if s > 0.0:
-                w = s * s
-                g = PEAK / tool_radius * w * dt
-                vx += g * (tool_pull * dx + tool_turn * dy)
-                vy += g * (tool_pull * dy - tool_turn * dx)
-                part = ti.exp(-tool_drag * w * dt) - 1.0
-                vx += part * (vx - tool_vx)
-                vy += part * (vy - tool_vy)
+        vx, vy = pushed_by_tool(x, y, vx, vy, dt, tool_x, tool_y, tool_radius, tool_pull, tool_turn, tool_drag, tool_vx, tool_vy)
         x += vx * dt
         y += vy * dt
         if bounce >= 0.0 and not (x >= left and x < right and y >= bottom and y < top):
             if ti.abs(vx) < TOO_FAST and ti.abs(vy) < TOO_FAST:         # false for NaN. The others are parked
                 if x < left or x >= right:
-                    x, vx = _thrown_back(x, vx, left, right, bounce)
+                    x, vx = thrown_back(x, vx, left, right, bounce)
                 if y < bottom or y >= top:
-                    y, vy = _thrown_back(y, vy, bottom, top, bounce)
+                    y, vy = thrown_back(y, vy, bottom, top, bounce)
         if x >= 0.0 and x < size_x and y >= 0.0 and y < size_y:     # false for NaN
             alive = 1
         else:
