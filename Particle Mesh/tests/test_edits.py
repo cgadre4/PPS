@@ -181,7 +181,7 @@ def test_reset_of_one_section(session):
     now = settings_of(session)
     assert {key for key in now if now[key] != changed[key]} == set(SECTIONS["look"](session))
     assert not session.edits.differs("look") and session.edits.usual_texts("look") == "" and session.edits.differs("force")
-    assert session.notices.current.text == "Appearance: as in config.json" and depths(session.history) == (1, 0)
+    assert session.notices.current.text == "Appearance: back to the usual settings" and depths(session.history) == (1, 0)
     session.reset_section("look", "Appearance")
     assert depths(session.history) == (1, 0)                # there was nothing to do
     session.undo()

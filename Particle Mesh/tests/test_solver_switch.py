@@ -49,6 +49,14 @@ def granted(session):
     return session.notices.current.text
 
 
+def test_what_came_of_it_takes_the_place_of_what_was_announced(make_engine):
+    session = make_session(make_engine(500, "nbody"))
+    commands.run(session, "solver.pm")
+    assert "Getting ready" in session.notices.current.text
+    session.controls.resolution.solver()                # as the app does it
+    assert not [notice for notice in session.notices.showing if "Getting ready" in notice.text]
+
+
 def test_every_solver_has_a_name_and_its_own_settings():
     assert tuple(LABELS) == SOLVERS
     rain = dataclasses.replace(TEST_SETTINGS, start_scene="rain")

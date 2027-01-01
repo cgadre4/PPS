@@ -100,7 +100,7 @@ def test_the_present_scene_again_with_another_number(session):
 def test_atoms_have_a_number_of_their_own(session):
     count_choices(session)[1].run()
     session.load_scene("crystal")
-    assert session.engine.num_active == 4000 and len(session.notices.showing) == 1
+    assert session.engine.num_active == 4000 and not session.notices.showing
     assert note(session, SCENES["crystal"]) == "4,000 atoms" and note(session, SCENES["spiral"]) == "2000"
     assert note(session, SCENES["rain"]) == ""                  # which needs the mesh, and its tile says so
 

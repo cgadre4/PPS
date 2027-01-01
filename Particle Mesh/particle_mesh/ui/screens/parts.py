@@ -3,7 +3,7 @@ What the cards are made of: the rows of the tables as actions and values, and th
 """
 from collections.abc import Callable, Iterable, Sequence
 
-from particle_mesh.ui.adapters import CommandAction, ParamValue
+from particle_mesh.ui.adapters import CommandAction, MenuAction, ParamValue
 from particle_mesh.ui.kit import fonts
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.layout import Rect, Row
@@ -111,7 +111,7 @@ def menu_rows(session: Session, groups: Sequence[MenuGroup]) -> list[Action]:
     for group in groups:
         if found := group.rows(session):
             rows.append(heading(group.title) if group.title else DIVIDER)
-            rows += [CommandAction(session, row) if isinstance(row, str) else row for row in found]
+            rows += [MenuAction(session, row) if isinstance(row, str) else row for row in found]
     return rows
 
 

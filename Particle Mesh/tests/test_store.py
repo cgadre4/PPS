@@ -382,7 +382,7 @@ def test_pictures_get_names_of_their_own_and_mistakes_are_said(session, tmp_path
     frames(one)
     names = os.listdir(folder)
     assert len(names) == 2 and all(re.fullmatch(r"Particle Mesh [-. \d]+( \(2\))?\.png", name) for name in names)
-    assert str(folder) in said(one)
+    assert said(one) == f"Picture saved in {tmp_path.name}/Pictures"
     one.store.pictures_folder = str(tmp_path / "Pictures" / os.listdir(folder)[0])      # a file is there
     commands.run(one, "picture.scene")
     shots[-1][1](Shot(torch.zeros((8, 6), dtype=torch.int32), None, ()))

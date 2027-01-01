@@ -184,7 +184,7 @@ def test_a_smaller_size_is_seen_at_once():
 
 
 def test_undo_says_if_it_is_turned_off():
-    for memory, why in ((100.0, "nothing to undo"), (0.0, "turned off by UNDO_MEMORY_MB")):
+    for memory, why in ((100.0, "nothing to undo"), (0.0, "turned off in the configuration file")):
         session = make_session(FakeEngine(), settings=dataclasses.replace(TEST_SETTINGS, undo_memory_mb=memory))
         commands.run(session, "undo")
         assert why in session.notices.current.text and why in CommandAction(session, "undo").help.replace("Nothing", "nothing")

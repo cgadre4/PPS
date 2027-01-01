@@ -755,6 +755,20 @@ def test_a_menu_runs_one_entry_and_closes():
         d.ui.find("m4")
 
 
+@pytest.mark.parametrize("height,count,whole", [(900, 18, True), (900, 19, False), (480, 9, True), (480, 15, False)])
+def test_a_menu_shows_what_fits_and_that_there_is_more(height, count, whole):
+    """The menu of the window hid its last three rows, among them Quit, and ended between two of them."""
+    d = Desk(height=height)
+    d.ui.open_menu(Rect(300, 8, 40, 20), menu_of(d, count))
+    menu = d.ui.floating.menu.panel
+    lower = menu.rect.h + menu.scroll
+    cut = [w.key for w in menu.widgets if w.rect.y < lower < w.rect.bottom]
+    assert (menu.scroll_limit == 0, not cut) == (whole, whole)
+    if not whole:
+        row = menu.get(cut[0]).rect
+        assert abs(lower - row.centre[1]) < 1
+
+
 def test_a_press_beside_a_menu_closes_it_and_is_used_up():
     d = Desk()
     d.ui.open_menu(Rect(300, 300, 40, 20), menu_of(d))

@@ -23,7 +23,7 @@ from particle_mesh.ui.kit.widgets.readouts import Divider, Glyph, Keycaps
 from particle_mesh.ui.kit.widgets.text import Text
 
 EDGE = 8                        # how close to the edge of the window a popover may come
-MENU_ROW, MENU_ROWS, MENU_LINE, MENU_TITLE = 32, 12, 9, 24
+MENU_ROW, MENU_ROWS, MENU_LINE, MENU_TITLE = 32, 18, 9, 24         # MENU_ROWS: at once
 TIP_WIDTH = 280
 TOASTS, TOAST_WIDTH = 3, 480
 
@@ -196,13 +196,14 @@ class MenuRow(Widget):
 
 def menu_panel(anchor: Rect, actions: Sequence[Action], window: Rect, pick: Callable[[Action], None],
                scale: float) -> Panel:
-    """A menu under `anchor` (above it if there is more room), as wide as its texts need."""
+    """A menu under `anchor` (above it if there is more room), as wide as its texts need. One that has more than
+    fits ends in the middle of a row, so that it can be seen to go on."""
     rows = [a for a in actions if a.id != DIVIDER.id]
     checks, icons = any(a.active() for a in rows), any(a.icon for a in rows)
     texts = max((fonts.text_width(a.label, "body", scale) + 28 * bool(a.shortcut)
                  + fonts.text_width(a.shortcut.split(", ")[0], "caption", scale) for a in actions), default=0)
     width = min(360.0, max(anchor.w, 176.0, texts + 40 + 24 * checks + 26 * icons))
-    column, widgets, shown = Column(Rect(6, 6, width - 12, 0)), [], 0.0
+    column, widgets, middles = Column(Rect(6, 6, width - 12, 0)), [], []
     for i, action in enumerate(actions):
         if action.id == DIVIDER.id:
             if widgets:
@@ -213,10 +214,11 @@ def menu_panel(anchor: Rect, actions: Sequence[Action], window: Rect, pick: Call
                 widgets.append(Text(f"title{i}", place, action.label, "caption", T.TEXT_3))
             continue
         widgets.append(MenuRow(action.id, column.take(MENU_ROW), action, pick, (checks, icons)))
-        if sum(isinstance(w, MenuRow) for w in widgets) <= MENU_ROWS:
-            shown = column.y + 6
+        middles.append(widgets[-1].rect.centre[1])
     below, above = window.bottom - EDGE - anchor.bottom - 6, anchor.y - 6 - window.y - EDGE
-    height = min(shown, max(below, above))
+    height = column.y + 6
+    if height > max(below, above) or len(rows) > MENU_ROWS:
+        height = max((y for y in middles[:MENU_ROWS + 1] if y <= max(below, above)), default=max(below, above))
     y = anchor.bottom + 6 if height <= below or below >= above else anchor.y - 6 - height
     place = Rect(anchor.x, y, width, height).fitted(window.inset(EDGE))
     return Panel("menu", place, widgets, fit=True, foot=6, radius=T.R_TIP, color=T.POPOVER)

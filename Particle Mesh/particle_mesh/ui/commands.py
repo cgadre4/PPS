@@ -162,7 +162,7 @@ def _reset_view(session):
 
 
 def _no_history(usual):
-    return lambda session: usual if session.settings.undo_memory_mb else "It is turned off by UNDO_MEMORY_MB in config.json"
+    return lambda session: usual if session.settings.undo_memory_mb else "It is turned off in the configuration file"
 
 
 def _next_size(session, step):
@@ -338,7 +338,7 @@ def build() -> Mapping[str, Command]:
         Command("picture.window", "Picture with the panels", "File", "The same with everything that the window shows",
                 lambda s: s.store.picture(s, panels=True), **_PNG),
         Command("settings.reset", "Reset all settings", "Edit", "Everything on the sliders, the gas, the colours and the size of "
-                "the panels as config.json says. The scene and its force stay", Session.reset_settings),
+                "the panels back to the usual settings. The scene and its force stay", Session.reset_settings),
         Command("view_density", "Particles", "View", "Show the particles, in the colours chosen for them", _show_density,
                 enabled=_has_field, active=lambda s: not s.view.show_potential, refusal=MESH_ONLY),
         Command("view_potential", "Potential", "View", "Show the potential of the field instead of the particles",
@@ -374,7 +374,7 @@ def build() -> Mapping[str, Command]:
                 _scale_ui(1), enabled=lambda s: s.controls.ui_scale < UI_SCALES[1], refusal="It is as large as it can be"),
         Command("ui_scale.smaller", "Smaller buttons and texts", "Program", "In steps of 10 %", _scale_ui(-1),
                 enabled=lambda s: s.controls.ui_scale > UI_SCALES[0], refusal="It is as small as it can be"),
-        Command("ui_scale.reset", "Usual size", "Program", "Buttons and texts as large as config.json says", _scale_ui(0)),
+        Command("ui_scale.reset", "Usual size", "Program", "Buttons and texts in their usual size", _scale_ui(0)),
         Command("cancel", "Cancel or close", "Program", "End a drag, or close what is open; twice in a row: quit",
                 Session.cancel),
         Command("quit", "Quit", "Program", "Close the program. If you have changed the scene, it asks once",

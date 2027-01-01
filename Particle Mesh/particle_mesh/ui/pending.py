@@ -28,7 +28,6 @@ class Pending:
         self._change: tuple[str, Callable[[], None]] | None = None      # the force it leads to, and the change
         self.force = ""                                 # the force that the user has chosen, while it waits
         self._used = {session.settings.solver}          # the solvers whose kernels are there
-        self._announced = ""                            # the message that another solver is on its way
 
     @property
     def waits(self) -> bool:
@@ -74,9 +73,12 @@ class Pending:
             self._used.add(kind)
             self._session.notices.withdraw(text)
             text = f"{text.rstrip('.')}. The first time on a computer this can take 20 s"
-        self._announced = text
         self._session.notices.say(text)
-        self._session.controls.resolution.solver = change
+
+        def run():
+            self._session.notices.withdraw(text)            # what came of it is said next
+            change()
+        self._session.controls.resolution.solver = run
 
     def finish(self) -> None:
         """What still waits happens now."""
@@ -86,7 +88,6 @@ class Pending:
         request = self._session.controls.resolution
         change, request.solver = request.solver, None
         if change is not None:
-            self._session.notices.withdraw(self._announced)
             change()
 
     def look(self) -> None:

@@ -625,7 +625,12 @@ def test_the_gallery(desk):
     desk.press("enter")
     desk.frame(frames=20)
     assert session.controls.page == "" and not desk.app_ui.ui.floating.overlay.open
-    assert session.engine.num_active and session.notices.current.text == SCENES[session.engine.scene.key].label
+    assert session.engine.num_active and not session.notices.showing, "its card says which one it is"
+    session.toggle_panels()
+    session.load_scene("ring")
+    assert session.notices.current.text == SCENES["ring"].label
+    session.toggle_panels()
+    session.notices.withdraw(SCENES["ring"].label)
     choose_force(session, "lennard_jones")
     desk.frame(frames=20)
     message = desk.app_ui.ui.floating.toasts.panels[0]

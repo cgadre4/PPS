@@ -39,7 +39,8 @@ LOSS_SECONDS = 6.0              # the same for quitting in one step, which would
 CANCELLED = "Picture cancelled"
 CLEARED = "Cleared. T brings the scene back"
 HOW_TO_RETURN = "Press M to show the panels"
-FIRST_STEPS = "Drag to paint, right-drag to erase, wheel to zoom, F1 for all keys"      # until they have used a tool
+# Until they have used a tool
+FIRST_STEPS = "Drag to paint, right-drag to erase, wheel to zoom. More scenes at the top left, F1 for all keys"
 # Frame rate caps on offer besides FPS_TARGET, the configured one and none
 FPS_CAPS = (240.0,)
 
@@ -315,16 +316,17 @@ class Session:
             self.edits.apply("palette", spec.palette or self._own_palette or self.edits.usual()["palette"])
             self.sight.reset()
             self.store.file = SceneFile()
-        self.made_a_scene(spec.label)
+        self.made_a_scene("" if self.controls.ui_open else spec.label)      # its card at the top left says it
         self.tell(outcome)
 
     def made_a_scene(self, text: str) -> None:
-        """There is another scene now, of which the user has made nothing yet. text: what to say."""
+        """There is another scene now, of which the user has made nothing yet. text: what to say, if anything."""
         self.edited = False
         self.controls.page = ""                 # the gallery that it was chosen from
         self.notices.withdraw(CLEARED)
         self.notices.withdraw(self._offer)
-        self.notices.say(text)
+        if text:
+            self.notices.say(text)
 
     def set_potential(self, kind: str) -> None:
         """Another force law, now or in a few frames (`force` says it at once). An edit, because it gives every particle a new
@@ -370,12 +372,12 @@ class Session:
 
     def reset_settings(self) -> None:
         """All of them, as config.json says. The scene stays as it is."""
-        self.notices.say("All settings are as in config.json" if self.edits.reset() else "All settings are as they were")
+        self.notices.say("All settings are the usual ones again" if self.edits.reset() else "All settings are as they were")
 
     def reset_section(self, section: str, title: str) -> None:
         """The settings of one section of the inspector (edits.SECTIONS), as config.json says. title: what it is called."""
         if self.edits.reset(section, title):
-            self.notices.say(f"{title}: as in config.json")
+            self.notices.say(f"{title}: back to the usual settings")
 
     def change_speed(self, faster: bool) -> None:
         """The next time scale of playback.SPEEDS, as far as the configured range goes."""

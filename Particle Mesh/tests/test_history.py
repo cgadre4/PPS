@@ -239,9 +239,13 @@ def test_the_session_says_what_it_did(make_engine):
     says("undo")
     assert engine.potential_type == "gravity"
     engine.set_param("gravity", 2.0)
-    assert says("scene.two_disks") == "Two galaxies" and engine.scene.key == "two_disks" and engine.G == 0.64
+    session.notices.say("the one before")
+    assert says("scene.two_disks") == "the one before"          # the card of the scene says it
+    assert engine.scene.key == "two_disks" and engine.G == 0.64
     assert says("undo").startswith("Undone: scene") and engine.scene.key == "rectangle" and engine.G == 2.0
     assert says("redo") == "Redone: scene" and engine.scene.key == "two_disks" and engine.G == 0.64
+    session.controls.ui_open = False
+    assert says("scene.two_disks") == "Two galaxies"            # no card is there
 
 
 def test_undo_is_off_is_said_once(make_engine):

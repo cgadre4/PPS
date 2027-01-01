@@ -161,7 +161,7 @@ class CommandAction:
         self._label, self._icon = label, icon
 
     def _now(self):
-        return WHILE_ACTIVE[self.id] if self.id in WHILE_ACTIVE and self.active() else self._look
+        return WHILE_ACTIVE[self.id] if self.id in WHILE_ACTIVE and CommandAction.active(self) else self._look
 
     @property
     def icon(self) -> str | None:
@@ -196,3 +196,10 @@ class CommandAction:
 
     def active(self) -> bool:
         return self._command.active is not None and self._command.active(self._session)
+
+
+class MenuAction(CommandAction):
+    """The same as a row of a menu. One that says what it does next has no tick, which would say the opposite."""
+
+    def active(self) -> bool:
+        return self.id not in WHILE_ACTIVE and super().active()

@@ -87,7 +87,7 @@ pairwise forces for up to 25,000. One can change between them while a scene runs
 | F1, H, ? | **Keys and mouse**. A list like this one |
 | Ctrl++ | **Larger buttons and texts**. In steps of 10 %, up to twice the usual size, as far as the window has room |
 | Ctrl+- | **Smaller buttons and texts**. In steps of 10 %, down to 75 % |
-| Ctrl+0 | **Usual size**. As `config.json` says |
+| Ctrl+0 | **Usual size** |
 | Esc | **Cancel or close**. End a drag, or close what is open; twice in a row: quit |
 | Ctrl+Q | **Quit**. Close the program. If you have changed the scene, it asks once |
 

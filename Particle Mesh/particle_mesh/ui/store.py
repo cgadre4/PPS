@@ -398,9 +398,11 @@ class Store:
 
     def _has_drawn(self, session, result):
         self._waits -= 1
-        failed = isinstance(result, StateError)
-        session.notices.say(f"No picture: {result}" if failed else f"Picture saved as {result}", "error" if failed else "info",
-                            seconds=8.0)
+        if isinstance(result, StateError):
+            session.notices.say(f"No picture: {result}", "error", seconds=8.0)
+        else:                                               # the whole path would take three lines over the scene
+            folder = os.path.dirname(os.path.abspath(result)).split(os.sep)[-2:]
+            session.notices.say(f"Picture saved in {'/'.join(folder)}", seconds=5.0)
 
 
 def _free_name(folder):
