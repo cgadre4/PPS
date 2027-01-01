@@ -809,6 +809,8 @@ With Taichi on Vulkan, blobs burst when they were let go: whoever was held or be
 
 The sum over all pairs with NumPy, particle by particle; momentum within 1e-5; a blob at rest keeps its shape, and a square comes back after a shear; without damping the energy of a collision stays within 2 % of the motion; at the ends of the ranges of stiffness, damping, reach and stickiness, in both lattices and at a time scale of 0.2, 1 and 10, a collision gains at most 5 %; a heap of up to 25,000 on a floor gains none; 40,000 on top of each other burst without moving as a whole.
 
+The long run of all actions had not been adapted to these springs until the end: it looked for a mesh, a range and a softening with them. Now it passes, with both lattices and the ends of the spacing, but for `test_they_end_in_time`: 177 and 199 s with a limit of 170. Master took 186 s right after, so that is the busy computer. Walks of 1,500 random actions found nothing with either solver.
+
 ### Speed
 
 Measured once for the whole iteration, before the merge: `a422613` against `9da05b7` on the RTX 5090, whole `App.frame` at 3840×2160, offscreen with the cards open, 8192² mesh x1. Seven alternating pairs of separate processes, 100 frames each, no repeats. In brackets the range of the pairs. Another program of the user took the GPU now and then.
