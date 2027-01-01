@@ -1,13 +1,17 @@
 """Another solver while the program runs: what comes along, how it goes on, and the way back."""
 import dataclasses
 import gc
+import itertools
+import weakref
 
 import pytest
 import torch
 
+from particle_mesh.physics import engine as engine_module
 from particle_mesh.physics.scene_table import SceneChoice, load_scene
 from particle_mesh.physics.solver import LABELS, settings_for
 from particle_mesh.physics.solver_switch import switch
+from particle_mesh.physics.warm_up import steps
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.settings import SOLVERS
 from particle_mesh.ui import commands
@@ -240,6 +244,29 @@ def test_the_memory_of_the_mesh_is_given_back(make_engine):
             held.append(torch.cuda.memory_allocated())
     assert max(held[2::2]) <= held[0] * 1.01 and max(held[3::2]) <= held[1] * 1.01
     assert held[1] - held[0] > 4_000_000 * 2 * 17           # the arrays, and their spare ones
+
+
+@pytest.mark.parametrize("kind", SOLVERS)
+def test_what_is_still_being_prepared_does_not_keep_the_old_solver(make_engine, kind):
+    """It can be most of the memory, and the new one is made meanwhile."""
+    engine = make_engine(100, kind)
+    parts = itertools.chain(steps(engine), ["the picture"])             # as the app has them
+    for _ in range(3):
+        next(parts)
+    old = weakref.ref(engine.solver), weakref.ref(engine.particles)
+    seen, make = [], engine_module.make_solver
+
+    def while_the_new_one_is_made(*args):
+        seen.append([ref() for ref in old])
+        return make(*args)
+    gc.disable()
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(engine_module, "make_solver", while_the_new_one_is_made)
+            assert switch(engine, "nbody" if kind == "pm" else "pm").done == 100
+    finally:
+        gc.enable()
+    assert seen == [[None, None]] and list(parts) == ["the picture"]
 
 
 def test_a_scene_that_the_coming_solver_cannot_show(make_engine):

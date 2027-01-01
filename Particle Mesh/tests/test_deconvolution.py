@@ -61,9 +61,9 @@ def test_deconvolution_is_on_by_default_and_reaches_the_solver(eng):
 
 
 def test_deconvolution_window_is_capped(eng):
-    s = eng.pot_manager.isolated_size
+    s = eng.solver.pot_manager.isolated_size
     d = torch.ones((s, s // 2 + 1), device=DEVICE)
-    eng.pot_manager.deconvolve(d, CIC_DECONV_MAX_GAIN)
+    eng.solver.pot_manager.deconvolve(d, CIC_DECONV_MAX_GAIN)
     assert d[0, 0].item() == pytest.approx(1.0)
     assert float(d.max()) == pytest.approx(CIC_DECONV_MAX_GAIN)
     # Below the cap it is 1 / (sinc^2(f_x) sinc^2(f_y))^2: at a quarter of the Nyquist frequency on one axis
@@ -107,7 +107,7 @@ def test_lennard_jones_kernel_is_not_deconvolved(eng):
     params = eng.force_params.unit()
     scale = 1.0 / s.grid.isolated_size ** 2 / s.phi_unit
     for potential in POTENTIALS.values():
-        plain = KernelBuild(eng.pot_manager, potential, params, scale).finish()
+        plain = KernelBuild(eng.solver.pot_manager, potential, params, scale).finish()
         assert torch.allclose(s.effective_kernel(potential, params), plain) == (potential.key == 'lennard_jones')
 
 

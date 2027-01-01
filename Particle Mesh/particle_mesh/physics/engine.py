@@ -1,4 +1,5 @@
 import math
+from collections.abc import Callable, Generator
 from typing import NamedTuple
 
 import torch
@@ -11,7 +12,7 @@ from particle_mesh.physics.orbits import Orbits
 from particle_mesh.physics.outcome import Outcome
 from particle_mesh.physics.particles import ParticleStore, SavedParticles, SortSchedule
 from particle_mesh.physics.pins import Pins
-from particle_mesh.physics.potentials import Crowding, PotentialsManager
+from particle_mesh.physics.potentials import Crowding
 from particle_mesh.physics.registry import ForceParams, Potential, Pressure
 from particle_mesh.physics.scene_table import SceneChoice, fill_scene, start_scene
 from particle_mesh.physics.solver import FieldSolver, Law, Solver, make_solver, settings_for
@@ -88,6 +89,7 @@ class SimulationEngine:
         self.crowding = Crowding(self.device)
         self.pins = Pins()                      # heavy bodies that never move
         self.solver: Solver | None = None
+        self.warming: Callable[[], Generator | None] = lambda: None     # warm_up.steps() of this solver, while somebody has it
         self.orbits = Orbits()                  # new particles that wait for the next field to get their orbit speeds
         self.step_count = 0
         self._take_solver(settings, new=True)
@@ -134,7 +136,6 @@ class SimulationEngine:
 
     def _make_mesh(self):
         """Make everything that depends on self.grid, except the kernel (precompute_kernel)."""
-        self.pot_manager = PotentialsManager(self.grid, self.device)
         self.solver = make_solver(self.settings.solver, self.settings, self.grid, self.device, self.kernels,
                                   self.crowding, self.pins)
 
@@ -150,7 +151,8 @@ class SimulationEngine:
         """What the uniform field does to every particle, whatever the potential."""
         if self.uniform_gravity_mag <= 0:
             return 0.0, 0.0
-        return self.pot_manager.get_uniform_gravity_forces(self.uniform_gravity_mag, self.uniform_gravity_angle)
+        angle = math.radians(self.uniform_gravity_angle)            # 0: to the right, 90: up
+        return self.uniform_gravity_mag * math.cos(angle), self.uniform_gravity_mag * math.sin(angle)
 
     @property
     def physics_multiplier(self) -> int:
@@ -190,9 +192,11 @@ class SimulationEngine:
             return "not enough memory" if isinstance(error, torch.OutOfMemoryError) else f"{type(error).__name__}: {error}"
 
     def _release_mesh(self):
+        if parts := self.warming():
+            parts.close()               # it holds the solver and the particles
         if self.solver is not None:
             self.solver.release()
-        self.solver = self.pot_manager = None
+        self.solver = None
         self.kernels.release_buffers()
 
     def _use_mesh(self, multiplier):

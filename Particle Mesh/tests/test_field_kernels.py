@@ -18,11 +18,11 @@ def test_kernels_are_half_spectrum_and_real_where_possible(make_engine):
     """AUDIT 3.1: kernels live in (padded) rfft2 layout, and all of them are real: the signed-offset sample grid is
     even (AUDIT §9)."""
     eng = make_engine()
-    s = eng.pot_manager.isolated_size
+    s = eng.solver.pot_manager.isolated_size
     for force_range in (100.0, math.inf):
         params = force_params(force_range=force_range)
         for potential in POTENTIALS.values():
-            K = KernelBuild(eng.pot_manager, potential, params).finish()
+            K = KernelBuild(eng.solver.pot_manager, potential, params).finish()
             assert K.shape == (s, s // 2 + 1) and not K.is_complex() and K.dtype == torch.float32
 
 

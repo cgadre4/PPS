@@ -3,7 +3,8 @@ What an engine does once before its first step, so that no step has to wait for 
 code of an operation, when it is first used.
 """
 import itertools
-from collections.abc import Iterator
+import weakref
+from collections.abc import Generator, Iterator
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -24,8 +25,15 @@ def steps(engine: "SimulationEngine") -> Iterator[str]:
     """
     Use everything that a step, a stroke of the brush or a change of the force can use, on two particles of its own: a part for
     each item, whose name it is. After the first one the engine can run. The rest is in the order in which it is likely to be
-    needed, and what is needed earlier is compiled there and then, and not again here.
+    needed, and what is needed earlier is compiled there and then, and not again here. It ends early with the solver that it is
+    for: that could not go as long as anybody holds this.
     """
+    parts = _steps(engine)
+    engine.warming = weakref.ref(parts)
+    return parts
+
+
+def _steps(engine: "SimulationEngine") -> Generator[str, None, None]:
     solver = engine.solver.warm_up(engine.particles, engine.law)
     yield from itertools.islice(solver, 2)
     scratch = ParticleStore(2, engine.grid, engine.device, engine.kernels)

@@ -149,15 +149,3 @@ class PotentialsManager:
             columns = torch.fft.rfft(columns, dim=1).real.t()
             kernel[:half, i:stop] = columns
             kernel[half:, i:stop] = columns[1:-1].flip(0)
-
-    def get_uniform_gravity_forces(self, magnitude: float, angle_deg: float) -> tuple[float, float]:
-        """
-        Computes uniform background gravity vector.
-
-        magnitude: acceleration rate
-        angle_deg: direction in degrees (0 = right, 90 = up, 180 = left, 270 = down)
-        """
-        angle_rad = math.radians(angle_deg)
-        gx = magnitude * math.cos(angle_rad)
-        gy = magnitude * math.sin(angle_rad)
-        return gx, gy

@@ -59,7 +59,7 @@ def test_everything_has_the_size_of_the_new_mesh(make_engine, backend):
         assert eng.grid == GRID.coarsened(m) == solver.grid == particles.grid
         assert (eng.universe_w, eng.universe_h, particles.size) == world
         assert solver.density_grid.shape == (h, w) and solver.phi_pad.shape == (h, 2 * max(w, h))
-        assert eng.pot_manager.isolated_size == GRID.isolated_size // m == eng.grid.isolated_size
+        assert eng.solver.pot_manager.isolated_size == GRID.isolated_size // m == eng.grid.isolated_size
         assert particles.tiles_x * particles.tile == w and particles.tiles_x * particles.tiles_y <= 1 << 16
         eng.step(1e-3)
         if eng.kernels.fused:                               # the density the step leaves behind

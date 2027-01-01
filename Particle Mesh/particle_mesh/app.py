@@ -146,10 +146,7 @@ class App:
         if request.render is not None:
             self.mesh_renderer.set_render_multiplier(request.render)
         if request.solver is not None:
-            warming, self.warming = self.warming, iter(())          # it would keep the old one, with its particles
             request.solver()
-            if self.engine.solver.key == self._solver:
-                self.warming = warming                              # it was a file for the same one
             self._follow_solver()
 
     def _follow_solver(self):

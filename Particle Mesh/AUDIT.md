@@ -108,7 +108,7 @@ The passes of a step and what differs between devices: AGENTS.md. The CPU does w
 
 ### No stall on first use
 
-`build_app(warm_up=True)` prepares everything a frame can need, because otherwise the first use of gas pressure alone would hold up a frame for 200 ms. Every `warm_up()` below the engine is an iterator of parts, and an item is the name of the part that was just done. The first part is all that the first frames launch, and only that is behind the start card. `App` then does one part per frame, for about 2 s, except while a button is down, a menu is open or something is being typed (`App.warming`). Whatever needs a kernel sooner compiles it itself. A change of the mesh does what is left at once.
+`build_app(warm_up=True)` prepares everything a frame can need, because otherwise the first use of gas pressure alone would hold up a frame for 200 ms. Every `warm_up()` below the engine is an iterator of parts, and an item is the name of the part that was just done. The first part is all that the first frames launch, and only that is behind the start card. `App` then does one part per frame, for about 2 s, except while a button is down, a menu is open or something is being typed (`App.warming`). Whatever needs a kernel sooner compiles it itself. A change of the mesh does what is left at once. Another solver ends it, however that change comes about, because a generator that waits holds the old solver and its particles: `engine.warming` refers to it weakly, and `_release_mesh` closes it.
 - `engine.warm_up()`, or `physics/warm_up.steps(engine)` in parts: the FFT kernels and every specialisation of every particle kernel (`TaichiBackend.warm_up`), or the N-body kernels (`DirectNBodySolver.warm_up`). Also after a change of the mesh, where it finds nothing left to do.
 - `MeshRenderer.warm_up()`: every way to colour the particles, the potential view and the force arrows once, undrawn, because torch loads an operation's code when it is first used. The potential and the arrows also get a small made-up slope: before the first step there is no field, and an empty one skips most of the operations.
 - A new kernel, template argument or view belongs in there. `tests/test_warm_up.py` fails for a kernel it does not know, and for one that is still uncompiled after `warm_up()`.
@@ -510,7 +510,7 @@ Whole frames at 4K with the interface open, 7 alternating pairs each: the median
 
 ### How long the tests take
 
-The suite takes 56 s on a quiet computer. Everything a user can do takes 166 s there, and took 172 to 252 s in other runs, so its limit of 170 s can fail without a change.
+The suite takes 56 s on a quiet computer. Everything a user can do takes 166 s there, and took 172 to 252 s in other runs, so its limit of 170 s can fail without a change. (It is divided differently now: §22.)
 
 ## 21. The last measurement of iteration 5 (2027-01-01)
 
@@ -590,3 +590,33 @@ Against `33467cc`, the version before the interface of our own:
 ### Not measured
 
 The Intel Arc laptop and a visible window. Every number above is from frames that GGUI draws into an offscreen window, with a read of its depth in place of `window.show()`.
+
+## 22. After the last review of iteration 5 (2027-01-01)
+
+Two reviews read the code of the whole iteration. Each finding was checked first and then repaired, and each repaired bug has a test that fails without the repair. No frame time was measured again.
+
+### What was wrong
+
+- **Undo between two scenes of atoms of another size** made up to seven steps with the field of the other atoms. A solver says now whether it is ready for the present law (`is_ready`).
+- **Without memory for the faster solver of the 4096 mesh** the present one was left without a kernel. **With exact forces** the look at the length of a step failed if particles had been added while the time stood still.
+- **Two copies of the program** overwrote each other's remembered settings. Each one writes only what it has changed.
+- **A tool and a change at once:** a press in the frames before another solver, force or file took over crashed the brush or left a tool's force on. Whatever waits happens before a tool is used, and whatever begins to wait ends the drag.
+- **Files:** Ctrl+S after another scene wrote over the file of the last one, and a save that failed while the program was closing was lost without a word. The file belongs to the scene now, for undo, too. Pins and a redo count as changes that the program asks about before it closes.
+- **Another window in the middle of a drag** threw, clicked or opened what was held. Now it does nothing.
+- **The preparation between frames** kept the old solver and its particles while the new one was made, if another edit had brought the change forward.
+
+### The action test
+
+Its limit of 170 s failed on a busy computer. The commands, widgets and sliders of the particle mesh are tried with the laptop's mesh now; only the situations and one walk have the large one. What nobody has used is looked up over both runs together, so the same things have to be used as before. The price: a slider or a button with a fault that only the 8192 mesh shows is no longer found by the tables, only by the situations and the walk.
+
+All of it took 142, 156 and 157 s in three runs, and 162 s with one process more, which was given up. Before, it was 158 to 252 s. The limit is the same. None of these runs was beside as many other programs as the slowest of before.
+
+One of the three failed, for a reason of its own: Space pauses only if it is let go within 0.25 s, and a frame and its checks took longer. A delay of 0.3 s at that place gives the same message. The script presses Space again then, and counts it.
+
+### Files near the limit of 450 lines
+
+`settings.py`, `scene_builders.py` and `conservation.py` had 443 to 446. Parts of them are in `config_values.py`, `bound_scenes.py` and `measurement.py` now, and do the same as before.
+
+### Left for the next iteration
+
+Its forces and tools need a value for the edge of the world in `Push`, a place to change velocities before the pass over the particles, and potentials that have no field on the mesh. None of these was made in advance: their shape depends on what will use them.

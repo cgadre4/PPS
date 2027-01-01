@@ -1,5 +1,5 @@
 """
-The quick loop: the tests that need no GPU, on the CPU, in less than 20 s. For between two edits; the whole suite runs them, too
+The quick loop: the tests that need no GPU, on the CPU, in about 25 s. For between two edits; the whole suite runs them, too
 (test_quick.py).
 
     uv run python tests/quick.py [more arguments for pytest]
