@@ -7,6 +7,7 @@ and a compaction in every step, so a fused backend only moves it to (PARKED, PAR
 velocity. Every kernel skips parked particles, and the next sort or compaction (physics.particles.ParticleStore) drops
 them for good.
 """
+import contextlib
 import math
 from collections.abc import Iterator, Mapping
 from types import MappingProxyType
@@ -114,6 +115,39 @@ def reflect(pos: torch.Tensor, vel: torch.Tensor, walls: Walls) -> None:
         x.copy_(torch.where(out, place, x))
 
 
+# A hand can hold particles (physics.hand). Who is held is written into its own speed, which waits times PACK: so it goes along
+# through sorts, and whoever is deleted is held no longer. Held is who has HELD <= |vx| < NO_SPEED, but only while somebody is:
+# ParticleStore.held_from is infinite otherwise, and a free particle may be as fast as it likes
+HELD = 2.0 ** 40
+NO_SPEED = 1e35                 # infinity and NaN are not held but parked
+PACK = 2.0 ** 64
+LEAST = 2.0 ** -20              # of the vx of one that is held: zero could not be told from one that is free
+TAKE, CARRY, LET_GO = range(3)          # what ParticleKernels.hold does
+
+
+def held(vel: torch.Tensor, held_from: float) -> torch.Tensor:
+    """(n,) bool: which of (n, 2) velocities are of particles that a hand holds. The reference for taichi_grid.is_held."""
+    vx = vel[:, 0].abs()
+    return (vx >= held_from) & (vx < NO_SPEED)
+
+
+def moving(vel: torch.Tensor, held_from: float) -> torch.Tensor:
+    """The velocities as they are: 0 for who is held. vel itself if nobody is."""
+    return vel if held_from == math.inf else torch.where(held(vel, held_from)[:, None], 0.0, vel)
+
+
+@contextlib.contextmanager
+def holding(pos: torch.Tensor, vel: torch.Tensor, held_from: float) -> Iterator[None]:
+    """Whatever moves (n, 2) particles meanwhile, those that are held stay, and their speed waits."""
+    if held_from == math.inf:
+        yield
+        return
+    stays, *before = held(vel, held_from)[:, None], pos.clone(), vel.clone()
+    yield
+    for now, then in zip((pos, vel), before, strict=True):
+        now.copy_(torch.where(stays, then, now))
+
+
 class Push(NamedTuple):
     """The scalars of one kick and drift."""
     dt: float
@@ -147,6 +181,7 @@ class Particles(Protocol):
     masses: torch.Tensor
     num_active: int             # slots in use
     escaped: torch.Tensor       # one int32: how many of them are parked
+    held_from: float            # from this |vx| on they are held. Infinite: nobody is
     grid: GridSpec
     tile: int                   # they are sorted by tiles of this many cells
 
@@ -186,7 +221,12 @@ class ParticleKernels(Protocol):
         A fused backend also parks the particles that leave the mesh, counts them in particles.escaped, overwrites
         density[:, :W] with the deposit of the moved particles, and returns their splat_view counts if a window (a
         view_state.ViewWindow) is given. Any other returns None, leaves escapes where they are and density untouched.
+        Who is held (HELD) neither moves nor changes its speed, but is part of the deposit and of the picture.
         """
+
+    def hold(self, particles: Particles, what: int, x: float, y: float, radius: float = 0.0) -> None:
+        """TAKE: hold those within radius of (x, y) from now on. CARRY: move those that are held by (x, y). LET_GO: all of them,
+        with x times the speed that they had. The caller keeps held_from, and says so if a Taichi kernel has moved somebody."""
 
     def release_buffers(self) -> None:
         """Free the scratch memory that is as large as the mesh, because the mesh is about to change."""
@@ -196,7 +236,7 @@ class ParticleKernels(Protocol):
 
     def splat_sums(self, particles: Particles, window: ViewWindow, what: str, stride: int = 1) -> torch.Tensor:
         """float32 sums over the particles of each render cell, (SUMS[what], window.width, window.height). Only every
-        stride-th particle is looked at."""
+        stride-th particle is looked at. Who is held stands still."""
 
     def sort_keys(self, pos: torch.Tensor, n: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
         """int16 sort keys, ascending with the row-major index of the particle's tile, for at most 65536 tiles of side
@@ -220,7 +260,7 @@ class FusedKernels(ParticleKernels, Protocol):
                    drift: tuple[float, float] = (0.0, 0.0), kick: float = 0.0) -> None:
         """Give particles the speeds of physics.spawner.orbital_velocities in the field that advance() would make of
         phi_pad, strength and gas, plus the velocity `drift` and minus `kick` seconds of that field. where: a slice with a
-        start and a stop, or (m,) int64 slots with (m, 2) centres; slots below 0 and parked particles are left alone."""
+        start and a stop, or (m,) int64 slots with (m, 2) centres; slots below 0, parked and held particles are left alone."""
 
     def measure(self, particles: Particles, phi_pad: torch.Tensor, push: Push, middle: tuple[float, float], own: float,
                 stride: int = 1) -> torch.Tensor:

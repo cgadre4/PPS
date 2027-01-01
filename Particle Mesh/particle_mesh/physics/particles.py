@@ -74,6 +74,7 @@ class ParticleStore:
         self._sort = None               # the _Sort that has begun, if any
         self._sort_checks = 0           # how often finish_sort() has looked at it
         self.box: tuple[float, float, float, float] | None = None       # left, bottom, right, top of the walls: box.Box sets it
+        self.held_from = math.inf       # kernels.interface.HELD while a hand holds some of them (physics.hand)
         self.regrid(grid)
 
         self.pos = torch.zeros((capacity, 2), device=device)
@@ -181,7 +182,7 @@ class ParticleStore:
         n = len(saved.pos)
         for tensor, copy in zip((self.pos, self.vel, self.masses), saved, strict=False):
             tensor[:n] = copy
-        self.num_active = n
+        self.num_active, self.held_from = n, math.inf
         self.escaped.copy_(saved.escaped)
         self._escaped_seen.reset(saved.escaped_seen)
 
@@ -189,7 +190,7 @@ class ParticleStore:
         """Delete all of them."""
         self._lose_tracked()
         self.cancel_sort()
-        self.num_active = 0
+        self.num_active, self.held_from = 0, math.inf
         self.escaped.zero_()
         self._escaped_seen.reset()
 

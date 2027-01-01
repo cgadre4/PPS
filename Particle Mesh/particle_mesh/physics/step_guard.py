@@ -7,6 +7,7 @@ from collections.abc import Iterator
 
 import torch
 
+from particle_mesh.kernels.interface import moving
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.runtime.device import Readback
 
@@ -28,8 +29,9 @@ def _look(engine):
     """(2,): the speed of the fast ones, and the acceleration of those who are pulled the most."""
     n = engine.num_active
     some = slice(0, n, -(-n // SAMPLE))
-    speed, pull = engine.vel[some].norm(dim=1), torch.hypot(*engine.solver.pull_on(engine.particles, some))
-    pull = torch.where(speed > 0.0, pull, 0.0)              # those that have left the mesh stand still, where no field is
+    speed = moving(engine.vel[some], engine.particles.held_from).norm(dim=1)
+    pull = torch.hypot(*engine.solver.pull_on(engine.particles, some))
+    pull = torch.where(speed > 0.0, pull, 0.0)              # those that have left the mesh, where no field is, or are held
     last = int(SHARE * (len(speed) - 1))
     return torch.stack((speed.sort().values[last], pull.sort().values[last]))
 

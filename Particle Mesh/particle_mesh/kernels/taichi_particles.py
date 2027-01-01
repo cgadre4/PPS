@@ -6,7 +6,20 @@ drift, walls, park escapes, deposit for the next field solve, splat for the fram
 """
 import taichi as ti
 
-from particle_mesh.kernels.interface import ALIVE_MIN, BELOW, LATTICE_MARGIN, PARKED, PEAK, ROW_HEIGHT, TOO_FAST
+from particle_mesh.kernels.interface import (
+    ALIVE_MIN,
+    BELOW,
+    CARRY,
+    HELD,
+    LATTICE_MARGIN,
+    LEAST,
+    PACK,
+    PARKED,
+    PEAK,
+    ROW_HEIGHT,
+    TAKE,
+    TOO_FAST,
+)
 from particle_mesh.kernels.taichi_grid import (
     BLOCK,
     SIDE,
@@ -16,6 +29,7 @@ from particle_mesh.kernels.taichi_grid import (
     clear_patch,
     flush_patch,
     gradient_at,
+    is_held,
     middle_of_block,
     ndarray,
     patch_origin,
@@ -47,15 +61,17 @@ def _push_particle(p, pos: ti.template(), vel: ti.template(), mass: ti.template(
                    rho: ti.template(), pressure: ti.template(), escaped: ti.template(), grid_w, grid_h, inv_cell,
                    size_x, size_y, dt, damping, strength, use_charge, uniform_x, uniform_y, gas_w, gas_h, gas_inv_cell,
                    gas_scale, gas_floor, tool_x, tool_y, tool_radius, tool_pull, tool_turn, tool_drag, tool_vx, tool_vy,
-                   left, bottom, right, top, bounce, with_gas: ti.template()):
-    """Gather, kick and drift particle p, and throw it back at the walls (bounce below 0: there are none).
+                   left, bottom, right, top, bounce, held_from, with_gas: ti.template()):
+    """Gather, kick and drift particle p, and throw it back at the walls (bounce below 0: there are none), unless it is held.
     Returns its new (x, y), its mass and whether it is still on the mesh; one that leaves (or whose state is not finite) is parked
     and counted."""
     x = pos[p, 0]
     y = pos[p, 1]
     q = ti.cast(mass[p], ti.f32)
     alive = 0
-    if x >= ALIVE_MIN:
+    if is_held(vel[p, 0], held_from):
+        alive = 1
+    elif x >= ALIVE_MIN:
         i0, j0, i1, j1, wx, wy = cic_corners(x, y, inv_cell, grid_w, grid_h)
         ax, ay = gradient_at(phi, i0, j0, i1, j1, wx, wy, grid_w, grid_h)
         # phi is per unit strength. In Coulomb mode it is a charge potential: the force scales with the own charge too
@@ -114,7 +130,7 @@ def advance_kernel(
     gas_w: ti.i32, gas_h: ti.i32, gas_inv_cell: ti.f32, gas_scale: ti.f32, gas_floor: ti.f32,
     tool_x: ti.f32, tool_y: ti.f32, tool_radius: ti.f32, tool_pull: ti.f32, tool_turn: ti.f32, tool_drag: ti.f32,
     tool_vx: ti.f32, tool_vy: ti.f32,
-    left: ti.f32, bottom: ti.f32, right: ti.f32, top: ti.f32, bounce: ti.f32,
+    left: ti.f32, bottom: ti.f32, right: ti.f32, top: ti.f32, bounce: ti.f32, held_from: ti.f32,
     cam_x: ti.f32, cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32,
     with_gas: ti.template(), with_splat: ti.template()
 ):
@@ -125,7 +141,7 @@ def advance_kernel(
             p, pos, vel, mass, phi, rho, pressure, escaped, grid_w, grid_h, inv_cell, grid_w * cell_size, grid_h * cell_size, dt,
             damping, strength, use_charge, uniform_x, uniform_y, gas_w, gas_h, gas_inv_cell, gas_scale, gas_floor,
             tool_x, tool_y, tool_radius, tool_pull, tool_turn, tool_drag, tool_vx, tool_vy, left, bottom, right, top, bounce,
-            with_gas)
+            held_from, with_gas)
         if alive != 0:
             i0, j0, i1, j1, wx, wy = cic_corners(x, y, inv_cell, grid_w, grid_h)
             add_to_grid(density, m, i0, j0, i1, j1, wx, wy)
@@ -142,7 +158,7 @@ def advance_local_kernel(
     gas_w: ti.i32, gas_h: ti.i32, gas_inv_cell: ti.f32, gas_scale: ti.f32, gas_floor: ti.f32,
     tool_x: ti.f32, tool_y: ti.f32, tool_radius: ti.f32, tool_pull: ti.f32, tool_turn: ti.f32, tool_drag: ti.f32,
     tool_vx: ti.f32, tool_vy: ti.f32,
-    left: ti.f32, bottom: ti.f32, right: ti.f32, top: ti.f32, bounce: ti.f32,
+    left: ti.f32, bottom: ti.f32, right: ti.f32, top: ti.f32, bounce: ti.f32, held_from: ti.f32,
     cam_x: ti.f32, cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32, tile: ti.i32,
     with_gas: ti.template(), with_splat: ti.template()
 ):
@@ -169,7 +185,7 @@ def advance_local_kernel(
                 p, pos, vel, mass, phi, rho, pressure, escaped, grid_w, grid_h, inv_cell, grid_w * cell_size, grid_h * cell_size,
                 dt, damping, strength, use_charge, uniform_x, uniform_y, gas_w, gas_h, gas_inv_cell, gas_scale,
                 gas_floor, tool_x, tool_y, tool_radius, tool_pull, tool_turn, tool_drag, tool_vx, tool_vy,
-                left, bottom, right, top, bounce, with_gas)
+                left, bottom, right, top, bounce, held_from, with_gas)
         if p == middle_of_block(p, n):
             shift[0] = 0
             shift[1] = 0
@@ -188,6 +204,30 @@ def advance_local_kernel(
         ti.simt.block.sync()
         flush_patch(patch, density, ox, oy, p)
         ti.simt.block.sync()
+
+
+@ti.kernel
+def hold_kernel(pos: ndarray(), vel: ndarray(), n: ti.i32, what: ti.i32, x: ti.f32, y: ti.f32, radius: ti.f32):
+    """interface.ParticleKernels.hold."""
+    for p in range(n):
+        vx = vel[p, 0]
+        vy = vel[p, 1]
+        if what == TAKE:
+            dx = pos[p, 0] - x
+            dy = pos[p, 1] - y
+            near = pos[p, 0] >= ALIVE_MIN and dx * dx + dy * dy <= radius * radius
+            if near and ti.abs(vx) < HELD and ti.abs(vy) < HELD:
+                if ti.abs(vx) < LEAST:
+                    vx = LEAST
+                vel[p, 0] = vx * PACK
+                vel[p, 1] = vy * PACK
+        elif is_held(vx, HELD):
+            if what == CARRY:
+                pos[p, 0] += x
+                pos[p, 1] += y
+            else:
+                vel[p, 0] = vx / PACK * x
+                vel[p, 1] = vy / PACK * x
 
 
 @ti.kernel
@@ -214,7 +254,7 @@ def park_disk_kernel(
 def orbit_kernel(
     pos: ndarray(), vel: ndarray(), phi: ndarray(), slots: ndarray(), centres: ndarray(), rho: ndarray(),
     pressure: ndarray(), n: ti.i32, first: ti.i32, grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, strength: ti.f32,
-    centre_x: ti.f32, centre_y: ti.f32, vel_mult: ti.f32, drift_x: ti.f32, drift_y: ti.f32, kick: ti.f32,
+    centre_x: ti.f32, centre_y: ti.f32, vel_mult: ti.f32, drift_x: ti.f32, drift_y: ti.f32, kick: ti.f32, held_from: ti.f32,
     gas_w: ti.i32, gas_h: ti.i32, gas_inv_cell: ti.f32, gas_scale: ti.f32, gas_floor: ti.f32,
     indexed: ti.template(), with_gas: ti.template()
 ):
@@ -232,7 +272,7 @@ def orbit_kernel(
         if p >= 0:
             x = pos[p, 0]
             y = pos[p, 1]
-            if x >= ALIVE_MIN:
+            if x >= ALIVE_MIN and not is_held(vel[p, 0], held_from):
                 i0, j0, i1, j1, wx, wy = cic_corners(x, y, inv_cell, grid_w, grid_h)
                 ax, ay = gradient_at(phi, i0, j0, i1, j1, wx, wy, grid_w, grid_h)
                 ax *= strength
@@ -274,7 +314,7 @@ def mark_occupied_kernel(pos: ndarray(), occupied: ndarray(), n: ti.i32, rows: t
 def measure_kernel(
     pos: ndarray(), vel: ndarray(), mass: ndarray(), phi: ndarray(), sums: ndarray(), n: ti.i32, stride: ti.i32,
     grid_w: ti.i32, grid_h: ti.i32, cell_size: ti.f32, dt: ti.f32, damping: ti.f32, strength: ti.f32, use_charge: ti.i32,
-    uniform_x: ti.f32, uniform_y: ti.f32, middle_x: ti.f32, middle_y: ti.f32, own: ti.f32
+    uniform_x: ti.f32, uniform_y: ti.f32, middle_x: ti.f32, middle_y: ti.f32, own: ti.f32, held_from: ti.f32
 ):
     """interface.FusedKernels.measure. A thread adds up RUN particles before it adds to the sums, or a million of them would wait
     for each other there: 7 ms instead of 0.2."""
@@ -284,8 +324,12 @@ def measure_kernel(
         for k in range(run * RUN, ti.min(run * RUN + RUN, n)):
             p = k * stride
             if pos[p, 0] >= ALIVE_MIN:
-                x = pos[p, 0] - vel[p, 0] * dt
-                y = pos[p, 1] - vel[p, 1] * dt
+                x = pos[p, 0]
+                y = pos[p, 1]
+                stays = is_held(vel[p, 0], held_from)           # nothing is done to it: no way, and no kick
+                if not stays:
+                    x -= vel[p, 0] * dt
+                    y -= vel[p, 1] * dt
                 q = ti.cast(mass[p], ti.f32)
                 i0, j0, i1, j1, wx, wy = cic_corners(x, y, inv_cell, grid_w, grid_h)
                 ax, ay = gradient_at(phi, i0, j0, i1, j1, wx, wy, grid_w, grid_h)
@@ -294,6 +338,9 @@ def measure_kernel(
                     f *= q
                 vx = vel[p, 0] / damping - 0.5 * dt * (ax * f + uniform_x)
                 vy = vel[p, 1] / damping - 0.5 * dt * (ay * f + uniform_y)
+                if stays:
+                    vx = 0.0
+                    vy = 0.0
                 moving = 0.5 * (vx * vx + vy * vy)
                 # Half of m phi, for which phi is multiplied by 2 cell_size again
                 held = value_at(phi, i0, j0, i1, j1, wx, wy) * cell_size * strength * q - own * q * q

@@ -1,6 +1,7 @@
 """The torch and Taichi particle-kernel backends must agree, and torch on the accelerator must match torch on CPU.
 (The fused particle pass has its own file, test_particle_pass.py.)
 Taichi kernels are fed CPU tensors, which every Taichi arch accepts (copied when memory isn't shared)."""
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -34,7 +35,8 @@ def _inputs():
 def _run(backend, device):
     pos, mass, phi, gas = _inputs()
     p = SimpleNamespace(pos=pos.to(device), vel=torch.zeros(N, 2, device=device), masses=mass.to(device), num_active=N,
-                        grid=GridSpec(W, H, CS), tile=1, escaped=torch.zeros(1, dtype=torch.int32, device=device))
+                        grid=GridSpec(W, H, CS), tile=1, held_from=math.inf,
+                        escaped=torch.zeros(1, dtype=torch.int32, device=device))
     dens = torch.zeros(H, 2 * W, device=device)
     backend.deposit(p.pos, p.masses, N, dens, CS, W)
     deposited = dens[:, :W].cpu().clone()
@@ -94,7 +96,7 @@ def test_torch_stencil_is_shared_but_never_stale(monkeypatch):
     build = KT.cic_stencil
     monkeypatch.setattr(KT, "cic_stencil", lambda *a: (built.append(1), build(*a))[1])
     p = SimpleNamespace(pos=pos, vel=torch.zeros(N, 2), masses=mass, num_active=N,
-                        grid=GridSpec(W, H, CS))
+                        grid=GridSpec(W, H, CS), held_from=math.inf)
     dens = torch.zeros(H, 2 * W)
     for step in range(2):
         backend.deposit(p.pos, p.masses, N, dens, CS, W)

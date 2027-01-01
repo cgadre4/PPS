@@ -18,7 +18,19 @@ Grid layout: physics grids are (H, W) row-major, indexed [j, i]; flat index = j 
 """
 import torch
 
-from particle_mesh.kernels.interface import LATTICE_MARGIN, NO_FORCE, ROW_HEIGHT, ToolForce, apply_tool
+from particle_mesh.kernels.interface import (
+    CARRY,
+    HELD,
+    LATTICE_MARGIN,
+    LEAST,
+    NO_FORCE,
+    PACK,
+    ROW_HEIGHT,
+    TAKE,
+    ToolForce,
+    apply_tool,
+    held,
+)
 from particle_mesh.runtime.device import const_tensor as _const
 
 # Particles per chunk of mark_occupied (bounds the temporaries, int64 indices among them)
@@ -140,6 +152,22 @@ def gather_integrate(buffers: Buffers, stencil: CICStencil, pos: torch.Tensor, v
     if tool is not NO_FORCE:
         apply_tool(p, v, tool, dt)
     p.add_(v, alpha=dt)
+
+
+def hold(pos: torch.Tensor, vel: torch.Tensor, what: int, x: float, y: float, radius: float) -> None:
+    """interface.ParticleKernels.hold, for (n, 2) tensors in place."""
+    if what == TAKE:
+        dx, dy = pos[:, 0] - x, pos[:, 1] - y
+        taken = (dx * dx + dy * dy <= radius * radius) & (vel.abs() < HELD).all(dim=1)
+        vx = torch.where(vel[:, 0].abs() < LEAST, LEAST, vel[:, 0])
+        vel.copy_(torch.where(taken[:, None], torch.stack((vx, vel[:, 1]), dim=1) * PACK, vel))
+        return
+    those = held(vel, HELD)
+    if what == CARRY:
+        for axis, way in enumerate((x, y)):         # as numbers: a small tensor would have to be uploaded
+            pos[:, axis].add_(those, alpha=way)
+    else:
+        vel.copy_(torch.where(those[:, None], vel / PACK * x, vel))
 
 
 def splat_view(pos: torch.Tensor, num_active: int, cam_x: float, cam_y: float, scale: float, view_w: int,

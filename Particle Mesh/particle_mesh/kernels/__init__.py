@@ -19,7 +19,7 @@ from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels import taichi_grid, taichi_nbody, taichi_particles
 from particle_mesh.kernels import torch_impl as KT
 from particle_mesh.kernels.grid_ops import gaussian_smooth, neg_gradient, pressure_acceleration, pressure_of
-from particle_mesh.kernels.interface import PARKED, SUMS, Gas, ParticleKernels, Particles, Push, reflect
+from particle_mesh.kernels.interface import PARKED, SUMS, Gas, ParticleKernels, Particles, Push, holding, moving, reflect
 from particle_mesh.kernels.taichi_launch import launch
 from particle_mesh.runtime.device import taichi_shares_memory
 from particle_mesh.view_state import ViewWindow
@@ -92,11 +92,15 @@ class TorchBackend:
             pressure = (*pressure_acceleration(gas, *buffers.force_grids(gas_h, gas_w, device, "accel")),
                         stencil if gas_w == w and gas_h == h
                         else KT.cic_stencil(particles.pos, n, gas.cell_size, gas_w, gas_h))
-        KT.gather_integrate(buffers, stencil, particles.pos, particles.vel, particles.masses, n, fx, fy, push.dt,
-                            push.damping, push.use_charge, push.strength, pressure, push.uniform, push.tool)
-        if push.walls is not None:
-            reflect(particles.pos[:n], particles.vel[:n], push.walls)
+        with holding(particles.pos[:n], particles.vel[:n], particles.held_from):
+            KT.gather_integrate(buffers, stencil, particles.pos, particles.vel, particles.masses, n, fx, fy, push.dt,
+                                push.damping, push.use_charge, push.strength, pressure, push.uniform, push.tool)
+            if push.walls is not None:
+                reflect(particles.pos[:n], particles.vel[:n], push.walls)
         self._stencil = None
+
+    def hold(self, particles: Particles, what: int, x: float, y: float, radius: float = 0.0) -> None:
+        KT.hold(particles.pos[:particles.num_active], particles.vel[:particles.num_active], what, x, y, radius)
 
     def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
         KT.mark_occupied(pos, n, spacing, reach, occupied)
@@ -105,7 +109,8 @@ class TorchBackend:
         return KT.splat_view(pos, n, *window)
 
     def splat_sums(self, particles: Particles, window: ViewWindow, what: str, stride: int = 1) -> torch.Tensor:
-        return KT.splat_sums(particles.pos, particles.vel, particles.masses, particles.num_active, *window, what, stride)
+        vel = particles.vel if what == "charge" else moving(particles.vel[:particles.num_active], particles.held_from)
+        return KT.splat_sums(particles.pos, vel, particles.masses, particles.num_active, *window, what, stride)
 
     def sort_keys(self, pos: torch.Tensor, n: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
         return KT.sort_keys(pos, n, tile_size, tiles_x, tiles_y)
@@ -133,7 +138,8 @@ class TaichiBackend:
         parked = SimpleNamespace(
             pos=torch.full((1, 2), PARKED, device=device), vel=torch.zeros((1, 2), device=device),
             masses=torch.ones(1, dtype=torch.int8, device=device), num_active=1,
-            escaped=torch.zeros(1, dtype=torch.int32, device=device), grid=GridSpec(1, 1, 1.0), tile=particles.tile)
+            escaped=torch.zeros(1, dtype=torch.int32, device=device), grid=GridSpec(1, 1, 1.0), tile=particles.tile,
+            held_from=math.inf)
         phi, density, window = cells(), cells(), ViewWindow(0.0, 0.0, 1.0, 1, 1)
 
         def advance(gamma, view):
@@ -215,7 +221,8 @@ class TaichiBackend:
         rho, pressure, gas_scalars = self._pressure(gas, device)
         launch(taichi_particles.orbit_kernel, (particles.pos, particles.vel, phi_pad, slots, centres, rho, pressure), count,
                (first, grid.width, grid.height, float(grid.cell_size), float(strength), float(centre[0]), float(centre[1]),
-                float(vel_mult), float(drift[0]), float(drift[1]), float(kick), *gas_scalars), (indexed, gas is not None))
+                float(vel_mult), float(drift[0]), float(drift[1]), float(kick), particles.held_from, *gas_scalars),
+               (indexed, gas is not None))
 
     def measure(self, particles: Particles, phi_pad: torch.Tensor, push: Push, middle: tuple[float, float], own: float,
                 stride: int = 1) -> torch.Tensor:
@@ -223,7 +230,7 @@ class TaichiBackend:
         launch(taichi_particles.measure_kernel, (particles.pos, particles.vel, particles.masses, phi_pad, sums),
                -(-particles.num_active // stride),
                (stride, grid.width, grid.height, float(grid.cell_size), float(push.dt), float(push.damping), float(push.strength),
-                int(push.use_charge), *map(float, (*push.uniform, *middle, own))))
+                int(push.use_charge), *map(float, (*push.uniform, *middle, own, particles.held_from))))
         return sums
 
     def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
@@ -273,7 +280,7 @@ class TaichiBackend:
         kernel = taichi_particles.advance_kernel
         scalars = (w, h, float(cell_size), float(push.dt), float(push.damping), float(push.strength),
                    int(push.use_charge), float(push.uniform[0]), float(push.uniform[1]), *gas_scalars, *map(float, push.tool),
-                   *map(float, push.walls or (0.0, 0.0, w * cell_size, h * cell_size, -1.0)),
+                   *map(float, push.walls or (0.0, 0.0, w * cell_size, h * cell_size, -1.0)), particles.held_from,
                    float(cam_x), float(cam_y), float(scale), view_w, view_h)
         if self._uses_block_local(particles.tile):
             kernel = taichi_particles.advance_local_kernel
@@ -281,6 +288,10 @@ class TaichiBackend:
         launch(kernel, (particles.pos, particles.vel, particles.masses, phi_pad, rho, pressure, density,
                         particles.escaped, counts), particles.num_active, scalars, (gas is not None, window is not None))
         return counts if window is not None else None
+
+    def hold(self, particles: Particles, what: int, x: float, y: float, radius: float = 0.0) -> None:
+        launch(taichi_particles.hold_kernel, (particles.pos, particles.vel), particles.num_active,
+               (what, float(x), float(y), float(radius)))
 
     def splat_view(self, pos: torch.Tensor, n: int, window: ViewWindow) -> torch.Tensor:
         counts = torch.zeros((window.width, window.height), device=pos.device, dtype=torch.int32)
@@ -293,7 +304,8 @@ class TaichiBackend:
         pos = particles.pos
         sums = torch.zeros((SUMS[what], window.width, window.height), device=pos.device)
         launch(taichi_grid.splat_sums_kernel, (pos, particles.vel, particles.masses, sums), -(-particles.num_active // stride),
-               (stride, float(window.cam_x), float(window.cam_y), float(window.scale), window.width, window.height),
+               (stride, float(window.cam_x), float(window.cam_y), float(window.scale), window.width, window.height,
+                particles.held_from),
                (list(SUMS).index(what),))
         return sums
 

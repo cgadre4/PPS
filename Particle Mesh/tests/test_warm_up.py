@@ -33,6 +33,7 @@ PM_KERNELS = {
     "advance_local_kernel": list(itertools.product((True, False), (True, False))),
     "deposit_kernel": [()],
     "deposit_local_kernel": [()],
+    "hold_kernel": [()],
     "mark_occupied_kernel": [()],
     "measure_kernel": [()],
     "orbit_kernel": [(indexed, gas) for indexed in (True, False) for gas in (True, False)],
@@ -47,7 +48,7 @@ PM_KERNELS = {
 }
 NBODY_KERNELS = {"nbody_accel_kernel": [(row.taichi_kind, row.uses_charge, screened) for row in POTENTIALS.values()
                                         for screened in (True, False)], "mark_occupied_kernel": [()],
-                 "splat_view_kernel": [()], "splat_sums_kernel": PM_KERNELS["splat_sums_kernel"]}
+                 "hold_kernel": [()], "splat_view_kernel": [()], "splat_sums_kernel": PM_KERNELS["splat_sums_kernel"]}
 NOT_ON_CUDA = {"advance_kernel"}
 ON_REQUEST = {"column_conv_4096"}        # solver.prepare_faster()
 

@@ -11,7 +11,7 @@ kernels.interface) and skipped everywhere.
 """
 import taichi as ti
 
-from particle_mesh.kernels.interface import ALIVE_MIN, PARKED_KEY, SUMS
+from particle_mesh.kernels.interface import ALIVE_MIN, NO_SPEED, PARKED_KEY, SUMS
 
 ndarray = ti.types.ndarray
 SPEED, VELOCITY, SPREAD, CHARGE = range(len(SUMS))         # `what` of splat_sums_kernel: the places in SUMS
@@ -27,6 +27,12 @@ MAX_LOCAL_TILE = 32
 # Unit of the patch's fixed-point sums. Even a whole block in one cell cannot overflow while |mass| <= 3
 # (512 * 3 * 2^20 < 2^31); masses and charges are +/-1.
 FIXED_ONE = float(1 << 20)
+
+
+@ti.func
+def is_held(vx, held_from):
+    """Whether a hand holds the particle with this speed along x: see interface.HELD."""
+    return ti.abs(vx) >= held_from and ti.abs(vx) < NO_SPEED
 
 
 @ti.func
@@ -281,7 +287,7 @@ def splat_view_kernel(
 @ti.kernel
 def splat_sums_kernel(
     pos: ndarray(), vel: ndarray(), mass: ndarray(), sums: ndarray(), n: ti.i32, stride: ti.i32, cam_x: ti.f32,
-    cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32, what: ti.template()
+    cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32, held_from: ti.f32, what: ti.template()
 ):
     """
     interface.ParticleKernels.splat_sums; n: how many particles are looked at. At 4K 0.23 ms for 1M particles on an
@@ -297,6 +303,9 @@ def splat_sums_kernel(
             j = ti.cast(y, ti.i32)
             vx = vel[p, 0]
             vy = vel[p, 1]
+            if is_held(vx, held_from):
+                vx = 0.0
+                vy = 0.0
             if ti.static(what == SPEED):
                 ti.atomic_add(sums[0, i, j], ti.sqrt(vx * vx + vy * vy))
                 ti.atomic_add(sums[1, i, j], 1.0)

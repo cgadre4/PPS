@@ -4,7 +4,7 @@ from collections.abc import Iterator
 import torch
 
 from particle_mesh.kernels import Push, nbody_accel
-from particle_mesh.kernels.interface import NO_FORCE, apply_tool, reflect
+from particle_mesh.kernels.interface import NO_FORCE, apply_tool, holding, reflect
 from particle_mesh.physics.orbits import Orbits, turn_with
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pins import Pins
@@ -136,14 +136,15 @@ class DirectNBodySolver:
         """Those that have left the mesh may pull for a few steps more, because the wait would take a fifth of a frame."""
         n, dt = particles.num_active, push.dt
         ax, ay = self._pull = self._solve_for(particles, law, orbits, dt)
-        pos, vel = particles.pos, particles.vel
-        vel[:n, 0] = (vel[:n, 0] + (ax + push.uniform[0]) * dt) * push.damping
-        vel[:n, 1] = (vel[:n, 1] + (ay + push.uniform[1]) * dt) * push.damping
-        if push.tool is not NO_FORCE:
-            apply_tool(pos[:n], vel[:n], push.tool, dt)
-        pos[:n].add_(vel[:n], alpha=dt)
-        if push.walls is not None:
-            reflect(pos[:n], vel[:n], push.walls)
+        pos, vel = particles.pos[:n], particles.vel[:n]
+        with holding(pos, vel, particles.held_from):
+            vel[:, 0] = (vel[:, 0] + (ax + push.uniform[0]) * dt) * push.damping
+            vel[:, 1] = (vel[:, 1] + (ay + push.uniform[1]) * dt) * push.damping
+            if push.tool is not NO_FORCE:
+                apply_tool(pos, vel, push.tool, dt)
+            pos.add_(vel, alpha=dt)
+            if push.walls is not None:
+                reflect(pos, vel, push.walls)
         particles.drop_outside_soon()
         return None
 

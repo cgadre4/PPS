@@ -10,7 +10,7 @@ from typing import NamedTuple, Protocol
 
 import torch
 
-from particle_mesh.kernels.interface import ALIVE_MIN
+from particle_mesh.kernels.interface import ALIVE_MIN, held
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.spawner import orbital_velocities
 from particle_mesh.runtime.device import const_tensor
@@ -50,11 +50,12 @@ def turn_with(particles: ParticleStore, field: Field) -> Turn:
                 part = slice(start, min(start + CHUNK, where.stop))
                 pos = particles.pos[part]
                 there = pos[:, :1] >= ALIVE_MIN                     # parked ones stay at rest
-                particles.vel[part] = speeds(part, pos, centre, vel_mult, drift, kick) * there
+                new, old = speeds(part, pos, centre, vel_mult, drift, kick) * there, particles.vel[part]
+                particles.vel[part] = torch.where(held(old, particles.held_from)[:, None], old, new)
             return
         slots = where.clamp(min=0)
         pos, old = particles.pos[slots], particles.vel[slots]
-        there = (where >= 0) & (pos[:, 0] >= ALIVE_MIN)
+        there = (where >= 0) & (pos[:, 0] >= ALIVE_MIN) & ~held(old, particles.held_from)
         new = speeds(slots, pos, centre, vel_mult, drift, kick)
         # Added, not assigned: all that are gone share slot 0, which belongs to somebody else
         particles.vel.index_add_(0, slots, torch.where(there[:, None], new - old, 0.0))
