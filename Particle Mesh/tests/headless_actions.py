@@ -709,6 +709,10 @@ def commands_by_widget():
     for kind in ("gravity", "coulomb"):
         press(f"commands with {kind}", f"potential.{kind}")
         for id_, command in COMMANDS.items():
+            _until_the_force_acts(f"before {id_}")
+            if ENG.potential is not registry.POTENTIALS[kind]:      # a scene has brought another, at random with "Surprise me"
+                press(f"back to {kind} before {id_}", f"potential.{kind}")
+                _until_the_force_acts(f"before {id_}")
             if not command.enabled(SESSION):
                 continue
             POSSIBLE.add(id_)

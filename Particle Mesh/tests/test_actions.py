@@ -14,8 +14,8 @@ from support import DEVICE, Beside
 
 HARNESS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "headless_actions.py")
 TABLES, NBODY_TABLES = ("pm", "--only", "tables"), ("nbody", "--only", "tables")
-WALK, NBODY_WALK = ("pm", "--only", "walk", "--walk", "300"), ("nbody", "--only", "walk", "--walk", "600")
-LAPTOP_WALK = (*WALK, "--seed", "2")
+WALK, NBODY_WALK = ("pm", "--only", "walk", "--walk", "150"), ("nbody", "--only", "walk", "--walk", "600")
+LAPTOP_WALK = ("pm", "--only", "walk", "--walk", "450", "--seed", "2")
 SMALL = ("pm", "--only", "tour", "--size", "1280x720")
 GRID, NBODY_GRID = ("pm", "--only", "grid"), ("nbody", "--only", "grid")
 # Three at a time, and only one of them with the mesh of the machine: that of the laptop takes little memory. They mostly wait
