@@ -13,7 +13,7 @@ from particle_mesh.physics import spawner
 from particle_mesh.physics.orbits import turn_with
 from particle_mesh.physics.outcome import Outcome
 from particle_mesh.physics.strokes import NBODY_SHARE, Stroke
-from support import DEVICE, WORLD_H, WORLD_W, SlowEvent, make_session
+from support import DEVICE, WORLD_H, WORLD_W, SlowEvent, add_disk, make_session
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2
@@ -91,7 +91,7 @@ def test_what_came_of_it(make_engine):
         assert outcome.done == done < outcome.requested
         assert outcome.reason == f"Full: {capacity:,} of {capacity:,}. Erase or clear to add more"
     engine.clear()
-    assert engine.add_disk(-500.0, CY, 100.0, count=7) == Outcome(7, 0, "Outside the mesh")
+    assert add_disk(engine, -500.0, CY, 100.0, count=7) == Outcome(7, 0, "Outside the mesh")
     assert Stroke(engine, 100.0, 7).begin(-500.0, CY).reason == "Outside the mesh"
     assert engine.num_active == 0
 
@@ -136,7 +136,7 @@ def test_the_slots_survive_escapes(make_engine, solver, backend):
         left.append(engine.num_active)
     engine.settle()
     assert engine.num_active == pytest.approx(3000 - 150 + _marked(engine, stroke), abs=3)
-    if not engine._parks:
+    if not engine.solver.parks:
         assert sum(a > b for a, b in zip(left, left[1:], strict=False)) > (3 if solver == "nbody" else 5)
 
 
@@ -145,11 +145,11 @@ def test_the_slots_survive_a_sort(make_engine, monkeypatch, split):
     """Also one that began before the last particles were added, and one that drops parked ones."""
     engine = make_engine(3000)
     if split:
-        if not (engine._parks and DEVICE.type == "cuda"):
+        if not (engine.solver.parks and DEVICE.type == "cuda"):
             pytest.skip("only with the fused kernels on CUDA a sort is split")
         monkeypatch.setattr(P, "record_event", lambda device: (torch.cuda.synchronize(), SlowEvent(2))[1])
     engine.precompute_kernel()
-    engine.sort_interval = 5
+    engine.sorting.interval = 5
     stroke = Stroke(engine, RADIUS, 1000, vel_mult=1.0)
     stroke.begin(CX, CY)
     orders, take = [], engine.particles._take
@@ -158,7 +158,7 @@ def test_the_slots_survive_a_sort(make_engine, monkeypatch, split):
         if i % 6 == 3:
             stroke.spray(CX + 30.0 * i, CY, 0.2)
         if i == 8:
-            engine.remove_particles(CX - 1500.0, CY, 1000.0)
+            engine.editor.remove_particles(CX - 1500.0, CY, 1000.0)
         _mark(engine, stroke)
         engine.step(DT)
         _marked(engine, stroke)
@@ -171,17 +171,17 @@ def test_an_erased_particle_of_the_stroke_is_forgotten(make_engine):
     stroke = Stroke(engine, RADIUS, 1000, vel_mult=1.0)
     stroke.begin(CX, CY)
     _mark(engine, stroke)
-    engine.remove_particles(CX + 100.0, CY, 80.0)
+    engine.editor.remove_particles(CX + 100.0, CY, 80.0)
     engine.settle()
     assert 0 < _marked(engine, stroke) < 1000
     first = engine.vel[0].clone()
-    engine.orbits.apply(engine._turn)
+    engine.orbits.apply(engine.solver.turn(engine.particles))
     assert torch.equal(engine.vel[0], first)            # which is where all lost slots point
 
 
 def test_parked_particles_stay_at_rest(make_engine):
     engine = make_engine(0)
-    if not engine._parks:
+    if not engine.solver.parks:
         pytest.skip("these kernels delete at once")
     engine.precompute_kernel()
     stroke = Stroke(engine, RADIUS, 2000, vel_mult=1.0)
@@ -229,7 +229,7 @@ def test_the_fused_kernel_turns_as_torch_does(make_engine, where):
     if not engine.kernels.fused:
         pytest.skip("needs the fused kernels")
     engine.step(DT)
-    engine.remove_particles(CX, CY, 100.0)
+    engine.editor.remove_particles(CX, CY, 100.0)
     generator = torch.Generator(DEVICE).manual_seed(1)
     start = torch.randn((20000, 2), generator=generator, device=DEVICE)
     if where == "a disk":
@@ -239,7 +239,8 @@ def test_the_fused_kernel_turns_as_torch_does(make_engine, where):
         slots[::7] = -1
         args = slots, torch.rand((9000, 2), generator=generator, device=DEVICE) * 300.0 + CX, 1.3, (0.0, 0.0), 0.5 * DT
     found = []
-    for turn in (engine._turn, turn_with(engine.particles, engine._field_at)):
+    for turn in (engine.solver.turn(engine.particles),
+                 turn_with(engine.particles, lambda slots: engine.solver.field_at(engine.particles, slots))):
         engine.vel[:20000] = start
         turn(*args)
         found.append(engine.vel[:20000].clone())
@@ -298,6 +299,6 @@ def test_a_disk_that_turns_has_a_soft_edge(make_engine):
     for potential, soft in (("gravity", True), ("coulomb", False)):
         engine = make_engine(0)
         engine.set_potential(potential)
-        engine.add_disk(4000.0, 4000.0, 100.0, 50_000)
+        add_disk(engine, 4000.0, 4000.0, 100.0, 50_000)
         outer = ((engine.pos[:50_000] - 4000.0).norm(dim=1) > 95.0).float().mean()
         assert (float(outer) < 0.02) == soft

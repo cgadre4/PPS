@@ -10,6 +10,7 @@ import numpy as np
 from particle_mesh.number_text import format_number
 from particle_mesh.render.legend import Legend
 from particle_mesh.ui import readouts
+from particle_mesh.ui.adapters import HIDDEN
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import Tip
 from particle_mesh.ui.kit.layout import Column, Rect, Row
@@ -17,12 +18,12 @@ from particle_mesh.ui.kit.model import SimpleAction
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.widgets.base import Widget
 from particle_mesh.ui.kit.widgets.buttons import Area, Button, Toggle
-from particle_mesh.ui.kit.widgets.choices import Segmented
+from particle_mesh.ui.kit.widgets.choices import IconSegments, Segmented
 from particle_mesh.ui.kit.widgets.readouts import ColorBar, Divider, Figure, Glyph, Meter, Sparkline
 from particle_mesh.ui.kit.widgets.text import Text
-from particle_mesh.ui.screens.layout import DOCK, PAD, STATUS, Places
+from particle_mesh.ui.screens.layout import DOCK, GAP, PAD, STATUS, Places
 from particle_mesh.ui.screens.parts import OpenMenu, Parts, icon_buttons, inline_slider, line
-from particle_mesh.ui.tools import Tool
+from particle_mesh.ui.tools import CHARGES, Tool
 
 FEWER = 3, 2, 1                 # so many settings of the tool stay in the bar, if it has no room for all: the first that fit
 TRACK, SHORT_TRACK = 96, 60     # of a slider in the bar
@@ -85,7 +86,8 @@ def details_card(parts: Parts, places: Places, status: Panel, options: Panel, ra
         panel.place(places.over(status.rect._replace(y=top), DETAILS, column.y + 10, rail.rect))
         return widgets
 
-    return Panel("details", status.rect, build=build, structure=lambda: (rows(), options.rect.y), color=parts.color)
+    return Panel("details", status.rect, build=build, structure=lambda: (parts.session.engine.solver.key, rows(), options.rect.y),
+                 color=parts.color)
 
 
 # ---------------------------------------------------------------------- the tool
@@ -94,9 +96,9 @@ class ToolOptions:
     """What the bar and the card over it show of the tool in use: all settings in the bar if there is room for them, else the
     first few there and the others on the card."""
 
-    def __init__(self, parts: Parts, places: Places, tools: Mapping[str, Tool], legend: Panel):
-        """legend: the card on the right of the bar."""
-        self._parts, self._places, self._tools, self._legend = parts, places, tools, legend
+    def __init__(self, parts: Parts, places: Places, tools: Mapping[str, Tool], legend: Panel, rail: Panel):
+        """legend: the card on the right of the bar. rail: the one with the tools."""
+        self._parts, self._places, self._tools, self._legend, self._rail = parts, places, tools, legend, rail
         self._rest: list[str | tuple[str, ...]] = []        # what is left for the card: parameters, groups of commands
         self.bar = Panel("options", places.bottom_left(STATUS), build=self._build_bar, structure=self._structure,
                          color=parts.color)
@@ -111,19 +113,27 @@ class ToolOptions:
     def has_more(self) -> bool:
         return bool(self._rest)
 
-    def _choices(self) -> list[tuple[str, ...]]:
-        """The groups of commands of which at least one can be run now."""
-        return [group for group in self.tool.choices if any(action.enabled() for action in self._parts.options(group))]
+    def _settings(self) -> list[str | tuple[str, ...]]:
+        """The parameters, and the groups of commands of which at least one can be run now, in their order. But what decides
+        most comes first, the charge, and last what does nothing now: that is what the card is for."""
+        def usable(groups):
+            return [group for group in groups if any(action.enabled() for action in self._parts.options(group))]
+        tool, session = self.tool, self._parts.session
+        params = [key for key in tool.params if not (key in HIDDEN and HIDDEN[key](session))]
+        idle = [key for key in params if not self._parts.value(key).enabled()]
+        groups = sorted(usable(tool.choices), key=lambda group: group != CHARGES)
+        leads = [group for group in groups if group == CHARGES or group in tool.choices[:tool.leads]]
+        return [*leads, *(key for key in params if key not in idle), *(group for group in groups if group not in leads), *idle]
 
     def _structure(self) -> Hashable:
         parts, tool = self._parts, self.tool
         note = tool.note(parts.session)
-        return (tool.key, bool(note), tuple(self._choices()), tuple(parts.value(key).label for key in tool.params),
+        return (tool.key, bool(note), tuple(self._settings()), tuple(parts.value(key).label for key in tool.params),
                 self._legend.rect.w)
 
     def _build_bar(self, panel: Panel) -> list[Widget]:
         tool, places, right = self.tool, self._places, self._legend.rect.w
-        everything = [*tool.params, *self._choices()]
+        everything = self._settings()
         counts = [len(everything), *(count for count in FEWER if count < len(everything))]
         if not places.fair:
             counts = [count for count in counts if count <= 2]
@@ -182,14 +192,21 @@ class ToolOptions:
             else:
                 name, choice = column.take(T.CTRL_H + 4).split_left(92)
                 widgets += [Text(f"{item[0]}.name", name, parts.action(item[0]).label.split(":")[0], "label", T.TEXT_2),
-                            Segmented(f"{item[0]}.kind", choice.inset(0, 2), parts.options(item))]
+                            _segments(item, choice.inset(0, 2), parts.options(item))]
         bar, height = self.bar.rect, column.y + 10
-        panel.place(Rect(bar.right - OPTIONS, bar.y - 12 - height, OPTIONS, height))
+        # The card with all numbers may be open, too, where there is room for both
+        beside = self._rail.rect.right + GAP + (DETAILS + GAP) * (not self._parts.one_at_a_time)
+        panel.place(Rect(max(bar.right - OPTIONS, beside), bar.y - GAP - height, OPTIONS, height))
         return widgets
 
 
 def _single(key, place, action):
     return Toggle(key, place, action) if action.is_choice else Button(key, place, action)
+
+
+def _segments(ids, place, options):
+    """With icons if all of them have one."""
+    return (IconSegments if all(option.icon for option in options) else Segmented)(f"{ids[0]}.kind", place, options)
 
 
 def _choice(parts: Parts, ids: Sequence[str], row: Row) -> list[Widget]:
@@ -198,8 +215,8 @@ def _choice(parts: Parts, ids: Sequence[str], row: Row) -> list[Widget]:
     if len(ids) == 1:
         width = parts.width(options[0].label, "body") + 50
         return [_single(ids[0], row.take(width, T.CTRL_H), options[0])]
-    width = len(options) * max(parts.width(option.label, "strong") + 14 for option in options) + 4
-    return [Segmented(f"{ids[0]}.kind", row.take(width, T.CTRL_H), options)]
+    widest = max(34 if option.icon else parts.width(option.label, "strong") + 14 for option in options)
+    return [_segments(ids, row.take(len(options) * widest + 4, T.CTRL_H), options)]
 
 
 # ---------------------------------------------------------------------- the colours
@@ -243,7 +260,7 @@ def legend_card(parts: Parts, places: Places, shown: ShownLegend) -> Panel:
 def bare_legend_card(parts: Parts, places: Places, shown: ShownLegend) -> Panel:
     """Only the colours, for when the panels are hidden."""
     return Panel("bare legend", places.bottom_right(places.ramp + 2 * PAD, over_all=True),
-                 [_color_bar(shown, Rect(PAD, 8, places.ramp, 44), places.roomy)], color=parts.color)
+                 [_color_bar(shown, Rect(PAD, 8, places.ramp, 44), places.roomy)], color=T.SURFACE_SOLID)
 
 
 def legend_ticks(legend: Legend, all_of_them: bool = True) -> list[tuple[float, str]]:

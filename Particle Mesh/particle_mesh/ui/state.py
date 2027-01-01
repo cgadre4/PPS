@@ -1,6 +1,7 @@
 """
 User-controlled values shared by the commands, the cards and the frame loop.
 """
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from particle_mesh.settings import Settings
@@ -8,15 +9,16 @@ from particle_mesh.settings import Settings
 
 @dataclass
 class ResolutionRequest:
-    """The cell sizes that the user has asked for. The app grants them, but only after a frame has said so, because
+    """The cell sizes and the solver that the user has asked for. The app grants them, but only after a frame has said so, because
     that can block for a while."""
     physics: int | None = None      # the wanted multiplier; None: leave it
     render: int | None = None
+    solver: Callable[[], None] | None = None        # what exchanges it: Session.set_solver, or an undo
     announced: bool = False         # a frame with the notice is being drawn, or has been
 
     @property
     def pending(self) -> bool:
-        return self.physics is not None or self.render is not None
+        return self.physics is not None or self.render is not None or self.solver is not None
 
 
 @dataclass
@@ -27,12 +29,23 @@ class Controls:
     spawn_rate: float       # disks per second that a brush sprays
     picture_size: float     # height of a placed picture, percent of what the panels leave free
     time_scale: float       # simulated time per frame, relative to 1 / FPS_TARGET s
+    brush_angle: float      # of a shape that can be turned, degrees counterclockwise
+    tool_strength: float    # of the tools that push particles around
+    pin_mass: float         # percent of the particles of the scene
     fps_cap: float          # frames per second at most; 0: as many as possible
     tool: str = "paint"     # what the left button does in the scene: a key of ui.tools.TOOLS
     brush_charge: str = "+"  # what the brush paints under a potential that uses charges: one of registry.CHARGES
-    ui_open: bool = True    # panel visible
+    shape: str = "disk"     # of what the brush adds: a key of physics.emitters.SHAPES
+    paint: str = "spray"    # what a held brush does: "spray" goes on, "stamp" adds one stamp per click
+    throw: str = "once"     # what flies off: "once" a stamp, "stream" what a nozzle pours
+    whirl: str = "left"     # which way round the swirl turns: "left" or "right"
+    grab: str = "drag"      # what the hand does to what it holds: "drag" or "calm", of physics.force_tools.FORCE_TOOLS
+    start_turning: bool = False     # a picture gets orbit speeds about its middle, if the potential has orbits
+    ui_open: bool = True    # all cards are there
+    settings_open: bool = True      # the one with the settings among them
     ui_scale: float = 1.0   # how large the panels are, relative to what suits the window
-    help_open: bool = False     # the list of keys is shown
+    page: str = ""          # what lies over everything: a key of ui.app_ui.PAGES, or "": nothing
+    scene_count: int = 0    # particles of the next scene, one of scene_table.COUNTS; 0: what suits it
     resolution: ResolutionRequest = field(default_factory=ResolutionRequest)
 
     @classmethod

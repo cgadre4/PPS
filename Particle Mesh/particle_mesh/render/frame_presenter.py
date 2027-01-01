@@ -15,7 +15,7 @@ kernels the next step would have to wait for it.
 For a window with our shader (ggui_window) the image also holds the user interface (ui_tiles). The device writes the picture
 into the first rows of a slot. The CPU writes the interface into the others, and only when the slot is presented: so the
 interface is always the newest, although the picture may be a frame old. Such a picture can also be one of numbers
-(colormap.Indexed), which are half as many bytes.
+(colormap.Indexed), which are a half or a third as many bytes.
 """
 from typing import NamedTuple
 
@@ -25,7 +25,7 @@ import torch
 
 from particle_mesh.render import ggui_present, ggui_window
 from particle_mesh.render import window_shader as W
-from particle_mesh.render.colormap import Indexed
+from particle_mesh.render.colormap import Indexed, compact
 from particle_mesh.render.ui_tiles import UiTiles
 from particle_mesh.runtime.device import copy_stream, host_buffer, record_event
 
@@ -98,7 +98,7 @@ class _Slot:
         texels[-1] = 0
         header = texels[-2:-2 - W.SIZE:-1]
         header[:] = 0
-        header[W.ROWS], header[W.NUMBERS], header[W.GLASS_AT] = self._joined[1:]
+        header[W.ROWS], header[W.NUMBERS], header[W.CELLS_UP], header[W.GLASS_AT] = self._joined[1:]
         if ui is None:
             return
         if self._interface is not ui:
@@ -140,8 +140,9 @@ class FramePresenter:
     def warm_up(self, device: torch.device) -> None:
         """Join a small picture of each kind: see MeshRenderer.warm_up."""
         if self.shader:
-            blank = torch.zeros((2, 2 * W.MIN_HALF), dtype=torch.int32, device=device)
-            ggui_window.join(Indexed(blank, blank[0], blank[0]), blank)
+            blank = torch.zeros((2, 6 * W.MIN_HALF), dtype=torch.int32, device=device)
+            for few in None, compact(blank[0]):
+                ggui_window.join(Indexed(blank, blank[0], blank[0, :1], few), blank)
             ggui_window.join(blank)
 
     def submit(self, image: torch.Tensor | Indexed, lines: torch.Tensor | None = None, glass: torch.Tensor | None = None,

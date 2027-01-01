@@ -1,7 +1,8 @@
 """
 Which key runs which command (ui.commands), and what the help shows of keys and mouse.
 Every command that has keys has one that GGUI reports by itself (ui.input.GGUI_KEYS): without the window hook of ui.win32
-the others do nothing. Only the tools and the size of the interface have none: GGUI knows neither digits nor plus and minus.
+the others do nothing. Only the tools, the size of the interface and the pictures have none: GGUI knows neither digits nor plus,
+minus and F12.
 """
 from typing import NamedTuple
 
@@ -27,6 +28,11 @@ _KEYS: tuple[tuple[Chord, str], ...] = (
     (Chord("y", ctrl=True), "redo"), (Chord("z", ctrl=True, shift=True), "redo"), (Chord("y"), "redo"),
     (Chord("c"), "clear"),
     (Chord("t"), "restart"),
+    (Chord("n", ctrl=True), "scene.gallery"),
+    (Chord("s", ctrl=True), "save"),
+    (Chord("s", ctrl=True, shift=True), "save_as"),
+    (Chord("o", ctrl=True), "open"),
+    (Chord("f12"), "picture.scene"), (Chord("f12", shift=True), "picture.window"),
     (Chord("p"), "view_potential"),
     (Chord("f"), "arrows"),
     (Chord("v"), "color_by_next"),
@@ -58,8 +64,8 @@ GESTURES: tuple[tuple[str, str], ...] = (
     ("Right button", "Erase"),
     ("Middle drag, Space + left drag", "Pan"),
     ("Wheel", "Zoom to the pointer"),
-    ("Ctrl + left drag, Up/Down", "Zoom evenly"),
-    ("Ctrl + right drag", "Size of the brush"),
+    ("Ctrl + left drag, Up/Down", "Smooth zoom"),
+    ("Ctrl + right drag", "Size, or mass of a pin"),
     ("Shift + drag a slider", "Fine steps"),
     ("Double click a slider", "Back to its default"),
     ("Click its number", "Type a value"),
@@ -93,8 +99,8 @@ def shortcut(command_id: str) -> str:
 
 def help_groups() -> dict[str, list[tuple[str, str]]]:
     """What the help shows, by title: (keys, what they do). First the mouse, then every command that has keys, in the groups
-    of their table."""
-    groups = {"Mouse": list(GESTURES)}
+    of their table. In this order they fill columns of about the same height."""
+    groups = {"Mouse": list(GESTURES), "Time": [], "Tools": []}
     for id_ in dict.fromkeys(id_ for _, id_ in KEYMAP):
         command = commands.COMMANDS[id_]
         groups.setdefault(command.group, []).append((shortcut(id_), command.short or command.label))

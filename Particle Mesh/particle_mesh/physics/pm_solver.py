@@ -10,9 +10,9 @@ The convolution works with the unit-strength force law (G = 1, spring_k = 1, eps
 the field (Potential.strength: G, the Coulomb constant, spring_k / N, epsilon) multiplies the gathered force instead, so
 changing it takes effect on the next step without rebuilding a kernel.
 """
+import functools
 import math
-from collections.abc import Callable
-from typing import NamedTuple
+from collections.abc import Iterator
 
 import torch
 
@@ -20,72 +20,53 @@ from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.convolution import Convolution, make_convolution
 from particle_mesh.kernels.grid_ops import (
     Corners,
-    block_sums,
     cic_corners,
-    gaussian_weights,
+    own_block_count,
     sample_gradient,
     sample_pressure,
-    smoothing_stride,
 )
 from particle_mesh.kernels.interface import Gas, ParticleKernels, Push
-from particle_mesh.physics.kernel_build import KernelBuild
-from particle_mesh.physics.particles import ParticleStore
+from particle_mesh.physics.gas_law import GasGrid
+from particle_mesh.physics.kernel_build import KernelBuild, reserve_memory
+from particle_mesh.physics.orbits import CHUNK, Orbits, Turn, turn_with
+from particle_mesh.physics.particles import ParticleStore, SortSchedule
+from particle_mesh.physics.pins import Pins
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
-from particle_mesh.physics.registry import GAS_MODELS, ForceParams, Potential
+from particle_mesh.physics.registry import ForceParams, Potential
+from particle_mesh.physics.solver import LABELS, Law
 from particle_mesh.view_state import ViewWindow
 
 # CIC deconvolution gain cap. The full 1 / W(k)^2 reaches ~37 at the spectrum's corner; on a coarse mesh (4 world
 # units per cell) that amplified aliasing into 8-12% force direction errors at 5-10 cells. Capped at 4x, the far
 # field stays within ~1% while the 2-cell force bias on the 8k mesh still halves (-14% -> -5%).
 CIC_DECONV_MAX_GAIN = 4.0
-# Gas pressure: the density used in the denominator is at least this many particles per cell
-PRESSURE_DENSITY_FLOOR = 0.05
-# The density is smoothed over at least this many times the distance that sound travels in a step. With less, small waves
-# grow from step to step until the gas blows itself apart. A polytropic gas gets room for denser places, where its sound
-# is faster
-SOUND_STEPS = 1.5
-POLYTROPIC_ROOM = 1.5
-MAX_SMOOTHING = 12.0            # cells: from here on the sound speed is limited instead
-# The density at which a polytropic gas has the sound speed that was asked for, times the mean density of the world. About
-# that of the start scene
-REFERENCE_DENSITY = 8.0
-
-
-class Pressure(NamedTuple):
-    """Gas pressure settings. model: a key of registry.GAS_MODELS. sound_speed: in units of the scene's typical speed
-    (Potential.speed_scale). gamma only counts for a model that uses it (1.4 = air, 1.67 = monatomic gas); for the others
-    it is 1."""
-    model: str = 'none'
-    sound_speed: float = 0.0
-    gamma: float = 1.0
-
-    @property
-    def exponent(self) -> float:
-        return self.gamma if GAS_MODELS[self.model].uses_gamma else 1.0
-
-    @property
-    def active(self) -> bool:
-        return self.model != 'none' and self.sound_speed > 0.0
-
-
-NO_PRESSURE = Pressure()
 
 
 class ParticleMeshSolver:
-    has_field = True        # a potential and a force on a mesh, for the views to show
-    has_gas = True          # gas pressure
+    """A solver.FieldSolver."""
+    key = "pm"
+    label = LABELS[key]
+    has_field = has_gas = True
 
     def __init__(self, grid: GridSpec, device: torch.device, potentials_manager: PotentialsManager,
                  kernels: ParticleKernels, crowding: Crowding | None = None, cic_deconvolve: bool = False,
-                 convolution: Convolution | None = None):
+                 convolution: Convolution | None = None, capacity: int = 0, field_interval: int = 1,
+                 pins: Pins | None = None):
         """grid: the mesh (geometry.GridSpec), the same as the potentials_manager's. crowding: potentials.Crowding,
         which the field of crowded potentials is divided by; None: the plain pair law. convolution: kernels.convolution
-        (default: the one make_convolution picks)."""
+        (default: the one make_convolution picks). capacity: for whom asks. field_interval: steps that share one field. pins:
+        those of the engine."""
         self.grid = grid
+        self.capacity = capacity
+        self.parks = kernels.fused
+        self.field_interval = field_interval
+        self._field_dirty = True        # particles added or removed, or another kernel, since the last solve
         self.device = device
         self.pot_manager = potentials_manager
         self.kernels = kernels  # particle backend (kernels.make_backend)
         self.crowding = crowding
+        self.pins = Pins() if pins is None else pins         # not "or": without pins it is false
+        self._pinned = self.pins.items  # those in the last field
         self.convolution = convolution or make_convolution(grid, device)
         # Divide the kernel by the (capped) CIC window squared (deposit + gather smoothing); see
         # PotentialsManager.deconvolve. Toggling it applies on the next solve.
@@ -113,14 +94,18 @@ class ParticleMeshSolver:
         self.kernel_version = 0
         self.kernel_params: ForceParams | None = None      # of the kernel in use: Potential.shape
         self._build: KernelBuild | None = None              # the next kernel, while it is being built
-        self._other: KernelBuild | None = None              # that of another potential: see prepare_kernel
+        self._other: KernelBuild | None = None              # that of another potential: see prepare_potential
 
-        # Gas pressure
-        self.gas = None                    # kernels.interface.Gas while pressure is on; kept by steps without a solve
-        self._number = None                # Coulomb: |charge| deposit, on first use (density_grid holds the charge)
-        self._smooth_key = self._smooth_weights = None      # the weights for (standard deviation in cells, stride)
-        self._smoothing = 0.0              # smoothing length of self.gas, in world units
-        self.sound_speed = (0.0, 0.0)      # of the gas in the last step, in world units: (used, asked for)
+        self.gas_grid = GasGrid(grid, device, kernels)      # the pressure
+
+    @property
+    def gas(self) -> Gas | None:
+        """While pressure is on."""
+        return self.gas_grid.gas
+
+    @property
+    def sound_speed(self) -> tuple[float, float]:
+        return self.gas_grid.sound_speed
 
     @property
     def phi(self) -> torch.Tensor:
@@ -152,7 +137,7 @@ class ParticleMeshSolver:
         self.field_valid = False
 
     def update_kernel(self, potential: Potential, params: ForceParams) -> None:
-        """Replace the convolution kernel at once, whatever is being built, by a new one or by what prepare_kernel has made for
+        """Replace the convolution kernel at once, whatever is being built, by a new one or by what prepare_potential has made for
         this. The next solve does it by itself if the potential or cic_deconvolve has changed, but not for a parameter of the
         force law's shape."""
         self._build = None
@@ -162,7 +147,7 @@ class ParticleMeshSolver:
             build = self._new_build(potential, params)
         self._use_kernel(build)
 
-    def prepare_kernel(self, potential: Potential, params: ForceParams) -> bool:
+    def prepare_potential(self, potential: Potential, params: ForceParams) -> bool:
         """
         Build the kernel of a potential that is to be used soon, one stage per call, while the present one stays in use.
         Returns whether update_kernel(potential, params) would be quick now. Meanwhile advance_kernel waits. For the potential
@@ -193,6 +178,38 @@ class ParticleMeshSolver:
         self._use_kernel(self._build)
         return True
 
+    def rebuild(self, law: Law) -> None:
+        self._field_dirty = True
+        self.update_kernel(law.potential, law.params)
+
+    def is_ready(self, law: Law) -> bool:
+        return self._kernel_is_current(law.potential) and self.kernel_params == law.potential.shape(law.params)
+
+    def follow(self, law: Law) -> None:
+        if self.advance_kernel(law.potential, law.params) or self.pins.items != self._pinned:
+            self._field_dirty = True
+
+    def warm_up(self, particles: ParticleStore, law: Law) -> Iterator[str]:
+        parts = self.convolution.warm_up(), self.kernels.warm_up(particles, law.gas.active)
+        for part in parts:
+            next(part, None)
+        yield "the first steps"
+        for part in parts:
+            yield from part
+        reserve_memory(self.pot_manager)
+        yield "memory for another force"
+
+    @property
+    def faster_from(self) -> float:
+        return self.convolution.faster_from
+
+    def prepare_faster(self) -> None:
+        self.convolution.prepare_faster()
+
+    def release(self) -> None:
+        self._row_pad = self.density_grid = self.phi_pad = self.phi_scaled = self.gas_grid = None
+        self.convolution = self._build = self._other = None
+
     def _kernel_is_current(self, potential):
         return self._kernel_key == (potential.key, self._deconvolves(potential))
 
@@ -211,36 +228,79 @@ class ParticleMeshSolver:
         not change the state) or after merely reordering them."""
         self._density_key = self._density_state(particles)
 
-    def deposit_added(self, particles: ParticleStore, start: int, end: int) -> None:
-        """Call when particles start:end have been appended, if density_is_current was true before: adds their deposit to
-        the others', whose own takes 5 ms at 100 million. With fused kernels only."""
-        self.kernels.add_deposit(particles.pos[start:end], particles.masses[start:end], self._row_pad, self.grid.cell_size,
-                                 self.grid.width)
-        self.stamp_density(particles)
+    def changed(self) -> None:
+        self._field_dirty = True
+        self.gas_grid.forget()
 
-    def park_disk(self, particles: ParticleStore, x: float, y: float, radius: float, charged: bool) -> None:
-        """ParticleStore.park_disk, and takes them out of density_grid if that is the deposit of these particles, so that the
-        next solve needs no other one. charged: there may be less than nothing in a cell. With fused kernels only."""
+    def is_current(self, particles: ParticleStore) -> bool:
+        return self.parks and self.density_is_current(particles)
+
+    def added(self, particles: ParticleStore, start: int, end: int, was_current: bool) -> None:
+        """Adds their deposit to the others', if that is known: their own takes 5 ms at 100 million."""
+        self._field_dirty = True
+        if was_current:
+            self.kernels.add_deposit(particles.pos[start:end], particles.masses[start:end], self._row_pad, self.grid.cell_size,
+                                     self.grid.width)
+            self.stamp_density(particles)
+
+    def remove_disk(self, particles: ParticleStore, x: float, y: float, radius: float, charged: bool) -> int:
+        """With fused kernels they are parked, which never waits for the GPU, and taken out of density_grid if that is the
+        deposit of these particles, so that the next solve needs no other one. charged: there may be less than nothing in a
+        cell."""
+        if not self.parks:
+            removed = particles.delete_disk(x, y, radius)
+            self._field_dirty |= removed > 0
+            return removed
         current = self.density_is_current(particles)
         particles.park_disk(x, y, radius, self._row_pad if current else None, -math.inf if charged else 0.0)
         if current:
             self.stamp_density(particles)
+        self._field_dirty = True
+        return -1
 
-    def set_orbits(self, particles: ParticleStore, where: slice | torch.Tensor, centre: tuple[float, float] | torch.Tensor,
-                   vel_mult: float, drift: tuple[float, float], kick: float) -> None:
-        """Orbit speeds in the present field: an orbits.Turn, but for the particles. With fused kernels only."""
-        self.kernels.set_orbits(particles, self.phi_pad, self.strength, where, centre, vel_mult, drift, kick)
+    def settle(self, particles: ParticleStore) -> None:
+        particles.drop_parked()
+
+    # ------------------------------------------------------------------ orbits
+
+    def turn(self, particles: ParticleStore) -> Turn:
+        """What gives particles their orbit speeds in the present field, against the pressure of the gas."""
+        gas = self.gas_grid.for_orbits()
+        if self.kernels.fused:
+            return functools.partial(self.kernels.set_orbits, particles, self.phi_pad, self.strength, gas)
+        return turn_with(particles, functools.partial(self.field_at, particles, gas=gas))
+
+    def field_at(self, particles: ParticleStore, where: slice | torch.Tensor,
+                 gas: Gas | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+        """The acceleration (ax, ay) at some of the particles: a slice or a tensor of their slots. With the pressure of a
+        gas, if there is one. In pieces, because the corners of the cells around 100 million would not fit into the memory."""
+        parts = []
+        for pos in particles.pos[where].split(CHUNK):
+            force = self.sample_forces(self.corners(pos))
+            if gas is not None:
+                force = tuple(map(torch.add, force, sample_pressure(gas, self._corners_on(gas, pos))))
+            parts.append(force)
+        return parts[0] if len(parts) == 1 else tuple(map(torch.cat, zip(*parts, strict=True)))
+
+    def apply_orbits(self, particles: ParticleStore, law: Law, orbits: Orbits) -> None:
+        self.solve_field(particles, law.potential, law.params)      # with pins as wide as in the last step
+        self.measure_gas(particles, law, self.gas_grid.dt)
+        orbits.apply(self.turn(particles))
+
+    # ------------------------------------------------------------------ the solve
 
     def _deposit(self, particles):
-        """Make density_grid that of the particles, unless it is already."""
+        """Make density_grid that of the particles, unless it is already. Returns the buffer that it is a part of."""
         if not self.density_is_current(particles):
             self.kernels.deposit(particles.pos, particles.masses, particles.num_active, self._row_pad, self.grid.cell_size,
                                  self.grid.width, particles.tile)
             self.stamp_density(particles)
+        return self._row_pad
 
-    def solve_field(self, particles: ParticleStore, potential: Potential, params: ForceParams) -> None:
+    def solve_field(self, particles: ParticleStore, potential: Potential, params: ForceParams, dt: float = 0.0) -> None:
         """Solve for the field of the particles (physics.particles.ParticleStore) on the open mesh, depositing them
-        first unless the density is already theirs. Updates density_grid, phi_pad, phi_scaled and strength."""
+        first unless the density is already theirs. Updates density_grid, phi_pad, phi_scaled and strength. dt: of the step
+        that it is for, which pins depend on; 0: as in the last one."""
         if not self._kernel_is_current(potential):
             self.update_kernel(potential, params)
         self.strength = potential.strength(params, particles.live_count)
@@ -248,21 +308,22 @@ class ParticleMeshSolver:
         # Release the previous potential before the convolution allocates the next one (0.5 GB at 8192^2)
         self.field_valid = False
         self.phi_pad = self.phi_scaled = None
-        self.phi_pad = self.convolution.solve(self._row_pad)
+        self._pinned = self.pins.items
+        if self._pinned:
+            with self.pins.on_mesh(self._row_pad, self.grid, self.strength, dt):
+                self.phi_pad = self.convolution.solve(self._row_pad)
+            self.stamp_density(particles)           # it is as it was, or every step would deposit once more
+        else:
+            self.phi_pad = self.convolution.solve(self._row_pad)
         self.phi_scaled = self.phi_pad[:, :self.grid.width]
         if potential.crowded and self.crowding is not None:
             # With the sigma of the kernel in use: while its slider moves, the engine's is ahead of it. A tile is a whole
-            # number of cells, so on a coarse mesh it can be much larger than sigma
+            # number of cells, so on a coarse mesh it can be much larger than sigma. The masses are all 1 where crowding
+            # counts, so the density counts particles
             cells = max(1, round(self.kernel_params.sigma / self.grid.cell_size))
-            self.phi_scaled.div_(self.crowding.update(self._own_tile_count(cells), cells * self.grid.cell_size))
+            shared = own_block_count(self.density_grid, cells)
+            self.phi_scaled.div_(self.crowding.update(shared, cells * self.grid.cell_size))
         self.field_valid = True
-
-    def _own_tile_count(self, cells):
-        """How many particles share a particle's own tile of cells x cells, itself included, on average: sum(c^2) / sum(c)
-        over the tile counts c, and 0 on an empty mesh. The masses are all 1 where crowding counts, so the density counts
-        particles."""
-        counts = block_sums(self.density_grid, cells)
-        return (counts * counts).sum() / counts.sum().clamp(min=1.0)
 
     def corners(self, positions: torch.Tensor) -> Corners:
         """What sample_forces needs to know about (M, 2) positions. Keep it for points that are sampled every frame."""
@@ -270,10 +331,12 @@ class ParticleMeshSolver:
 
     def gas_corners(self, positions: torch.Tensor) -> Corners | None:
         """The same for the grid of the gas, or None without gas. It may be kept while gas.cell_size stays the same."""
-        if self.gas is None:
-            return None
-        rows, columns = self.gas.density.shape
-        return cic_corners(positions, self.gas.cell_size, columns, rows)
+        return None if self.gas is None else self._corners_on(self.gas, positions)
+
+    @staticmethod
+    def _corners_on(gas, positions):
+        rows, columns = gas.density.shape
+        return cic_corners(positions, gas.cell_size, columns, rows)
 
     def sample_forces(self, corners: Corners, gas_corners: Corners | None = None) -> tuple[torch.Tensor, torch.Tensor]:
         """
@@ -288,106 +351,69 @@ class ParticleMeshSolver:
             ay.add_(py)
         return ax, ay
 
-    # ------------------------------------------------------------------ gas
+    def measure_gas(self, particles: ParticleStore, law: Law, dt: float) -> None:
+        """Set gas for the particles as they are now and a step of dt. Reads density_grid, so it has to run after solve_field
+        and before the particle pass overwrites that."""
+        self.gas_grid.measure(particles, *law, dt, self._row_pad)
 
-    def _smoothing_for(self, params, pressure, speed, dt):
-        """The smoothing length of a gas with this sound speed, in cells. In steps of a quarter octave, because the speed
-        follows the number of particles and every length has weights of its own."""
-        room = POLYTROPIC_ROOM if GAS_MODELS[pressure.model].uses_gamma else 1.0
-        cell = self.grid.cell_size
-        wanted = max(params.softening_length, cell, SOUND_STEPS * room * speed * dt) / cell
-        return min(2.0 ** (math.ceil(4.0 * math.log2(wanted) - 1e-6) / 4.0), MAX_SMOOTHING)
+    def pull_on(self, particles: ParticleStore, some: slice) -> tuple[torch.Tensor, torch.Tensor]:
+        return self.field_at(particles, some)
 
-    def _speed_wanted(self, particles, potential, params, pressure):
-        return pressure.sound_speed * potential.speed_scale(params, particles.live_count)
-
-    def _gas_law(self, particles, potential, params, pressure, dt):
-        """The scalars of the Gas for the present smoothing length, which limits the sound speed. Sets sound_speed."""
-        wanted = self._speed_wanted(particles, potential, params, pressure)
-        limit = self._smoothing / (SOUND_STEPS * dt) if dt > 0.0 else math.inf
-        used = min(wanted, limit)
-        self.sound_speed = used, wanted
-        # Where a polytropic gas is denser its sound is faster, by sqrt(gamma * cap) at most: up to the limit
-        return {"strength": used * used, "gamma": pressure.exponent,
-                "reference": REFERENCE_DENSITY * max(particles.live_count, 1) / (self.grid.world_w * self.grid.world_h),
-                "cap": max(1.0, (limit / used) ** 2) / pressure.exponent}
-
-    def update_gas(self, particles: ParticleStore, potential: Potential, params: ForceParams, pressure: Pressure,
-                   dt: float) -> None:
-        """
-        Set self.gas for the particles as they are now and a step of dt: their number density, smoothed with a Gaussian
-        in real space, with zeros around the mesh, so that mass near one edge never leaks onto the other. A long smoothing
-        length gets a coarser grid. Reads density_grid, so it has to run after solve_field and before the particle pass
-        overwrites that.
-        """
-        self.gas = None                     # release the previous density before the next one is allocated
-        speed = self._speed_wanted(particles, potential, params, pressure) if pressure.active else 0.0
-        if speed <= 0.0:
-            return
-        number = self._row_pad
-        if potential.uses_charge:
-            # density_grid holds charge here; pressure acts on particles, so deposit |charge| separately
-            if self._number is None:
-                self._number = torch.zeros((self.grid.height, self.grid.width), device=self.device)
-            n = particles.num_active
-            self.kernels.deposit(particles.pos, particles.masses[:n].abs(), n, self._number, self.grid.cell_size,
-                                 self.grid.width, particles.tile)
-            number = self._number
-        cell, sigma = self.grid.cell_size, self._smoothing_for(params, pressure, speed, dt)
-        stride = smoothing_stride(sigma, self.grid.width, self.grid.height)
-        if self._smooth_key != (sigma, stride):
-            # Applied once per axis, so 1 / cell_size here turns counts per cell into a density per unit area
-            self._smooth_weights = gaussian_weights(sigma, self.device, stride).div_(cell)
-            self._smooth_key = sigma, stride
-        self._smoothing = sigma * cell
-        density = self.kernels.smooth(number, self.grid.width, self._smooth_weights, stride)
-        self.gas = Gas(density, stride * cell, floor=PRESSURE_DENSITY_FLOOR / cell ** 2,
-                       **self._gas_law(particles, potential, params, pressure, dt))
-
-    def _follow_gas(self, particles, potential, params, pressure, dt):
-        """update_gas without a new field: the density is only smoothed again if there is none or its smoothing length has
-        changed, which the model, the sound speed and dt decide."""
-        speed = self._speed_wanted(particles, potential, params, pressure) if pressure.active else 0.0
-        if speed <= 0.0:
-            self.gas = None
-        elif self.gas is None or self._smoothing != self._smoothing_for(params, pressure, speed, dt) * self.grid.cell_size:
-            self._deposit(particles)
-            self.update_gas(particles, potential, params, pressure, dt)
-        else:
-            self.gas = self.gas._replace(**self._gas_law(particles, potential, params, pressure, dt))
+    def measure(self, particles: ParticleStore, push: Push, middle: tuple[float, float], own: float,
+                stride: int) -> torch.Tensor | None:
+        if not self.kernels.fused:
+            return None
+        return self.kernels.measure(particles, self.phi_pad, push._replace(strength=self.strength), middle, own, stride)
 
     # ------------------------------------------------------------------ step
 
-    def prepare(self, particles: ParticleStore, potential: Potential, params: ForceParams, pressure: Pressure, dt: float,
-                recompute_field: bool = True,
-                before_gather: Callable[["ParticleMeshSolver"], None] | None = None) -> None:
-        """Everything of a step but the particle pass: the field, its strength and the gas. Moves no particle, so it is
-        also what shows a change of the parameters while the simulation is paused. The arguments are those of step()."""
-        if recompute_field or not self.field_valid or not self._kernel_is_current(potential):
-            self.solve_field(particles, potential, params)
-            if before_gather is not None:
-                before_gather(self)
-            self.update_gas(particles, potential, params, pressure, dt)
+    def prepare(self, particles: ParticleStore, law: Law, dt: float, orbits: Orbits, recompute: bool) -> None:
+        """Everything of a step but the particle pass: the field, its strength, the gas, and the orbits, which take all of
+        that. Moves no particle, so it is also what shows a change of the parameters while the simulation is paused.
+        recompute: solve for the field also if there is one of this potential (multi-rate updates, AUDIT §8 F32). Those in
+        orbits get their speeds from a new one."""
+        potential, params, _ = law
+        if recompute or not self.field_valid or not self._kernel_is_current(potential):
+            self.solve_field(particles, potential, params, dt)
+            self.measure_gas(particles, law, dt)
+            if orbits:
+                orbits.apply(self.turn(particles), dt)
         else:
             self.strength = potential.strength(params, particles.live_count)
-            self._follow_gas(particles, potential, params, pressure, dt)
+            self.gas_grid.follow(particles, *law, dt, functools.partial(self._deposit, particles))
+        self._field_dirty = False
 
-    def step(self, particles: ParticleStore, potential: Potential, params: ForceParams, push: Push,
-             pressure: Pressure = NO_PRESSURE, recompute_field: bool = True,
-             before_gather: Callable[["ParticleMeshSolver"], None] | None = None,
-             window: ViewWindow | None = None) -> torch.Tensor | None:
-        """
-        One Particle-Mesh step of a ParticleStore. push: the kick and drift (kernels.Push; its strength and use_charge are
-        set here).
-        1. Solve for the field, unless recompute_field is False and a field for this potential exists (opt-in
-           multi-rate updates, AUDIT §8 F32).
-        2. Call before_gather(solver), if given, once the fresh field is known (used for spawn orbit speeds).
-        3. Add gas pressure, gather the accelerations at the particles, kick and drift.
-        Returns the moved particles' splat counts for window (a ViewWindow) if the backend is fused, else None.
-        """
-        self.prepare(particles, potential, params, pressure, push.dt, recompute_field, before_gather)
+    def refresh(self, particles: ParticleStore, law: Law, dt: float, orbits: Orbits, need_field: bool) -> None:
+        if need_field or orbits.due:
+            self.prepare(particles, law, dt, orbits, self._field_dirty)
+        if self.parks:
+            particles.tick()
+
+    def step(self, particles: ParticleStore, law: Law, push: Push, orbits: Orbits, window: ViewWindow | None, step: int,
+             sorting: SortSchedule) -> torch.Tensor | None:
+        held_up = bool(orbits.disks)
+        sorting.tidy(particles, step, held_up, self, law.gas.wants_order)
+        counts = None
+        if particles.num_active > 0:
+            recompute = self._field_dirty or self.field_interval <= 1 or step % self.field_interval == 0
+            self.prepare(particles, law, push.dt, orbits, recompute)
+            counts = self._pass(particles, law, push, window)
+            if held_up:                 # the new disks were in the way: if there are some in every step, always
+                sorting.tidy(particles, step, bool(orbits.disks), self, law.gas.wants_order)
+        elif self.crowding is not None:         # all of them had been erased or had left the mesh
+            self.crowding.reset()
+        # The boundary is open: particles that drifted off the mesh are gone. A fused pass has parked them already. The next
+        # deposit would take the others for particles on the edge
+        if self.parks:
+            particles.tick()
+        elif particles.drop_outside():
+            self._field_dirty = True
+        return counts
+
+    def _pass(self, particles, law, push, window):
+        """Gather the accelerations at the particles, kick and drift."""
         counts = self.kernels.advance(particles, self.phi_pad, self._row_pad, self.grid.cell_size,
-                                      push._replace(strength=self.strength, use_charge=potential.uses_charge),
+                                      push._replace(strength=self.strength, use_charge=law.potential.uses_charge),
                                       self.gas, window)
         if self.kernels.fused:
             self.stamp_density(particles)

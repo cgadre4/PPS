@@ -7,6 +7,8 @@ import pytest
 from fakes import LMB, FakeHook, Hands, NoPaint, place_of
 from particle_mesh.params import PARAMS
 from particle_mesh.physics import registry
+from particle_mesh.physics.scene_table import SCENES, counts_on_offer
+from particle_mesh.physics.step_guard import TOO_LARGE
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.legend import Legend
 from particle_mesh.render.palettes import PALETTES
@@ -15,16 +17,20 @@ from particle_mesh.ui import commands
 from particle_mesh.ui.adapters import CommandAction, ParamValue
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.commands import COMMANDS
+from particle_mesh.ui.edits import SECTIONS
 from particle_mesh.ui.kit import fonts
+from particle_mesh.ui.kit.cards import HIDDEN_TURNS, TURNS
 from particle_mesh.ui.kit.events import KeyPress, PointerState
+from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.panel import Panel
-from particle_mesh.ui.kit.ui import TURNS
 from particle_mesh.ui.kit.widgets.base import Ctx
-from particle_mesh.ui.menus import MORE_MENU, PICTURE_MENU, SCENE_MENU
+from particle_mesh.ui.menus import MORE_MENU, PICTURE_MENU
 from particle_mesh.ui.pictures import Pictures
+from particle_mesh.ui.scale import fitting_scale
+from particle_mesh.ui.screens.layout import Places
 from particle_mesh.ui.session import FIRST_STEPS
-from particle_mesh.ui.tools import TOOLS
-from support import NO_WIDGET, TEST_SETTINGS, make_engine, make_session
+from particle_mesh.ui.tools import CHARGES, TOOLS
+from support import NO_WIDGET, TEST_SETTINGS, add_disk, choose_force, make_engine, make_session
 
 # Of the window, and the user's own factor. What decides is the size in logical pixels
 SIZES = [((3840, 2160), 1.0), ((2880, 1800), 1.0), ((2560, 1440), 1.0), ((1920, 1080), 1.0), ((1600, 900), 1.0),
@@ -32,7 +38,7 @@ SIZES = [((3840, 2160), 1.0), ((2880, 1800), 1.0), ((2560, 1440), 1.0), ((1920, 
          ((3840, 2160), 2.0), ((2880, 1800), 2.0)]
 SOLVERS = "pm", "nbody"
 # What belongs to the user interface alone: it opens something, and is in no table
-OWN = {"scene", "more", "status", "options.more", "options.menu"}
+OWN = {"more", "status", "options.more", "options.menu", *(f"{section}.reset" for section in SECTIONS)}
 LEGEND = Legend("Density", "per px at zoom 1", 1.0, 87.0, "log")
 
 
@@ -70,6 +76,11 @@ class Nowhere:
     def put(self, dirty):
         self.layers.append("cards")
 
+    prepare = put
+
+    def switch(self, eases):
+        pass
+
     def show(self, layer, dirty):
         self.layers.append(layer)
 
@@ -92,10 +103,10 @@ def follow(ui):
     """The cards as they are after a frame, without painting them."""
     ui._follow_legend(ui.clock.now)
     ui._follow()
-    for panel in ui.ui.panels:
+    for panel in ui.ui.cards.live:
         if panel.visible:
             panel.refresh()
-    return [panel for panel in ui.ui.panels if panel.visible]
+    return [panel for panel in ui.ui.cards.live if panel.visible]
 
 
 def press(ui, key):
@@ -179,6 +190,7 @@ def test_every_row_of_the_tables_can_be_reached(interface):
             ui.session.engine.set_potential(potential)
             ui.session.engine.pressure_model = model
             ui.session.controls.tool = tool
+            ui.session.controls.shape = "line" if model == "none" else "disk"      # which can be turned
             ui.inspector.folded.clear()
             for panel in follow(ui):
                 for widget in panel.widgets:
@@ -189,7 +201,14 @@ def test_every_row_of_the_tables_can_be_reached(interface):
                     values |= {value.key for value in numbers}
         ui.session.controls.tool = "picture"
         follow(ui)
-        for button, menu in (("scene", SCENE_MENU), ("more", MORE_MENU), ("options.menu", PICTURE_MENU)):
+        press(ui, "scene")
+        draw(ui)
+        offered = [action for widget in ui.ui.floating.overlay.panel.widgets for action in _rows(widget)[0]]
+        seen |= {action.id for action in offered if isinstance(action, CommandAction)}
+        assert [action.id for action in offered if not isinstance(action, CommandAction)] == [
+            f"count.{count}" for count in (0, *counts_on_offer(ui.session.engine.solver))]
+        ui.cancel()
+        for button, menu in (("more", MORE_MENU), ("options.menu", PICTURE_MENU)):
             offered = _menu(ui, button)
             wanted = [row if isinstance(row, str) else row.id for group in menu for row in group.rows(ui.session)]
             assert offered == wanted and len(set(offered)) == len(offered)
@@ -225,9 +244,13 @@ def test_no_card_lies_on_another_and_no_text_is_cut(interface, monkeypatch, solv
     ui = interface(solver, size, factor)
     engine, window = ui.session.engine, ui.ui.window
     monkeypatch.setattr(engine, "crowding", SimpleNamespace(value=16, reset=lambda: None))
+    monkeypatch.setattr(engine, "sigma", 40.0)                          # and every other note
+    monkeypatch.setattr(engine, "precompute_kernel", lambda: None)      # nothing moves
+    ui.session.step_guard = SimpleNamespace(too_large=TOO_LARGE)
     for potential, tool in itertools.product(registry.POTENTIALS, TOOLS):
         engine.set_potential(potential)
         ui.session.controls.tool = tool
+        ui.session.controls.shape = "block" if potential == "coulomb" else "disk"       # the longest cards
         for ui.session.controls.ui_open, opened in ((True, {"details", "options"}), (True, set()), (False, set())):
             ui._parts.opened = opened
             panels = follow(ui)
@@ -284,6 +307,16 @@ def test_the_settings_do_not_scroll_at_the_start(interface, solver, size):
         ui.inspector.toggle(next(section for section in ("gas", "field", "resolution") if section in folded))
         draw(ui)
         assert ui.inspector.scroll_limit > 0
+
+
+@pytest.mark.parametrize("size,columns", [((3840, 2160), (1, 1, 2)), ((2880, 1800), (1, 1, 2)), ((1920, 1080), (1, 2, 2)),
+                                          ((1600, 900), (1, 2, 2)), ((1280, 720), (2, 2, 2))])
+def test_the_tools_stand_in_two_columns_in_a_low_window(size, columns):
+    """With the interface in three sizes. Ten tools in three groups are what there is room for."""
+    def places(factor):
+        scale = fitting_scale(*size, factor)
+        return Places.of(Rect(0, 0, size[0] / scale, size[1] / scale))
+    assert tuple(places(factor).rail_columns(10, 3) for factor in (1.0, 1.4, 2.0)) == columns
 
 
 def test_a_window_that_is_too_small_gets_smaller_cards(interface):
@@ -358,7 +391,7 @@ def test_another_size_takes_the_place_of_what_is_shown_when_all_of_it_is_there(i
 @pytest.mark.parametrize("size,factor", [((3840, 2160), 1.0), ((2880, 1800), 1.0), ((1920, 1080), 1.0), ((3840, 2160), 1.7)])
 @pytest.mark.parametrize("solver", SOLVERS)
 def test_all_of_it_fits_into_the_atlas(interface, solver, size, factor):
-    """As it is at the start: a larger one would have to be uploaded again as a whole."""
+    """As it is at the start: a larger one would have to be uploaded again as a whole. Only the help may make it grow, once."""
     ui = interface(solver, size, factor)
     tiles = UiTiles(*size, ui.ui.scale)
     draw(ui, 2, tiles)
@@ -366,12 +399,28 @@ def test_all_of_it_fits_into_the_atlas(interface, solver, size, factor):
     ui._parts.opened = {"details", "options"}
     for text in ("one", "another one", "a third one that is a good deal longer than the others"):
         ui.session.notices.say(text)
-    ui.ui.find("scene").action.run()
+    ui.ui.find("more").action.run()
     draw(ui, 20, tiles)
     assert ui.ui.floating.menu.open and len(ui.ui.floating.messages) == 3
-    ui.session.controls.help_open = True
     draw(ui, 120, tiles)
-    assert ui.ui.dim == 0.5 and tiles.size == before
+    for change in (*(lambda f=f: ui.inspector.toggle(f) for f in tuple(ui.inspector.folded)),      # with the old pictures
+                   lambda: setattr(ui.session.controls, "ui_open", False), lambda: setattr(ui.session.controls, "ui_open", True)):
+        change()
+        draw(ui, 12, tiles)
+    assert tiles.size == before
+    def turn_to(page, dim):
+        ui.session.controls.page = page
+        for _ in range(600):                # a busy computer paints less in a frame
+            draw(ui, 1, tiles)
+            if ui.ui.dim == dim:
+                break
+        draw(ui, 10, tiles)
+        assert ui.ui.dim == dim
+    turn_to("help", 0.5)
+    before = tiles.size
+    turn_to("", 0.0)
+    turn_to("help", 0.5)
+    assert tiles.size == before
 
 
 # ---- what the user does
@@ -384,7 +433,7 @@ def test_the_panels_follow_the_session(interface):
     press(ui, "tool.erase")
     draw(ui)
     assert session.controls.tool == "erase" and ui.ui.find("options.name").text == "Erase"
-    press(ui, "toggle_panel")
+    commands.run(session, "toggle_panel")                       # by its key
     assert {panel.name for panel in follow(ui)} == {"bare toggle_panel", "bare tool", "bare legend"}
     session.controls.tool = "move"                              # by its key
     draw(ui)
@@ -397,6 +446,38 @@ def test_the_panels_follow_the_session(interface):
     press(ui, "toggle_panel")
     draw(ui)
     assert ui.ui.find("options.name").text == "Paint"
+
+
+def test_the_settings_go_by_themselves_and_leave_their_place(interface):
+    ui = interface()
+    draw(ui)
+    left, bottom, right, top = ui.free_area()
+    press(ui, "toggle_settings")
+    others = {panel.name for panel in follow(ui)}
+    assert "inspector" not in others and {"view", "options", "status", "tools"} <= others
+    assert ui.free_area()[2] == ui.ui.width > right and ui.free_area()[:2] == (left, bottom) and not ui.inspector.visible
+    press(ui, "toggle_settings")
+    assert "inspector" in {panel.name for panel in follow(ui)} and ui.free_area() == (left, bottom, right, top)
+
+
+def test_a_section_that_was_changed_has_a_sign_that_takes_it_back(interface):
+    ui = interface()
+    session = ui.session
+    session.edits.reset()                                       # the engine is not fresh
+    draw(ui)
+    signs = {section: ui.inspector.get(f"{section}.reset") for section in ("force", "gas", "field", "look")}
+    assert ui.inspector.get("resolution.reset") is None and not any(sign.action.active() for sign in signs.values())
+    x, y = signs["look"].rect.centre
+    at = ui.inspector.rect.x + x, ui.inspector.rect.y + y - ui.inspector.scroll
+    assert ui.inspector.widget_at(*at).key == "look"            # that is the header's, as long as there is no sign
+    session.set_param("contrast", 2.0)
+    draw(ui)
+    assert ui.inspector.widget_at(*at) is signs["look"] and "Contrast" in signs["look"].tip().help
+    assert not signs["force"].action.active()
+    press(ui, "look.reset")
+    draw(ui)
+    assert session.param("contrast") == session.settings.param("contrast").default and ui.inspector.is_open("look")
+    assert ui.inspector.widget_at(*at).key == "look" and session.can_undo
 
 
 def test_the_cards_take_turns_while_nothing_is_done(interface, monkeypatch):
@@ -412,7 +493,7 @@ def test_the_cards_take_turns_while_nothing_is_done(interface, monkeypatch):
         return len(looks)
 
     def all_asked():
-        return {panel for panel in ui.ui.panels if panel.visible} <= set(looks)
+        return {panel for panel in ui.ui.cards.live if panel.visible} <= set(looks)
 
     busy = frame()
     assert all_asked()
@@ -432,7 +513,12 @@ def test_the_cards_take_turns_while_nothing_is_done(interface, monkeypatch):
             frame()
         ui.session.controls.ui_open = is_open
         frame()
-        assert all_asked() and any(panel.name == "options" for panel in looks) == is_open
+        assert all_asked()
+    ui.session.controls.ui_open = False                         # hidden ones are kept up to date, in more turns
+    for _ in range(20):
+        frame()
+    asked = [frame() for _ in range(HIDDEN_TURNS)]
+    assert max(asked) <= 6 and sum(panel.visible for panel in ui.ui.panels) <= sum(asked)
 
 
 def test_the_camera_knows_what_is_free(interface):
@@ -441,6 +527,27 @@ def test_the_camera_knows_what_is_free(interface):
     assert 60 < left < 120 and 60 < bottom < 160 and 1500 < right < 1560 and 980 < top < 1020
     ui.session.controls.ui_open = False
     assert ui.session.free_area() == (0.0, 0.0, 1920.0, 1080.0)
+
+
+def test_the_view_of_the_start_follows_the_size_of_the_cards(interface):
+    """All of the scene stays between them. A view that the user has chosen stays, too."""
+    before = interface(size=(3840, 2160))
+    session = before.session
+    session.sight.reset(0.0)
+    draw(before)
+    session.controls.ui_scale = 2.0
+    after = AppUi(session, before=before)
+    after.begin()
+    left, *_ = session.free_area()
+    assert left > 2.0 * after.ui.scale / before.ui.scale * 60
+    camera, middle = session.camera, session.camera.screen_to_world(*session.camera.middle)
+    session.sight.keep_start()
+    session.sight.move(1.0)
+    assert camera.free_area == session.free_area() and camera.screen_to_world(*camera.middle) == pytest.approx(middle)
+    camera.pan(100.0, 0.0)
+    here = camera.target()
+    session.sight.keep_start()
+    assert not camera.gliding and camera.target() == here
 
 
 def test_cards_that_open(interface):
@@ -472,17 +579,105 @@ def test_the_help(interface):
     ui = interface()
     controls, escape = ui.session.controls, KeyPress("escape")
     ui.session.notices.say(FIRST_STEPS, seconds=99)
-    controls.help_open = True                                   # what the command does
+    controls.page = "help"                                   # what the command does
     assert draw(ui, 60).dimmed == 0.5 and ui.ui.floating.overlay.open and ui.takes_keys()
     assert not ui.session.notices.showing                       # it is found
     assert ui.keys([KeyPress("c")], "") == []                   # nothing gets past it
     assert ui.keys([KeyPress("h")], "") == []
-    assert draw(ui, 60).dimmed == 0.0 and not controls.help_open
-    controls.help_open = True
+    assert draw(ui, 60).dimmed == 0.0 and not controls.page
+    controls.page = "help"
     draw(ui)
     assert ui.keys([escape], "") == []
     draw(ui)
-    assert not controls.help_open and ui.keys([escape], "") == [escape]
+    assert not controls.page and ui.keys([escape], "") == [escape]
+
+
+@pytest.mark.parametrize("size,factor", SIZES)
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_the_gallery_fits_every_window(interface, solver, size, factor):
+    ui = interface(solver, size, factor)
+    ui.session.controls.page = "gallery"
+    ui._follow_page()
+    panel = ui.ui.floating.overlay.panel
+    panel.refresh()
+    assert panel.rect.fitted(ui.ui.window.inset(8)) == panel.rect and _cut(panel, ui.ui.scale) == []
+    for a, b in itertools.combinations(panel.widgets, 2):
+        assert not a.rect.overlaps(b.rect), (a.key, b.key)
+    for choice in panel.get("count").options:
+        choice.run()
+        panel.refresh()
+        assert _cut(panel, ui.ui.scale) == []
+
+
+def test_the_gallery(desk):
+    desk = desk()
+    session = desk.session
+    desk.click(desk.at(*desk.app_ui.ui.rect_of("scene").centre))
+    assert session.controls.page == "gallery"
+    assert desk.app_ui.ui.floating.page == "gallery"
+    desk.press("f1")                                            # one takes the place of the other
+    assert session.controls.page == "help" == desk.app_ui.ui.floating.page
+    desk.press("n", ctrl=True)
+    desk.press("n", ctrl=True)
+    assert session.controls.page == ""
+    desk.press("n", ctrl=True)
+    desk.press("right")
+    desk.press("enter")
+    desk.frame(frames=20)
+    assert session.controls.page == "" and not desk.app_ui.ui.floating.overlay.open
+    assert session.engine.num_active and not session.notices.showing, "its card says which one it is"
+    session.toggle_panels()
+    session.load_scene("ring")
+    assert session.notices.current.text == SCENES["ring"].label
+    session.toggle_panels()
+    session.notices.withdraw(SCENES["ring"].label)
+    choose_force(session, "lennard_jones")
+    desk.frame(frames=20)
+    message = desk.app_ui.ui.floating.toasts.panels[0]
+    desk.click(desk.at(*message.to_screen(*message.get("answer").rect.centre)))
+    assert session.engine.scene.key == "crystal" and "Load it" not in desk.texts()
+
+
+@pytest.mark.parametrize("button", ["open", "save"])
+def test_a_button_for_files_closes_the_gallery(desk, button):
+    """It lies over the messages, and nobody would see that the file is damaged."""
+    desk = desk()
+    session, begun = desk.session, []
+    session.store.save = session.store.open = lambda *args: begun.append(args)
+    desk.press("n", ctrl=True)
+    panel = desk.app_ui.ui.floating.overlay.panel
+    desk.click(desk.at(*panel.to_screen(*panel.get(button).rect.centre)))
+    desk.frame(frames=2)
+    assert len(begun) == 1 and not session.controls.page and not desk.app_ui.ui.floating.overlay.open
+
+
+def test_escape_passes_cards_that_nobody_sees(interface):
+    ui = interface()
+    draw(ui)
+    press(ui, "status")
+    draw(ui, 2)
+    ui.session.toggle_panels()
+    draw(ui, 2)
+    ui.session.cancel()
+    assert "Press Esc again to quit" in ui.session.notices.current.text
+    ui.session.toggle_panels()
+    draw(ui, 2)
+    assert ui.details.visible and ui.cancel()
+
+
+def test_the_gallery_follows_while_it_is_hidden(desk):
+    """Or it would show for a moment what it was before."""
+    desk = desk()
+    page, ui = desk.app_ui.ui.floating.pages["gallery"], desk.app_ui.ui
+    def paint():
+        desk.frame(frames=200)
+        return [widget.key for widget in page.panels[0].widgets if widget.look() != widget.shown]
+    assert paint() == []
+    desk.session.load_scene("ring")
+    assert page.panels[0].get("scene.ring").look() != page.panels[0].get("scene.ring").shown
+    assert paint() == [] and not ui.floating.page
+    desk.session.controls.scene_count = 1
+    assert paint() == []
 
 
 def test_messages_become_toasts(interface):
@@ -586,12 +781,13 @@ def test_one_can_paint_through_a_message_but_not_begin_there(desk):
 def test_a_note_lies_in_the_section_that_it_concerns(interface, monkeypatch):
     ui = interface()
     ui.session.engine.set_potential("lennard_jones")
+    ui.session.engine.set_param("sigma", 40.0)
     monkeypatch.setattr(ui.session.engine, "crowding", SimpleNamespace(value=8, reset=lambda: None))
     monkeypatch.setattr(type(ui.session.engine), "live_count", 5)      # it says nothing in an empty world
     draw(ui, 2, seconds=1.0)
     keys = [widget.key for widget in ui.inspector.widgets]
-    assert keys.index("friction") < keys.index("force.crowding") < keys.index("gas")
-    assert ui.ui.find("force.crowding").text() == "Dense scene: force divided by 8"
+    assert keys.index("friction") < keys.index("force.crowding") < keys.index("force.atoms") < keys.index("gas")
+    assert ui.ui.find("force.crowding").text() == "Too crowded: force divided by 8. Erase some"
 
 
 def test_the_curve_shows_the_last_frames(interface):
@@ -633,7 +829,7 @@ def test_an_empty_world_says_what_to_do(interface):
     ui.session.controls.ui_open = False
     assert not hint.visible or hint not in follow(ui)
     ui.session.controls.ui_open = True
-    engine.add_disk(500.0, 500.0, 100.0, 50)
+    add_disk(engine, 500.0, 500.0, 100.0, 50)
     assert hint not in follow(ui)
     engine.clear()
 
@@ -660,6 +856,24 @@ def test_a_message_moves_up_when_a_card_opens_where_it_is(interface):
     assert ui.ui.floating.toasts.panels[0].rect.bottom > ui.options.card.rect.y
 
 
+def test_the_settings_of_a_tool_that_count_come_first(interface):
+    """The charge, where there is one. What does nothing now is left for the card."""
+    ui = interface()
+    session = ui.session
+    session.controls.tool = "paint"
+    follow(ui)
+    gravity = ui.options._settings()
+    assert CHARGES not in gravity and gravity[1] == "brush_radius" and gravity[0][0].startswith("shape.")
+    choose_force(session, "coulomb")
+    assert ui.options._settings() == [CHARGES, *gravity]
+    choose_force(session, "lennard_jones")
+    atoms = ui.options._settings()
+    assert set(atoms[-2:]) == {"spawn_density", "spawn_rate"} and ("spawn_mode",) in atoms[:-2]
+    choose_force(session, "gravity")
+    session.controls.paint = "stamp"
+    assert ui.options._settings()[-1] == "spawn_rate" and "spawn_density" in ui.options._settings()[:5]
+
+
 def test_a_message_goes_when_it_is_no_longer_true(interface):
     ui = interface()
     session = ui.session
@@ -682,7 +896,7 @@ def test_no_arrow_is_drawn_over_a_message_or_a_menu(interface):
     draw(ui, 20)
     cards = len(ui.ui.covered())
     ui.session.notices.say("There is something to tell")
-    press(ui, "scene")
+    press(ui, "more")
     draw(ui, 20)
     scale, boxes = ui.ui.scale, ui.ui.covered()
     for panel in (ui.ui.floating.menu.panel, ui.ui.floating.toasts.panel):

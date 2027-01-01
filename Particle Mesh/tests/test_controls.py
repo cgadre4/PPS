@@ -76,18 +76,18 @@ def test_escape_first_cancels_whatever_there_is(rig):
         rig.frame(held={ti.ui.ESCAPE, *buttons}, cursor=SCENE)
         rig.frame(held=set(buttons))
         return rig.session.quit
-    rig.controls.help_open = True
+    rig.controls.page = "help"
     assert not escape()
-    assert not rig.controls.help_open
+    assert not rig.controls.page
     assert not escape() and rig.session.notices.current.text == "Press Esc again to quit"
-    rig.controls.help_open = True
+    rig.controls.page = "help"
     assert rig.frame(held={LMB}, cursor=SCENE).spawn
     assert not escape(LMB)                          # ends the stroke, with the button still down...
-    assert not rig.frame(held={LMB}).spawn and rig.controls.help_open
+    assert not rig.frame(held={LMB}).spawn and rig.controls.page
     rig.frame()
     assert rig.frame(held={LMB}).spawn              # ...and the next press starts another one
     rig.frame()
-    assert not escape() and not rig.controls.help_open
+    assert not escape() and not rig.controls.page
     assert not escape()
     assert escape()
 
@@ -97,20 +97,21 @@ def test_escape_warns_if_the_scene_is_not_saved(rig):
     session = rig.session
     session.edited, session.engine.live_count = True, 10
     session.cancel()
-    assert not session.quit and session.notices.current.text == "This scene is not saved. Press Esc again to quit"
+    assert session.notices.current.text == "This scene is not saved: Ctrl+S saves it. Press Esc again to quit"
+    assert not session.quit
     session.cancel()
     assert session.quit
 
 
 def test_quitting_asks_once_if_something_would_be_lost(rig):
     session, now = rig.session, [100.0]
-    session._clock = lambda: now[0]
+    session.clock = lambda: now[0]
 
     def quits():
         session.quit = False
         commands.run(session, "quit")
         return session.quit
-    session.history.record, session.engine.restart = lambda edit: True, lambda scene: None
+    session.history.record, session.engine.restart = lambda edit: True, lambda: None
     session.engine.num_active = session.engine.live_count = 10
     assert quits()
     session.record("paint")
@@ -172,10 +173,10 @@ def test_a_hook_reports_every_key_once():
     assert session.view.show_field                  # once
     hook.keys = [KeyPress("f", ctrl=True)]          # not a chord of ours
     hands.frame()
-    assert session.view.show_field and not session.controls.help_open
+    assert session.view.show_field and not session.controls.page
     hook.text = "?"
     hands.frame()
-    assert session.controls.help_open
+    assert session.controls.page
 
 
 def test_the_reader_counts_from_above():
@@ -288,7 +289,7 @@ def test_the_ring_warns_when_nothing_can_be_added(rig):
     rig.session.tell(Outcome(10, 0, "The brush is outside the mesh"))
     rig.session.tell(Outcome(10, 10, ""))
     assert color() == "accent"
-    rig.engine.is_full = True
+    rig.engine.editor.is_full = True
     assert color() == "warning"
 
 
@@ -322,7 +323,7 @@ def test_spawn_and_erase_respect_panel(rig):
     assert intent.spawn and not intent.erase
     c = rig.controls
     x, y = rig.camera.screen_to_world(0.5 * W, 0.5 * H)
-    assert intent.spot == (x, y, c.radius / rig.camera.zoom, (0.5 * W, 0.5 * H), c.radius)
+    assert intent.spot == (x, y, c.radius / rig.camera.zoom)
     intent = rig.frame(held={ti.ui.RMB}, cursor=(0.5, 0.5))
     assert intent.erase and not intent.spawn
     rig.frame()
@@ -548,7 +549,7 @@ def test_another_scene_is_shown_and_a_restart_leaves_the_view_alone(make_engine)
     before = camera.zoom, camera.cam_x, camera.cam_y
     session.restart()
     assert (camera.zoom, camera.cam_x, camera.cam_y) == before
-    session.restart("two_disks")
+    session.load_scene("two_disks", 1000)
     assert camera.zoom == 1.0 and camera.screen_to_world(*camera.middle) == pytest.approx((camera.universe_w / 2,) * 2)
 
 
@@ -556,11 +557,11 @@ def test_fit_shows_all_particles(make_engine):
     session = make_session(make_engine(5000))
     camera = session.camera
     before = camera.zoom, camera.cam_x, camera.cam_y
-    session.fit()
-    session._extent.wait()
-    session.move_camera(0.05)
+    session.sight.fit()
+    session.sight._extent.wait()
+    session.sight.move(0.05)
     assert camera.gliding and session.notices.current.text == "View fits the particles"
-    session.move_camera(1.0)
+    session.sight.move(1.0)
     assert (camera.zoom, camera.cam_x, camera.cam_y) != before
     left, bottom, _, _ = camera.free_area
     corners = np.array([camera.screen_to_world(left, bottom), camera.screen_to_world(camera.width, camera.height)])
@@ -579,12 +580,12 @@ def test_fit_after_everything_was_erased_says_so(make_engine, known):
     """While paused, erased particles keep their slots. known: whether their number has arrived."""
     session = make_session(make_engine(2000))
     engine = session.engine
-    engine.remove_particles(WORLD_W / 2, WORLD_H / 2, 10000.0)
+    engine.editor.remove_particles(WORLD_W / 2, WORLD_H / 2, 10000.0)
     while known and engine.live_count:
         engine.refresh(1e-3)
-    session.fit()
-    if session._extent is not None:
+    session.sight.fit()
+    if session.sight._extent is not None:
         assert not known
-        session._extent.wait()
-        session.move_camera(0.01)
+        session.sight._extent.wait()
+        session.sight.move(0.01)
     assert session.notices.current.text == "There are no particles to show" and not session.camera.gliding

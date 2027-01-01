@@ -13,6 +13,7 @@ from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.model import SimpleAction, SimpleValue
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.ui import Ui
+from particle_mesh.ui.kit.widgets.buttons import Button
 from particle_mesh.ui.kit.widgets.sliders import Slider
 from particle_mesh.ui.router import Input, Router
 from support import make_session
@@ -49,6 +50,9 @@ class Notes:
 
     def cancel(self):
         return False
+
+    def let_go(self):
+        self.seen.append("let go")
 
 
 class Desk:
@@ -175,8 +179,10 @@ def test_a_lost_focus_releases_everything(desk):
     desk.frame("l", BOTTOM, keys=["up", "space"], up=True, space=True)
     assert desk.router.owner is desk.canvas and desk.router.free("up")
     assert desk.frame("l", BOTTOM, up=True, space=True, lost_focus=True) == (REST, ("", 0.0, True))
+    assert desk.canvas.seen[-2] == "let go" and "let go" not in desk.card.seen, "only who had the drag"
     assert desk.router.owner is None and not desk.router.free("up")
-    desk.frame()
+    desk.frame(lost_focus=True)
+    assert desk.canvas.seen.count("let go") == 1
     assert desk.ran == ["up"]                           # which has no command, and Space was no tap
 
 
@@ -230,6 +236,9 @@ class KitLayer:
     def cancel(self):
         return False
 
+    def let_go(self):
+        self.ui.let_go()
+
 
 class Screen:
     """A card with one slider, a canvas, and hands. The keyboard repeats a held key in every frame."""
@@ -263,6 +272,19 @@ class Screen:
 @pytest.fixture
 def screen():
     return Screen()
+
+
+def test_a_lost_focus_clicks_nothing(screen):
+    """A button that is held while another program comes to the front has not been let go."""
+    clicked, state = [], PointerState(60.0, 120.0, left=True, time=1.0)
+    button = Button("go", Rect(10, 8, 100, 30), SimpleAction("go", "Go", command=lambda: clicked.append(1)))
+    screen.ui.panels.append(Panel("other", Rect(10, 100, 240, 60), [button]))
+    screen.ui.refresh(0.5)
+    for lost in (True, False):
+        screen.router.process(Input(state))
+        assert button.pressed
+        screen.router.process(Input(state._replace(left=False), lost_focus=lost))
+        assert not button.pressed and len(clicked) == (not lost)
 
 
 def test_a_menu_keeps_the_arrow_keys(screen):

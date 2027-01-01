@@ -3,7 +3,9 @@ Architecture rules for the particle_mesh package, checked statically (AST) so a 
 - a module imports only from its own layer or lower ones (LAYERS);
 - only particle_mesh.kernels imports the Taichi kernel modules (taichi_*);
 - in ui, only what draws the cards knows them and their widgets;
+- only physics.solver and the settings know which solver a name stands for: the others ask it what it has;
 - ti.init / ti.reset appear only in particle_mesh.runtime.bootstrap;
+- no file of the package is longer than MOST_LINES, and the engine has no more than MOST_METHODS;
 - public functions and methods have type hints, those that Taichi compiles excepted.
 """
 import ast
@@ -14,7 +16,7 @@ import pytest
 PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG_DIR = os.path.join(PM_DIR, "particle_mesh")
 # Lowest first. __main__ only starts the app
-LAYERS = ("geometry", "monitor", "number_text", "params", "settings",
+LAYERS = ("geometry", "monitor", "number_text", "params", "config_values", "settings",
           "view_state", "runtime", "kernels", "physics", "render", "ui", "app",
           "__main__")
 
@@ -68,11 +70,22 @@ def test_the_cards_know_only_the_tables(module, path):
     for name in _imports(ast.parse(open(path, encoding="utf-8").read())):
         assert not name.startswith(("particle_mesh.kernels", "particle_mesh.runtime", "torch", "taichi")), name
         if name.startswith("particle_mesh.physics."):
-            assert name.split(".")[2] in ("registry", "scenes"), name
+            assert name.split(".")[2] in ("registry", "scene_table"), name
 
 
-WIDGETS = "ui", "panel", "widgets", "popovers", "floating", "surface", "painter"          # of particle_mesh.ui.kit
-DRAWS = "app_ui", "start_screen", "screens", "kit"                                       # of particle_mesh.ui
+@pytest.mark.parametrize("module,path", [row for row in MODULES if row[0] not in ("particle_mesh.physics.solver",
+                                                                                  "particle_mesh.settings")],
+                         ids=lambda value: value if value.startswith("particle_mesh") else "")
+def test_nobody_asks_which_solver_it_is(module, path):
+    for node in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
+        if isinstance(node, ast.Compare):
+            compared = {part.value for part in ast.walk(node) if isinstance(part, ast.Constant)}
+            assert not compared & {"pm", "nbody"}, f"{module}, line {node.lineno}: ask engine.solver what it has"
+        assert getattr(node, "attr", getattr(node, "id", "")) != "solver_type", f"{module}, line {node.lineno}"
+
+
+WIDGETS = "ui", "panel", "widgets", "popovers", "floating", "cards", "surface", "painter"     # of particle_mesh.ui.kit
+DRAWS = "app_ui", "paint_schedule", "start_screen", "screens", "kit"                     # of particle_mesh.ui
 
 
 @pytest.mark.parametrize("module,path", [row for row in MODULES if row[0].startswith("particle_mesh.ui.")
@@ -85,6 +98,22 @@ def test_the_tables_know_no_card(module, path):
         if parts[:2] == ["particle_mesh", "ui"]:
             assert parts[2] not in ("app_ui", "start_screen", "screens"), name
             assert parts[2] != "kit" or parts[3] not in WIDGETS, name
+
+
+MOST_LINES, MOST_METHODS = 450, 40         # what is new goes into a module of its own
+
+
+@pytest.mark.parametrize("module,path", MODULES, ids=[m for m, _ in MODULES])
+def test_no_file_is_too_long(module, path):
+    with open(path, encoding="utf-8") as file:
+        assert sum(1 for _ in file) <= MOST_LINES
+
+
+def test_the_engine_has_not_too_many_methods():
+    with open(dict(MODULES)["particle_mesh.physics.engine"], encoding="utf-8") as file:
+        tree = ast.parse(file.read())
+    engine, = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "SimulationEngine"]
+    assert 0 < sum(isinstance(node, ast.FunctionDef) for node in engine.body) <= MOST_METHODS
 
 
 def _public_functions(body):

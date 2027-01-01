@@ -7,9 +7,12 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import NamedTuple
 
+from particle_mesh.kernels.interface import ROW_HEIGHT
 from particle_mesh.number_text import format_number
+from particle_mesh.physics.registry import FINE_ATOMS
 from particle_mesh.physics.spawner import crystal_count
 from particle_mesh.physics.strokes import disk_limit
+from particle_mesh.ui import brush
 from particle_mesh.ui.session import Session
 
 # The measured speed is mentioned if it differs from the one that is set by more than this part
@@ -65,7 +68,18 @@ def _picture(session):
 def _crowding(session):
     engine = session.engine
     divided = engine.live_count and engine.potential.crowded and engine.crowding.value >= 2
-    return f"Dense scene: force divided by {engine.crowding.value}" if divided else ""
+    return f"Too crowded: force divided by {engine.crowding.value}. Erase some" if divided else ""
+
+
+def _coarse_atoms(session):
+    engine = session.engine
+    if not engine.potential.crowded or not engine.solver.has_field:
+        return ""
+    needed = FINE_ATOMS * engine.grid.cell_size
+    if engine.sigma >= needed:
+        return ""
+    larger = needed <= session.settings.param("sigma").high
+    return f"Coarse mesh heats atoms: {f'size {needed:g} or more' if larger else 'use smaller cells'}"
 
 
 def _sound_speed(session):
@@ -82,8 +96,8 @@ def stamp(session: Session) -> str:
     engine = session.engine
     if not engine.potential.crowded:
         limit = disk_limit(engine)
-        return f"N-body: a disk is at most {limit:,} particles" if limit is not None else ""
-    places = crystal_count(session.controls.radius / session.camera.zoom, engine.crystal_spacing)
+        return f"N-body: a stamp has at most {limit:,} particles" if limit is not None else ""
+    places = crystal_count(session.controls.radius / session.camera.zoom, engine.editor.crystal_spacing)
     return f"A stamp is a crystal of about {places}"
 
 
@@ -91,10 +105,9 @@ def brush_count(session: Session) -> str:
     """How many particles a click adds, if there is room for them."""
     engine, controls = session.engine, session.controls
     if engine.potential.crowded:
-        count = crystal_count(controls.radius / session.camera.zoom, engine.crystal_spacing)
+        count = crystal_count(controls.radius / session.camera.zoom, engine.editor.crystal_spacing)
     else:
-        count, limit = math.pi * controls.radius ** 2 * controls.spawn_density, disk_limit(engine)
-        count = max(1, int(count if limit is None else min(count, limit)))
+        count = brush.count(session)
     return f"{format_number(count)} particle{'s' * (count != 1)}"
 
 
@@ -106,8 +119,10 @@ def picture_size(session: Session) -> tuple[int, int] | None:
 
 def picture_count(session: Session) -> str:
     """About how many particles the picture stands for."""
-    size = picture_size(session)
-    return f"about {format_number(session.pictures.count(size, session.param('spawn_density')), 2)} particles" if size else ""
+    engine, size, density = session.engine, picture_size(session), session.param("spawn_density")
+    if engine.potential.crowded:            # a place of the crystal for each
+        density = 1.0 / (ROW_HEIGHT * (engine.editor.crystal_spacing * session.camera.zoom) ** 2)
+    return f"about {format_number(session.pictures.count(size, density), 2)} particles" if size else ""
 
 
 def zoom(session: Session) -> str:
@@ -133,7 +148,7 @@ READOUTS: tuple[Readout, ...] = (
             detail=False),
     Readout("particles", "Particles", "How many there are, and how many there is room for", _particles),
     Readout("solver", "Solver", "Particle mesh: forces from a grid, for millions of particles. Exact forces: between all "
-            "pairs, for some thousands", lambda s: "Particle mesh" if s.engine.solver.has_field else "Exact forces"),
+            "pairs, for some thousands", lambda s: s.engine.solver.label),
     Readout("frame_rate", "Frame rate", "Frames per second, over the last half second", _frame_rate),
     Readout("frame_time", "Frame", "How long a frame takes, waiting for the frame rate limit included",
             lambda s: f"{1000.0 / s.fps:.1f} ms" if s.fps else ""),
@@ -144,14 +159,25 @@ READOUTS: tuple[Readout, ...] = (
     Readout("mesh", "Physics mesh", "Cells of the grid that the forces come from. More of them resolve finer structures",
             _mesh),
     Readout("picture", "Picture", "In pixels, before it is enlarged to the screen", _picture),
+    Readout("energy", "Energy", "Its change since the last edit, in percent of what is in the motion. It should stay the same. "
+            "If something adds or takes energy, that is named instead",
+            lambda s: s.conservation.energy_text if s.engine.live_count else ""),
+    Readout("momentum", "Momentum", "The same for the sum of all momenta",
+            lambda s: s.conservation.momentum_text if s.engine.live_count else ""),
+    Readout("left", "Left the world", "Particles that have left it since the last edit. Nothing comes back from there",
+            lambda s: f"{s.conservation.left:,}" if s.conservation.latest is not None else ""),
     Readout("crowding", "Force", "Many particles share one place. With the full force they would fly apart", _crowding,
             _warning, "Limits"),
+    Readout("atoms", "Atoms", "The mesh does not resolve atoms of fewer than 20 cells, and heats them. Larger atoms help, or "
+            "smaller cells", _coarse_atoms, _warning, "Limits"),
+    Readout("step", "Time step", "The force changes the fastest velocities too much within one step, so the energy grows. A "
+            "lower time scale helps, or a weaker force", lambda s: s.step_guard.too_large, _warning, "Limits"),
     Readout("sound_speed", "Gas", "A stiffer gas would need smaller time steps", _sound_speed, _warning, "Limits"),
     Readout("stamp", "Brush", "What a click adds, if that is not what the density says", stamp, group="Limits"),
 )
 BY_KEY: Mapping[str, Readout] = MappingProxyType({readout.key: readout for readout in READOUTS})
 # Which of them are shown inside a section of the settings, as warnings
-NOTES: Mapping[str, tuple[str, ...]] = MappingProxyType({"force": ("crowding",), "gas": ("sound_speed",)})
+NOTES: Mapping[str, tuple[str, ...]] = MappingProxyType({"force": ("crowding", "atoms", "step"), "gas": ("sound_speed",)})
 
 
 class Readings:

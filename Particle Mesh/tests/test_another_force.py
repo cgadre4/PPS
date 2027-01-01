@@ -34,19 +34,19 @@ def frames_until(session, kind):
 def test_the_old_force_acts_until_the_new_one_is_ready(session):
     """A new kernel within the frame of the click took 17 to 24 ms on the desktop's mesh."""
     engine = session.engine
-    version = engine.pm_solver.kernel_version
+    version = engine.solver.kernel_version
     commands.run(session, "potential.coulomb")
     assert commands.COMMANDS["potential.coulomb"].active(session) and not commands.COMMANDS["potential.gravity"].active(session)
     for _ in range(STAGES - 1):
         frame(session)
-        assert engine.potential_type == "gravity" and engine.pm_solver.kernel_version == version
+        assert engine.potential_type == "gravity" and engine.solver.kernel_version == version
         assert depths(session.history) == (0, 0) and bool((engine.masses[:1000] == 1).all())
     frame(session)
-    assert engine.potential_type == "coulomb" and engine.pm_solver.kernel_version == version + 1
+    assert engine.potential_type == "coulomb" and engine.solver.kernel_version == version + 1
     assert depths(session.history) == (1, 0) and bool((engine.masses[:1000] == -1).any())
     for _ in range(STAGES):
         frame(session)
-    assert engine.pm_solver.kernel_version == version + 1
+    assert engine.solver.kernel_version == version + 1
 
 
 @pytest.mark.parametrize("kind", ["coulomb", "lennard_jones", "harmonic"])
@@ -56,7 +56,7 @@ def test_its_field_is_the_same_as_one_built_at_once(session, make_engine, kind):
     at_once = make_engine(1000)
     at_once.set_potential(kind)
     at_once.precompute_kernel()
-    solvers = session.engine.pm_solver, at_once.pm_solver
+    solvers = session.engine.solver, at_once.solver
     assert torch.equal(*(solver.convolution._kernel for solver in solvers))
     assert solvers[0].kernel_params == solvers[1].kernel_params
 
@@ -85,7 +85,7 @@ def test_the_last_choice_counts(session):
     for _ in range(STAGES + 1):
         frame(session)
     assert session.engine.potential_type == session.force == "harmonic" and depths(session.history) == (1, 0)
-    assert session.engine.pm_solver._other is None
+    assert session.engine.solver._other is None
 
 
 @pytest.mark.parametrize("command", ["clear", "restart"])
@@ -122,7 +122,7 @@ def test_a_changed_shape_meanwhile_counts(session):
     frame(session)
     engine.set_param("softening_length", 7.0)
     assert frames_until(session, "harmonic") == STAGES
-    assert engine.pm_solver.kernel_params == engine.potential.shape(engine.force_params)
+    assert engine.solver.kernel_params == engine.potential.shape(engine.force_params)
 
 
 def test_a_field_that_is_not_wanted_any_more_is_gone_at_once(session):
@@ -132,7 +132,7 @@ def test_a_field_that_is_not_wanted_any_more_is_gone_at_once(session):
         for end in (lambda: session.set_potential("harmonic"), lambda: session.engine.set_potential("lennard_jones")):
             session.set_potential("coulomb")
             frame(session)
-            build = weakref.ref(session.engine.pm_solver._other)
+            build = weakref.ref(session.engine.solver._other)
             assert build() is not None
             end()
             frame(session)

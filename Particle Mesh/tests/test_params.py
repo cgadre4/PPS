@@ -31,7 +31,8 @@ def test_a_log_scale_has_equal_ratios():
 
 
 @pytest.mark.parametrize("value,text", [(0.64, "0.64"), (0.0, "0"), (-1.5, "-1.5"), (40.0, "40"), (999.4, "999"),
-                                        (999.9, "1 k"), (8191.0, "8.19 k"), (250000.0, "250 k"), (3.14159e6, "3.14 M")])
+                                        (999.9, "1000"), (8191.0, "8191"), (9999.4, "9999"), (9999.6, "10 k"),
+                                        (12345.0, "12.3 k"), (250000.0, "250 k"), (3.14159e6, "3.14 M")])
 def test_texts(value, text):
     spec = ParamSpec("x", "engine", "x", "X", -1e9, 1e9, 0.0)
     assert spec.text(value) == text
@@ -40,15 +41,18 @@ def test_texts(value, text):
 
 def test_the_top_end_can_have_a_word_of_its_own():
     spec = PARAMS["gravity_range"]
-    assert spec.text(spec.high) == "off" and spec.text(8000.0) == "8 k units"
-    assert spec.with_range(1.0, 500.0, 100.0).text(500.0) == "off"
-    assert spec.parse("Off ") == spec.high and PARAMS["friction"].parse("off") is None
+    assert spec.text(spec.high) == "Unlimited" and spec.text(8000.0) == "8000 units"
+    assert spec.with_range(1.0, 500.0, 100.0).text(500.0) == "Unlimited"
+    assert spec.parse("unlimited ") == spec.parse("Unlimited") == spec.high and PARAMS["friction"].parse("Unlimited") is None
 
 
 @EACH
 def test_what_a_slider_shows_can_be_typed(spec):
     for value in (spec.low, spec.default, spec.high, spec.from_unit(0.37)):
         assert spec.parse(spec.text(value)) == pytest.approx(value, rel=5e-3), spec.text(value)
+    for value in (1000.0, 1234.0, 8191.0, 9999.0):      # every digit of these is shown, and none of them is a separator
+        if spec.low <= value <= spec.high:
+            assert spec.parse(spec.text(value)) == value
     assert spec.parse("much") is None and spec.parse("") is None
     assert spec.parse(f"{spec.high * 2:g}") == pytest.approx(spec.high * 2)         # whoever sets it clamps it
     assert (spec.zero is None) == (not spec.low < 0.0 < spec.high)

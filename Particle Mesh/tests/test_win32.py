@@ -7,6 +7,7 @@ import sys
 import pytest
 import taichi as ti
 
+from conftest import REAL_DIALOGS
 from particle_mesh.ui import win32 as WH
 from particle_mesh.ui.input import GGUI_KEYS, KeyEdges
 from particle_mesh.ui.kit.events import KeyPress
@@ -80,6 +81,25 @@ def test_hook_passes_every_message_on(hwnd):
     user32.GetWindowTextW(hwnd, buf, 64)
     assert buf.value == "renamed through the hook"
     hook.detach()
+
+
+@windows_only
+def test_closing_the_window_is_for_the_program_to_do():
+    """However long the last frame was. Once the hook is gone the window closes as any other."""
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32")
+    user32.IsWindow.restype = wintypes.BOOL
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.IsWindow.argtypes = [wintypes.HWND]
+    h = user32.CreateWindowExW(0, "STATIC", TITLE + " 3", 0, 0, 0, 8, 8, None, None, None, None)
+    hook = WH.attach(TITLE + " 3")
+    assert not hook.take_close()
+    for _ in range(2):
+        assert _send(h, WH.WM_CLOSE) == 0
+        assert hook.take_close() and not hook.take_close() and user32.IsWindow(h)
+    hook.detach()
+    _send(h, WH.WM_CLOSE)
+    assert not hook.take_close() and not user32.IsWindow(h)
 
 
 @windows_only
@@ -199,5 +219,5 @@ def test_a_file_dialog_that_does_not_open_is_an_error(monkeypatch):
     wrong = type("Wrong", (right,), {"_fields_": [("more", ctypes.c_uint64)]})
     monkeypatch.setattr(WH, "_open_file_name", lambda: wrong)
     with pytest.raises(OSError, match="0x0001"):
-        WH.ask_for_file(None, "Choose", "Pictures", ("*.png",))
+        REAL_DIALOGS["ask_for_file"](None, "Choose", "Pictures", ("*.png",))
     assert os.getcwd() == folder

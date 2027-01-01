@@ -4,6 +4,7 @@ Painting. What a brush adds depends on how long it is held and how far it moves,
 import math
 
 from particle_mesh.physics import spawner
+from particle_mesh.physics.emitters import SHAPES, Shape, Stream
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.orbits import StrokeOrbits
 from particle_mesh.physics.outcome import OUTSIDE, Outcome, full
@@ -18,7 +19,25 @@ NBODY_SHARE = 20
 
 def disk_limit(engine: SimulationEngine) -> int | None:
     """The most particles in one disk of the brush. None: as many as one asks for."""
-    return max(1, engine.capacity() // NBODY_SHARE) if engine.solver_type == "nbody" else None
+    return None if engine.solver.has_field else max(1, engine.capacity() // NBODY_SHARE)
+
+
+def pour(engine: SimulationEngine, stream: Stream, mouth: tuple[float, float], seconds: float, charge: str = "+") -> Outcome:
+    """What a nozzle at this place adds in so many seconds of the simulation. Call it before the step that simulates them."""
+    pos, vel = stream.emit(*mouth, seconds, None, engine.device)
+    if len(pos) == 0:
+        return Outcome(0, 0)
+    reach = stream.radius + 1.5 * stream.speed * seconds
+    if not engine.particles.reaches_mesh(*mouth, reach):
+        return Outcome(len(pos), 0, OUTSIDE)
+    asked = len(pos)
+    room = engine.editor.free_slots(asked)
+    if room == 0:
+        return Outcome(asked, 0, full(engine.num_active, engine.capacity()))
+    pos, vel = pos[:room], vel[:room]
+    wanted = None if engine.particles.contains_disk(*mouth, reach) else engine.particles.inside(pos)
+    start, end = engine.editor.add(pos, vel, engine.editor.new_masses(room, charge), wanted)
+    return Outcome(asked, end - start, "" if room == asked else full(engine.num_active, engine.capacity()))
 
 
 class Stroke:
@@ -30,8 +49,10 @@ class Stroke:
     """
 
     def __init__(self, engine: SimulationEngine, radius: float, count_per_disk: int, vel_mult: float = 0.0,
-                 charge: str = "+", rate: float = 2.0):
-        """vel_mult, charge: as for SimulationEngine.add_disk. rate: disks sprayed per real second."""
+                 charge: str = "+", rate: float = 2.0, shape: Shape = SHAPES["disk"], angle: float = 0.0,
+                 drift: tuple[float, float] = (0.0, 0.0)):
+        """vel_mult, charge, drift: as for ParticleEditor.spawn. rate: stamps sprayed per real second. shape, angle: of the
+        stamp, see physics.emitters. Only those that are round get orbit speeds."""
         self.engine = engine
         self.radius = radius
         limit = disk_limit(engine)
@@ -39,7 +60,8 @@ class Stroke:
         self.vel_mult = vel_mult
         self.charge = charge
         self.rate = rate
-        self._orbits = StrokeOrbits(engine.particles, vel_mult)
+        self.shape, self.angle, self.drift = shape, angle, drift
+        self._orbits = StrokeOrbits(engine.particles, vel_mult, drift)
         self._lattice = None            # for a crowded potential: which places have been offered
         self._at = (0.0, 0.0)           # where the brush was last
         self._held = 0.0                # seconds since begin()
@@ -81,26 +103,33 @@ class Stroke:
             return self._add_places(x, y)
         if count == 0:
             return Outcome(0, 0)
-        room = engine.free_slots(count)
+        room = engine.editor.free_slots(count)
         if room == 0:
             return Outcome(count, 0, full(engine.num_active, engine.capacity()))
         centres = spawner.along(self._at, (x, y), room, engine.device)
-        pos = centres + spawner.disk(room, 0.0, 0.0, self.radius, engine.uniform_spawn, engine.device,
-                                     soft=engine.potential.orbits)
+        pos = centres + self._stamp(room)
         # What would lie outside the mesh is not wanted. Only looked for if the brush reaches over an edge
         contains = engine.particles.contains_disk
         wanted = None
         if not (contains(x, y, self.radius) and contains(*self._at, self.radius)):
             wanted = engine.particles.inside(pos)
-        start, end = engine.spawn(pos, self.vel_mult, self.charge, wanted)
-        if engine.potential.orbits and self.vel_mult != 0.0 and start < end:
+        start, end = engine.editor.spawn(pos, self.vel_mult, self.charge, wanted, self.drift)
+        if engine.potential.orbits and self.shape.turns and self.vel_mult != 0.0 and start < end:
             if end - start < room:
                 centres = centres[wanted]       # the others have been left out instead of being parked
             engine.orbits.add_to_stroke(self._orbits, start, end, centres)
         return Outcome(count, end - start, "" if room == count else full(engine.num_active, engine.capacity()))
 
+    def _stamp(self, count):
+        """Places around the middle of the brush. The disk has the profile that is chosen for it."""
+        engine = self.engine
+        if self.shape.key == "disk":
+            return spawner.disk(count, 0.0, 0.0, self.radius, engine.uniform_spawn, engine.device, soft=engine.potential.orbits)
+        return self.shape.place(count, (0.0, 0.0), self.radius, self.angle, None, engine.device)
+
     def _add_places(self, x, y):
         engine = self.engine
-        if self._lattice is None or self._lattice.spacing != engine.crystal_spacing:
-            self._lattice = spawner.Lattice(engine.universe_w, engine.universe_h, engine.crystal_spacing)
-        return engine.add_places(self._lattice, self._lattice.take(x, y, self.radius, self._at), self.vel_mult, self.charge)
+        if self._lattice is None or self._lattice.spacing != engine.editor.crystal_spacing:
+            self._lattice = engine.editor.new_lattice()
+        sites = self._lattice.take(x, y, self.radius, self._at)
+        return engine.editor.add_places(self._lattice, sites, self.vel_mult, self.charge, self.drift)

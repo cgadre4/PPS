@@ -22,6 +22,7 @@
     "NBODY_KERNEL": "auto",
     "KERNEL_BACKEND": "auto",
     "SORT_INTERVAL": 50,
+    "SORT_INTERVAL_GAS": 6,
     "FIELD_INTERVAL": 1,
     "CIC_DECONVOLVE": true,
     "UNDO_MEMORY_MB": 4096,
@@ -59,7 +60,7 @@
     "sound_speed": [
       0.05,
       2.0,
-      0.5
+      0.25
     ],
     "softening_length": [
       0.1,
@@ -90,6 +91,21 @@
       0.5,
       20.0,
       2.0
+    ],
+    "brush_angle": [
+      -90.0,
+      90.0,
+      0.0
+    ],
+    "tool_strength": [
+      0.1,
+      4.0,
+      1.0
+    ],
+    "pin_mass": [
+      0.1,
+      10.0,
+      1.0
     ],
     "picture_size": [
       10.0,

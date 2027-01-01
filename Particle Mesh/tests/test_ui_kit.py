@@ -10,6 +10,7 @@ import itertools
 import math
 import os
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -19,6 +20,7 @@ sys.path.insert(0, PM_DIR)
 
 from particle_mesh.number_text import format_number, parse_number
 from particle_mesh.ui.kit import fonts, icons, painter, popovers
+from particle_mesh.ui.kit import surface as surface_module
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.layout import Column, Rect, Row
 from particle_mesh.ui.kit.model import SimpleAction, SimpleValue
@@ -355,7 +357,7 @@ def test_a_choice_repaints_only_the_options_that_changed(name):
         widget.hover, widget.part = hover, part
         assert repainted() == pieces
     widget.options[2].run()
-    assert repainted() == 2
+    assert repainted() == (2 if name == "swatches" else 1)      # the ground of the active one moves across the others
     widget.focused = True
     assert repainted() == 1
 
@@ -398,6 +400,24 @@ def test_a_change_from_outside_shows_up_in_refresh():
     v.set(7)
     surface.panels[0].refresh()
     assert len(surface.take()) == 1 and np.array_equal(surface.pixels, painted_whole(surface))
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.46, 1.75])
+@pytest.mark.parametrize("name", ["slider", "slider across zero", "slider, off", "inline slider"])
+def test_a_drag_repaints_the_knob_and_the_number_only(name, scale):
+    surface, widget = card_with(SAMPLES[name], scale)
+    surface.take()
+    widget.pressed = True
+    surface.panels[0].refresh()
+    whole = sum(dirty.pixels.size for dirty in surface.take())
+    for unit in (.5, .51, .515, .2, .999, 1.0, 0.0, .3):
+        widget.value.set(widget.value.from_unit(unit))
+        surface.panels[0].refresh()
+        painted = sum(dirty.pixels.size for dirty in surface.take())
+        assert np.array_equal(surface.pixels, painted_whole(surface)), unit
+        surface.take()
+        if unit in (.51, .515) and name != "inline slider":
+            assert 0 < painted < .6 * whole
 
 
 def test_a_new_colour_ramp_shows_up_whatever_else_is_painted():
@@ -480,11 +500,42 @@ def test_a_change_just_before_a_card_is_hidden_is_told():
     old.visible, new.visible = False, True
     assert not surface.settle(-1.0)
     for budget in (0, math.inf):
-        for _, x, y, pixels, _ in surface.take():
+        for _, x, y, pixels, _, *_ in surface.take():
             plane[y:y + pixels.shape[0], x:x + pixels.shape[1]] = pixels
         assert np.array_equal(plane, surface.pixels)
         surface.settle(budget)
     assert not old.dirty
+
+
+def test_something_is_painted_in_every_frame_of_a_slow_computer():
+    """Or a card that is new would never come while other programs are busy. Without any budget it has to wait."""
+    surface = Surface("cards", 260, 170, 1.0)
+    lines = [Text(str(i), Rect(8, 8 + 12 * i, 80, 12), "Words") for i in range(5)]
+    surface.panels = [Panel("new", Rect(20, 20, 180, 100), lines)]
+    assert not any(surface.settle(0.0) for _ in range(20))
+    calls = next(i for i in range(20) if surface.settle(1e-12))
+    assert calls >= 4 and surface.take()
+
+
+def test_the_hand_over_waits_for_the_frame_after_the_last_piece(monkeypatch):
+    """It takes time as well. So does giving the widgets their places, which counts from the start."""
+    surface, now = Surface("cards", 260, 170, 1.0), [0.0]
+    surface.panels = [Panel("new", Rect(20, 20, 180, 100), [Text("t", Rect(8, 8, 80, 20), "Words")])]
+    surface.settle()
+    surface.take()
+    compose, lay_out, placed = surface._compose, surface.lay_out, []
+
+    def taking(seconds, work):
+        return lambda *args: (work(*args), now.__setitem__(0, now[0] + seconds))[0]
+    monkeypatch.setattr(surface_module, "time", SimpleNamespace(perf_counter=lambda: now[0]))
+    monkeypatch.setattr(surface, "_compose", taking(2.0, compose))
+    surface.panels[0].stale = True
+    assert not surface.settle(1.0) and not surface._unlaid and not surface.take() and not surface.told
+    assert surface.settle(1.0) and surface.take()[0].together and surface.told
+    monkeypatch.setattr(surface, "lay_out", taking(2.0, lay_out))
+    monkeypatch.setattr(surface.panels[0], "paint_some", lambda deadline, least: placed.append(deadline - now[0]))
+    surface.settle(1.0)
+    assert placed == [-1.0]
 
 
 def crossing_cards():
@@ -505,7 +556,7 @@ def test_cards_may_lie_over_one_another():
     slider.hover = True
     slider.value.set(8)
     surface.panels[0].refresh()
-    for _, x, y, pixels, _ in surface.take():
+    for _, x, y, pixels, _, *_ in surface.take():
         plane[y:y + pixels.shape[0], x:x + pixels.shape[1]] = pixels
     assert np.array_equal(plane, surface.pixels) and np.array_equal(plane, painted_whole(surface))
 
@@ -570,7 +621,8 @@ def test_numbers_as_typed_and_as_shown():
         assert parse_number(text, "px") == number, text
     for text, unit, number in (("5 km", "km", 5), ("5kkm", "km", 5000), ("3 M", "km", 3e6), ("0.5 1/s", "1/s", .5)):
         assert parse_number(text, unit) == number, text         # units that begin like a suffix, or with a digit
-    for number, text in {.64: "0.64", 8192: "8.19 k", 1.5e6: "1.5 M", 0: "0", -3000: "-3 k", 999.6: "1 k",
+    for number, text in {.64: "0.64", 8192: "8192", 81920: "81.9 k", 1.5e6: "1.5 M", 0: "0", -3000: "-3000",
+                         999.6: "1000",
                          12: "12", 100e6: "100 M", 1.5e9: "1.5 G", .012345: "0.0123", 99.96: "100"}.items():
         assert format_number(number) == text
 

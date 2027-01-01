@@ -1,5 +1,5 @@
 """
-What the two particle-kernel backends (taichi_impl, torch_impl) have in common: the interface the physics and the
+What the two particle-kernel backends (the taichi_ modules, torch_impl) have in common: the interface the physics and the
 renderers program against, and the convention for particles that left the mesh.
 
 Parking. The boundary is open: a particle that leaves the mesh is gone. Removing it at once would cost a GPU-to-CPU sync
@@ -8,7 +8,7 @@ velocity. Every kernel skips parked particles, and the next sort or compaction (
 them for good.
 """
 import math
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from types import MappingProxyType
 from typing import NamedTuple, Protocol
 
@@ -35,7 +35,51 @@ SUMS: Mapping[str, int] = MappingProxyType({
     "charge": 2,        # the mass
 })
 
+# 1 / the largest value of s (1 - s^2)^2: with it, `pull` and `turn` are the largest acceleration under a tool
+PEAK = 25.0 * math.sqrt(5.0) / 16.0
+TOOL_CHUNK = 1 << 22    # particles per piece of apply_tool, which bounds its temporaries
+
 LJ_CORE = 0.9           # Lennard-Jones: closer than this many sigma, the force stays what it is there
+
+
+class ToolForce(NamedTuple):
+    """What a tool under the cursor does to the particles within `radius` of (x, y). physics.force_tools has the law."""
+    x: float
+    y: float
+    radius: float
+    pull: float = 0.0           # acceleration towards the middle; negative: away
+    turn: float = 0.0           # across it, counterclockwise
+    drag: float = 0.0           # 1/s, towards the velocity (vx, vy)
+    vx: float = 0.0
+    vy: float = 0.0
+
+
+NO_FORCE = ToolForce(0.0, 0.0, 0.0)
+
+
+def tool_weight(distance_squared: torch.Tensor, radius: float) -> torch.Tensor:
+    """(1 - d^2 / radius^2)^2, and 0 from the radius on."""
+    if radius <= 0.0:
+        return torch.zeros_like(distance_squared)
+    return (1.0 - distance_squared / (radius * radius)).clamp_(min=0.0).square_()
+
+
+def apply_tool(pos: torch.Tensor, vel: torch.Tensor, force: ToolForce, dt: float) -> None:
+    """Change the velocities of (n, 2) particles, in place, by what the tool does to them in dt. The reference for
+    taichi_particles._push_particle, and what does it without fused kernels."""
+    if force.radius <= 0.0:
+        return
+    for p, v in zip(pos.split(TOOL_CHUNK), vel.split(TOOL_CHUNK), strict=True):
+        dx, dy = force.x - p[:, 0], force.y - p[:, 1]
+        w = tool_weight(dx * dx + dy * dy, force.radius).mul_(p[:, 0] >= ALIVE_MIN)
+        if force.pull != 0.0 or force.turn != 0.0:
+            f = w * (PEAK / force.radius * dt)
+            v[:, 0] += f * (force.pull * dx + force.turn * dy)
+            v[:, 1] += f * (force.pull * dy - force.turn * dx)
+        if force.drag != 0.0:
+            part = torch.expm1(w.mul_(-force.drag * dt))        # exactly 0 where the weight is
+            v[:, 0] += part * (v[:, 0] - force.vx)
+            v[:, 1] += part * (v[:, 1] - force.vy)
 
 
 class Push(NamedTuple):
@@ -45,6 +89,7 @@ class Push(NamedTuple):
     use_charge: bool = False        # Coulomb: the field force also scales with the particle's own charge
     strength: float = 1.0           # scales the field force only (the solver fills it in: Potential.strength)
     uniform: tuple[float, float] = (0.0, 0.0)       # uniform acceleration
+    tool: ToolForce = NO_FORCE      # what a tool adds after the kick and its damping
 
 
 class Gas(NamedTuple):
@@ -58,7 +103,7 @@ class Gas(NamedTuple):
     strength: float                 # the square of the sound speed, for an isothermal gas and at the reference density
     gamma: float = 1.0              # 1: isothermal, which only depends on the density's profile, not on its amplitude
     floor: float = 0.0              # the rho divided by is at least this, which keeps nearly empty cells finite
-    reference: float = 1.0
+    reference: float | torch.Tensor = 1.0       # or 0-dim, on the device
     cap: float = math.inf
 
 
@@ -74,13 +119,14 @@ class Particles(Protocol):
 
 
 class ParticleKernels(Protocol):
-    """The interface both backends implement (documentation; the backends are duck-typed)."""
+    """What both backends have (test_protocols.py checks it)."""
     name: str
     fused: bool     # advance() parks escapes, leaves the moved particles' density in `density` and draws `window`
 
-    def warm_up(self, particles: Particles) -> None:
+    def warm_up(self, particles: Particles, gas: bool) -> Iterator[str]:
         """Compile whatever steps and frames with these particles (their device and tile size) can launch, so that no
-        frame has to. Costs next to nothing the second time. The particles are not touched."""
+        frame has to: a part for each item, whose name it is. The first part is what the first frame launches, with gas
+        pressure or without. Costs next to nothing the second time. The particles are not touched."""
 
     def deposit(self, pos: torch.Tensor, mass: torch.Tensor, n: int, density: torch.Tensor, cell_size: float,
                 grid_w: int, tile: int | None = None) -> None:
@@ -88,23 +134,6 @@ class ParticleKernels(Protocol):
         whose other columns (the solver's FFT padding) are left alone. The Taichi backend needs it contiguous.
         tile: the particles are more or less sorted by tiles of this many cells (ParticleStore.tile), which a backend
         may use to go faster."""
-
-    def add_deposit(self, pos: torch.Tensor, mass: torch.Tensor, density: torch.Tensor, cell_size: float, grid_w: int) -> None:
-        """Fused backends only: add the deposit of these particles to density, which is laid out as for deposit()."""
-
-    def park_disk(self, particles: Particles, x: float, y: float, radius: float, density: torch.Tensor | None = None,
-                  lowest: float = 0.0) -> None:
-        """Fused backends only: park the live particles within radius of (x, y), and count them in particles.escaped.
-        density: their deposit, laid out as for deposit(). They are taken out of it, and what rounding leaves of such a
-        difference as well: cells that only they were in become 0, and none on the disk's rim stays below `lowest`."""
-
-    def set_orbits(self, particles: Particles, phi_pad: torch.Tensor, strength: float, where: slice | torch.Tensor,
-                   centre: tuple[float, float] | torch.Tensor, vel_mult: float, drift: tuple[float, float] = (0.0, 0.0),
-                   kick: float = 0.0) -> None:
-        """Fused backends only: give particles the speeds of physics.spawner.orbital_velocities in the field that advance()
-        would make of phi_pad and strength, plus the velocity `drift` and minus `kick` seconds of that field. where: a slice
-        with a start and a stop, or (m,) int64 slots with (m, 2) centres; slots below 0 and parked particles are left
-        alone."""
 
     def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
         """Set occupied[row, column] (int32) to something above 0 for every site of the lattice (see LATTICE_MARGIN; spacing:
@@ -139,3 +168,32 @@ class ParticleKernels(Protocol):
     def sort_keys(self, pos: torch.Tensor, n: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
         """int16 sort keys, ascending with the row-major index of the particle's tile, for at most 65536 tiles of side
         tile_size (world units). Parked particles get PARKED_KEY, which no live particle has."""
+
+
+class FusedKernels(ParticleKernels, Protocol):
+    """What a backend with `fused` has beyond that."""
+
+    def add_deposit(self, pos: torch.Tensor, mass: torch.Tensor, density: torch.Tensor, cell_size: float, grid_w: int) -> None:
+        """Add the deposit of these particles to density, which is laid out as for deposit()."""
+
+    def park_disk(self, particles: Particles, x: float, y: float, radius: float, density: torch.Tensor | None = None,
+                  lowest: float = 0.0) -> None:
+        """Park the live particles within radius of (x, y), and count them in particles.escaped.
+        density: their deposit, laid out as for deposit(). They are taken out of it, and what rounding leaves of such a
+        difference as well: cells that only they were in become 0, and none on the disk's rim stays below `lowest`."""
+
+    def set_orbits(self, particles: Particles, phi_pad: torch.Tensor, strength: float, gas: Gas | None,
+                   where: slice | torch.Tensor, centre: tuple[float, float] | torch.Tensor, vel_mult: float,
+                   drift: tuple[float, float] = (0.0, 0.0), kick: float = 0.0) -> None:
+        """Give particles the speeds of physics.spawner.orbital_velocities in the field that advance() would make of
+        phi_pad, strength and gas, plus the velocity `drift` and minus `kick` seconds of that field. where: a slice with a
+        start and a stop, or (m,) int64 slots with (m, 2) centres; slots below 0 and parked particles are left alone."""
+
+    def measure(self, particles: Particles, phi_pad: torch.Tensor, push: Push, middle: tuple[float, float], own: float,
+                stride: int = 1) -> torch.Tensor:
+        """
+        Sums over every stride-th live particle at the moment that phi_pad belongs to: before the last step, which was `push`,
+        with half of its kick. (7,) float64 on the device: momentum along x and y, angular momentum about middle, speed, kinetic
+        and potential energy, and the square of a particle's energy. own: what a unit charge has of its own field. The
+        particles are not touched. In physics.measurement is the same with torch.
+        """

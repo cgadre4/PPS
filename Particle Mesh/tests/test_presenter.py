@@ -173,7 +173,7 @@ def test_public_canvas_fallback(make_engine):
 def arrow_engine(make_engine, force):
     """An engine whose field pulls with the same force = (fx, fy) everywhere."""
     eng = make_engine()
-    s = eng.pm_solver
+    s = eng.solver
     jj, ii = torch.meshgrid(torch.arange(s.grid.height, device=eng.device, dtype=torch.float32),
                             torch.arange(s.grid.width, device=eng.device, dtype=torch.float32), indexing="ij")
     s.strength = 2.0
@@ -216,9 +216,9 @@ def test_arrow_vertices(make_engine):
 def test_the_longest_arrows_are_the_strongest_forces(make_engine):
     """By the logarithm of the force, from the 5 % quantile to that of 95 %."""
     eng, view = arrow_engine(make_engine, (0.0, 0.0)), ViewSpec(320, 160)
-    grid = eng.pm_solver.grid
+    grid = eng.solver.grid
     x = torch.arange(grid.width, device=eng.device, dtype=torch.float32) / grid.width
-    eng.pm_solver.phi_scaled = -torch.exp(8.0 * x).expand(grid.height, -1).clone()          # the force grows by e^8
+    eng.solver.phi_scaled = -torch.exp(8.0 * x).expand(grid.height, -1).clone()          # the force grows by e^8
     arrows = ForceArrows(view, TEST_SETTINGS)
     out = arrows.vertices(eng, ViewWindow(100.0, 100.0, 320 / (eng.universe_w - 200.0), 320, 160))
     length = shafts(out, view)[0][:, 0].norm(dim=-1).view(8, 4)[:, 0] / arrows.spacing
@@ -239,7 +239,7 @@ def test_the_uniform_field_is_shown_too(make_engine):
 def test_arrows_follow_the_camera(make_engine):
     """The cached arrow positions are recomputed when the camera moves."""
     eng = make_engine()
-    s = eng.pm_solver
+    s = eng.solver
     s.phi_scaled = torch.zeros_like(s.phi_scaled)
     s.phi_scaled[:, s.grid.width // 2:] = -1.0          # a pull to the right at the middle column only
     arrows = ForceArrows(ViewSpec(320, 160), TEST_SETTINGS)

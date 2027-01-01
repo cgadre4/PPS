@@ -7,7 +7,7 @@ import torch
 from particle_mesh.kernels import nbody_accel
 from particle_mesh.physics.nbody_solver import DirectNBodySolver
 from particle_mesh.physics.registry import POTENTIALS
-from support import DEVICE, TEST_SETTINGS, force_params
+from support import DEVICE, TEST_SETTINGS, add_disk, force_params
 
 
 @pytest.mark.parametrize("potential", POTENTIALS.values(), ids=list(POTENTIALS))
@@ -37,21 +37,24 @@ def test_the_kernels_refuse_what_they_do_not_know():
 
 def test_engine_uses_fused_kernel_by_default(make_engine):
     eng = make_engine(100, 'nbody')
-    assert eng.nbody_solver.use_taichi
+    assert eng.solver.use_taichi
 
 
 def test_nbody_mode_builds_nothing_of_the_pm_solver(make_engine, centre):
     """No field grids, no Fourier kernels, particle arrays of the N-body cap; and every command still works."""
     eng = make_engine(100, 'nbody')
-    assert eng.pm_solver is None and len(eng.pos) == eng.capacity() == TEST_SETTINGS.nbody_max_particles
+    assert not hasattr(eng.solver, "phi_pad") and not eng.solver.has_field
+    with pytest.raises(RuntimeError, match="no field"):
+        _ = eng.field
+    assert len(eng.pos) == eng.capacity() == TEST_SETTINGS.nbody_max_particles
     eng.warm_up()
     for potential in POTENTIALS:
         eng.set_potential(potential)
         eng.set_param("softening_length", 2.0 + eng.num_active / 1e4)
-        eng.add_disk(*centre, 200.0, count=500, vel_mult=1.0)
+        add_disk(eng, *centre, 200.0, count=500, vel_mult=1.0)
         eng.step(1e-3)
     before = eng.num_active
-    eng.remove_particles(*centre, 50.0)
+    eng.editor.remove_particles(*centre, 50.0)
     eng.settle()
     assert 0 < eng.num_active < before and bool(torch.isfinite(eng.vel[:eng.num_active]).all())
 

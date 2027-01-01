@@ -1,7 +1,7 @@
 """
 The interactions that can be selected, as a table: the force law of each and everything the rest of the program wants to
 know about it. The solvers, the engine, the renderers and the cards ask the table and test for no names. A new potential
-is a new row, plus a branch in taichi_impl.nbody_accel_kernel if none of the existing ones fits, and an icon of
+is a new row, plus a branch in taichi_nbody.nbody_accel_kernel if none of the existing ones fits, and an icon of
 ui.kit.icons if none of those does.
 """
 import math
@@ -30,6 +30,16 @@ class ForceParams(NamedTuple):
         return self._replace(gravity=1.0, coulomb=1.0, spring_k=1.0, epsilon=1.0)
 
 
+# A gas under gravity has as much sound as CALM_COUNT particles ask for, relative to its speeds. With more of them everything
+# is faster and more happens in the same time: a scene of 16 million would lose 4 % of its gas in six seconds
+CALM_COUNT = 1_000_000
+
+
+def calmer(faster: float) -> float:
+    """The part of its sound speed that a gas keeps when its scene is this many times as fast as with CALM_COUNT particles."""
+    return min(1.0, faster ** (-1.0 / 3.0))
+
+
 @dataclass(frozen=True)
 class Potential:
     key: str
@@ -42,7 +52,7 @@ class Potential:
     # The scalar in front of the force law for this many particles, applied to the field of the unit-strength law:
     # changing it needs no kernel rebuild
     strength: Callable[[ForceParams, int], float]
-    taichi_kind: int                                # the branch of taichi_impl.nbody_accel_kernel with the same law
+    taichi_kind: int                                # the branch of taichi_nbody.nbody_accel_kernel with the same law
     params: tuple[str, ...]                         # its own params.PARAMS; softening and force range are common to all
     thermal_speed: Callable[[ForceParams, int], float]  # rms speed of newly painted particles, at spawn velocity 1
     speed_scale: Callable[[ForceParams, int], float]    # a typical speed of a scene of this many particles
@@ -50,12 +60,18 @@ class Potential:
     signed: bool = False            # the potential of a scene lies on both sides of zero, and its sign means something
     crowded: bool = False           # divide the force by potentials.Crowding
     deconvolve: bool = True         # undo the smoothing of deposit and gather (PotentialsManager.deconvolve)
+    inner_mass_only: bool = False   # of a round body only the mass nearer to its middle acts, and all of it as from there
     orbits: bool = False            # painted disks turn at the circular speed, times the spawn velocity
 
     def shape(self, params: ForceParams) -> ForceParams:
         """What the Fourier kernel is built from: params with all strengths, and sigma if the law has none, set to 1. A
         kernel is up to date as long as this has not changed."""
         return params.unit() if "sigma" in self.params else params.unit()._replace(sigma=1.0)
+
+    def sound(self, params: ForceParams, sound_speed: float, count: int) -> float:
+        """The sound speed of a gas of this many particles in world units. sound_speed: relative to the typical speed."""
+        typical = self.speed_scale(params, count)
+        return sound_speed * typical * calmer(typical / self.speed_scale(params, CALM_COUNT)) if typical > 0.0 else 0.0
 
 
 def _softened(params, d):
@@ -81,6 +97,11 @@ def _lennard_jones(params, d):
     return -24.0 * params.epsilon / rf * (2.0 * s6 * s6 - s6) * screen * d / r
 
 
+# An atom of Lennard-Jones needs so many cells of the mesh. With half of them the mesh adds a third to the energy of a crystal
+# within 480 steps
+FINE_ATOMS = 20.0
+
+
 def _table(*rows):
     return MappingProxyType({row.key: row for row in rows})
 
@@ -91,7 +112,7 @@ POTENTIALS: Mapping[str, Potential] = _table(
         "gravity", "Gravity", "Every particle attracts every other one, as stars do", "gravity",
         attraction=lambda p, d: _inverse_distance(p.gravity, p, d),
         strength=lambda p, n: p.gravity,
-        taichi_kind=0, params=("gravity",), orbits=True,
+        taichi_kind=0, params=("gravity",), orbits=True, inner_mass_only=True,
         thermal_speed=lambda p, n: 0.0,
         speed_scale=lambda p, n: math.sqrt(p.gravity * n)),
     Potential(
@@ -114,7 +135,7 @@ POTENTIALS: Mapping[str, Potential] = _table(
         "coulomb", "Coulomb", "Electric charges: equal ones repel, opposite ones attract each other", "coulomb",
         attraction=lambda p, d: _inverse_distance(-p.coulomb, p, d),    # the solvers multiply by the target's charge
         strength=lambda p, n: p.coulomb,
-        taichi_kind=1, params=("coulomb",), uses_charge=True, signed=True,
+        taichi_kind=1, params=("coulomb",), uses_charge=True, signed=True, inner_mass_only=True,
         thermal_speed=lambda p, n: 0.1 * math.sqrt(p.coulomb * n),
         speed_scale=lambda p, n: math.sqrt(p.coulomb * n)),
 )
@@ -132,11 +153,35 @@ class GasModel:
     label: str
     help: str
     uses_gamma: bool = False
+    wants_order: bool = False       # SORT_INTERVAL_GAS is for it: 1.4 ms per frame less at 100 million (AUDIT §17)
 
 
 GAS_MODELS: Mapping[str, GasModel] = _table(
     GasModel("none", "None", "Cold dust: particles pass through each other"),
-    GasModel("isothermal", "Isothermal", "The gas keeps its temperature: pressure grows with the density"),
+    GasModel("isothermal", "Isothermal", "The gas keeps its temperature: pressure grows with the density",
+             wants_order=True),
     GasModel("polytropic", "Polytropic", "The gas heats up when it is compressed: pressure grows faster than the density",
              uses_gamma=True),
 )
+
+
+class Pressure(NamedTuple):
+    """Gas pressure settings. model: a key of GAS_MODELS. sound_speed: in units of the scene's typical speed
+    (Potential.speed_scale). gamma only counts for a model that uses it (1.4 = air, 1.67 = monatomic gas); for the others
+    it is 1."""
+    model: str = 'none'
+    sound_speed: float = 0.0
+    gamma: float = 1.0
+
+    @property
+    def exponent(self) -> float:
+        return self.gamma if GAS_MODELS[self.model].uses_gamma else 1.0
+
+    @property
+    def active(self) -> bool:
+        return self.model != 'none' and self.sound_speed > 0.0
+
+    @property
+    def wants_order(self) -> bool:
+        """Whether more frequent sorts pay (particles.SortSchedule)."""
+        return self.active and GAS_MODELS[self.model].wants_order

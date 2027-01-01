@@ -295,7 +295,7 @@ def lay_over(picture: np.ndarray, ui: Ui, dirty: list[Dirty], glass: bool = True
                 mask = round_rect_mask(*panel.size, panel.radius * ui.scale)[:y1 - y0, :x1 - x0, None] / 255
                 out[y0:y1, x0:x1] += (blurred[y0:y1, x0:x1] - out[y0:y1, x0:x1]) * mask
     dimmed = False
-    for layer, x, y, pixels, _ in dirty:
+    for layer, x, y, pixels, _, *_ in dirty:
         if layer != "cards" and not dimmed:
             out *= 1 - ui.dim
             dimmed = True

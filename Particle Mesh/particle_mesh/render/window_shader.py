@@ -4,7 +4,7 @@ The program that draws the window, and how the image that it reads is laid out (
 GGUI gives a shader one image. Ours holds the picture and the whole user interface: the shader reads it as a row of texels,
 counted along y first, and puts together what the screen shows.
 
-    picture     as colours, or as two 16-bit numbers per texel (colormap.Indexed) followed by their colours
+    picture     as colours, or as two 16-bit or three 10-bit numbers per texel (colormap.Indexed) followed by their colours
     glass       the picture again, small and blurred, for what lies under the cards. Not always there
     interface   render/ui_tiles.py: maps of tiles, and the tiles
     header      SIZE numbers, backwards from the last texel but one: number k is texel N - 2 - k. The names are below. All
@@ -13,40 +13,57 @@ counted along y first, and puts together what the screen shows.
 
 The first two come from the GPU, the others from the CPU. render/compose.py does the same with torch.
 """
+import contextlib
+import math
+from collections.abc import Iterator
+
 from particle_mesh.render import spirv
+from particle_mesh.render.ring import ARROW, PIECE, TURNED, RingNumbers
 from particle_mesh.render.spirv import Code, Value
 
 TILE = 8                                # pixels
 GLASS = 16                              # screen pixels per texel of the glass picture
 FROSTED = 0.8                           # a card is glass where it is more opaque than this; its shadow and its edge are not
 LAYERS = "toasts", "menu", "tooltip", "overlay"         # above the cards, from the lowest up
+# Laid out like layers, but mixed with the cards: a part of them as it was before the last change, and the cards that stand in
+# the place of all others while those are hidden. These are not glass
+BEFORE, BARE = "before", "bare"
 
 # The header
 ROWS = 0                                # of the picture, in texels along x
-NUMBERS = 1                             # 1: it is one of numbers, 0: of colours
+NUMBERS = 1                             # how many of them each texel of the picture has, 2 or 3. 0: it is one of colours
 MAP = 2                                 # first texel of the map of the cards. 0: there are none
 WIDTH, HEIGHT = 3, 4                    # of the screen in pixels
 GLASS_AT = 5                            # first texel of the glass picture. 0: the cards are flat
 ATLAS = 6                               # first texel of the tiles
-RING_X, RING_Y, RING_RADIUS = 7, 8, 9   # of the brush, in sixteenths of a pixel, y up
-RING_COLOR = 10                         # packed. 0: no ring. See also RING_HEIGHT
-DIM = 11                                # how dark everything under the layers is, 0 to 255
-LAYER = 12                              # of the first layer; the others follow
+RING_COLOR = 7                          # packed. 0: no ring. See also RING
+DIM = 8                                 # how dark everything under the layers is, 0 to 255
+CARDS_OPACITY = 9                       # of all cards together, 0 to 255
+OLD = 10                                # of BEFORE, as for a layer. Its opacity is how much of it is still seen
+INSTEAD = OLD + 6                       # of BARE. Its opacity is that in what the other cards leave
 LAYER_MAP, LAYER_X, LAYER_Y, LAYER_ACROSS, LAYER_DOWN, LAYER_OPACITY = range(6)
 # first texel of its map or 0, place and size in tiles (y down), opacity 0 to 255
 LAYER_FIELDS = 6
+LAYER = INSTEAD + LAYER_FIELDS          # of the first layer; the others follow
 ABOVE = LAYER + LAYER_FIELDS * len(LAYERS)              # 1: there is something to draw over the cards, a layer or the dim
-RING_HEIGHT = ABOVE + 1                 # 0: the ring is a circle. Otherwise the outline of a picture: half its height in
-# sixteenths of a pixel, and RING_RADIUS is half its width
-SIZE = RING_HEIGHT + 1
+CELLS_UP = ABOVE + 1                    # the height of a picture of numbers in pixels: its last texels may be partly empty
+RING = CELLS_UP + 1                     # the first of ring.RingNumbers
+SIZE = RING + len(RingNumbers._fields)
 MIN_HALF = SIZE + 1
 
 RING_WIDTH, HALO_WIDTH, HALO = 3.5, 7.0, 0.5            # screen pixels of the line and of the shade around it; how dark that is
+NO_ANGLE = 1 / 64                       # pixels: the very middle has no angle, so it is this far beside the middle
 
 
-def color_rows(half: int) -> int:
-    """How many rows of an image that is `half` texels high the colours of 65,536 numbers take."""
-    return 0xFFFF // half + 1
+def color_rows(half: int, count: int) -> int:
+    """How many rows of an image that is `half` texels high so many colours take."""
+    return -(-count // half)
+
+
+def bare_share(cards: float, bare: float) -> float:
+    """How much the bare cards cover of what the others leave, if they are so visible. Where one comes as the other goes, a
+    frame is then a mixture of the two pictures."""
+    return min(bare / (1.0 - cards), 1.0) if cards < 1.0 else 0.0
 
 
 def glass_size(width: int, height: int) -> tuple[int, int]:
@@ -73,12 +90,13 @@ def program() -> bytes:
                 return;
             }
             vec4 c = H(NUMBERS) != 0 ? looked up : textureLod(image, its place, clamped to the rows of the picture, 0.0);
-            if (H(RING_COLOR) != 0) c = ring or outline over its halo over c;
-            if (H(MAP) != 0) {
-                vec4 u = tile(H(MAP), (screen.x + 7) >> 3, pixel);
-                if (H(GLASS_AT) != 0 && u.a > FROSTED) c = the glass picture;
-                c = u + (1 - u.a) * c;                      // all of the interface is premultiplied
-            }
+            if (H(RING_COLOR) != 0) c = the line of the ring, its mark and its arrow over its halo over c;      // _to_ring
+            vec4 full = on(tile(H(MAP), (screen.x + 7) >> 3, pixel), c);                    // if there are cards to be seen
+            if (there is an old part, and the pixel is inside of it)
+                full = mix(full, on(tile(its map, its width, pixel - its corner), c), how much of it is still seen);
+            if (there are bare cards, and the pixel is inside of them)
+                c = their colour, as much of it as is seen, over c;
+            c = mix(c, full, opacity of the cards);
             if (H(ABOVE) != 0) {
                 c = vec4(0, 0, 0, dim) + (1 - dim) * c;
                 for each layer that is there, where the pixel is inside of it:
@@ -86,6 +104,11 @@ def program() -> bytes:
                     c = u + (1 - u.a) * c;
             }
             color = c;
+        }
+
+        vec4 on(vec4 u, vec4 c) {                           // a card over the picture
+            if (H(GLASS_AT) != 0 && u.a > FROSTED) c = the glass picture;
+            return u + (1 - u.a) * c;                       // all of the interface is premultiplied
         }
 
         vec4 tile(int map, int across, ivec2 p) {           // p: pixels, y down
@@ -99,10 +122,11 @@ def program() -> bytes:
     op, join, call = code.op, code.join, code.call
     op("Function", "void", "main", 0, "function")
     op("Label", "start")
-    for name in ("shown", "piece"):
+    vectors = "shown", "piece", "cards", "behind"
+    for name in vectors:
         op("Variable", "local vec4", name, 7)
     op("Variable", "local float", "away", 7)
-    shown, piece = (spirv.Variable(code, name, "vec4") for name in ("shown", "piece"))
+    shown, piece, full, behind = (spirv.Variable(code, name, "vec4") for name in vectors)
     away = spirv.Variable(code, "away", "float")
     uv = code.value("Load", "vec2", "uv")
     sampler = code.value("Load", "sampler2D", "image")
@@ -151,12 +175,13 @@ def program() -> bytes:
         op("Store", "color", sample(code.value("VectorShuffle", "vec2", place, place, 1, 0)))
 
     with code.when(ordinary, otherwise=True):
-        rows, numbers = header(ROWS), header(NUMBERS).is_set()
+        rows, each = header(ROWS), header(NUMBERS)
+        numbers = each.is_set()
         with code.when(numbers):
-            cell = (uv * join("ivec2", rows, half * 2).to_float()).to_int()
-            x, y = cell[0], cell[1]
-            number = (packed(fetch(y >> 1, x)) >> ((y & 1) << 4)) & 0xFFFF
-            shown.set(at(rows * half + number.bits("int")))
+            cell = (uv * join("ivec2", rows, header(CELLS_UP)).to_float()).to_int()
+            x, y, bits = cell[0], cell[1], 28 - each * 6                    # 16 or 10
+            number = (packed(fetch(y / each, x)) >> (y % each) * bits).bits("int") & (code.const("int", 1) << bits) - 1
+            shown.set(at(rows * half + number))
         with code.when(numbers, otherwise=True):
             def along(part: Value, cells: Value, all_: Value) -> Value:
                 """No further out than the middle of the outermost texels, beyond which are others."""
@@ -168,41 +193,95 @@ def program() -> bytes:
         pixel = uv * join("ivec2", width, height).to_float()
         color = last(RING_COLOR)
         with code.when(packed(color).is_set()):
-            place = join("ivec2", header(RING_X), header(RING_Y)).to_float() * code.const("float", 1 / 16)
-            across, up = (header(k).to_float() / 16.0 for k in (RING_RADIUS, RING_HEIGHT))
-            away.set(call("length", "float", pixel - place) - across)
-            with code.when(header(RING_HEIGHT).is_set()):
-                apart = call("abs", "vec2", pixel - place)
-                away.set(call("max", "float", apart[0] - across, apart[1] - up))
-            line, halo = (call("clamp", "float", wide / 2 - call("abs", "float", away.get()), 0.0, 1.0)
+            _to_ring(code, away, pixel, RingNumbers(*(header(RING + k) for k in range(len(RingNumbers._fields)))))
+            line, halo = (call("clamp", "float", wide / 2 - away.get(), 0.0, 1.0)
                           for wide in (RING_WIDTH, HALO_WIDTH))
             shown.set(over(color * line, over(black(halo * HALO), shown.get())))
 
         pixel = pixel.to_int()
         x, y = pixel[0], height - 1 - pixel[1]                  # the interface counts from above
         atlas, cards = header(ATLAS), header(MAP)
+
+        @contextlib.contextmanager
+        def inside(fields: int) -> Iterator[Value]:
+            """If this layer is there and the pixel is inside of it: puts its pixel into `piece`. Gives its opacity."""
+            where = header(fields + LAYER_MAP)
+            with code.when(where.is_set()):
+                left, top, across, down = (header(fields + k) for k in (LAYER_X, LAYER_Y, LAYER_ACROSS, LAYER_DOWN))
+                inner_x, inner_y = x - left * TILE, y - top * TILE
+                with code.when((inner_x >> 3).within(across) & (inner_y >> 3).within(down)):
+                    tile(where, across, inner_x, inner_y, atlas)
+                    yield header(fields + LAYER_OPACITY).to_float() / 255.0
+
+        def on_the_picture() -> Value:
+            """The card in `piece` over what is shown, or over the glass."""
+            card, glass = piece.get(), header(GLASS_AT)
+            behind.set(shown.get())
+            with code.when(glass.is_set() & (card[3] > FROSTED)):
+                behind.set(_glass(code, uv, width, height, lambda i: at(glass + i)))
+            return over(card, behind.get())
+
+        def mix(one: Value, other: Value, part: Value) -> Value:
+            return one * (1.0 - part) + other * part
+
         with code.when(cards.is_set()):
             tile(cards, (width + TILE - 1) >> 3, x, y, atlas)
-            card, glass = piece.get(), header(GLASS_AT)
-            with code.when(glass.is_set() & (card[3] > FROSTED)):
-                shown.set(_glass(code, uv, width, height, lambda i: at(glass + i)))
-            shown.set(over(card, shown.get()))
+            full.set(on_the_picture())
+            with inside(OLD) as part:
+                full.set(mix(full.get(), on_the_picture(), part))
+        with inside(INSTEAD) as opacity:
+            shown.set(over(piece.get() * opacity, shown.get()))
+        with code.when(cards.is_set()):
+            shown.set(mix(shown.get(), full.get(), header(CARDS_OPACITY).to_float() / 255.0))
 
         with code.when(header(ABOVE).is_set()):
             shown.set(over(black(header(DIM).to_float() / 255.0), shown.get()))
             for layer in range(LAYER, ABOVE, LAYER_FIELDS):
-                where = header(layer + LAYER_MAP)
-                with code.when(where.is_set()):
-                    left, top, across, down = (header(layer + k) for k in (LAYER_X, LAYER_Y, LAYER_ACROSS, LAYER_DOWN))
-                    inner_x, inner_y = x - left * TILE, y - top * TILE
-                    with code.when((inner_x >> 3).within(across) & (inner_y >> 3).within(down)):
-                        tile(where, across, inner_x, inner_y, atlas)
-                        shown.set(over(piece.get() * (header(layer + LAYER_OPACITY).to_float() / 255.0), shown.get()))
+                with inside(layer) as opacity:
+                    shown.set(over(piece.get() * opacity, shown.get()))
         op("Store", "color", shown.get())
 
     op("Return")
     op("FunctionEnd")
     return code.module()
+
+
+def _to_ring(code, away, pixel, ring):
+    """Puts how far the pixel is from the line of the ring into the variable `away`. ring: RingNumbers of Values."""
+    call, join = code.call, code.join
+
+    def fine(number):
+        return number.to_float() / 16.0
+
+    def to_piece(x, y, x0, y0, x1, y1):
+        """How far (x, y) is from the straight line between two points."""
+        x, y, across, up = x - x0, y - y0, x1 - x0, y1 - y0
+        part = call("clamp", "float", (x * across + y * up) / (across * across + up * up), 0.0, 1.0)
+        return call("length", "float", join("vec2", x - across * part, y - up * part))
+    def points(names):
+        return [fine(getattr(ring, name)) for name in names]
+    from_middle = pixel - join("vec2", fine(ring.x), fine(ring.y))
+    radius, length = fine(ring.radius), call("length", "float", from_middle)
+    away.set(call("abs", "float", length - radius))
+    with code.when(ring.height.is_set()):
+        dx, dy = from_middle[0], from_middle[1]
+        right, up = (number.to_float() / float(TURNED) for number in (ring.turn_x, ring.turn_y))
+        apart = call("abs", "vec2", join("vec2", dx * right + dy * up, dy * right - dx * up))
+        away.set(call("abs", "float", call("max", "float", apart[0] - radius, apart[1] - fine(ring.height))))
+    with code.when(ring.hole.is_set()):
+        away.set(call("least", "float", away.get(), call("abs", "float", length - fine(ring.hole))))
+    with code.when(ring.copies.is_set()):
+        # The copy that is nearest is where the first one would be, after a turn by whole steps
+        step = code.const("float", 2.0 * math.pi) / ring.copies.to_float()
+        angle = call("atan2", "float", from_middle[1], from_middle[0] + NO_ANGLE)
+        angle = angle - call("roundEven", "float", angle / step) * step
+        out, on = length * call("cos", "float", angle) - radius, length * call("sin", "float", angle)
+        out = out + (call("abs", "float", out) - out) * ring.both.to_float()
+        away.set(call("least", "float", away.get(), to_piece(out, on, *points(PIECE))))
+    with code.when(ring.arrow.is_set()):
+        middle, (*tip, left_x, left_y, right_x, right_y) = code.const("float", 0.0), points(ARROW)
+        for start in (middle, middle), (left_x, left_y), (right_x, right_y):
+            away.set(call("least", "float", away.get(), to_piece(from_middle[0], from_middle[1], *start, *tip)))
 
 
 def _glass(code, uv, width, height, at):

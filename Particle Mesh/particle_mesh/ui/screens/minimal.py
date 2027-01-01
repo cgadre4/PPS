@@ -1,5 +1,5 @@
-"""What is left when the panels are hidden: the way back, and what would otherwise surprise the user. And what an empty world
-says."""
+"""What is left when the panels are hidden: the way back, and what would otherwise surprise the user. These cards lie on a layer
+of their own (Ui.cards), which has no glass. And what an empty world says."""
 from collections.abc import Mapping
 
 from particle_mesh.ui.kit import tokens as T
@@ -21,7 +21,7 @@ def _button(parts: Parts, places: Places, command: str, position: int, primary: 
     """A card with one button. position: from the right edge."""
     place = places.top_right(BAR).moved(-position * (BAR + GAP), 0)
     button = IconButton(command, Rect(PAD, PAD, BUTTON, BUTTON), parts.action(command), primary=primary)
-    return Panel(f"bare {command}", place, [button], color=parts.color, radius=BAR / 2 if primary else T.R_CARD)
+    return Panel(f"bare {command}", place, [button], color=T.SURFACE_SOLID, radius=BAR / 2 if primary else T.R_CARD)
 
 
 def opener(parts: Parts, places: Places) -> Panel:
@@ -44,7 +44,7 @@ def tool_mark(parts: Parts, places: Places, tools: Mapping[str, Tool], beside: P
         return [Glyph("tool", Rect(12, 12, 24, 24), tool().icon, T.ACCENT, Tip(tool().label, tool().help))]
 
     return Panel("bare tool", places.top_right(BAR), build=build, structure=lambda: (tool().key, beside.visible),
-                 color=parts.color)
+                 color=T.SURFACE_SOLID)
 
 
 def empty_world(parts: Parts, places: Places) -> Panel:

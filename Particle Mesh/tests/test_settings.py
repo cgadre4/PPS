@@ -99,7 +99,9 @@ def test_replace_cannot_make_wrong_settings():
             ({"max_particles": 10}, "initial_particles: must be at most MAX_PARTICLES (10), not 1000000"),
             ({"grid_w": 100, "physics_multiplier": 8}, "physics_multiplier: a 100 x 2048 mesh cannot be coarsened by 8"),
             ({"sliders": {**Settings().sliders, "sigma": (1.0, 2.0, 3.0)}},
-             "sliders.sigma: the default must lie between min and max, not [1.0, 2.0, 3.0]")):
+             "sliders.sigma: the default must lie between min and max, not [1.0, 2.0, 3.0]"),
+            ({"sliders": {**Settings().sliders, "gravty": (0.1, 1.0, 0.5)}, "nbody_sliders": {"zzz": 1.0}},
+             "sliders.gravty: there is no such slider; did you mean gravity?; nbody_sliders.zzz: there is no such slider")):
         with pytest.raises(SettingsError) as caught:
             dataclasses.replace(Settings(), **wrong)
         assert str(caught.value) == message
@@ -166,6 +168,7 @@ def test_the_fps_cap_may_be_null(value, stored):
     ("simulation", "MAX_PARTICLES", True, "must be a number, not true"),
     ("simulation", "MAX_PARTICLES", None, "must be a number, not null"),
     ("simulation", "PHYSICS_CELL_SIZE", float("nan"), "must be a number, not NaN"),
+    ("simulation", "PHYSICS_CELL_SIZE", 10 ** 400, f"must be a number, not {10 ** 400}"),
     ("simulation", "PHYSICS_CELL_SIZE", 0, "must be at least 0.001, not 0"),
     ("simulation", "CIC_DECONVOLVE", 1, "must be true or false, not 1"),
     ("simulation", "SOLVER", "fmm", 'must be one of "pm", "nbody", not "fmm"'),

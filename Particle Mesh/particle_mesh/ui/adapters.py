@@ -7,9 +7,10 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
 from particle_mesh.params import ParamSpec
+from particle_mesh.physics.emitters import SHAPES
 from particle_mesh.physics.registry import POTENTIALS
-from particle_mesh.physics.scenes import START_SCENES
-from particle_mesh.ui import commands, keymap
+from particle_mesh.physics.scene_table import SCENES
+from particle_mesh.ui import brush, commands, keymap
 from particle_mesh.ui.session import Session
 from particle_mesh.ui.tools import TOOLS
 
@@ -30,8 +31,20 @@ VARIANTS: Mapping[str, Callable[[Session], ParamSpec | None]] = MappingProxyType
 
 def _crystal(session):
     potential = session.engine.potential
-    laid = potential.crowded and session.controls.tool == "paint"       # a picture has its density with every force
-    return f"{potential.label} particles are laid as a crystal, spaced by the atom size" if laid else ""
+    return f"{potential.label} particles are laid as a crystal, spaced by the atom size" if potential.crowded else ""
+
+
+def _no_spray(session):
+    """The rate is that of a held brush, and of a nozzle."""
+    controls = session.controls
+    once = "Only for a stream" if controls.tool == "throw" and controls.throw == "once" else (
+        "Only for a brush that sprays" if controls.tool == "paint" and controls.paint == "stamp" else "")
+    return _crystal(session) or once
+
+
+def _no_turn(session):
+    shape = brush.shape(session)
+    return f"A {shape.label.lower()} does not turn" if session.engine.potential.orbits and not shape.turns else ""
 
 
 def _without_particles(session):
@@ -41,9 +54,15 @@ def _without_particles(session):
 # Why a parameter does nothing at present. "": it does something. Its slider is grey then and says so
 IDLE: Mapping[str, Callable[[Session], str]] = MappingProxyType({
     "exposure": _without_particles, "contrast": _without_particles,
-    "spawn_density": _crystal, "spawn_rate": _crystal,
+    "spawn_density": _crystal, "spawn_rate": _no_spray, "spawn_velocity": _no_turn,
     "sound_speed": lambda session: "Only with gas pressure" if session.engine.pressure_model == "none" else "",
 })
+
+
+# Which of them are not even shown, because they belong to a choice that has not been made
+HIDDEN: Mapping[str, Callable[[Session], bool]] = MappingProxyType({
+    "brush_angle": lambda session: brush.shape(session).half_width == 0.0,
+    "spawn_velocity": brush.has_nozzle})        # what it pours flies straight on
 
 
 class ParamValue:
@@ -85,7 +104,13 @@ class ParamValue:
         return abs(value) if self.spec.low == 0.0 else value
 
     def set(self, value: float) -> None:
-        self._session.set_param(self.key, self.spec.clamp(value))
+        self._session.edits.change(self.key, self.spec.clamp(value))
+
+    def grabbed(self) -> None:
+        self._session.edits.begin_change(self.key)
+
+    def released(self) -> None:
+        self._session.edits.end_change()
 
     def to_unit(self, value: float) -> float:
         return self.spec.to_unit(value)
@@ -105,38 +130,46 @@ ICONS: Mapping[str, str] = MappingProxyType({
     "play_pause": "pause", "single_step": "step", "undo": "undo", "redo": "redo", "clear": "trash", "restart": "restart",
     "view_density": "density", "view_potential": "potential", "arrows": "arrows", "color_by_next": "eye",
     "palette_previous": "palette", "palette_next": "palette", "fit": "fit", "zoom_in": "plus", "zoom_out": "minus",
-    "image.browse": "image", "toggle_panel": "panel", "help": "help", "cancel": "close", "quit": "quit",
+    "save": "save", "save_as": "save", "open": "open", "picture.scene": "camera", "picture.window": "camera",
+    "image.browse": "image", "toggle_panel": "panel", "toggle_settings": "panel", "help": "help", "cancel": "close",
+    "quit": "quit",
+    "scene.gallery": "galaxies", "scene.surprise": "dice", "scene.again": "restart",
     **{f"potential.{key}": potential.icon for key, potential in POTENTIALS.items()},
     **{f"tool.{key}": tool.icon for key, tool in TOOLS.items()},
-    **{f"scene.{key}": scene.icon for key, scene in START_SCENES.items()},
+    **{f"shape.{key}": shape.icon for key, shape in SHAPES.items()},
+    **{f"scene.{key}": scene.icon for key, scene in SCENES.items()},
 })
 
 
 # The icon and the name of a switch whose button shows what the next press does, while it is on
 WHILE_ACTIVE: Mapping[str, tuple[str, str]] = MappingProxyType({
-    "play_pause": ("play", "Go on"), "toggle_panel": ("panel", "Hide the panels")})
+    "play_pause": ("play", "Resume"), "toggle_panel": ("panel", "Hide the panels"),
+    "toggle_settings": ("panel", "Hide the settings")})
 
 
 class CommandAction:
     """A kit.model.Action: one row of commands.COMMANDS."""
 
-    def __init__(self, session: Session, id: str, short: bool = False):
-        """short: it stands among others of its kind, and is called what tells it from them."""
+    def __init__(self, session: Session, id: str, short: bool = False, label: Callable[[], str] | None = None,
+                 icon: Callable[[], str] | None = None):
+        """short: it stands among others of its kind, and is called what tells it from them. label, icon: what its button says
+        and shows now, instead of what the command is called."""
         self.id = id
         self._session = session
         self._command = commands.COMMANDS[id]
         self._look = ICONS.get(id), self._command.short if short and self._command.short else self._command.label
+        self._label, self._icon = label, icon
 
     def _now(self):
-        return WHILE_ACTIVE[self.id] if self.id in WHILE_ACTIVE and self.active() else self._look
+        return WHILE_ACTIVE[self.id] if self.id in WHILE_ACTIVE and CommandAction.active(self) else self._look
 
     @property
     def icon(self) -> str | None:
-        return self._now()[0]
+        return self._icon() if self._icon else self._now()[0]
 
     @property
     def label(self) -> str:
-        return self._now()[1]
+        return self._label() if self._label else self._now()[1]
 
     @property
     def help(self) -> str:
@@ -163,3 +196,10 @@ class CommandAction:
 
     def active(self) -> bool:
         return self._command.active is not None and self._command.active(self._session)
+
+
+class MenuAction(CommandAction):
+    """The same as a row of a menu. One that says what it does next has no tick, which would say the opposite."""
+
+    def active(self) -> bool:
+        return self.id not in WHILE_ACTIVE and super().active()

@@ -6,10 +6,10 @@ import torch
 
 from particle_mesh import kernels as K
 from particle_mesh.kernels.grid_ops import neg_gradient
-from particle_mesh.physics import engine as E
 from particle_mesh.physics import particles
+from particle_mesh.physics.particles import PARKED_CLEANUP_INTERVAL
 from particle_mesh.runtime import device
-from support import CS, DEVICE, WORLD_H, WORLD_W, SlowEvent, add_all, dense_disk
+from support import CS, DEVICE, WORLD_H, WORLD_W, SlowEvent, add_all, add_disk, dense_disk, let_it_arrive
 
 
 def test_neg_gradient_matches_reference():
@@ -51,15 +51,15 @@ def test_deposit_overwrites(backend):
 def test_field_interval_skips_solves(make_engine, monkeypatch):
     """F32: with FIELD_INTERVAL 2 the field is rebuilt every other step (and immediately after a spawn)."""
     eng = make_engine(20000)
-    eng.field_interval = 2
+    eng.solver.field_interval = 2
     eng.precompute_kernel()
     calls = []
-    real = eng.pm_solver.solve_field
-    monkeypatch.setattr(eng.pm_solver, "solve_field", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    real = eng.solver.solve_field
+    monkeypatch.setattr(eng.solver, "solve_field", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
     for _ in range(6):
         eng.step(1e-3)
     assert len(calls) == 3              # steps 0 (dirty and due), 2 and 4; steps 1, 3, 5 reuse the field
-    eng.add_disk(WORLD_W / 2, WORLD_H / 2, 50.0, count=1000, vel_mult=1.0)
+    add_disk(eng, WORLD_W / 2, WORLD_H / 2, 50.0, count=1000, vel_mult=1.0)
     before = len(calls)
     eng.step(1e-3)                      # step 6 is due anyway; spawn also forces a rebuild
     eng.step(1e-3)                      # step 7: skipped
@@ -71,9 +71,9 @@ def test_spawn_then_erase_flushes_orbit_speeds(make_engine):
     eng = make_engine(0)
     eng.precompute_kernel()
     cx, cy = WORLD_W / 2, WORLD_H / 2
-    eng.add_disk(cx, cy, 200.0, count=5000, vel_mult=1.0)
+    add_disk(eng, cx, cy, 200.0, count=5000, vel_mult=1.0)
     assert eng.orbits.disks
-    eng.remove_particles(10.0, 10.0, 5.0)               # erase far away (nothing there)
+    eng.editor.remove_particles(10.0, 10.0, 5.0)               # erase far away (nothing there)
     assert not eng.orbits.disks
     speed = eng.vel[:eng.num_active].norm(dim=1)
     assert float(speed.median()) > 0.0
@@ -112,7 +112,7 @@ def test_phi_is_the_true_potential(make_engine):
     eng = make_engine(5000)
     eng.G = 0.5                                         # a power of two: rescaling phi is then exact
     eng.step(1e-6)
-    s = eng.pm_solver
+    s = eng.solver
     assert s.strength == 0.5
     assert torch.allclose(s.phi, s.phi_scaled * (2.0 * CS * eng.G))
     fx, fy = torch.empty_like(s.phi), torch.empty_like(s.phi)
@@ -145,13 +145,13 @@ def test_strength_acts_on_the_next_step_without_a_rebuild(make_engine, centre, p
     even on a step that reuses the field (FIELD_INTERVAL 2)."""
     eng = make_engine(2)
     eng.friction = 0.0
-    eng.field_interval = field_interval
+    eng.solver.field_interval = field_interval
     eng.set_potential(potential)
     eng.masses[:2] = 1
     v1 = _pair_velocity(eng, centre, **{name: 1.0})
-    version = eng.pm_solver.kernel_version
+    version = eng.solver.kernel_version
     v2 = _pair_velocity(eng, centre, **{name: 2.5})
-    assert eng.pm_solver.kernel_version == version
+    assert eng.solver.kernel_version == version
     assert v1 != 0.0 and v2 == pytest.approx(2.5 * v1, rel=1e-5)
 
 
@@ -161,7 +161,7 @@ def test_pressure_settings_act_on_steps_that_reuse_the_field(make_engine, centre
     eng = make_engine(2)
     eng.friction = 0.0
     eng.G = 1e-6
-    eng.field_interval = 1000
+    eng.solver.field_interval = 1000
     eng.set_pressure_model('isothermal')
     eng.precompute_kernel()
     x, y = centre
@@ -177,7 +177,7 @@ def test_pressure_settings_act_on_steps_that_reuse_the_field(make_engine, centre
     eng.sound_speed *= math.sqrt(2.5)
     assert v1 < 0.0 and kick() == pytest.approx(2.5 * v1, rel=1e-3)     # pushed away from its neighbour
     eng.set_pressure_model('none')
-    assert abs(kick()) < 1e-3 * abs(v1) and eng.pm_solver.gas is None
+    assert abs(kick()) < 1e-3 * abs(v1) and eng.solver.gas is None
 
 
 def test_harmonic_mean_field_scale_follows_n(make_engine, centre):
@@ -186,15 +186,15 @@ def test_harmonic_mean_field_scale_follows_n(make_engine, centre):
     eng.friction = 0.0
     eng.set_potential('harmonic')
     v2 = _pair_velocity(eng, centre)
-    version = eng.pm_solver.kernel_version
+    version = eng.solver.kernel_version
     # Two more particles on top of particle 0: the pull on it is unchanged, but shared among 4 instead of 2
     eng.num_active = 4
     eng.pos[2:4] = torch.tensor(centre)
     eng.vel[2:4] = 0.0
     eng.masses[2:4] = 1
     v4 = _pair_velocity(eng, centre)
-    assert eng.pm_solver.kernel_version == version
-    assert eng.pm_solver.strength == pytest.approx(eng.spring_k / 4)
+    assert eng.solver.kernel_version == version
+    assert eng.solver.strength == pytest.approx(eng.spring_k / 4)
     assert v4 == pytest.approx(0.5 * v2, rel=1e-2)
 
 
@@ -208,7 +208,7 @@ def _count_deposits(eng, monkeypatch):
 
 
 def _fresh_density(eng):
-    n, s = eng.num_active, eng.pm_solver
+    n, s = eng.num_active, eng.solver
     out = torch.zeros_like(s.density_grid).contiguous()
     K.make_backend(eng.device, eng.kernels.name).deposit(eng.pos, eng.masses, n, out, s.grid.cell_size, s.grid.width)
     return out
@@ -217,15 +217,15 @@ def _fresh_density(eng):
 def test_plain_steps_need_no_deposit(make_engine, monkeypatch):
     """Fused kernels leave the density of the moved particles behind. Sorting does not invalidate it."""
     eng = make_engine(20000)
-    eng.sort_interval = 3
+    eng.sorting.interval = 3
     eng.precompute_kernel()
     calls = _count_deposits(eng, monkeypatch)
     for _ in range(8):
         eng.step(1e-3)
     assert len(calls) == (1 if eng.kernels.fused else 8)
     if eng.kernels.fused:
-        assert eng.pm_solver.density_is_current(eng.particles)
-        assert (eng.pm_solver.density_grid - _fresh_density(eng)).abs().max() < 1e-4
+        assert eng.solver.density_is_current(eng.particles)
+        assert (eng.solver.density_grid - _fresh_density(eng)).abs().max() < 1e-4
 
 
 CX, CY = WORLD_W / 2, WORLD_H / 2
@@ -241,20 +241,20 @@ CHANGES = {
     "write through a view": lambda e: e.pos[:e.num_active][:, 1].mul_(0.9),
     "write one row": lambda e: e.pos.__setitem__(0, torch.tensor([CX - 700.0, CY])),
     "write masses": lambda e: e.masses[:e.num_active:2].mul_(-1),
-    "spawn": lambda e: e.add_disk(CX, CY, 200.0, count=3000, vel_mult=0.0),
-    "spawn with orbit speeds": lambda e: e.add_disk(CX, CY, 200.0, count=3000, vel_mult=1.0),
-    "spawn, then erase": lambda e: (e.add_disk(CX, CY, 200.0, count=3000, vel_mult=1.0),
-                                    e.remove_particles(CX, CY, 100.0)),
-    "erase": lambda e: e.remove_particles(CX, CY, 300.0),
+    "spawn": lambda e: add_disk(e, CX, CY, 200.0, count=3000, vel_mult=0.0),
+    "spawn with orbit speeds": lambda e: add_disk(e, CX, CY, 200.0, count=3000, vel_mult=1.0),
+    "spawn, then erase": lambda e: (add_disk(e, CX, CY, 200.0, count=3000, vel_mult=1.0),
+                                    e.editor.remove_particles(CX, CY, 100.0)),
+    "erase": lambda e: e.editor.remove_particles(CX, CY, 300.0),
     "erase and refill to the same count": lambda e: (
-        e.remove_particles(CX, CY, 300.0), e.settle(),
+        e.editor.remove_particles(CX, CY, 300.0), e.settle(),
         add_all(e, torch.rand(20000 - e.num_active, 2) * 50 + 1000)),
     "load an image": lambda e: add_all(e, torch.rand(500, 2) * 100 + 900),
     "shrink": lambda e: (e.settle(), setattr(e, "num_active", 5000)),
     "random charges": lambda e: e.set_potential("coulomb"),
     "sort": lambda e: e.particles.sort(),
     "settle": lambda e: e.settle(),
-    "write the density": lambda e: e.pm_solver.density_grid.mul_(3.0),
+    "write the density": lambda e: e.solver.density_grid.mul_(3.0),
     "nothing": lambda e: None,
 }
 
@@ -271,8 +271,8 @@ def test_the_field_never_uses_a_stale_density(make_engine, change, monkeypatch):
         eng.step(1e-2)
     CHANGES[change](eng)
 
-    solved, real = [], eng.pm_solver.convolution.solve
-    monkeypatch.setattr(eng.pm_solver.convolution, "solve", lambda rho: (solved.append(rho.clone()), real(rho))[1])
+    solved, real = [], eng.solver.convolution.solve
+    monkeypatch.setattr(eng.solver.convolution, "solve", lambda rho: (solved.append(rho.clone()), real(rho))[1])
     expected = _fresh_density(eng)
     eng.step(1e-3)
     assert (solved[-1][:, :eng.grid.width] - expected).abs().max() < 1e-4
@@ -299,15 +299,16 @@ def test_sort_is_due_not_scheduled(make_engine, monkeypatch):
     """A sort that comes due while spawned disks wait for their orbit speeds happens right after the step that sets them:
     painting without a pause must not put it off, and the sort must not invalidate the density."""
     eng = make_engine(1000)
-    eng.sort_interval = 4
+    eng.sorting.interval = 4
     eng.precompute_kernel()
     sorts, real = [], eng.particles.begin_sort
     monkeypatch.setattr(eng.particles, "begin_sort", lambda: (sorts.append(eng.step_count), real())[1])
     for i in range(12):
         if i >= 3:
-            eng.add_disk(CX, CY, 50.0, count=100, vel_mult=1.0)
+            add_disk(eng, CX, CY, 50.0, count=100, vel_mult=1.0)
         eng.step(1e-3)
-        assert eng.pm_solver.density_is_current(eng.particles) == eng.kernels.fused
+        let_it_arrive()
+        assert eng.solver.density_is_current(eng.particles) == eng.kernels.fused
     assert sorts == [4, 8]                  # the start scene is in order
 
 
@@ -322,9 +323,9 @@ def test_added_particles_are_added_to_the_density(make_engine, monkeypatch, pote
     deposits, real = [], eng.kernels.deposit
     monkeypatch.setattr(eng.kernels, "deposit", lambda *a: deposits.append(1) or real(*a))
     for x in (CX, 10.0):
-        eng.add_disk(x, CY, 100.0, count=1000, charge="-")
-        assert eng.pm_solver.density_is_current(eng.particles)
-        assert (eng.pm_solver.density_grid - _fresh_density(eng)).abs().max() < 1e-3
+        add_disk(eng, x, CY, 100.0, count=1000, charge="-")
+        assert eng.solver.density_is_current(eng.particles)
+        assert (eng.solver.density_grid - _fresh_density(eng)).abs().max() < 1e-3
     del deposits[:]
     eng.step(1e-3)
     assert not deposits
@@ -349,10 +350,10 @@ def test_erased_particles_are_taken_out_of_the_density(make_engine, monkeypatch,
     eng.step(1e-5)
     deposits, real = [], eng.kernels.deposit
     monkeypatch.setattr(eng.kernels, "deposit", lambda *a: deposits.append(1) or real(*a))
-    before, peak = eng.pm_solver.density_grid.abs().sum(), float(eng.pm_solver.density_grid.abs().max())
-    eng.remove_particles(x, CY, radius)
-    density, expected = eng.pm_solver.density_grid.clone(), _fresh_density(eng)
-    assert eng.pm_solver.density_is_current(eng.particles) and float(density.abs().sum()) < float(before) - 1000
+    before, peak = eng.solver.density_grid.abs().sum(), float(eng.solver.density_grid.abs().max())
+    eng.editor.remove_particles(x, CY, radius)
+    density, expected = eng.solver.density_grid.clone(), _fresh_density(eng)
+    assert eng.solver.density_is_current(eng.particles) and float(density.abs().sum()) < float(before) - 1000
     assert float((density - expected).abs().max()) < 2e-5 * peak            # either is a sum of up to 28,000 floats
     dx, dy = ((torch.arange(n, device=DEVICE) + 0.5) * eng.grid.cell_size - at
               for n, at in ((eng.grid.width, x), (eng.grid.height, CY)))
@@ -371,22 +372,60 @@ def test_a_sort_is_spread_over_steps(make_engine, monkeypatch):
     if not eng.kernels.fused:
         pytest.skip("needs the fused kernels")
     monkeypatch.setattr(particles, "record_event", lambda device: (torch.cuda.synchronize(), SlowEvent(2))[1])
-    eng.sort_interval = 6
+    eng.sorting.interval = 6
     eng.precompute_kernel()
     eng.pos[:9, 0], eng.vel[:9, 0] = 0.5, torch.arange(9, device=DEVICE) * -60.0        # they leave one after the other
     sorting = []
     for i in range(16):
         if i in (7, 14):            # held up by orbit speeds, a step looks at the sort at its end
-            eng.add_disk(CX, CY, 50.0, count=100, vel_mult=1.0)
+            add_disk(eng, CX, CY, 50.0, count=100, vel_mult=1.0)
         eng.step(1e-3)
         sorting.append(eng.particles.sorting)
-        assert eng.pm_solver.density_is_current(eng.particles)
-        assert (eng.pm_solver.density_grid - _fresh_density(eng)).abs().max() < 1e-3
+        assert eng.solver.density_is_current(eng.particles)
+        assert (eng.solver.density_grid - _fresh_density(eng)).abs().max() < 1e-3
         alive = int((eng.pos[:eng.num_active, 0] > 0).sum())
         assert alive == eng.num_active - int(eng.particles.escaped)
     assert [i for i, under_way in enumerate(sorting) if under_way] == [6, 7, 8, 12, 13, 14]
     eng.settle()
     assert eng.live_count == eng.num_active == alive == 5200 - 8
+
+
+def test_nobody_reads_the_unused_half_of_the_potential(make_engine, monkeypatch):
+    """A convolution need not write the columns beyond the mesh."""
+    eng = make_engine(2000)
+    eng.precompute_kernel()
+    solve, w = eng.solver.convolution.solve, eng.grid.width
+
+    def solve_only_the_mesh(row_pad):
+        phi = solve(row_pad)
+        phi[:, w:] = math.nan
+        return phi
+    monkeypatch.setattr(eng.solver.convolution, "solve", solve_only_the_mesh)
+    eng.set_pressure_model("isothermal")
+    n = eng.num_active
+    eng.pos[n - 3:n, 0] = WORLD_W - 0.01
+    eng.pos[n - 3:n, 1] = torch.tensor([CY, WORLD_H - 0.01, 0.01], device=DEVICE)
+    for _ in range(3):
+        add_disk(eng, WORLD_W - 60.0, CY, 50.0, count=100, vel_mult=1.0)
+        eng.step(1e-4)
+    assert torch.isfinite(eng.pos[:eng.num_active]).all() and torch.isfinite(eng.vel[:eng.num_active]).all()
+
+
+def test_many_particles_that_are_a_gas_are_sorted_more_often(make_engine, monkeypatch):
+    monkeypatch.setattr(particles, "SORT_GAS_FROM", 1000)
+    eng = make_engine(1000)
+    eng.sorting = particles.SortSchedule(6, 3)
+    begun, begin = [], eng.particles.begin_sort
+    monkeypatch.setattr(eng.particles, "begin_sort", lambda: (begun.append(eng.step_count), begin()))
+    for model in ("none", "polytropic", "isothermal"):
+        eng.set_pressure_model(model)
+        for _ in range(12):
+            eng.step(1e-4)
+            let_it_arrive()
+    assert begun == [6, 12, 18, 24, 27, 30, 33]
+    assert eng.sorting.interval_for(999, True) == eng.sorting.interval_for(1000, False) == 6
+    # Neither makes them sort who are not to be sorted at all, nor less often than the others
+    assert [particles.SortSchedule(*both).interval_for(1000, True) for both in ((0, 3), (6, 0), (2, 3))] == [0, 6, 2]
 
 
 @pytest.mark.skipif(DEVICE.type != "cuda", reason="only here a sort has an event to poll")
@@ -396,7 +435,7 @@ def test_the_first_sort_on_a_mesh_is_waited_for(make_engine, monkeypatch):
     if not eng.kernels.fused:
         pytest.skip("needs the fused kernels")
     monkeypatch.setattr(particles, "record_event", lambda device: (torch.cuda.synchronize(), SlowEvent(2))[1])
-    eng.sort_interval = 50
+    eng.sorting.interval = 50
     eng.precompute_kernel()
     sorts, take = [], eng.particles._take
     monkeypatch.setattr(eng.particles, "_take", lambda order: sorts.append(1) or take(order))
@@ -448,7 +487,7 @@ def test_a_nearly_full_engine_reuses_the_slots_of_particles_that_left(make_engin
     add_all(eng, torch.rand(300, 2) * 100 + 900)
     eng.settle()
     assert eng.num_active == 900
-    eng.add_disk(CX, CY, 100.0, count=300, vel_mult=1.0)
+    add_disk(eng, CX, CY, 100.0, count=300, vel_mult=1.0)
     assert eng.num_active == 1010
 
 
@@ -459,7 +498,7 @@ def test_erased_particles_are_gone_at_once(make_engine):
     eng.precompute_kernel()
     eng.step(1e-3)
     inside = int(((eng.pos[:20000] - torch.tensor([CX, CY], device=eng.device)).norm(dim=1) <= 300.0).sum())
-    eng.remove_particles(CX, CY, 300.0)
+    eng.editor.remove_particles(CX, CY, 300.0)
     assert 0 < inside < 20000
     assert float(_fresh_density(eng).sum()) == pytest.approx(20000 - inside, abs=1e-1)
     window = ViewWindow(0.0, 0.0, 0.25, int(eng.universe_w / 4), int(eng.universe_h / 4))
@@ -491,7 +530,7 @@ def test_live_count_and_settle(make_engine):
     eng.vel[:10] = torch.tensor([-1000.0, 0.0])
     eng.step(1e-2)
     assert float(_fresh_density(eng).sum()) == pytest.approx(90, abs=1e-3)
-    for _ in range(E.PARKED_CLEANUP_INTERVAL - 1):              # up to just before the clean-up
+    for _ in range(PARKED_CLEANUP_INTERVAL - 1):              # up to just before the clean-up
         eng.step(1e-4)
         torch.zeros(1, device=eng.device).item()                # waits for the GPU, so the count can arrive
     assert eng.live_count == 90
@@ -505,7 +544,7 @@ def test_parked_particles_are_cleaned_up_without_sorting(make_engine):
     eng = make_engine(100)
     eng.precompute_kernel()
     eng.pos[0], eng.vel[0] = torch.tensor([1.0, CY]), torch.tensor([-1000.0, 0.0])
-    for _ in range(E.PARKED_CLEANUP_INTERVAL + 1):
+    for _ in range(PARKED_CLEANUP_INTERVAL + 1):
         eng.step(1e-3)
         torch.zeros(1, device=eng.device).item()                # let the escape count arrive
     assert eng.num_active == 99

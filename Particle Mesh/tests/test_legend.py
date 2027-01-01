@@ -24,7 +24,8 @@ COLORS = Palettes(DEVICE).get(0)
 
 
 def test_numbers_are_short():
-    assert [format_number(number) for number in (1.0, 293.4, -0.012345, 12345.0)] == ["1", "293", "-0.0123", "12.3 k"]
+    assert [format_number(number) for number in (1.0, 293.4, -0.012345, 1234.5, 12345.0)] == [
+        "1", "293", "-0.0123", "1234", "12.3 k"]
 
 
 def scale_of(value, key="key", color_map=None):
@@ -179,7 +180,7 @@ def test_the_session_knows_what_the_colours_stand_for(make_engine):
     engine.refresh(1e-3, need_field=True)
     renderer._image(engine, session.camera, COLORS, session.view)
     assert session.legend.quantity == "Potential"
-    renderer.render_empty(SimpleNamespace(set_image=lambda image: None), engine.device)
+    renderer.render_empty(SimpleNamespace(set_image=lambda image: None), engine, session.camera)
     assert session.legend is None
 
 

@@ -1,8 +1,10 @@
 """The choices of the resolution and the frame rate, through the real App.frame: what is asked for is announced in one frame
 and done in the next."""
 import dataclasses
+import time
 
 import pytest
+import taichi as ti
 
 from fakes import FakeWindow
 from particle_mesh import app as A
@@ -11,6 +13,7 @@ from particle_mesh.geometry import ViewSpec
 from particle_mesh.physics.outcome import Outcome
 from particle_mesh.ui import commands
 from particle_mesh.ui.menus import frame_rates
+from particle_mesh.ui.router import Tap
 from support import GRID, TEST_SETTINGS
 from test_presenter import PublicCanvas
 
@@ -48,6 +51,19 @@ def start():
             return tuple(widget.text() for widget in app.app_ui.inspector.widgets if widget.key.endswith(".size"))
         return app, frame
     return make
+
+
+@pytest.fixture(scope="module")
+def one_app():
+    """For the tests that change nothing but the frame rate."""
+    return build_app(SETTINGS, window_factory=Window)
+
+
+@pytest.fixture
+def shared(one_app):
+    cap, one_app.opening = one_app.controls.fps_cap, False
+    yield one_app
+    one_app.controls.fps_cap, one_app.window.running = cap, True
 
 
 def _sizes(app):
@@ -100,6 +116,119 @@ def test_it_says_why_a_mesh_cannot_be_had(start, monkeypatch):
     frame("physics.x1")
     frame()
     assert app.session.notices.current.text == "Physics mesh 2048 x 2048" and _sizes(app) == (1, 2)
+
+
+@pytest.fixture
+def slow_solver(start, monkeypatch):
+    """An app whose solver could be faster from 6000 particles on, unless it fails, and what has been done."""
+    app, frame = start()
+    solver, done = app.engine.solver, []
+    monkeypatch.setattr(type(solver), "faster_from", property(lambda _: 6000), raising=False)
+    monkeypatch.setattr(type(solver), "prepare_faster", lambda _: done.append(app.window.shown))
+    clock = Clock()
+    clock.now = 1000.0
+    monkeypatch.setattr(A, "time", clock)
+    return app, frame, clock, done
+
+
+def test_a_faster_solver_is_announced_before_it_blocks(slow_solver):
+    app, frame, clock, done = slow_solver
+    message = "Preparing a faster solver"
+
+    def told():
+        return any(notice.text.startswith(message) for notice in app.session.notices.showing)
+    app.engine.num_active = 7000                    # they have been painted: nobody is held up for that
+    frame()
+    clock.now += 10.0
+    frame()
+    assert not told() and not done
+    app.engine.scene_version += 1                   # another scene, but there is a hand on something
+    app.router._owner = app.canvas_layer
+    app._prepare_faster(clock.now)
+    assert not told()
+    app.router._owner = None
+    frame()
+    assert told() and not done
+    clock.now += A.FASTER_AFTER + 0.01
+    app.router._owner = app.canvas_layer
+    app._prepare_faster(clock.now)
+    assert not done
+    app.router._owner = None
+    frame()
+    frame()
+    assert len(done) == 1
+
+
+def test_few_particles_wait_for_no_faster_solver(slow_solver, monkeypatch):
+    app, frame, clock, done = slow_solver
+    app.engine.scene_version += 1
+    frame()
+    clock.now += 10.0
+    frame()
+    assert not done and not any("faster" in notice.text for notice in app.session.notices.showing)
+    app.engine.num_active = 7000
+    app.engine.scene_version += 1
+
+    def fail(_):
+        raise RuntimeError("no memory")
+    monkeypatch.setattr(type(app.engine.solver), "prepare_faster", fail)
+    frame()
+    clock.now += 1.0
+    frame()
+    assert app.session.notices.current.text == "No faster solver: RuntimeError: no memory"
+
+
+def test_the_rest_is_prepared_between_frames_while_nobody_works(start, monkeypatch):
+    app, frame = start()
+    monkeypatch.setattr(A.time, "time", lambda: 100.0)        # the frame that counts the last half second prepares nothing
+    done, busy = [], [False]
+    app._fps_frames = -1 - A.WARM_UP_FRAMES             # as after the start
+    app.warming = (done.append(i) or str(i) for i in range(5))
+    app.app_ui.takes_keys = lambda: busy[0]
+    for _ in range(4 + A.WARM_UP_FRAMES):
+        frame()
+    assert done == [0, 1, 2], "the first frames are not to be held up"
+    busy[0] = True
+    frame()
+    assert len(done) == 3
+    app.controls.resolution.physics = 2                 # its solver is another one: everything for the old one ends before
+    frame()
+    frame()
+    assert len(done) == 5 and _sizes(app) == (2, 1)
+
+
+def test_the_scene_begins_when_everything_is_prepared(start):
+    """It would jerk meanwhile. Who does something does not wait for it."""
+    app, frame = start()
+    parts = app.warming = iter([str(i) for i in range(4)])
+    assert app.opening
+    for _ in range(A.WARM_UP_FRAMES + 5):                # one step, so that there is a picture; then the parts
+        frame()
+        assert app.engine.step_count == 1
+    assert next(parts, None) is None and not app.session.playback.paused
+    frame()
+    assert app.engine.step_count == 2
+    app, frame = start()
+    frame()
+    frame()
+    app.window.held = {"g"}
+    frame()
+    assert app.engine.step_count == 2 and next(app.warming)
+
+
+def test_space_pauses_while_the_rest_is_prepared(start):
+    """It counts when it is let go soon, and the kernel that a part loads can take longer than that."""
+    app, frame = start()
+    app._fps_frames, slow = 1, []
+    app.warming = (slow.append(time.sleep(2 * Tap.SECONDS)) or "a slow one" for _ in range(3))
+    frame()
+    assert len(slow) == 1
+    for held in {ti.ui.SPACE}, set():
+        app.window.held = held
+        frame()
+    assert app.session.playback.paused
+    frame()
+    assert len(slow) == 2
 
 
 def _offered(app, kind):
@@ -166,11 +295,10 @@ def test_another_cap_starts_a_new_schedule(monkeypatch):
 
 
 @pytest.mark.parametrize("cap,wait", [(None, 1 / 120), (240.0, 1 / 240), (0.0, None), (120.0, 1 / 120)])
-def test_the_cap_limits_the_frame_rate_but_not_the_time_step(start, monkeypatch, cap, wait):
-    app, frame = start()
-    clock = Clock()
+def test_the_cap_limits_the_frame_rate_but_not_the_time_step(shared, monkeypatch, cap, wait):
+    app, clock = shared, Clock()
     monkeypatch.setattr(A, "time", clock)
-    frame()
+    app.frame()
     if cap is not None:
         app.session.set_fps_cap(cap)
     steps = []
@@ -187,11 +315,10 @@ def test_the_cap_limits_the_frame_rate_but_not_the_time_step(start, monkeypatch,
     assert clock.slept == pytest.approx([] if wait is None else [wait - 1e-3] * 2)      # the first one sets the schedule
 
 
-def test_only_the_caps_on_offer_can_be_set(start):
-    app, _ = start()
+def test_only_the_caps_on_offer_can_be_set(shared):
     with pytest.raises(ValueError, match="FPS cap"):
-        app.session.set_fps_cap(75.0)
-    assert app.controls.fps_cap == 120.0
+        shared.session.set_fps_cap(75.0)
+    assert shared.controls.fps_cap == 120.0
 
 
 @pytest.mark.parametrize("settings,offered,active", [
@@ -204,3 +331,46 @@ def test_the_caps_on_offer(start, settings, offered, active):
     rows = frame_rates(app.session)
     assert [row.label for row in rows] == offered
     assert [row.label for row in rows if row.active()] == [f"At most {active:g} FPS" if active else "No limit"]
+
+
+def _shown(app):
+    """Which of the things that only one solver has are on the cards."""
+    app.frame()
+    there = {widget.key for panel in app.app_ui.ui.panels for widget in panel.widgets}
+    return tuple(key in there for key in ("view", "gas.kind", "physics.cells"))
+
+
+@pytest.mark.parametrize("first,then", [("pm", "nbody"), ("nbody", "pm")])
+def test_everything_follows_another_solver(start, first, then):
+    app, frame = start(solver=first, glass=True)
+    mesh = first == "pm"
+    app.warming = (str(i) for i in range(1000))             # it is not through yet
+    frame()
+    assert _shown(app) == (mesh,) * 3
+    app.view.show_field = mesh
+    app.session.set_solver(then)
+    frame()
+    assert app.engine.settings.solver == first and "Getting ready" in app.session.notices.current.text
+    frame()
+    assert app.engine.settings.solver == then and app.session.notices.current.text.startswith(app.engine.solver.label)
+    assert _shown(app) == (not mesh,) * 3 and not app.view.show_field
+    assert next(app.warming) not in map(str, range(1000))   # what the new one needs, and not the rest of the old
+    for _ in range(3):
+        frame()
+    app.session.undo()
+    frame()
+    frame()
+    assert app.engine.settings.solver == first and _shown(app) == (mesh,) * 3
+
+
+def test_the_glass_belongs_to_the_mesh(start, monkeypatch):
+    app, frame = start()
+    asked = []
+    monkeypatch.setattr(app.mesh_renderer, "set_solver_mode", asked.append)
+    app.session.set_solver("nbody")
+    frame()
+    frame()
+    app.session.set_solver("pm")
+    frame()
+    frame()
+    assert asked == [False, app.engine.device.type == "cuda"]

@@ -30,7 +30,7 @@ class Turn(Protocol):
 
     def __call__(self, where: slice | torch.Tensor, centre: tuple[float, float] | torch.Tensor, vel_mult: float,
                  drift: tuple[float, float], kick: float) -> None:
-        """The arguments are those of kernels.interface.ParticleKernels.set_orbits."""
+        """The arguments are those of kernels.interface.FusedKernels.set_orbits."""
 
 
 def turn_with(particles: ParticleStore, field: Field) -> Turn:
@@ -74,8 +74,9 @@ class StrokeOrbits:
     """The particles of one brush stroke. The arrays are reordered while it lasts, by sorts and wherever escapes are deleted
     at once, so it knows them by their slots, which the ParticleStore keeps up to date."""
 
-    def __init__(self, particles: ParticleStore, vel_mult: float):
-        self.vel_mult = vel_mult
+    def __init__(self, particles: ParticleStore, vel_mult: float, drift: tuple[float, float] = (0.0, 0.0)):
+        """drift: the velocity of its disks."""
+        self.vel_mult, self.drift = vel_mult, drift
         self.fresh = False          # some of them have no speed yet
         self.ended = False          # drop it as soon as they have
         self._slots = particles.track(torch.empty(0, dtype=torch.int64, device=particles.device))
@@ -93,7 +94,7 @@ class StrokeOrbits:
         step whose kick comes next."""
         # A step changes the velocity first and the position with the new one, so its velocities belong to half a step
         # earlier. Once that does not matter, but in every step anew it would let the disk shrink by 2 % per second
-        turn(self._slots.index, self._centres, self.vel_mult, (0.0, 0.0), 0.5 * dt)
+        turn(self._slots.index, self._centres, self.vel_mult, self.drift, 0.5 * dt)
         self.fresh = False
 
 

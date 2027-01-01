@@ -26,11 +26,7 @@ def disk(count: int, world_x: float, world_y: float, world_radius: float, unifor
     if uniform:
         r = torch.sqrt(torch.rand(count, device=device)) * world_radius
     elif soft:
-        # As many at every radius up to the edge zone, and evenly fewer from there to none: the inverse of how many of
-        # them are further in. beyond: how many are further out
-        beyond = torch.rand(count, device=device) * (1.0 - 0.5 * SOFT_EDGE)
-        r = torch.where(beyond < 0.5 * SOFT_EDGE, 1.0 - torch.sqrt(2.0 * SOFT_EDGE * beyond),
-                        1.0 - 0.5 * SOFT_EDGE - beyond) * world_radius
+        r = soft_radii(torch.rand(count, device=device)) * world_radius
     else:
         r = torch.rand(count, device=device) * world_radius
     theta = torch.rand(count, device=device) * 2 * math.pi
@@ -38,6 +34,13 @@ def disk(count: int, world_x: float, world_y: float, world_radius: float, unifor
     pos[:, 0] = world_x + r * torch.cos(theta)
     pos[:, 1] = world_y + r * torch.sin(theta)
     return pos
+
+
+def soft_radii(u: torch.Tensor) -> torch.Tensor:
+    """Distances from the middle of a disk of radius 1, for random numbers from 0 to 1. As many at every one up to the edge zone,
+    and evenly fewer from there to none: the inverse of how many are further in."""
+    beyond = u * (1.0 - 0.5 * SOFT_EDGE)        # how many are further out
+    return torch.where(beyond < 0.5 * SOFT_EDGE, 1.0 - torch.sqrt(2.0 * SOFT_EDGE * beyond), 1.0 - 0.5 * SOFT_EDGE - beyond)
 
 
 def along(start: tuple[float, float], end: tuple[float, float], count: int, device: torch.device) -> torch.Tensor:
@@ -84,6 +87,20 @@ class Lattice:
         new = np.stack(np.nonzero(inside & ~offered))
         offered |= inside
         return new + [[first_row], [first_column]]
+
+    def within(self, left: float, bottom: float, right: float, top: float) -> np.ndarray:
+        """The (2, n) rows and columns of all places in a rectangle, taken before or not."""
+        height, a = ROW_HEIGHT * self.spacing, self.spacing
+        row = np.arange(max(0, int(bottom / height - 0.5)), min(self.rows, int(max(top, 0.0) / height + 1.5)))
+        column = np.arange(max(0, int(left / a - 1.0)), min(self.columns, int(max(right, 0.0) / a + 1.0)))
+        sites = np.stack(np.meshgrid(row, column, indexing="ij")).reshape(2, -1)
+        x, y = self.middles(sites)
+        return sites[:, (x >= left) & (x < right) & (y >= bottom) & (y < top)]
+
+    def middles(self, sites: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(x, y) of these places."""
+        row, column = sites
+        return (column + LATTICE_MARGIN + row % 2 / 2) * self.spacing, (row + 0.5) * ROW_HEIGHT * self.spacing
 
 
 def lattice_places(lattice: Lattice, sites: np.ndarray, particles: ParticleStore, kernels: ParticleKernels,

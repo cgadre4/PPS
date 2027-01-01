@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import torch
 
-from support import TEST_SETTINGS, WORLD_H, WORLD_W, add_all, machine_settings
+from support import TEST_SETTINGS, WORLD_H, WORLD_W, add_all, add_disk, machine_settings
 
 UW, UH = WORLD_W, WORLD_H
 
@@ -61,13 +61,13 @@ def test_pair_force_signs(make_engine, centre, solver, potential, q_left, q_righ
 def test_the_brush_paints_the_charge_it_is_told_to(make_engine, centre, charge, signs):
     eng = make_engine()
     eng.set_potential("coulomb")
-    eng.add_disk(*centre, 50.0, count=2000, charge=charge)
+    add_disk(eng, *centre, 50.0, count=2000, charge=charge)
     assert set(eng.masses[:eng.num_active].tolist()) == signs
     eng.set_potential("gravity")
-    eng.add_disk(*centre, 50.0, count=2000, charge=charge)
+    add_disk(eng, *centre, 50.0, count=2000, charge=charge)
     assert set(eng.masses[:eng.num_active].tolist()) == {1}         # elsewhere it is a mass
     with pytest.raises(ValueError, match="positive"):
-        eng.add_disk(*centre, 50.0, charge="positive")
+        add_disk(eng, *centre, 50.0, charge="positive")
 
 
 def test_a_charged_disk_blows_itself_up(make_engine):
@@ -80,7 +80,7 @@ def test_a_charged_disk_blows_itself_up(make_engine):
         eng.G = 0.0
         x, y = WORLD_W / 2, WORLD_H / 2
         eng.coulomb = 5.0
-        eng.add_disk(x, y, 150.0, count=20000, vel_mult=1.0)      # with the same thermal speed
+        add_disk(eng, x, y, 150.0, count=20000, vel_mult=1.0)      # with the same thermal speed
         eng.coulomb = coulomb
         for _ in range(60):
             eng.step(1.0 / 120.0)
@@ -93,12 +93,12 @@ def test_a_charged_disk_blows_itself_up(make_engine):
 def test_nbody_particle_cap(make_engine, centre):
     """AUDIT 2.5: brush and image spawning respect NBODY_MAX_PARTICLES; PM is not capped by it."""
     eng = make_engine(100, 'nbody')
-    eng.add_disk(*centre, 200.0, count=10**6)
+    add_disk(eng, *centre, 200.0, count=10**6)
     assert eng.num_active == TEST_SETTINGS.nbody_max_particles
     add_all(eng, np.full((5000, 2), centre[0]))
     assert eng.num_active == TEST_SETTINGS.nbody_max_particles
     pm = make_engine(100, 'pm')
-    pm.add_disk(*centre, 200.0, count=50000)
+    add_disk(pm, *centre, 200.0, count=50000)
     assert pm.num_active == 50100
 
 
@@ -138,7 +138,7 @@ def test_sorting_preserves_physics(make_engine):
     assert bool((keys[1:] >= keys[:-1]).all())
     a.step(0.01)
     b.step(0.01)
-    assert (a.pm_solver.density_grid - b.pm_solver.density_grid).abs().max() < 1e-3
+    assert (a.solver.density_grid - b.solver.density_grid).abs().max() < 1e-3
     ea = float(torch.sort(a.vel[:n].norm(dim=1))[0].sum())
     eb = float(torch.sort(b.vel[:n].norm(dim=1))[0].sum())
     assert ea == pytest.approx(eb, rel=1e-4)
@@ -150,11 +150,11 @@ def test_a_step_with_as_many_particles_as_fit(make_machine_engine):
     """100M on the desktop: every array in use to its last row, and a sort, which needs all the spare ones."""
     n = machine_settings().max_particles
     eng = make_machine_engine(n)
-    eng.sort_interval = 1
+    eng.sorting.interval = 1
     eng.precompute_kernel()
     last = eng.pos[n - 1].clone()
     for _ in range(2):
         eng.step(1e-3)
     assert eng.num_active == n == int(eng.live_count) and not torch.equal(eng.pos[n - 1], last)
-    assert float(eng.pm_solver.density_grid.sum(dtype=torch.float64)) == pytest.approx(n, rel=1e-6)
+    assert float(eng.solver.density_grid.sum(dtype=torch.float64)) == pytest.approx(n, rel=1e-6)
     assert bool(torch.isfinite(eng.vel[:n]).all())

@@ -10,6 +10,7 @@ import functools
 import gc
 import os
 import sys
+import tempfile
 from types import SimpleNamespace
 
 import pytest
@@ -26,23 +27,71 @@ import support
 
 bootstrap.init_taichi(support.machine_settings().taichi_backend)
 
-from particle_mesh.ui import image_loader
+# Nor does one read or write the settings of the user, should it start app.main()
+os.environ["PPS_USER_FILE"] = os.path.join(tempfile.gettempdir(), "pps tests", "settings.json")
+REAL_DIALOGS = support.forbid_dialogs()      # no test opens a window on the desktop
 
-# As if the user had closed the file dialog: no test opens one on the desktop
-image_loader.win32 = SimpleNamespace(ask_for_file=lambda *_: None)
+
+# The modules that need no GPU: quick.py runs them on the CPU. One that does not pass there, or is slow, has no place here
+QUICK = {"adapters", "camera", "commands", "controls", "emitters", "geometry", "glass", "imports", "layering", "menus", "params",
+         "protocols", "registry", "router", "scene_gallery", "screens", "settings", "setup_env", "start_screen", "taichi_launch",
+         "tone", "tool_table", "ui_kit", "ui_kit_gallery", "ui_kit_input", "ui_tiles", "win32"}
+
+# Those that compute many steps. That keeps the CPU busy and hardly the GPU, so they run on it in two more processes. None of
+# them measures a time or the memory, or has the mesh of this machine, which takes gigabytes
+STEPS_APART = (
+    {"conservation", "exposure", "gas", "scene_table", "scenes", "tool_uses"},
+    {"color_modes", "footprint", "force_tools", "indexed_image", "kernels", "particle_pass", "physics", "physics_units", "pins",
+     "potential_stability", "step_guard", "step_paths", "strokes"})
+STEPS = set.union(*STEPS_APART)
+# These measure whether the GPU is still busy. They come first, and no other process uses it before they are through
+UNDISTURBED = "no_waits"
 
 
-def pytest_collection_modifyitems(items):
-    items.sort(key=lambda item: hasattr(item.module, "BESIDE"))
+def _some_tests_run_aside(config):
+    """Whether QUICK and STEPS run in processes of their own, beside the others (test_quick.py): in a run of everything on a
+    machine with a GPU. Whoever asks for a marker, a word or a file gets just that, here."""
+    return (support.DEVICE.type != "cpu" and config.option.markexpr == "not actions" and not config.option.keyword
+            and config.args_source is not pytest.Config.ArgsSource.ARGS)
+
+
+@pytest.hookimpl(tryfirst=True)                 # the markers have to be there when -m looks for them
+def pytest_collection_modifyitems(config, items):
+    aside, kept, left_out = _some_tests_run_aside(config), [], []
+    for item in items:
+        name = item.module.__name__.removeprefix("test_")
+        if name in QUICK:
+            item.add_marker(pytest.mark.quick)
+        (left_out if (aside if name in QUICK | STEPS else name == "quick" and not aside) else kept).append(item)
+    if left_out:
+        config.hook.pytest_deselected(items=left_out)
+    items[:] = sorted(kept, key=lambda item: (hasattr(item.module, "BESIDE"), item.module.__name__ != f"test_{UNDISTURBED}"))
 
 
 def pytest_collection_finish(session):
     if not session.config.option.collectonly:
         for module in {item.module for item in session.items}:
-            for process in getattr(module, "BESIDE", ()):
+            for process in getattr(module, "AT_ONCE", ()):
                 process.start()
         gc.collect()
         gc.freeze()             # what is imported stays: no collection has to look at it again, which took 0.1 s each
+
+
+def pytest_runtest_setup(item):
+    """Start the processes of the modules, now that UNDISTURBED is through."""
+    if item.module.__name__ != f"test_{UNDISTURBED}":
+        for module in {other.module for other in item.session.items if hasattr(other.module, "BESIDE")}:
+            for process in module.BESIDE:
+                process.start()
+
+
+def pytest_terminal_summary(terminalreporter):
+    """What the tests said that ran aside."""
+    module = sys.modules.get("test_quick")
+    if module is not None and all(process.started for process in module.BESIDE):
+        terminalreporter.write_line(f"The quick tests, on the CPU: {module.last_line(module.QUICK)}")
+        for process in module.STEPS:
+            terminalreporter.write_line(f"Those of many steps: {module.last_line(process)}")
 
 
 @pytest.fixture

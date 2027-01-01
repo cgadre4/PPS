@@ -11,7 +11,9 @@ from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.kit import icons
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.widgets.sliders import Slider
+from particle_mesh.ui.menus import MORE_MENU
 from particle_mesh.ui.notices import Notices
+from particle_mesh.ui.screens.parts import menu_rows
 from support import choose_force, make_session
 
 
@@ -31,6 +33,10 @@ def test_a_parameter_as_a_value(session, key):
     value.set(value.parse(f"{spec.high * 10:g}"))
     assert session.param(key) == spec.high
     assert Slider(key, Rect(0, 0, 200, 44), value).tip().title == spec.label
+    value.grabbed()
+    assert session.changing == key
+    value.released()
+    assert session.changing is None
 
 
 def test_the_spin_is_heat_where_nothing_turns(session):
@@ -67,8 +73,17 @@ def test_a_parameter_that_does_nothing_says_why(session):
     session.controls.tool = "paint"
     assert idle() == {"spawn_density", "spawn_rate"}
     assert ParamValue(session, "spawn_rate").help.startswith("Lennard-Jones particles are laid as a crystal")
-    session.controls.tool = "picture"                       # which has its density with every force
-    assert idle() == set()
+    session.controls.tool = "picture"                       # is laid as a crystal, too
+    assert idle() == {"spawn_density", "spawn_rate"}
+
+
+def test_a_row_that_says_what_it_does_next_has_no_tick(session):
+    """A tick at "Hide the panels" says that they are hidden."""
+    row, = (row for row in menu_rows(session, MORE_MENU) if row.id == "toggle_panel")
+    assert (row.label, row.active()) == ("Hide the panels", False)
+    row.run()
+    assert (row.label, row.active()) == ("Show the panels", False)
+    assert any(row.active() for row in menu_rows(session, MORE_MENU)), "the frame rate has one"
 
 
 def test_the_buttons_say_what_the_next_press_does(session):

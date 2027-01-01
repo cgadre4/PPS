@@ -6,7 +6,7 @@ from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import KeyPress, Tip, Touch
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.model import Action
-from particle_mesh.ui.kit.widgets.base import Ctx, Widget
+from particle_mesh.ui.kit.widgets.base import Ctx, Glide, Widget
 
 
 class Pressable(Widget):
@@ -105,6 +105,26 @@ class IconButton(Pressable):
         c.icon(*self.rect.centre, self.action.icon, self.icon_size, color)
 
 
+class Sign(IconButton):
+    """A small IconButton that is only there while its action is active."""
+
+    def _shows(self) -> bool:
+        return self.action.active()
+
+    def hit(self, x: float, y: float) -> bool:
+        return self._shows() and super().hit(x, y)
+
+    def enabled(self) -> bool:
+        return self._shows()
+
+    def _face(self) -> tuple[T.Color | None, T.Color]:
+        return T.FILL_3 if self.pressed else T.FILL_2 if self.hover else None, T.TEXT if self.hover else T.TEXT_3
+
+    def draw(self, c: Ctx) -> None:
+        if self._shows():
+            super().draw(c)
+
+
 class ToolButton(IconButton):
     """An IconButton with its number key in the corner."""
 
@@ -131,6 +151,16 @@ class Toggle(Pressable):
     """A label and a switch; the whole row is the target."""
     labelled = True
 
+    def __init__(self, *args, **options):
+        super().__init__(*args, **options)
+        self._knob = Glide()
+
+    def glide(self, seconds: float | None) -> bool:
+        return self._knob.follow((24.0 if self.action.active() else 10.0,), seconds)
+
+    def state(self) -> Hashable:
+        return super().state(), self._knob.at
+
     def focus_shape(self) -> tuple[Rect, float]:
         return self.rect.inset(-6, 0), T.R_CTRL
 
@@ -143,20 +173,23 @@ class Toggle(Pressable):
             track = T.ACCENT_HOVER if lit else T.ACCENT
         else:
             track = T.TEXT_OFF if active else T.FILL_3 if on and lit else T.TRACK if on else T.FILL_2
-        left = x + w - 34
+        if not self._knob.at:
+            self.glide(None)
+        left, (knob,) = x + w - 34, self._knob.at
         c.fill(Rect(left, cy - 10, 34, 20), track, 10)
-        c.circle(left + (24 if active else 10), cy + .4, 8, T.SHADE)
-        c.circle(left + (24 if active else 10), cy, 7.5, T.KNOB if on else T.KNOB_OFF)
+        c.circle(left + knob, cy + .4, 8, T.SHADE)
+        c.circle(left + knob, cy, 7.5, T.KNOB if on else T.KNOB_OFF)
 
 
 class SectionHeader(Widget):
     """The title of a section of a panel. A press folds or unfolds it: the panel is laid out again (Panel.is_open)."""
     interactive = True
 
-    def __init__(self, key: str, rect: Rect, title: str, note: str | Callable[[], str] = ""):
-        """note: a few words at the right end, such as the state of what is folded away."""
+    def __init__(self, key: str, rect: Rect, title: str, note: str | Callable[[], str] = "", taken: float = 0.0):
+        """note: a few words at the right end, such as the state of what is folded away. taken: so much room after the
+        title is for another widget."""
         super().__init__(key, rect)
-        self.title, self.note = title, note
+        self.title, self.note, self.taken = title, note, taken
 
     def _note(self) -> str:
         return self.note() if callable(self.note) else self.note
@@ -171,7 +204,7 @@ class SectionHeader(Widget):
         x, y, w, h = self.rect
         cy, note, lit = y + h / 2, self._note(), self.hover or self.pressed
         n = c.text(x + w - 24, cy, note, "label", T.TEXT_3, "r", room=w / 2) if note else 0
-        c.text(x, cy, self.title, "strong", T.TEXT, room=w - n - 34)
+        c.text(x, cy, self.title, "strong", T.TEXT, room=w - n - 34 - self.taken)
         icon = "chevron" if self.panel.is_open(self.key) else "chevron-right"
         c.icon(x + w - 8, cy, icon, 16, T.TEXT if lit else T.TEXT_3, 2)
 

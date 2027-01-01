@@ -11,7 +11,7 @@ from particle_mesh.kernels.interface import LJ_CORE
 from particle_mesh.physics.nbody_solver import own_tile_count
 from particle_mesh.physics.potentials import Crowding
 from particle_mesh.physics.registry import POTENTIALS
-from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, dense_disk, force_params
+from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_disk, dense_disk, force_params
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2
@@ -25,10 +25,10 @@ def _scene(make_engine, name, potential):
         eng = make_engine(TEST_SETTINGS.initial_particles)
     else:
         eng = make_engine(6000 if name == "nbody" else 0, "nbody" if name == "nbody" else "pm")
-    eng.sort_interval = TEST_SETTINGS.sort_interval
+    eng.sorting.interval = TEST_SETTINGS.sort_interval
     eng.set_potential(potential)
     if name == "brush":
-        eng.add_disk(CX, CY, BRUSH_RADIUS, count=BRUSH_COUNT, vel_mult=1.0)
+        add_disk(eng, CX, CY, BRUSH_RADIUS, count=BRUSH_COUNT, vel_mult=1.0)
     elif name == "disk":
         dense_disk(eng, CX, CY, BRUSH_RADIUS, BRUSH_COUNT)
     return eng
@@ -69,7 +69,7 @@ def test_epsilon_scales_the_force_without_a_kernel_rebuild(make_engine, solver):
     eng = make_engine(2000, solver)
     eng.set_potential("lennard_jones")
     start = eng.pos[:2000].clone()
-    version = eng.pm_solver.kernel_version if solver == "pm" else None
+    version = eng.solver.kernel_version if solver == "pm" else None
     accelerations = []
     for epsilon in (1000.0, 2000.0):
         eng.epsilon = epsilon
@@ -80,7 +80,7 @@ def test_epsilon_scales_the_force_without_a_kernel_rebuild(make_engine, solver):
         accelerations.append(eng.vel[:2000].clone())
     assert torch.allclose(accelerations[1], 2.0 * accelerations[0], rtol=1e-3,
                           atol=1e-4 * float(accelerations[0].abs().max()))
-    assert solver == "nbody" or eng.pm_solver.kernel_version == version
+    assert solver == "nbody" or eng.solver.kernel_version == version
 
 
 # ---- the crowding
@@ -165,10 +165,10 @@ def test_painting_after_erasing_everything(make_engine, solver, start, count, so
     eng = make_engine(start, solver)
     eng.set_potential("lennard_jones")
     eng.step(DT)
-    eng.remove_particles(CX, CY, 2.0 * WORLD_W)
-    eng.sort_interval = int(sort)
+    eng.editor.remove_particles(CX, CY, 2.0 * WORLD_W)
+    eng.sorting.interval = int(sort)
     eng.step(DT)
-    eng.sort_interval = 0
+    eng.sorting.interval = 0
     assert _held(eng) == 1.0
     assert paint(eng) == pytest.approx(expected, rel=0.02)
 
@@ -179,7 +179,7 @@ def test_a_sigma_drag_measures_the_scene_again(make_engine):
 
     def step():
         eng.step(1e-6)
-        return _held(eng), torch.stack(eng._field_at(slice(0, eng.num_active)))
+        return _held(eng), torch.stack(eng.solver.field_at(eng.particles, slice(0, eng.num_active)))
     held, force = step()
     for sigma in (200.0, 40.0):
         eng.sigma = sigma

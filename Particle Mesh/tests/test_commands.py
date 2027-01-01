@@ -35,7 +35,8 @@ BOTH = pytest.mark.parametrize("session", ["pm", "nbody"], indirect=True)
 # ---- the tables
 
 # Commands whose keys GGUI does not know. Without the window hook they have their widgets
-HOOK_ONLY = {*(f"tool.{key}" for key in tools.TOOLS), "ui_scale.larger", "ui_scale.smaller", "ui_scale.reset"}
+HOOK_ONLY = {*(f"tool.{key}" for key in tools.TOOLS), "ui_scale.larger", "ui_scale.smaller", "ui_scale.reset",
+             "picture.scene", "picture.window"}
 
 
 def test_every_command_is_complete():
@@ -68,7 +69,7 @@ def test_keys_that_are_held_run_a_command_once():
 
 def test_the_help_lists_everything_once():
     groups = keymap.help_groups()
-    assert list(groups) == ["Mouse", "Tools", "Time", "Edit", "View", "Program"] and groups["Mouse"] == list(GESTURES)
+    assert list(groups) == ["Mouse", "Time", "Tools", "Edit", "File", "View", "Program"] and groups["Mouse"] == list(GESTURES)
     assert ("Esc", "Cancel or close") in groups["Program"] and ("Ctrl+Q", "Quit") in groups["Program"]
     assert ("F1, H, ?", "Keys and mouse") in groups["Program"] and ("1", "Paint") in groups["Tools"]
     lines = [line for rows in groups.values() for line in rows]
@@ -101,9 +102,9 @@ def test_every_command_does_or_says_something(session):
         was_on = command.active is not None and command.active(session)
         before = _state(session)
         commands.run(session, id_)
-        if session._extent is not None:                 # of "fit", which speaks up once it knows where to go
-            session._extent.wait()
-            session.move_camera(0.0)
+        if session.sight._extent is not None:                 # of "fit", which speaks up once it knows where to go
+            session.sight._extent.wait()
+            session.sight.move(0.0)
         assert was_on or _state(session) != before, id_
         assert command.active is None or type(command.active(session)) is bool, id_
         session.notices._kept.clear()
@@ -153,7 +154,7 @@ def test_the_size_of_the_interface_goes_in_steps_of_ten_percent():
     for id_, scale in (("larger", 1.0), ("larger", 1.1), ("smaller", 1.0), ("smaller", 0.9), ("smaller", 0.8), ("smaller", 0.75)):
         commands.run(session, f"ui_scale.{id_}")
         assert controls.ui_scale == pytest.approx(scale)
-        assert f"{scale:.0%}" in session.notices.current.text and f"UI_SCALE to {scale:g} in" in session.notices.current.text
+        assert session.notices.current.text == f"Interface size: {scale:.0%}"
     commands.run(session, "ui_scale.smaller")
     assert session.notices.current.text.endswith("it is as small as it can be") and controls.ui_scale == 0.75
     commands.run(session, "ui_scale.reset")
@@ -183,7 +184,7 @@ def test_a_smaller_size_is_seen_at_once():
 
 
 def test_undo_says_if_it_is_turned_off():
-    for memory, why in ((100.0, "nothing to undo"), (0.0, "turned off by UNDO_MEMORY_MB")):
+    for memory, why in ((100.0, "nothing to undo"), (0.0, "turned off in the configuration file")):
         session = make_session(FakeEngine(), settings=dataclasses.replace(TEST_SETTINGS, undo_memory_mb=memory))
         commands.run(session, "undo")
         assert why in session.notices.current.text and why in CommandAction(session, "undo").help.replace("Nothing", "nothing")

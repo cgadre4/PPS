@@ -4,17 +4,21 @@ everything a user can do, checking after every frame that nothing crashed and th
 run in a process of its own: GGUI allows one window per process).
 
     uv run python tests/headless_actions.py <pm|nbody> [--particles N] [--walk N] [--seed N]
-                                                          [--only tour|walk] [--size WxH] [--torch-kernels]
+                                                          [--only PART] [--size WxH] [--torch-kernels]
                                                           [--visible] [--quick]
 
-Three parts:
+The parts:
   the tables    every command by its key and by its widget, every row of the menus, every slider at both of its ends, typed and
                 reset
   the scenes    what takes more than one press: drags, strokes, limits of the camera, meshes, a full and an empty world
+  the grid      every tool with each of its choices at three places and while paused, every scene with three numbers of
+                particles, and a tour of every card, menu and tool and of the help with the smallest and the largest interface
   the walk      --walk (1500) actions at random, the same ones for the same --seed
 
---only walk leaves out all but the walk. --only tour: only every card, every menu, the help and every tool, which is one of the
-scenes, too, where it is made with the smallest and the largest interface. --size: of the window, instead of the machine's.
+After every table and scene all of it is undone, as far as that goes, and done again.
+
+--only tables scenes, for example, leaves out the others. --only tour: the tour with the usual interface, which suits another
+--size of the window than the machine's.
 
 --torch-kernels uses the kernels of the Intel GPUs; with PPS_PROFILE=xpu this is the laptop's way through the program.
 --visible opens a real window and presents every frame (window.show()); otherwise the window is offscreen. --quick runs fewer
@@ -34,6 +38,7 @@ import math
 import os
 import random
 import sys
+import tempfile
 import time
 import traceback
 
@@ -46,7 +51,7 @@ parser.add_argument("solver", choices=["pm", "nbody"])
 parser.add_argument("--particles", type=int, default=None)
 parser.add_argument("--walk", type=int, default=1500, help="actions of the random walk")
 parser.add_argument("--seed", type=int, default=1, help="of the random walk")
-parser.add_argument("--only", choices=["tour", "walk"], help="this part, instead of all")
+parser.add_argument("--only", choices=["tables", "scenes", "grid", "walk", "tour"], nargs="+", help="these parts, instead of all")
 parser.add_argument("--size", type=lambda text: tuple(map(int, text.split("x"))), help="of the window, as 1280x720")
 parser.add_argument("--torch-kernels", action="store_true")
 parser.add_argument("--visible", action="store_true")
@@ -62,20 +67,25 @@ bootstrap.init_taichi(load_settings().taichi_backend)
 import numpy as np
 import taichi as ti
 import torch
+from PIL import Image
 
 from _offscreen import SCENE, OffscreenWindow
 from fakes import FakeHook, place_of
 from particle_mesh.app import build_app
 from particle_mesh.geometry import RENDER_MULTIPLIERS
-from particle_mesh.kernels.interface import PARKED
+from particle_mesh.kernels.interface import NO_FORCE, PARKED
 from particle_mesh.physics import registry
+from particle_mesh.physics.emitters import SHAPES
+from particle_mesh.physics.force_tools import FORCE_TOOLS
 from particle_mesh.physics.kernel_build import STAGES
+from particle_mesh.physics.scene_table import SCENES, count_for, counts_on_offer
 from particle_mesh.render.ui_tiles import TILE, UiTiles
-from particle_mesh.ui import app_ui, commands
+from particle_mesh.ui import commands, paint_schedule, store
 from particle_mesh.ui.adapters import ParamValue
+from particle_mesh.ui.app_ui import PAGES
 from particle_mesh.ui.canvas_layer import RING_COLORS
 from particle_mesh.ui.commands import COMMANDS
-from particle_mesh.ui.image_loader import ImageLoader
+from particle_mesh.ui.dialogs import Dialogs
 from particle_mesh.ui.input import GGUI_KEYS, InputReader
 from particle_mesh.ui.keymap import KEYMAP
 from particle_mesh.ui.kit.events import KeyPress
@@ -83,11 +93,14 @@ from particle_mesh.ui.kit.popovers import TOASTS
 from particle_mesh.ui.kit.tokens import Motion
 from particle_mesh.ui.kit.widgets.buttons import SectionHeader
 from particle_mesh.ui.kit.widgets.sliders import Dial
-from particle_mesh.ui.menus import EDIT_MENU, MORE_MENU, PICTURE_MENU, SCENE_MENU
-from particle_mesh.ui.pictures import Pictures
+from particle_mesh.ui.menus import EDIT_MENU, MORE_MENU, PICTURE_MENU
+from particle_mesh.ui.router import Tap
+from particle_mesh.ui.screens.gallery import count_choices
 from particle_mesh.ui.session import QUIT_SECONDS
-from particle_mesh.ui.tools import TOOLS
-from support import NO_WIDGET, lit_fraction, machine_settings
+from particle_mesh.ui.tools import CHARGES, TOOLS
+from support import NO_WIDGET, forbid_dialogs, lit_fraction, machine_settings
+
+forbid_dialogs()
 
 
 class _Interface:
@@ -112,14 +125,26 @@ if ARGS.size:
 if ARGS.torch_kernels:
     SETTINGS = dataclasses.replace(SETTINGS, kernel_backend="torch")
 PM = ARGS.solver == "pm"
+PUSHERS = [key for key in TOOLS if key in FORCE_TOOLS]
 RNG = random.Random(ARGS.seed)
 
 
 # ====================================================================== the harness
 
-APP = build_app(SETTINGS, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible, read_back=False))
+FOLDER = tempfile.TemporaryDirectory(prefix="pps_actions_", ignore_cleanup_errors=True)     # for the files of this run
+SAVED, PHOTOS = os.path.join(FOLDER.name, "scene.npz"), os.path.join(FOLDER.name, "pictures")
+
+
+def _file_for(owner, title, kind, patterns):
+    """What a user would choose: nobody is there. No picture, and the scene that has been saved."""
+    return SAVED if patterns == store.PATTERNS and os.path.exists(SAVED) else None
+
+
+DIALOGS = Dialogs(open=_file_for, save=lambda *_: SAVED)
+APP = build_app(SETTINGS, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible, read_back=False),
+                dialogs=DIALOGS, pictures_folder=PHOTOS)
 ENG, CAM, WIN, SESSION, VIEW = APP.engine, APP.camera, APP.window, APP.session, APP.view
-SESSION.pictures = Pictures(ImageLoader(ask=lambda owner: None))        # nobody is there to answer the file dialog
+assert SESSION.pictures.loader.dialogs is SESSION.store.dialogs is DIALOGS and APP.memory is None     # nothing of the user's
 HOOK = FakeHook()
 APP.reader = InputReader(WIN, CAM.width, CAM.height, HOOK)
 
@@ -165,8 +190,8 @@ def _sync_sections():
                 if ms > 200:
                     print(f"SLOW {name} {ms:.0f} ms n={ENG.num_active} zoom={CAM.zoom:.4g}", file=sys.stderr, flush=True)
         setattr(obj, name, timed)
-    for obj, name in ((ENG, "step"), (ENG, "add_disk"), (ENG, "remove_particles"), (APP.mesh_renderer, "render_particles"),
-                      (UI, "draw")):
+    for obj, name in ((ENG, "step"), (ENG.editor, "spawn"), (ENG.editor, "remove_particles"),
+                      (APP.mesh_renderer, "render_particles"), (UI, "draw")):
         wrap(obj, name)
 
 
@@ -178,7 +203,7 @@ LEAVE_WITHIN = 6                    # steps
 COMPARE_EVERY = 50                  # frames between two comparisons of the tiles with the cards, each of which takes a while
 COMPARED = 0                        # the frame of the last one
 BUTTONS = {LMB, RMB, MMB}
-STATS = {"steps": 0, "frames": 0, "presses": 0, "slides": 0, "compared": 0, "max_active": 0,
+STATS = {"steps": 0, "frames": 0, "presses": 0, "slow_taps": 0, "slides": 0, "compared": 0, "ways_back": 0, "max_active": 0,
          "min_zoom": CAM.zoom, "max_zoom": CAM.zoom, "seconds_of": {}}
 T0 = time.perf_counter()
 
@@ -210,12 +235,12 @@ def _beyond(rect, window):
 
 def _wrong_tiles():
     """The layers whose tiles, which the window draws, are not what the kit has painted. None: something is on its way."""
-    tiles, cards, wrong = APP.interface, UI.ui._cards, []
+    tiles, cards, wrong = APP.interface, UI.ui.cards.surface, []
     if not cards.told or any(card.dirty for card in cards.panels):
         return None
     if not np.array_equal(tiles.image()[:tiles.height, :tiles.width], cards._packed):
         wrong.append("cards")
-    for layer in UI.ui.floating.layers:
+    for layer in (UI.ui.cards.bare, *UI.ui.floating.layers):
         place, image = tiles._layers.get(layer.name), layer._surface
         if place and image and layer._painted and layer._told:
             x0, y0, x1, y1 = place.box
@@ -230,12 +255,15 @@ def _check_cards():
     global COMPARED
     ui = UI.ui
     floating = [card for layer in ui.floating.layers if layer.open for card in layer.panels]
-    problems = [f"the card {card.name!r} is not all on the screen: {card.rect}" for card in (*ui.panels, *floating)
+    problems = [f"the card {card.name!r} is not all on the screen: {card.rect}" for card in (*ui.cards.live, *floating)
                 if card.visible and _beyond(card.rect, ui.window)]
     if len(ui.floating.messages) > TOASTS:
         problems.append(f"{len(ui.floating.messages)} messages at once")
-    if APP.router.owner is not None and not BUTTONS & WIN.held:
-        problems.append("a layer still has the drag, but no button is down")
+    if not BUTTONS & WIN.held:
+        if APP.router.owner is not None:
+            problems.append("a layer still has the drag, but no button is down")
+        if ENG.tool_force != NO_FORCE:
+            problems.append("a tool still pulls, but no button is down")
     if STATS["frames"] >= COMPARED + COMPARE_EVERY and isinstance(APP.interface, UiTiles):
         wrong = _wrong_tiles()
         if wrong is not None:
@@ -262,7 +290,7 @@ def check(label):
             problems.append("non-finite positions")
         if not finite_vel:
             problems.append("non-finite velocities")
-        if not (_all_leave(inside) if ENG.solver_type == "nbody" else at_home):
+        if not (_all_leave(inside) if not ENG.solver.has_field else at_home):
             problems.append("particle outside the mesh (open boundary)")
         if dead != counted:
             problems.append(f"{dead} parked particles, but {counted} counted")
@@ -318,10 +346,14 @@ def step(label, frames=1, held=(), cursor=None, to=None, wheel=0.0, keys=(), tex
 # ---- widgets
 
 def tap(label, *keys):
-    """Press keys for a frame: names of GGUI, or KeyPress for those that it does not know."""
-    presses = [key for key in keys if isinstance(key, KeyPress)]
+    """Press keys for a frame: names of GGUI, or KeyPress for those that it does not know. Space once more if the frame and its
+    checks took so long, beside other processes, that the app rightly saw a hold and no tap."""
+    presses, paused, began = [key for key in keys if isinstance(key, KeyPress)], SESSION.playback.paused, time.perf_counter()
     step(label, held={key for key in keys if not isinstance(key, KeyPress)}, keys=presses)
     release()
+    if keys == (SPACE,) and SESSION.playback.paused == paused and time.perf_counter() - began >= Tap.SECONDS:
+        STATS["slow_taps"] += 1
+        tap(label, *keys)
 
 
 def _click(label, at, double=False):
@@ -342,10 +374,13 @@ def _close_what_is_open():
     expect(not UI.takes_keys(), "Esc did not close what was open")
 
 
-# Which button opens the menu that has rows with these beginnings
-MENUS = {"scene.": "scene", "image.": "options.menu", "fps_cap.": "more", "ui_scale.": "more", "reset_view": "more",
-         "quit": "more"}
+# Which button opens the menu that has rows with these beginnings, or the gallery
+MENUS = {"scene.": "scene", "count.": "scene", "image.": "options.menu", "fps_cap.": "more", "ui_scale.": "more",
+         "reset_view": "more", "quit": "more", "settings.reset": "more", "save": "more", "open": "more", "picture.": "more"}
 IN_THE_MENU_OF_A_SMALL_WINDOW = "clear", "restart"
+# What does not need the card of the settings, so that the walk goes on without it for a while
+ON_TOP = "toggle_settings", "undo", "redo", "clear", "play_pause", "single_step", "help", "fit", "brush_radius", "spawn_density"
+MENU_ROWS = "scene", "image", "fps_cap", "ui_scale", "save", "save_as", "open", "picture", "quit", "reset_view"
 
 
 def _settle(name):
@@ -365,13 +400,13 @@ def _settle(name):
 def _wait_for_another_size():
     """Cards of another size are painted a little at a time (interface_sizes). Here all of it in one frame, or the walk would
     be longer."""
-    usual, app_ui.BUDGET, app_ui.ROOM = (app_ui.BUDGET, app_ui.ROOM), math.inf, math.inf
+    usual, paint_schedule.BUDGET, paint_schedule.ROOM = (paint_schedule.BUDGET, paint_schedule.ROOM), math.inf, math.inf
     for _ in range(8):
         if APP.app_ui.scale == APP.controls.ui_scale:
             break
         _close_what_is_open()
         release()
-    app_ui.BUDGET, app_ui.ROOM = usual
+    paint_schedule.BUDGET, paint_schedule.ROOM = usual
     expect(APP.app_ui.scale == APP.controls.ui_scale, "the cards do not get their new size")
 
 
@@ -381,6 +416,14 @@ def _open(label, name):
         _click(label, found[1])
 
 
+def _tool_for(name):
+    """The tool that has this command or parameter among its settings, the present one if it does. None: there is none, or
+    not with the present force."""
+    def has(tool):
+        return tool.enabled(SESSION) and (name in tool.params or any(name in group for group in tool.choices))
+    return next(filter(has, (TOOLS[APP.controls.tool], *TOOLS.values())), None)
+
+
 def _reach(name):
     """The place of the widget that runs this command or sets this parameter, after opening whatever it is on. None: it
     belongs to something else than what is chosen now."""
@@ -388,14 +431,19 @@ def _reach(name):
     _close_what_is_open()
     if not APP.controls.ui_open and name != "toggle_panel":
         tap("show the panels", 'm')
+    if name == "toggle_panel" and APP.controls.ui_open:         # the button is only there while they are hidden
+        _open("open the menu more", "more")
+        return place_of(UI, name)
+    if not APP.controls.settings_open and name not in ON_TOP and name.partition(".")[0] not in ("tool", *MENU_ROWS):
+        _open("show the settings", "toggle_settings")
     if "details" in UI._parts.opened and name != "status":      # that card lies over others, and has lines of the same names
         _open("close the numbers", "status")
-    if name in ("picture_size", "image.browse") or name.startswith("image."):
+    if name.startswith("image."):
         if APP.controls.tool != "picture":
             press("picture", "tool.picture")
         if name == "image.browse" and (found := place_of(UI, name)):       # it has a button, too, where there is room
             return found
-    button = next((button for start, button in MENUS.items() if name.startswith(start)), None)
+    button = next((button for start, button in MENUS.items() if name.startswith(start) and name != "scene.gallery"), None)
     if name in IN_THE_MENU_OF_A_SMALL_WINDOW and place_of(UI, name) is None:
         button = "more"
     if button:
@@ -405,9 +453,14 @@ def _reach(name):
         return found
     for section in list(UI.inspector.folded):                   # the walk folds them
         _open(f"unfold {section}", section)
-    if name == "spawn_mode" or name.startswith("charge.") or (name in SETTINGS.params and name != "picture_size"):
-        if APP.controls.tool != "paint" and place_of(UI, name) is None:
-            press("paint", "tool.paint")
+    if tool := _tool_for(name):
+        if name == "brush_angle":                       # only for what is not round, which a crystal and a nozzle always are
+            if ENG.potential.crowded:
+                return None
+            press("a shape with an angle", "tool.paint", "shape.line")
+            tool = TOOLS["paint"]
+        if APP.controls.tool != tool.key:
+            press(tool.key, f"tool.{tool.key}")
         if place_of(UI, name) is None and UI.options.has_more and not UI.options.card.visible:
             _open("more settings of the tool", "options.more")
     return place_of(UI, name)
@@ -422,16 +475,23 @@ def _until_the_force_acts(label):
     """Another force waits for its field (Session._with_force). When it acts, the settings get other rows, and what is below
     them moves."""
     for _ in range(STAGES):
-        if SESSION._change is not None:
+        if SESSION.pending.waits:
             step(label)
-    expect(SESSION._change is None, f"{label}: the force that was chosen does not act")
+    expect(not SESSION.pending.waits, f"{label}: the force that was chosen does not act")
+
+
+def _possible(name):
+    return name not in COMMANDS or COMMANDS[name].enabled(SESSION)
 
 
 def press(label, *command_ids, frames=1):
     """Click the widgets of these commands, one after the other, and go on for some frames."""
     for id_ in command_ids:
+        possible = _possible(id_)
         _until_the_force_acts(label)
         found = _aim(id_)
+        if possible and not _possible(id_):             # as the colours of another palette are not, where charges have theirs
+            continue
         if found is None:
             expect(False, f"{label}: there is no widget for {id_}")
             continue
@@ -453,6 +513,40 @@ def press(label, *command_ids, frames=1):
         step(label, frames - 1)
 
 
+def _slide(label, key, value, widget):
+    scale = 1.0 / UI.ui.window.w, 1.0 / UI.ui.window.h
+
+    def at(x, y, panel=widget.panel, scale=scale):
+        """A place of the widget's card for the cursor."""
+        return (panel.rect.x + x) * scale[0], 1.0 - (panel.rect.y - panel.scroll + y) * scale[1]
+    if isinstance(widget, Dial):
+        (x, y), r = widget.rect.centre, widget.rect.w / 2 - 4
+        if value == "default":
+            for _ in range(5):      # if the frames took too long for a double click, it was two clicks
+                _click(f"{label}: {key}", at(x, y - r / 2), double=True)
+                if math.isclose(widget.value.get(), widget.value.default):
+                    break
+                time.sleep(1.2 * Motion.DOUBLE_CLICK)       # or the next click would belong to the last one
+        else:                       # almost to the right, from above or from below
+            side = -1.0 if value == "min" else 1.0
+            step(f"{label}: {key} {value}", 2, held={LMB}, cursor=at(x, y + side * r), to=at(x + r, y + side * 0.06 * r))
+            release()
+    elif value in ("min", "max"):
+        left, width, middle = widget.track()
+        start, end = (left, left - 40.0) if value == "min" else (left + width - 1.0, left + width + 40.0)
+        release(at(start, middle))
+        step(f"{label}: {key} {value}", 2, held={LMB}, cursor=at(start, middle), to=at(end, middle))
+        release()
+    elif value == "default" and _double_click(f"{label}: {key} default", widget, at):
+        pass
+    else:
+        number = widget.value.default if value == "default" else value
+        time.sleep(max(0.0, _last_typed.get(key, 0.0) + 1.2 * Motion.DOUBLE_CLICK - time.perf_counter()))
+        _click(f"{label}: the number of {key}", at(*widget.number_box().centre))
+        _last_typed[key] = time.perf_counter()
+        step(f"{label}: {key} {number}", text=repr(float(number)), keys=[KeyPress("enter")])
+
+
 def slide(label, frames=1, **values):
     """Set parameters by their sliders. A value is "min" or "max": the knob is dragged there and beyond; "default": a double
     click; or a number, which is typed. Returns whether all of them could be found."""
@@ -464,34 +558,9 @@ def slide(label, frames=1, **values):
             continue
         STATS["slides"] += 1
         SET.add(key)
-        widget, _ = found
-        scale = 1.0 / UI.ui.window.w, 1.0 / UI.ui.window.h
-
-        def at(x, y, panel=widget.panel, scale=scale):
-            """A place of the widget's card for the cursor."""
-            return (panel.rect.x + x) * scale[0], 1.0 - (panel.rect.y - panel.scroll + y) * scale[1]
-        if isinstance(widget, Dial):
-            (x, y), r = widget.rect.centre, widget.rect.w / 2 - 4
-            if value == "default":
-                _click(f"{label}: {key}", at(x, y - r / 2), double=True)
-            else:                       # almost to the right, from above or from below
-                side = -1.0 if value == "min" else 1.0
-                step(f"{label}: {key} {value}", 2, held={LMB}, cursor=at(x, y + side * r), to=at(x + r, y + side * 0.06 * r))
-                release()
-        elif value in ("min", "max"):
-            left, width, middle = widget.track()
-            start, end = (left, left - 40.0) if value == "min" else (left + width - 1.0, left + width + 40.0)
-            release(at(start, middle))
-            step(f"{label}: {key} {value}", 2, held={LMB}, cursor=at(start, middle), to=at(end, middle))
-            release()
-        elif value == "default" and _double_click(f"{label}: {key} default", widget, at):
-            pass
-        else:
-            number = widget.value.default if value == "default" else value
-            time.sleep(max(0.0, _last_typed.get(key, 0.0) + 1.2 * Motion.DOUBLE_CLICK - time.perf_counter()))
-            _click(f"{label}: the number of {key}", at(*widget.number_box().centre))
-            _last_typed[key] = time.perf_counter()
-            step(f"{label}: {key} {number}", text=repr(float(number)), keys=[KeyPress("enter")])
+        _slide(label, key, value, found[0])
+        if (now := place_of(UI, key)) and now[1] != found[1]:
+            _slide(label, key, value, now[0])           # a note has come or gone above it, just then
     if frames > 1:
         step(label, frames - 1)
     return known
@@ -516,7 +585,7 @@ def look(label, lit=True):
     WIN.read_back = not ARGS.visible
     was_open = APP.controls.ui_open
     APP.controls.ui_open = False                    # the cards are light enough, and so is the ring
-    step(label, cursor=panel() if APP.controls.help_open else (0.5, 0.0))
+    step(label, cursor=panel() if APP.controls.page else (0.5, 0.0))
     APP.controls.ui_open = was_open
     UI.hit(0.0, 0.0)                                # they come back
     WIN.read_back = False
@@ -567,10 +636,11 @@ def finish():
     print(json.dumps({
         "solver": ARGS.solver, "visible": ARGS.visible, "ok": not FAILURES, "failures": FAILURES[:20],
         "seconds": round(time.perf_counter() - T0, 1), **STATS,
-        "commands_never_run": sorted(POSSIBLE - set(RAN)),
-        "widgets_never_pressed": sorted(POSSIBLE - set(NO_WIDGET) - PRESSED),
-        "sliders_never_set": sorted(set(SETTINGS.params) - (set() if PM else GAS_PARAMS) - SET),
-        "menu_rows_never_pressed": sorted(ON_MENUS - CLICKED),
+        # (what there is, what has been used): two runs of this may share the work
+        "used": {name: (sorted(there), sorted(used)) for name, there, used in (
+            ("commands", POSSIBLE, set(RAN)), ("widgets", POSSIBLE - set(NO_WIDGET), PRESSED),
+            ("sliders", set(SETTINGS.params) - (set() if PM else GAS_PARAMS), SET),
+            ("menu rows", ON_MENUS - (set(COMMANDS) - POSSIBLE), CLICKED))},
     }), flush=True)
     sys.exit(0 if not FAILURES else 1)
 
@@ -579,7 +649,7 @@ def wait_rebuild(label):
     """Frames until the kernel follows the parameters: enough for the one that is being built and the one after it
     (physics.kernel_build)."""
     def current():
-        return ENG.pm_solver is None or ENG.pm_solver.kernel_params == ENG.potential.shape(ENG.force_params)
+        return not ENG.solver.has_field or ENG.field.kernel_params == ENG.potential.shape(ENG.force_params)
     for _ in range(2 * STAGES):
         if current():
             return
@@ -605,10 +675,10 @@ def commands_by_key(chords=CHORDS):
         before = len(RAN)
         tap(f"key of {id_}", *keys)
         expect(id_ in RAN[before:], f"{keys} did not run {id_}")
-        if id_ == "help":                           # which then gets the keys, its own among them
-            expect(APP.controls.help_open and UI.takes_keys(), f"{keys} did not open the help")
-            tap("key of help, again", *keys)
-            expect(not APP.controls.help_open, f"{keys} did not close the help")
+        if id_ in PAGES.values():                   # which then get the keys, their own among them
+            expect(APP.controls.page and UI.takes_keys(), f"{keys} did not open anything")
+            tap(f"key of {id_}, again", *keys)
+            expect(not APP.controls.page, f"{keys} did not close it")
         elif id_ in SWITCHES:                       # and back again
             tap(f"key of {id_}, again", *keys)
     expect(not WIN.running, "Ctrl+Q did not close the window")
@@ -633,7 +703,7 @@ def without_a_hook():
 
 def _rows_of_the_menus():
     """The names of all rows that are on offer now."""
-    for menu in (SCENE_MENU, PICTURE_MENU, EDIT_MENU, MORE_MENU):
+    for menu in (PICTURE_MENU, EDIT_MENU, MORE_MENU):
         for group in menu:
             yield from (row if isinstance(row, str) else row.id for row in group.rows(SESSION))
 
@@ -641,10 +711,14 @@ def _rows_of_the_menus():
 def commands_by_widget():
     """Every command that has a widget, first without charges, then with them."""
     ON_MENUS.update(_rows_of_the_menus())
-    done = {"quit", *NO_WIDGET}
+    done = {"quit", *NO_WIDGET, *SOLVERS}           # solvers()
     for kind in ("gravity", "coulomb"):
         press(f"commands with {kind}", f"potential.{kind}")
         for id_, command in COMMANDS.items():
+            _until_the_force_acts(f"before {id_}")
+            if ENG.potential is not registry.POTENTIALS[kind]:      # a scene has brought another, at random with "Surprise me"
+                press(f"back to {kind} before {id_}", f"potential.{kind}")
+                _until_the_force_acts(f"before {id_}")
             if not command.enabled(SESSION):
                 continue
             POSSIBLE.add(id_)
@@ -664,7 +738,8 @@ def commands_by_widget():
                 expect(command.active(SESSION) == before, f"{id_} did not go back")
             if id_.startswith(("color.", "palette.", "render.")):
                 look(f"with {id_}")
-    first = ["potential.coulomb", "charge.plus", "tool.paint", "potential.gravity", "color.auto", "palette.ember", "render.x1",
+    first = ["potential.coulomb", "charge.plus", "whirl.left", "grab.drag", "shape.disk", "paint.spray", "throw.once",
+             "tool.paint", "potential.gravity", "color.auto", "palette.ember", "render.x1",
              *["view_density", "physics.x1", "gas.none"] * PM, "scene.two_disks"]
     press("back to the start", *first, frames=SWITCHING)
     if SESSION.playback.paused:
@@ -683,8 +758,8 @@ def sliders_at_their_ends():
     """Every slider, those of the forces with each potential and each gas model, painting at both ends."""
     own = {key for potential in registry.POTENTIALS.values() for key in potential.params} | GAS_PARAMS
     pictures = ["exposure", "contrast"]
-    # brush_and_zoom, time_and_strokes, place_pictures
-    elsewhere = {"brush_radius", "spawn_rate", "picture_size", *pictures}
+    # brush_and_zoom, time_and_strokes, place_pictures, tools_in_hand
+    elsewhere = {"brush_radius", "spawn_rate", "picture_size", "tool_strength", "brush_angle", *pictures}
     shared = [key for key in SETTINGS.params if key not in own | elsewhere]
     typed = {"uniform_gravity_angle"}               # a dial has no number to type into
     for kind, potential in registry.POTENTIALS.items():
@@ -703,7 +778,8 @@ def sliders_at_their_ends():
                 paint(f"{kind}: paint {charge}")
             press(f"{kind}: show the charge", "color.charge", frames=FRAMES)
             look(f"{kind}: show the charge")
-        for key in (*potential.params, *shared):
+        here = [key for key in (*potential.params, *shared) if key != "pin_mass" or TOOLS["pin"].enabled(SESSION)]
+        for key in here:
             if not ParamValue(SESSION, key).enabled():      # it is grey, and stays where it is
                 before = SESSION.param(key)
                 slide(f"{kind}: {key} is grey", **{key: "min"})
@@ -717,11 +793,10 @@ def sliders_at_their_ends():
                 expect(abs(SESSION.param(key) - wanted) <= close, f"{kind}: {key} is {SESSION.param(key)} at its {end}")
                 wait_rebuild(f"{kind}: {key} {end} (rebuilt)")
                 paint(f"{kind}: {key} {end} + spawn")
-        for key in [key for key in (*potential.params, *shared)
-                    if key not in typed and ParamValue(SESSION, key).enabled()]:
+        for key in [key for key in here if key not in typed and ParamValue(SESSION, key).enabled()]:
             typed.add(key)
             _type_a_number(kind, key)
-        defaults = dict.fromkeys((*potential.params, *shared), "default")
+        defaults = dict.fromkeys(here, "default")
         slide(f"{kind}: defaults", **defaults)
         for key in defaults:
             value = ParamValue(SESSION, key)
@@ -922,12 +997,46 @@ def tools_in_hand():
     paint("tool: paint again", 1)
     expect(ENG.num_active > before, "the brush painted nothing")
     reset_view()
+    for key in PUSHERS:
+        press(f"tool: {key}", f"tool.{key}")
+        for end in ("min", "max", "default"):
+            slide(f"tool: {key}: its strength {end}", tool_strength=end)
+            drag(f"tool: {key}, strength {end}", {LMB}, SCENE, (0.6, 0.6), 6)
+            expect(ENG.tool_force == NO_FORCE, f"tool: {key} still pulls")
+            press(f"tool: undo {key}", "undo")
+    _type_a_number("tool", "tool_strength")
+    slide("tool: the usual strength", tool_strength="default")
+    _shapes_and_streams()
     for key in TOOLS:
         _over_the_cards_and_cancelled(key)
     press("tool: the first one", "tool.paint")
     tap("make room", 'c')
     paint("something to go on with")
     reset_view()
+
+
+def _shapes_and_streams():
+    """Each shape painted and thrown, those with an angle at every end of it, and what a nozzle pours."""
+    for shape in SHAPES:
+        tap("make room", 'c')
+        for key in ("paint", "throw"):
+            press(f"tool: {key} a {shape}", f"tool.{key}", f"shape.{shape}")
+            for end in ("min", "max", "default") if SHAPES[shape].half_width else ("",):
+                if end:
+                    slide(f"tool: {key} a {shape}, its angle {end}", brush_angle=end)
+                before = ENG.live_count
+                drag(f"tool: {key} a {shape} {end}", {LMB}, SCENE, (0.55, 0.6), 3)
+                expect(ENG.live_count > before, f"tool: {key} a {shape} {end}: there are no more than before")
+        look(f"tool: {shape}")
+    press("tool: a line for its angle", "shape.line")
+    _type_a_number("tool", "brush_angle")
+    slide("tool: the usual angle", brush_angle="default")
+    press("tool: a disk again", "shape.disk", "throw.stream")
+    tap("make room", 'c')
+    drag("tool: pour", {LMB}, SCENE, (0.6, 0.6), 20)
+    expect(ENG.live_count > 0, "tool: nothing came out of the nozzle")
+    look("tool: pour")
+    press("tool: throw once", "throw.once")
 
 
 def _over_the_cards_and_cancelled(key):
@@ -971,13 +1080,20 @@ def cards():
     _click("the sign of the program", place_of(UI, "logo")[1])
     expect(ENG.num_active <= before, "clicks on the cards painted something")
 
+    press("hide the settings", "toggle_settings")
+    expect(not UI.inspector.visible, "the card of the settings is still there")
+    paint("spawn where the settings were", cursor=(0.95, 0.5))
+    press("show the settings", "toggle_settings")
+    slide("a setting that is not the usual one", contrast="max")
+    _click("back to the usual settings", place_of(UI, "look.reset")[1])
+    expect(not SESSION.edits.differs("look"), "the sign of the section did not take its settings back")
     tap("hide panels (M)", 'm')
     expect(not APP.controls.ui_open, "M did not hide the panels")
     before = ENG.num_active
     paint("spawn where the settings were", cursor=(0.95, 0.5))
     expect(ENG.num_active > before, "nothing was painted where the settings were")
     tap("another tool", KeyPress("2"))
-    expect(UI._tool_mark.visible, "nothing shows which tool it is")
+    expect(UI._tool_mark.visible and UI.ui.cards.bare.told, "nothing shows which tool it is")
     tap("the first tool", KeyPress("1"))
     press("show the panels with the button", "toggle_panel")
     expect(APP.controls.ui_open, "a click on the button did not show the panels")
@@ -986,9 +1102,9 @@ def cards():
     step("the help", 3 * FRAMES)
     look("the help", lit=False)
     tap("a key of a command under the help", 'c')
-    expect(ENG.num_active and APP.controls.help_open, "a key went past the help")
+    expect(ENG.num_active and APP.controls.page, "a key went past the help")
     tap("the end of the help", ESCAPE)
-    expect(not APP.controls.help_open and not SESSION.notices.showing or
+    expect(not APP.controls.page and not SESSION.notices.showing or
            "quit" not in SESSION.notices.current.text, "Esc did more than to close the help")
 
 
@@ -998,7 +1114,8 @@ def tour():
     tap(f"{at}: make room", 'c')                 # N-body has little
     for menu in ("scene", "more"):
         _open(f"{at}: menu {menu}", menu)
-        expect(UI.ui.floating.menu.open, f"{at}: a click on {menu} did not open its menu")
+        expect(APP.controls.page == "gallery" if menu == "scene" else UI.ui.floating.menu.open,
+               f"{at}: a click on {menu} did not open what is behind it")
         step(f"{at}: menu {menu}", FRAMES)
         _close_what_is_open()
     for is_open in (True, False):
@@ -1009,7 +1126,7 @@ def tour():
     expect(not UI.inspector.folded, f"{at}: these sections stay folded: {UI.inspector.folded}")
     tap(f"{at}: the help", KeyPress("f1"))
     step(f"{at}: the help", FRAMES)
-    expect(APP.controls.help_open, f"{at}: F1 did not open the help")
+    expect(APP.controls.page, f"{at}: F1 did not open the help")
     tap(f"{at}: the help", ESCAPE)
     for key in TOOLS:
         press(f"{at}: {key}", f"tool.{key}")
@@ -1020,34 +1137,133 @@ def tour():
             _open(f"{at}: more settings of {key}", "options.more")
             expect(UI.options.card.visible, f"{at}: the other settings of {key} did not open")
             _open(f"{at}: fewer settings of {key}", "options.more")
+        if key == "throw":
+            tap(f"{at}: make room", 'c')
         before, corner = ENG.live_count, CAM.cam_x
         drag(f"{at}: use {key}", {LMB}, (0.45, 0.5), (0.5, 0.55))
         _until(f"{at}: use {key}", lambda: SESSION.pictures.placement is None)
         step(f"{at}: use {key}", 6)
         after = ENG.live_count
-        done = {"erase": after < before, "move": CAM.cam_x != corner}.get(key, after > before)
+        done = {"erase": after < before, "move": CAM.cam_x != corner, "pin": len(ENG.pins) == 1, **{
+            pusher: SESSION.history._undo[-1].label == FORCE_TOOLS[pusher].label.lower() for pusher in PUSHERS}}.get(
+                key, after > before)
         expect(done, f"{at}: {key} did nothing")
     press(f"{at}: the first tool", "tool.paint")
     for is_open in (False, True):
         tap(f"{at}: hide or show the panels", 'm')
-        step(f"{at}: hide or show the panels", FRAMES)
-        expect(UI.inspector.visible == is_open, f"{at}: M did not hide or show the panels")
+        _until(f"{at}: hide or show the panels", lambda on=is_open: UI.ui.cards.opacity == on, seconds=1.0)
     reset_view()
     look(f"{at}: after the tour")
 
 
+def files():
+    """Save, change everything, open it again, and back with one undo. Then the two pictures."""
+    def at_rest():
+        return not SESSION.store.busy and not SESSION.pending.waits
+    _until("files: what the keys have begun", at_rest, 60.0)
+    press("files: a scene", "scene.two_disks")
+    paint("files: paint")
+    slide("files: a setting", gravity="max")
+    press("files: pause", "play_pause")
+    step("files: at rest", 5)
+    count, view = ENG.live_count, SESSION.edits.view()
+    tap("files: save", KeyPress("s", ctrl=True, shift=True))
+    _until("files: save", at_rest, 60.0)
+    expect(SESSION.store.path == SAVED and os.path.exists(SAVED) and not SESSION.edited, "the scene was not saved")
+    press("files: another scene", "scene.ring", frames=FRAMES)
+    press("files: another solver", SOLVERS[1], frames=SWITCHING)
+    press("files: other colours", "palette.ice")
+    before = ENG.num_active, SESSION.edits.view()
+    tap("files: open", KeyPress("o", ctrl=True))
+    _until("files: open", at_rest, 60.0)
+    expect(ENG.num_active == count and COMMANDS[SOLVERS[0]].active(SESSION), f"{ENG.num_active} came back, not {count}")
+    expect(SESSION.edits.view() == view, f"the view is {SESSION.edits.view()}, not {view}")
+    expect(SESSION.param("gravity") == SESSION.settings.params["gravity"].high, "the setting did not come back")
+    press("files: undo", "undo", frames=SWITCHING)
+    expect((ENG.num_active, SESSION.edits.view()["scene"]) == (before[0], "ring"), "the undo of a file is not what was there")
+    for id_ in ("picture.scene", "picture.window"):
+        press("files: a picture", id_)
+    _until("files: pictures", lambda: len(os.listdir(PHOTOS)) >= 2 and not SESSION.store._waits, 60.0)
+    for name in os.listdir(PHOTOS):
+        with Image.open(os.path.join(PHOTOS, name)) as image:
+            expect(image.size == (SETTINGS.width, SETTINGS.height), f"the picture {name} has {image.size} pixels")
+    press("files: go on", "play_pause")
+    press("files: back", SOLVERS[0], "scene.two_disks", frames=SWITCHING)
+
+
+def gallery():
+    """A scene with another number of particles, with the keys and by chance; and the one that is offered for a force."""
+    usual, fewer, more = (option.id for option in count_choices(SESSION)[:3])
+    for id_ in (more, fewer):
+        press("gallery: how many", id_)
+        expect(APP.controls.page and id_ == f"count.{APP.controls.scene_count}", f"{id_} was not chosen")
+    press("gallery: so many", "scene.spiral")
+    expect(not APP.controls.page and f"count.{ENG.scene.count}" == fewer, f"a scene with {ENG.scene.count}, not {fewer}")
+    press("gallery: more of them", more, "scene.again")
+    expect(f"count.{ENG.scene.count}" == more and ENG.scene.key == "spiral", f"{ENG.scene.count} again, not {more}")
+    press("gallery: any", usual, "scene.surprise")
+    expect(ENG.scene.key != "spiral" and ENG.scene.seed, "the surprise is the same scene")
+    press("gallery: the first one", "scene.two_disks")
+    tap("gallery: its key", CTRL, 'n')
+    for key in ("right", "right", "enter"):             # from the one that is there
+        tap(f"gallery: {key}", KeyPress(key))
+    expect(not APP.controls.page and ENG.scene.key == "rectangle", f"the keys chose {ENG.scene.key}")
+    press("gallery: another force", "potential.coulomb", frames=FRAMES)
+    message = next((panel for panel in UI.ui.floating.toasts.panels if panel.get("answer")), None)
+    expect(message is not None, "no scene is offered for charges")
+    if message is not None:
+        x, y = message.get("answer").centre()
+        _click("gallery: load what is offered", (x / CAM.width, 1.0 - y / CAM.height))
+        expect(ENG.scene.key == "charges", "the button on the message did not load the scene")
+    press("gallery: back", "scene.two_disks")
+
+
+def solvers():
+    """The other solver, back with undo, there once more and back with its button. The cards have other widgets meanwhile."""
+    usual, other = SOLVERS
+    press("solver: a scene", "scene.two_disks")
+    for back in ("undo", usual):
+        press("solver: the other one", other, frames=SWITCHING)
+        expect(COMMANDS[other].active(SESSION) and ENG.num_active, f"{other} is not in use, or nobody came along")
+        paint(f"solver: paint with {other}")
+        erase(f"solver: erase with {other}")
+        press("solver: a scene of it", "scene.ring", frames=FRAMES)
+        press("solver: its picture", "render.x2", "render.x1", frames=SWITCHING)
+        look(f"solver: {other}", lit=not PM)
+        for _ in range(4 if back == "undo" else 0):     # the scene, two strokes, the solver
+            press("solver: undo", "undo", frames=SWITCHING)
+        if back != "undo":
+            press("solver: and back", back, frames=SWITCHING)
+        expect(COMMANDS[usual].active(SESSION) and ENG.num_active, f"{back} did not lead back to {usual}")
+        paint(f"solver: paint after {back}")
+    for tool, solver in (("attract", other), ("paint", usual)):     # and a hand that is faster than the change
+        press("solver: a tool", f"tool.{tool}")
+        press("solver: another one again", solver, frames=1)
+        paint(f"solver: {tool} while it is on its way")
+        release()
+        step("solver: it is there", SWITCHING)
+        expect(COMMANDS[solver].active(SESSION) and ENG.tool_force == NO_FORCE, f"{tool} has survived the change to {solver}")
+
+
 def interface_sizes():
-    """The smallest interface, the largest and the usual one, each made while the simulation runs, and a tour with them."""
+    """The smallest interface and the largest, each made while the simulation runs, a tour with them, and back to the usual one,
+    with which the other tables do all of this."""
     for keys, size in ((["minus"] * 3, 0.75), (["plus"] * 13, 2.0), (["0"], SETTINGS.ui_scale)):
         for key in keys:
             tap(f"interface {size}: Ctrl and {key}", KeyPress(key, True))
         expect(math.isclose(APP.controls.ui_scale, size), f"Ctrl and {keys[0]} led to {APP.controls.ui_scale} and not {size}")
-        _until(f"interface {size}", lambda: APP.app_ui.scale == APP.controls.ui_scale)
-        tour()
+        for _ in range(300):                        # frames, not seconds: a busy computer takes as many
+            if APP.app_ui.scale == size:
+                break
+            step(f"interface {size}")
+        expect(APP.app_ui.scale == size, f"interface {size}: the cards do not get their new size")
+        if size != SETTINGS.ui_scale:
+            tour()
 
 
 def edits():
     """What undo and redo bring back."""
+    paint("something to undo in the end")
     press("clear", "clear")
     expect(not ENG.num_active, "clear left particles")
     press("undo", "undo", frames=2)
@@ -1164,7 +1380,9 @@ def full_and_empty():
 
 def leave():
     """A second Escape ends the loop, and so does the button."""
-    time.sleep(QUIT_SECONDS)            # the walk may have ended with an Escape
+    while UI.cancel():                  # the walk may have opened a card, which the first Escape would close
+        step("leave: close a card")
+    time.sleep(QUIT_SECONDS)            # or it has ended with an Escape
     tap("escape", ESCAPE)
     expect(WIN.running, "escape: the first one closed the window")
     tap("escape again", ESCAPE)
@@ -1183,11 +1401,118 @@ def leave():
     expect(not WIN.running, "quit button: the second one did not close the window")
 
 
+# ====================================================================== the grid
+
+def _places():
+    """Three places of the window while it shows the whole world: in the scene, at the left edge of the mesh, and beyond it."""
+    left, right = (CAM.screen_to_world(x * CAM.width, 0.0)[0] for x in (0.0, 1.0))
+    edge = -left / (right - left)
+    expect(0.05 < edge < 0.45, f"the edge of the mesh is at {edge:.2f} of the window")
+    return {"in the scene": (0.5, 0.6), "at the edge": (edge, 0.5), "beyond the edge": (0.7 * edge, 0.5)}
+
+
+def every_tool_everywhere():
+    """Each choice of each tool, at three places and while paused, when a single step comes in the middle. The panels are hidden
+    in the middle of the first drag and come back in the middle of the second."""
+    def whole_world():
+        CAM.go_to(ENG.universe_w / 2.0, ENG.universe_h / 2.0, CAM.min_zoom, seconds=0.0)
+    _close_what_is_open()
+    whole_world()
+    places = _places()
+    for tool in TOOLS.values():
+        for choice in [id_ for group in tool.choices for id_ in group if id_ != "image.browse"] or [None]:
+            what = f"{tool.key}, {choice}" if choice else tool.key
+            press(f"{what}: the force", "potential.coulomb" if choice in CHARGES else "potential.gravity")
+            tap(f"{what}: make room", 'c')
+            first = [] if choice is None or choice in tool.choices[0] or tool.key == "picture" else [tool.choices[0][0]]
+            press(what, f"tool.{tool.key}", *first, *[choice] * (choice is not None))       # some go only with the first of all
+            whole_world()
+            for where, (x, y) in places.items():
+                end = (x + 0.04, y + 0.07)
+                step(f"{what} {where}", 2, held={LMB}, cursor=(x, y))
+                if where != "beyond the edge":
+                    step(f"{what} {where}: hide or show the panels", held={LMB}, keys=[KeyPress("m")])
+                step(f"{what} {where}", 3, held={LMB}, to=end)
+                release(end)
+            tap(f"{what}: pause", SPACE)
+            now = ENG.sim_time
+            step(f"{what} while paused", 2, held={LMB}, cursor=SCENE)
+            expect(ENG.sim_time == now, f"{what}: the time went on while paused")
+            step(f"{what} while paused: one step", 2, held={LMB}, keys=[KeyPress("n")])
+            expect(ENG.sim_time > now or not ENG.num_active, f"{what}: a single step did nothing")
+            release()
+            tap(f"{what}: go on", SPACE)
+            expect(not SESSION.playback.paused and APP.controls.ui_open, f"{what}: still paused, or without panels")
+    left_out = {id_ for tool in TOOLS.values() for group in tool.choices for id_ in group} - CLICKED - {"image.browse"}
+    expect(not left_out, f"these choices were not made: {sorted(left_out)}")
+    press("the usual force, tool and settings", "potential.gravity", "tool.paint", "settings.reset")
+    others = {key: value for key, value in SESSION.edits.usual().items() if SESSION.edits.read(key) != value}
+    expect(not others, f"the settings are not the usual ones after a reset: {others}")
+    reset_view()
+
+
+def every_scene_at_every_count():
+    """The fewest particles on offer, as many as suit each scene, and the most."""
+    offered = counts_on_offer(ENG.solver)
+    for count in (offered[0], 0, offered[-1]):
+        press(f"scenes with {count or 'what suits them'}", f"count.{count}")
+        for key, spec in SCENES.items():
+            what = f"scene {key} with {count or 'what suits it'}"
+            if not COMMANDS[f"scene.{key}"].enabled(SESSION):
+                expect(not PM, f"{what}: it is not on offer")
+                continue
+            press(what, f"scene.{key}", frames=2)
+            wanted = count_for(ENG, spec, count)
+            expect(ENG.scene.key == key and ENG.scene.count <= wanted, f"{what}: it is {ENG.scene}, not {wanted}")
+            expect(0 < ENG.num_active <= wanted, f"{what}: {ENG.num_active} particles")
+            tap(f"{what}: hide the panels", 'm')
+            look(what)
+            tap(f"{what}: show the panels", 'm')
+    press("the usual scene", "count.0", "scene.two_disks")
+
+
+# ====================================================================== and back
+
+def _state():
+    """What undo and redo have to bring back."""
+    ENG.settle()
+    return ENG.settings.solver, ENG.potential.key, ENG.scene, ENG.num_active, ENG.pins.items, {
+        key: SESSION.edits.read(key) for key in sorted(SESSION.edits.undone)}
+
+
+def way_back(part):
+    """Undo as far as it goes, with the panels hidden, and redo all of it: then everything is as it was."""
+    def at_rest():
+        return not SESSION.pending.waits and not SESSION.store.busy
+    _close_what_is_open()
+    _until(f"{part}: at rest", at_rest, 60.0)
+    if not SESSION.playback.paused:
+        tap(f"{part}: pause", SPACE)
+    step(f"{part}: the last disks get their speeds", 2)
+    before, steps = _state(), {}
+    tap(f"{part}: hide the panels", 'm')
+    for id_, key in (("undo", "z"), ("redo", "y")):
+        steps[id_] = 0
+        while COMMANDS[id_].enabled(SESSION) and steps[id_] < 200:
+            step(f"{part}: {id_} {steps[id_]}", keys=[KeyPress(key, ctrl=True)])
+            _until(f"{part}: {id_} {steps[id_]}", at_rest)
+            steps[id_] += 1
+        if id_ == "undo":
+            tap(f"{part}: show the panels", 'm')
+    if steps["redo"] == steps["undo"]:          # with little memory the farthest edits are forgotten on the way
+        after = _state()
+        expect(after == before, f"{part}: after {steps} it is {after}, not {before}")
+        STATS["ways_back"] += 1
+    SESSION.history._undo.clear()               # or the next table would go all of this way again
+    tap(f"{part}: go on", SPACE)
+
+
 # ====================================================================== the walk
 
 WALK_KEYS = [(keys, id_) for keys, id_ in GGUI_CHORDS if id_ not in ("quit", "cancel")]
 WALK_TAPS = [(keys, id_) for keys, id_ in CHORDS if id_ not in ("quit", "cancel")]
-WALK_MOST = 5_000_000       # more particles than this are cleared away, or the walk would take an hour
+SOLVERS = ("solver.pm", "solver.nbody")[::1 if PM else -1]        # the one of this run first
+WALK_MOST = 5_000_000 if PM else 12_000     # more particles than this are cleared away, or the walk would take an hour
 
 
 def _anywhere():
@@ -1219,7 +1544,8 @@ def _some_slider():
 
 
 def _some_widget():
-    id_ = RNG.choice([id_ for id_, command in COMMANDS.items() if command.enabled(SESSION) and id_ not in ("quit", *NO_WIDGET)])
+    id_ = RNG.choice([id_ for id_, command in COMMANDS.items() if command.enabled(SESSION)
+                      and id_ not in ("quit", *NO_WIDGET, *SOLVERS)])
     press(f"press {id_}", id_, frames=RNG.randint(1, 3))
 
 
@@ -1235,7 +1561,7 @@ def _some_wheel():
 def _some_history():
     for _ in range(RNG.randint(1, 4)):
         id_ = RNG.choice(["undo", "undo", "redo"])
-        if SESSION._change is None and COMMANDS[id_].enabled(SESSION):     # what waits may take away what there is to redo
+        if not SESSION.pending.waits and COMMANDS[id_].enabled(SESSION):     # what waits may take away what there is to redo
             press(id_, id_, frames=RNG.randint(1, 2))
         else:
             tap(f"key of {id_}", 'u' if id_ == "undo" else 'y', *[CTRL] * (id_ == "redo"))
@@ -1288,7 +1614,6 @@ def random_walk():
         if len(FAILURES) > known:
             FAILURES.append(f"... in action {number} of the walk with seed {ARGS.seed}")
             break
-    WIN.draw_every = 1
     release()
     _close_what_is_open()
     if not APP.controls.ui_open:
@@ -1298,11 +1623,20 @@ def random_walk():
 # ====================================================================== all of it
 
 EVERYTHING = (commands_by_key, commands_by_widget, sliders_at_their_ends, other_widgets, place_pictures, brush_and_zoom,
-              wheel_and_views, time_and_strokes, tools_in_hand, cards, interface_sizes, edits, resolutions, worst_case,
-              full_and_empty, random_walk, without_a_hook, leave)
+              wheel_and_views, time_and_strokes, tools_in_hand, files, gallery, cards, edits, resolutions, worst_case,
+              full_and_empty, every_tool_everywhere, every_scene_at_every_count, interface_sizes, random_walk, without_a_hook,
+              solvers, leave)
+TABLES = commands_by_key, commands_by_widget, sliders_at_their_ends, other_widgets
+GRID = every_tool_everywhere, every_scene_at_every_count, interface_sizes
+LONG = commands_by_widget, sliders_at_their_ends, tools_in_hand, resolutions, *GRID
+PARTS = {"tables": TABLES, "scenes": [part for part in EVERYTHING if part not in (*TABLES, *GRID, random_walk)], "grid": GRID,
+         "walk": [random_walk], "tour": (tour, leave)}
 step("the first frames", 3)
-for part in {"tour": (tour, leave), "walk": (random_walk,)}.get(ARGS.only, EVERYTHING):
+for part in [part for name in ARGS.only for part in PARTS[name]] if ARGS.only else EVERYTHING:
     started = time.perf_counter()
+    WIN.draw_every = 2 if part in LONG else 1       # a fifth of their time; what they look at is drawn
     part()
+    if part not in (tour, random_walk, leave):
+        way_back(part.__name__)
     STATS["seconds_of"][part.__name__] = round(time.perf_counter() - started, 1)
 finish()

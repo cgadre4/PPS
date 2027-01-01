@@ -1,11 +1,18 @@
 """The field solve's free-space convolution (kernels.convolution) against a float64 zero-padded reference."""
+import math
 
 import pytest
 import torch
 
 from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels import taichi_launch
-from particle_mesh.kernels.convolution import TaichiConvolution, TorchConvolution, make_convolution
+from particle_mesh.kernels.convolution import (
+    COLUMNS_FROM,
+    TaichiConvolution,
+    TaichiConvolution4096,
+    TorchConvolution,
+    make_convolution,
+)
 from particle_mesh.kernels.grid_ops import neg_gradient
 from particle_mesh.physics.kernel_build import KernelBuild
 from particle_mesh.physics.potentials import PotentialsManager
@@ -99,24 +106,86 @@ def test_taichi_convolution_matches_torch(potential):
 
 @pytest.mark.machine
 @needs_taichi_fft
+def test_the_rows_come_back_as_torch_transforms_them():
+    """The own kernel for the inverse of the rows against torch's. The rest of its result is never written."""
+    conv = TaichiConvolution(DEVICE)
+    conv.set_kernel(_kernel(N, N, DEVICE, "gravity"))
+    list(conv.warm_up())
+    single = torch.zeros((N, 2 * N), device=DEVICE)
+    single[5000, 3000] = 1.0
+    for row_pad in (_density(N, N, DEVICE), single):
+        phi = conv.solve(row_pad)
+        ref = torch.fft.irfft(conv._columns.t(), n=2 * N, dim=1, norm="forward")[:, :N]
+        assert (phi[:, :N] - ref).abs().max() <= 1e-6 * ref.abs().max()
+        del phi, ref
+    assert not conv.solve(torch.zeros_like(single))[:, :N].any()
+
+
+@pytest.mark.machine
+@needs_taichi_fft
+def test_the_faster_way_on_the_4096_mesh(monkeypatch):
+    """It is torch's until the kernel has been asked for, and after that the potential is the same."""
+    monkeypatch.setattr(taichi_launch, "_COMPILED", set())
+    n, grid = N // 2, GridSpec(N // 2, N // 2, 2.0)
+    conv, kernel, row_pad = TaichiConvolution4096(grid, DEVICE), _kernel(n, n, DEVICE, "gravity"), _density(n, n, DEVICE)
+    single = torch.zeros_like(row_pad)
+    single[3000, 1000] = 1.0
+    list(conv.warm_up())
+    conv.set_kernel(kernel)
+    assert (conv.name, conv.faster_from) == ("torch", COLUMNS_FROM)
+    refs = [conv.solve(density)[:, :n] for density in (row_pad, single)]
+    conv.prepare_faster()
+    assert (conv.name, conv.faster_from) == ("taichi", math.inf)
+    late = TaichiConvolution4096(grid, DEVICE)          # another one knows that it is there
+    late.set_kernel(kernel)
+    assert late.name == "taichi" and torch.equal(late._kernel, conv._kernel)
+    for density, ref in zip((row_pad, single), refs, strict=True):
+        phi = conv.solve(density)
+        assert phi.shape == row_pad.shape and phi.is_contiguous()
+        assert (phi[:, :n] - ref).abs().max() <= 1e-6 * ref.abs().max()
+    assert not conv.solve(torch.zeros_like(single))[:, :n].any()
+
+
+@needs_taichi_fft
+def test_without_the_faster_way_torch_goes_on(monkeypatch):
+    def fail(*args):
+        raise RuntimeError("no")
+    monkeypatch.setattr(taichi_launch, "_COMPILED", set())
+    monkeypatch.setattr("particle_mesh.kernels.convolution.compile_kernel", fail)
+    conv = TaichiConvolution4096(SMALL, DEVICE)
+    conv.set_kernel(_kernel(64, 64, DEVICE, "gravity"))
+    before = conv.solve(_density(64, 64, DEVICE))
+    with pytest.raises(RuntimeError):
+        conv.prepare_faster()
+    assert conv.faster_from == math.inf and torch.equal(conv.solve(_density(64, 64, DEVICE))[:, :64], before[:, :64])
+
+
+@pytest.mark.machine
+@needs_taichi_fft
 def test_warm_up_only_compiles(capsys, monkeypatch):
     """And it says so, because that can take a while, but only if there is something to compile."""
     monkeypatch.setattr(taichi_launch, "_COMPILED", set())
     conv = TaichiConvolution(DEVICE)
-    conv.warm_up()
+    list(conv.warm_up())
     assert "FFT kernel" in capsys.readouterr().out
-    conv.warm_up()
-    TaichiConvolution(DEVICE).warm_up()
+    list(conv.warm_up())
+    list(TaichiConvolution(DEVICE).warm_up())
     assert not capsys.readouterr().out
     assert conv._kernel is None and not conv._columns.any()
 
 
 def test_choice():
-    """Only the 8192 mesh on CUDA gets the Taichi kernel; asking for it anywhere else is an error, not a fallback."""
+    """Only the 8192 mesh on CUDA gets a Taichi kernel, and the 4096 one later; asking for it anywhere else is an error, not a
+    fallback."""
     cpu = torch.device('cpu')
     auto = 'taichi' if TaichiConvolution.supports(BIG, DEVICE) else 'torch'
     assert make_convolution(BIG, DEVICE).name == auto
     assert make_convolution(BIG, DEVICE, 'torch').name == 'torch'
+    medium = GridSpec(N // 2, N // 2, 2.0)
+    assert make_convolution(medium, DEVICE, "torch").faster_from == make_convolution(medium, cpu).faster_from == math.inf
+    if auto == "taichi":
+        assert isinstance(make_convolution(medium, DEVICE), TaichiConvolution4096)
+        assert make_convolution(medium, DEVICE, "taichi").faster_from in (0, math.inf)         # inf: another test has loaded it
     assert make_convolution(BIG, cpu).name == make_convolution(SMALL, DEVICE).name == 'torch'
     for args in ((SMALL, DEVICE, 'taichi'), (BIG, cpu, 'taichi'), (BIG, DEVICE, 'cufft')):
         with pytest.raises(ValueError, match="FFT_KERNEL"):
@@ -126,4 +195,21 @@ def test_choice():
 @pytest.mark.machine
 def test_the_torch_backend_never_gets_the_taichi_fft():
     """KERNEL_BACKEND "torch" (for machines where Taichi cannot see torch's memory) covers the FFT too."""
-    assert make_engine(settings=machine_settings(), kernel_backend="torch").pm_solver.convolution.name == 'torch'
+    assert make_engine(settings=machine_settings(), kernel_backend="torch").solver.convolution.name == 'torch'
+
+
+@pytest.mark.parametrize("built", [True, False])
+def test_the_present_way_stays_if_the_faster_one_finds_no_memory(monkeypatch, built):
+    """Its kernel is as large as the mesh, and another program may have the rest of the memory."""
+    def full(*args):
+        raise torch.OutOfMemoryError("no memory")
+    monkeypatch.setattr(taichi_launch, "_COMPILED", set())
+    monkeypatch.setattr("particle_mesh.kernels.convolution.compile_kernel", lambda *args: None)
+    monkeypatch.setattr("particle_mesh.kernels.taichi_fft.thread_kernel" if built else
+                        "particle_mesh.kernels.taichi_fft.twiddles", full)
+    conv, density = TaichiConvolution4096(SMALL, DEVICE), _density(64, 64, DEVICE)
+    conv.set_kernel(_kernel(64, 64, DEVICE, "gravity"))
+    before = conv.solve(density)
+    with pytest.raises(torch.OutOfMemoryError):
+        conv.prepare_faster()
+    assert conv.name == "torch" and torch.equal(conv.solve(density)[:, :64], before[:, :64])

@@ -16,7 +16,8 @@ from typing import NamedTuple
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from particle_mesh.ui import win32
+from particle_mesh.physics.spawner import Lattice
+from particle_mesh.ui.dialogs import NO_DIALOGS, Dialogs
 
 IMAGE_PATTERNS = ("*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp")
 LONGEST = 4096                  # pixels that a side of a picture keeps
@@ -40,10 +41,13 @@ class Placement(NamedTuple):
     density: float                  # particles per screen pixel where the picture is white
     world: tuple[float, float]      # width and height
     seed: int
+    turning: bool = False           # it gets orbit speeds about its centre, if the potential has orbits
+    lattice: Lattice | None = None  # for atoms, which must not lie on each other: they take places of it, whatever the density
 
 
 class Points(NamedTuple):
-    """What a placement has become: (n, 2) float32 world positions in random order."""
+    """What a placement has become, in random order: (n, 2) float32 world positions, or the (row, column) of n places of its
+    lattice."""
     positions: np.ndarray
 
 
@@ -61,10 +65,10 @@ def scan_images(folder: str) -> list[str]:
     return sorted({name for pattern in IMAGE_PATTERNS for name in glob.glob(pattern, root_dir=folder)})
 
 
-def ask_for_image(owner: int | None) -> str | None:
+def ask_for_image(dialogs: Dialogs, owner: int | None) -> str | None:
     """The path of a picture that the user picks. None: no picture. owner: the handle of the window that asks."""
     try:
-        return win32.ask_for_file(owner, "Choose a picture", "Pictures", IMAGE_PATTERNS)
+        return dialogs.open(owner, "Choose a picture", "Pictures", IMAGE_PATTERNS)
     except (OSError, AttributeError) as error:
         raise ImageError(f"there is no file dialog ({error}). The list has the pictures of the working folder") from None
 
@@ -160,12 +164,33 @@ def _bands(part, width, height, columns, rows):
         yield first, np.asarray(part(above, below).resize((columns, end - first), Image.Resampling.BICUBIC, box))
 
 
+def places_of(image: SourceImage, placement: Placement) -> np.ndarray:
+    """Like points_of() for a placement with a lattice: the (n, 2) rows and columns of the places that get an atom. Where the
+    picture is white that is every one, and fewer where it is darker."""
+    lattice = placement.lattice
+    width, height = (side / placement.zoom for side in placement.size)
+    left, top = placement.centre[0] - width / 2, placement.centre[1] + height / 2
+    sites = lattice.within(left, top - height, left + width, top)
+    # About one pixel for each place, or fine lines would come and go
+    columns, rows = (max(1, min(round(side / lattice.spacing), LONGEST)) for side in (width, height))
+    whole, brightness = image.brightness.shape[::-1], np.empty((rows, columns), np.float32)
+    for first, band in _bands(lambda y0, y1: Image.fromarray(image.brightness[y0:y1]), *whole, columns, rows):
+        brightness[first:first + len(band)] = band
+    x, y = lattice.middles(sites)
+    column, row = ((along * count).astype(np.int64).clip(0, count - 1)
+                   for along, count in (((x - left) / width, columns), ((top - y) / height, rows)))
+    random = np.random.default_rng(placement.seed)
+    return random.permutation(sites.T[random.random(len(x)) < brightness[row, column]])
+
+
 def points_of(image: SourceImage, placement: Placement, wanted: Callable[[], bool] = lambda: True) -> np.ndarray:
     """
     The particles that a picture stands for: at random, `density` per screen pixel on average where it is white and fewer
     where it is darker. Only those on the mesh. They are in random order, so that any first part of them shows the whole
     picture. (n, 2) float32 world positions. wanted: asked again and again; once it says no, there are none.
     """
+    if placement.lattice:
+        return places_of(image, placement)
     (columns, rows), pixel, world = placement.size, 1.0 / placement.zoom, placement.world
     left, top = placement.centre[0] - columns / 2 * pixel, placement.centre[1] + rows / 2 * pixel
     x, y = left + (np.arange(columns) + 0.5) * pixel, top - (np.arange(rows) + 0.5) * pixel
@@ -205,11 +230,12 @@ class _Job:
 class ImageLoader:
     """Does one job after the other. Nothing here waits for the thread."""
 
-    def __init__(self, ask: Callable[[int | None], str | None] = ask_for_image,
-                 read: Callable[[str], SourceImage] = read_image, make: Callable[..., np.ndarray] = points_of):
-        """ask, read, make: the file dialog, and what comes of a file and of a placement (for tests to replace)."""
+    def __init__(self, dialogs: Dialogs = NO_DIALOGS, read: Callable[[str], SourceImage] = read_image,
+                 make: Callable[..., np.ndarray] = points_of):
+        """read, make: what comes of a file and of a placement (for tests to replace)."""
         self.owner: int | None = None           # the handle of our window, for the dialog. ui.win32 has it
-        self._ask, self._read, self._make = ask, read, make
+        self.dialogs = dialogs
+        self._read, self._make = read, make
         Image.preinit()                         # imports what reads the usual kinds, or the first picture would
         self._image: SourceImage | None = None                  # the last one that poll() has returned
         self._opening: _Job | None = None                       # under way
@@ -295,7 +321,7 @@ class ImageLoader:
 
     def _open(self, job, path):
         if path is None:
-            path = self._ask(self.owner)
+            path = ask_for_image(self.dialogs, self.owner)
             if path is None:
                 return None
             job.name = os.path.basename(path)

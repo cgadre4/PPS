@@ -40,7 +40,7 @@ def _accel(eng, points):
 def _pair_errors(eng, sep_cells, deconvolve, trials=12):
     """(mean radial bias, max tangential error), both relative to the exact force, over random orientations and
     sub-cell offsets of a pair sep_cells apart near the mesh centre."""
-    eng.pm_solver.cic_deconvolve = deconvolve
+    eng.solver.cic_deconvolve = deconvolve
     gen = torch.Generator().manual_seed(1)
     sep = sep_cells * CS
     exact = force_law('gravity', sep, eng.force_params)
@@ -57,13 +57,13 @@ def _pair_errors(eng, sep_cells, deconvolve, trials=12):
 
 def test_deconvolution_is_on_by_default_and_reaches_the_solver(eng):
     assert TEST_SETTINGS.cic_deconvolve is True
-    assert make_engine().pm_solver.cic_deconvolve is TEST_SETTINGS.cic_deconvolve
+    assert make_engine().solver.cic_deconvolve is TEST_SETTINGS.cic_deconvolve
 
 
 def test_deconvolution_window_is_capped(eng):
-    s = eng.pot_manager.isolated_size
+    s = eng.solver.pot_manager.isolated_size
     d = torch.ones((s, s // 2 + 1), device=DEVICE)
-    eng.pot_manager.deconvolve(d, CIC_DECONV_MAX_GAIN)
+    eng.solver.pot_manager.deconvolve(d, CIC_DECONV_MAX_GAIN)
     assert d[0, 0].item() == pytest.approx(1.0)
     assert float(d.max()) == pytest.approx(CIC_DECONV_MAX_GAIN)
     # Below the cap it is 1 / (sinc^2(f_x) sinc^2(f_y))^2: at a quarter of the Nyquist frequency on one axis
@@ -91,7 +91,7 @@ def test_deconvolution_keeps_the_far_field_isotropic(eng, sep_cells, max_tan):
 
 
 def test_single_particle_feels_no_self_force(eng):
-    eng.pm_solver.cic_deconvolve = True
+    eng.solver.cic_deconvolve = True
     gen = torch.Generator().manual_seed(2)
     a2 = force_law('gravity', 2 * CS, eng.force_params)
     for _ in range(8):
@@ -102,17 +102,17 @@ def test_single_particle_feels_no_self_force(eng):
 def test_lennard_jones_kernel_is_not_deconvolved(eng):
     """The boosted high frequencies ring LJ's steep core out past sigma (on the 2048^2 / cell-4 mesh the attractive
     tail turned repulsive), so LJ keeps the plain kernel."""
-    s = eng.pm_solver
+    s = eng.solver
     s.cic_deconvolve = True
     params = eng.force_params.unit()
     scale = 1.0 / s.grid.isolated_size ** 2 / s.phi_unit
     for potential in POTENTIALS.values():
-        plain = KernelBuild(eng.pot_manager, potential, params, scale).finish()
+        plain = KernelBuild(eng.solver.pot_manager, potential, params, scale).finish()
         assert torch.allclose(s.effective_kernel(potential, params), plain) == (potential.key == 'lennard_jones')
 
 
 def test_toggling_deconvolution_applies_on_the_next_solve(eng):
-    s = eng.pm_solver
+    s = eng.solver
     pair = [[CX, CY], [CX + 2 * CS, CY]]
     s.cic_deconvolve = False
     off = float(_accel(eng, pair)[0])

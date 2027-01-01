@@ -1,6 +1,7 @@
 """Nothing a frame does may wait for the GPU: with overlapped presentation (render.frame_presenter) a single wait costs
 the whole overlap. Work is queued on the GPU, then the call has to return while that work still runs."""
 import dataclasses
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -8,32 +9,40 @@ import pytest
 import torch
 
 from particle_mesh import kernels as K
+from particle_mesh.kernels.interface import ToolForce
+from particle_mesh.physics.conservation import Conservation
+from particle_mesh.physics.emitters import SHAPES, Stream
+from particle_mesh.physics.force_tools import FORCE_TOOLS
 from particle_mesh.physics.history import History
 from particle_mesh.physics.kernel_build import STAGES
-from particle_mesh.physics.strokes import Stroke
+from particle_mesh.physics.pins import Pin
+from particle_mesh.physics.step_guard import StepGuard
+from particle_mesh.physics.strokes import Stroke, pour
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.color_modes import MODES
 from particle_mesh.render.compose import UiPlane
 from particle_mesh.render.follow import EVERY
 from particle_mesh.render.legend import LegendRamp
 from particle_mesh.render.palettes import Palettes
-from particle_mesh.render.ui_tiles import Ring, UiTiles
+from particle_mesh.render.ring import Ring
+from particle_mesh.render.ui_tiles import UiTiles
+from particle_mesh.runtime.device import host_buffer
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.kit.events import PointerState
+from particle_mesh.ui.store import PIECE, ROW
 from particle_mesh.view_state import ViewState
-from support import DEVICE, make_session
+from support import DEVICE, add_disk, make_session
 
 # With the machine's settings: the field solve of the 8192 mesh is not the one of the smaller meshes
 pytestmark = [pytest.mark.machine,
               pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
                                  reason="frames overlap on CUDA with the fused kernels only")]
-LOAD_MS = 80.0
+LOAD_MS = 20.0, 80.0            # at least, and at most to begin with
 
 
 @pytest.fixture(scope="module")
 def queue_work():
-    """A function that queues about LOAD_MS of GPU work and returns an event that completes with it."""
+    """A function that queues about so many ms of GPU work, and returns an event that completes with it."""
     a = torch.rand((4000, 4000), device=DEVICE)
     out = torch.empty_like(a)
     torch.mm(a, a, out=out)
@@ -43,10 +52,10 @@ def queue_work():
         torch.mm(a, a, out=out)
     end.record()
     end.synchronize()
-    repeats = max(1, round(LOAD_MS / (start.elapsed_time(end) / 10)))
+    each = start.elapsed_time(end) / 10
 
-    def queue():
-        for _ in range(repeats):
+    def queue(ms=LOAD_MS[1]):
+        for _ in range(max(1, round(ms / each))):
             torch.mm(a, a, out=out)
         event = torch.cuda.Event()
         event.record()
@@ -54,16 +63,27 @@ def queue_work():
     return queue
 
 
+def _load_for(seconds):
+    """So many ms of work that a call which takes this long by itself ends well before it."""
+    return min(max(LOAD_MS[0], 6e3 * seconds), LOAD_MS[1])
+
+
 def waits(call, queue_work):
-    """Whether call() waits for the GPU. A stalled CPU looks the same, so only three waits out of three count."""
+    """Whether call() waits for the GPU. A stalled CPU looks the same, so only three waits out of three count. The GPU is kept
+    busy for several times as long as the call takes by itself, and each time twice as long: a call that waits always takes longer
+    than that, one that a busy computer slows down does not."""
     for _ in range(2):              # compile kernels and fill caches first
+        torch.cuda.synchronize()
+        start = time.perf_counter()
         call()
+    load = _load_for(time.perf_counter() - start)
     for _ in range(3):
         torch.cuda.synchronize()
-        event = queue_work()
+        event = queue_work(load)
         call()
         if not event.query():
             return False
+        load *= 2.0
     return True
 
 
@@ -119,7 +139,8 @@ class Scene:
         controls.ui_open = not controls.ui_open
         notices.say("There is something to tell")
         self.now += 1.0
-        self.app_ui.pointer(PointerState(*self.app_ui.ui.find("toggle_panel").centre(), time=self.now), True)
+        button = self.app_ui.ui.find("more") if self.app_ui.ui.cards.is_open else self.app_ui.ui.find("toggle_panel")
+        self.app_ui.pointer(PointerState(*button.centre(), time=self.now), True)
         self.app_ui.draw(self.interface, self.now)
         self.now += 0.02
         self.app_ui.pointer(PointerState(0.0, 0.0, time=self.now), True)
@@ -148,6 +169,16 @@ class Scene:
         self.interface.dim(0.5)
         self.interface.ring(Ring((500.0, 600.0), 200.0, (122, 184, 255)))
         self.draw()
+
+    def save_the_scene(self):
+        """The frame in which a save begins: the copy on the device, and the first piece to the host."""
+        if not hasattr(self, "session"):
+            self.session = make_session(self.eng, camera=self.camera, renderer=self.renderer, palettes=self.palettes)
+            self.session.store._buffers = [host_buffer((PIECE * ROW,), torch.uint8) for _ in range(2)]      # by the thread
+            self.eng.settle()
+        self.session.store._begin(self.session, "never written.npz", 1e12)
+        self.session.store._next(self.session)
+        self.step()
 
     def zoom(self):
         self.zoom_in = not self.zoom_in
@@ -178,7 +209,7 @@ class Scene:
     def draw_a_new_scene(self):
         """The exposure jumps to the next measurement."""
         self.eng.clear()
-        self.eng.add_disk(*self.centre, 200.0, count=2000)
+        add_disk(self.eng, *self.centre, 200.0, count=2000)
         self.draw()
 
     def drag_the_exposure(self):
@@ -194,13 +225,19 @@ class Scene:
             self.camera.zoom_around_mouse(100.0, 100.0, 0.7)
         self.drag_the_exposure()
 
-    def measure_every_color_mode(self):
-        """In dots and without: each mode begins a scale of its own, follows it and keeps it."""
+    def measure_density_and_speed(self):
+        self._measure_modes("density", "speed")
+
+    def measure_direction_and_spread(self):
+        self._measure_modes("direction", "spread")
+
+    def _measure_modes(self, *keys):
+        """In dots and without: each mode begins a scale of its own, follows it and keeps it. Not more of them at once: a CPU that
+        is 1,000 calls ahead of the GPU waits for it, whatever they are."""
         self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0 if self.zoom_in else 2)
         self.zoom_in = not self.zoom_in
-        for mode in MODES.values():
-            if not mode.uses_charge:
-                self.measure(mode.key)
+        for key in keys:
+            self.measure(key)
 
     def measure(self, mode):
         self.view.color_by = mode
@@ -256,12 +293,12 @@ class Scene:
             self.renderer._potential_image(self.eng, self.camera, self.palettes.get(0), self.view)
 
     def paint(self):
-        self.eng.add_disk(*self.centre, 200.0, count=2000, vel_mult=1.0)
+        add_disk(self.eng, *self.centre, 200.0, count=2000, vel_mult=1.0)
         self.step()
 
     def refresh(self):
         """A frame while paused: a painted disk gets its speeds, and the arrows follow a slider of the forces."""
-        self.eng.add_disk(*self.centre, 200.0, count=2000, vel_mult=1.0)
+        add_disk(self.eng, *self.centre, 200.0, count=2000, vel_mult=1.0)
         self.eng.softening_length += 0.01
         self.eng.refresh(1e-3, need_field=True)
         window = self.renderer.window(self.camera)
@@ -278,13 +315,13 @@ class Scene:
         """Two pieces of one. The second finds that the first is still being read, and leaves it at that."""
         points = np.full((50_000, 2), 4000.0, np.float32)
         for _ in range(2):
-            self.eng.add_points(points)
+            self.eng.editor.add_points(points)
         self.step()
 
     def edit_and_undo(self):
         """The first frame of a click, and undoing it. Restoring asks for a sort, which must not wait either."""
         self.history = getattr(self, "history", None) or History(self.eng, 2 ** 30)
-        self.eng.sort_interval = 50
+        self.eng.sorting.interval = 50
         self.history.record("paint")
         self.paint()
         self.history.undo()
@@ -293,18 +330,18 @@ class Scene:
     def paint_charges(self):
         if self.eng.potential_type != "coulomb":
             self.eng.set_potential("coulomb")
-        self.eng.add_disk(*self.centre, 200.0, count=2000, vel_mult=1.0, charge="mixed")
+        add_disk(self.eng, *self.centre, 200.0, count=2000, vel_mult=1.0, charge="mixed")
         self.step()
 
     def sort_while_the_gpu_is_behind(self):
         """Three steps, a sort due in every one. Whatever was under way, one of them finishes or begins a sort and the last
         one finds a sort that the GPU has not even started."""
-        self.eng.sort_interval = 1
+        self.eng.sorting.interval = 1
         for _ in range(3):
             self.step()
 
     def draw_while_sorting(self):
-        self.eng.sort_interval = 1
+        self.eng.sorting.interval = 1
         self.draw()
 
     def spray(self, radius=200.0, seconds=0.1):
@@ -318,7 +355,7 @@ class Scene:
 
     def spray_while_sorting(self):
         """The slots of the stroke are corrected by every sort."""
-        self.eng.sort_interval = 1
+        self.eng.sorting.interval = 1
         for _ in range(3):
             self.spray()
 
@@ -327,7 +364,7 @@ class Scene:
         self.spray()
 
     def erase(self):
-        self.eng.remove_particles(*self.centre, 100.0)
+        self.eng.editor.remove_particles(*self.centre, 100.0)
         self.step()
 
     def lennard_jones(self):
@@ -335,21 +372,65 @@ class Scene:
             self.eng.set_potential("lennard_jones")
         self.step()
 
+    def drag_a_mass(self):
+        """New blobs in every frame, a small one and one that is partly beyond the edge."""
+        steps = self.eng.step_count
+        self.eng.pins.items = Pin(*self.centre, 1e4 + steps), Pin(10.0, 10.0, 1e6 * 2.0 ** (steps % 7))
+        self.step()
+
+    def follow_what_is_conserved(self):
+        """All frames of a measurement, and a look at the length of the step."""
+        self.watch = getattr(self, "watch", None) or (Conservation(), StepGuard())
+        for _ in range(8):
+            self.now = getattr(self, "now", 0.0) + 0.2
+            self.step()
+            self.watch[0].update(self.eng, self.now)
+            self.watch[1].update(self.eng)
+        self.watch[1]._next = 0
+
+    def look_at_pins(self):
+        """A new one in every frame, alone and among the arrows."""
+        for arrows in False, True:
+            self.eng.pins.items = Pin(*self.centre, 1e4), Pin(self.centre[0] + 1.0 + self.eng.step_count % 50, 900.0, -1e4)
+            self.view.show_field = arrows
+            self.draw()
+        self.view.show_field = False
+        self.eng.pins.clear()
+
+    def throw(self):
+        """The frame in which each of the shapes flies off, one of them partly beyond the edge."""
+        for k, shape in enumerate(SHAPES.values()):
+            stroke = Stroke(self.eng, 200.0, 2000, 1.0, shape=shape, angle=0.5, drift=(50.0, 20.0 * k))
+            stroke.begin(self.centre[0] if k else 100.0, self.centre[1])
+            stroke.end()
+        self.step()
+
+    def pour(self):
+        """Frames of a stream, one of them over the edge."""
+        for mouth in self.centre, (20.0, self.centre[1]):
+            pour(self.eng, Stream(2e5, 300.0, 1.0, 0.2, 100.0), mouth, 0.01)
+            self.step()
+
+    def stir(self):
+        speed = self.eng.potential.speed_scale(self.eng.force_params, self.eng.num_active)
+        self.eng.tool_force = FORCE_TOOLS["stir"].make(*self.centre, 300.0, (100.0, 0.0), 1.0, speed)
+        self.step()
+
     def paint_over_the_edge(self):
-        self.eng.add_disk(10.0, self.centre[1], 200.0, count=2000, vel_mult=1.0)
+        add_disk(self.eng, 10.0, self.centre[1], 200.0, count=2000, vel_mult=1.0)
         self.step()
 
     def lennard_jones_stroke(self):
         """A drag: every frame offers places that are new, some of them taken by the particles of the scene."""
         self.lennard_jones()
         self.spray(150.0, 1.0)
-        self.eng.end_erasing()
+        self.eng.editor.end_erasing()
         self.step()
 
     def drag_softening_with_pressure(self):
         self.eng.set_pressure_model("isothermal")
         self.eng.softening_length += 0.01
-        self.eng.pm_solver._smooth_key = None       # as if that were a new smoothing length every time
+        self.eng.solver._smooth_key = None       # as if that were a new smoothing length every time
         self.step()
 
 
@@ -361,12 +442,15 @@ class Scene:
                                     "zoom_the_potential", "measure_the_potential",
                                     "measure_the_exposure", "draw_a_new_scene",
                                     "drag_the_exposure", "drag_the_exposure_zoomed_out",
-                                    "measure_every_color_mode", "draw_charges", "draw_a_crowd_of_charges",
+                                    "measure_density_and_speed",
+                                    "measure_direction_and_spread", "draw_charges", "draw_a_crowd_of_charges",
                                     "paint", "paint_charges", "erase",
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",
-                                    "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge"])
+                                    "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge",
+                                    "stir", "throw", "pour", "save_the_scene",
+                                    "look_at_pins", "drag_a_mass", "follow_what_is_conserved"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 
@@ -374,28 +458,41 @@ def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
 def test_no_stage_of_a_kernel_build_waits(make_machine_engine, queue_work):
     """The steps of a drag take turns with the stages (physics.kernel_build)."""
     scene = Scene(make_machine_engine(20000))
-    for _ in range(STAGES):
+    longest = 0.0
+    for i in range(2 * STAGES):         # the first of each stage may compile
+        torch.cuda.synchronize()
+        start = time.perf_counter()
         scene.drag_softening_with_pressure()
-    version, waited = scene.eng.pm_solver.kernel_version, []
+        longest = max(longest, time.perf_counter() - start) if i >= STAGES else 0.0
+    version, waited = scene.eng.solver.kernel_version, []
     for _ in range(2 * STAGES):
         torch.cuda.synchronize()
-        event = queue_work()
+        event = queue_work(_load_for(longest))
         scene.drag_softening_with_pressure()
         waited.append(event.query())
-    assert scene.eng.pm_solver.kernel_version == version + 2
+    assert scene.eng.solver.kernel_version == version + 2
     assert not any(all(waited[stage::STAGES]) for stage in range(STAGES)), waited
 
 
 def test_another_force_does_not_wait(make_machine_engine, queue_work):
     """Neither the stages of its kernel nor the frame in which it starts to act."""
-    eng, waited = Scene(make_machine_engine(20000)).eng, []
+    eng, waited, longest = Scene(make_machine_engine(20000)).eng, [], 0.0
+
+    def change(kind):
+        if eng.prepare_potential(kind):
+            eng.snapshot()
+            eng.set_potential(kind)
     for kind in ("coulomb", "gravity"):
         for _ in range(STAGES):
             torch.cuda.synchronize()
-            event = queue_work()
-            if eng.prepare_potential(kind):
-                eng.snapshot()
-                eng.set_potential(kind)
+            start = time.perf_counter()
+            change(kind)
+            longest = max(longest, time.perf_counter() - start)
+    for kind in ("coulomb", "gravity"):
+        for _ in range(STAGES):
+            torch.cuda.synchronize()
+            event = queue_work(_load_for(longest))
+            change(kind)
             waited.append(event.query())
         assert eng.potential_type == kind
     assert not any(all(waited[stage::STAGES]) for stage in range(STAGES)), waited
@@ -407,7 +504,29 @@ def test_an_nbody_step_does_not_wait(make_machine_engine, queue_work, potential)
     eng = make_machine_engine(5000, "nbody")
     eng.set_potential(potential)
     assert not waits(lambda: eng.step(1e-4), queue_work)
+    if potential == "gravity":
+        eng.pins.items = Pin(eng.universe_w / 2, eng.universe_h / 2, 1e4), Pin(eng.universe_w / 3, eng.universe_h / 2, 1.0)
+    eng.tool_force = ToolForce(eng.universe_w / 2, eng.universe_h / 2, 500.0, 1.0, 1.0, 1.0, 10.0, 10.0)
+
+    def step():
+        eng.pins.scale(1.0001)          # as if a slider were dragged
+        eng.step(1e-4)
+    assert not waits(step, queue_work)
     assert eng.num_active == 5000
+
+
+def test_what_is_conserved_among_few_bodies_does_not_wait(make_machine_engine, queue_work):
+    scene = Scene(make_machine_engine(2000, "nbody"))
+    for _ in range(40):
+        scene.follow_what_is_conserved()
+    assert scene.watch[0].latest is not None
+    assert not waits(scene.follow_what_is_conserved, queue_work)
+
+
+def test_a_picture_of_few_bodies_does_not_wait(make_machine_engine, queue_work):
+    """It has fewer shades, see color_modes.few_shades."""
+    scene = Scene(make_machine_engine(5000, "nbody"))
+    assert scene.renderer._numbers and not waits(scene.draw, queue_work)
 
 
 def test_the_check_notices_a_wait(queue_work):

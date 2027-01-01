@@ -8,6 +8,9 @@ from types import SimpleNamespace
 
 import taichi as ti
 
+from particle_mesh.params import PARAMS
+from particle_mesh.physics.pins import Pins
+from particle_mesh.physics.scene_table import SceneChoice
 from particle_mesh.ui import keymap
 from particle_mesh.ui.canvas_layer import CanvasLayer
 from particle_mesh.ui.input import InputReader
@@ -97,15 +100,18 @@ class FakePanel:
 
     def cancel(self):
         """Something can be open: the help."""
-        was_open, self.session.controls.help_open = self.session.controls.help_open, False
+        was_open, self.session.controls.page = bool(self.session.controls.page), ""
         return was_open
+
+    def let_go(self):
+        pass
 
 
 def place_of(app_ui, name):
     """(widget, where the cursor of the window has to be) for the widget that runs this command, sets this parameter or has
     this key, once its card has scrolled there. None: there is none on the screen."""
     modal = app_ui.ui.floating.modal
-    for panel in modal.panels if modal else reversed(app_ui.ui.panels):
+    for panel in modal.panels if modal else reversed(app_ui.ui.cards.live):
         for widget in panel.widgets if panel.visible else ():
             rect = widget.rect
             options = [option.id for option in getattr(widget, "options", ())]
@@ -178,11 +184,16 @@ class Hands:
 
 class FakeEngine:
     def __init__(self, solver="pm"):
-        self.solver, self.solver_type = SimpleNamespace(has_field=solver == "pm"), solver
+        self.solver = SimpleNamespace(key=solver, has_field=solver == "pm")
         self.num_active = self.live_count = 0
-        self.is_full = False
+        self.editor = SimpleNamespace(is_full=False)
         self.potential = SimpleNamespace(crowded=False, signed=False)
-        self.start_scene = "rectangle"
+        self.scene = SceneChoice("rectangle", 0)
+        self.pressure_model, self.uniform_spawn = "none", False
+        self.pins = Pins()
+        for spec in PARAMS.values():
+            if spec.owner == "engine":
+                setattr(self, spec.attribute, spec.default)
 
 
 class FakeClock:

@@ -15,7 +15,7 @@ from particle_mesh.ui.kit.widgets.readouts import Glyph
 from particle_mesh.ui.kit.widgets.text import Text
 
 TITLE = "Particle Mesh"
-LINES = "Preparing the GPU kernels.", "This takes about 20 s, but only the first time."
+LINES = "Preparing the GPU kernels.", "This takes about 25 s, but only the first time."
 WIDTH, HEIGHT = 380, 150
 
 

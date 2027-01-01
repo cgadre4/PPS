@@ -7,14 +7,16 @@ particle store and the renderers.
 "torch":  pure PyTorch on the torch device (fused grid_sample CIC), one pass per task. Used for Intel XPU, where Taichi
           (Vulkan) cannot see torch memory.
 """
+import itertools
 import math
+from collections.abc import Iterator
 from types import SimpleNamespace
 
 import taichi as ti
 import torch
 
 from particle_mesh.geometry import GridSpec
-from particle_mesh.kernels import taichi_impl as KTI
+from particle_mesh.kernels import taichi_grid, taichi_nbody, taichi_particles
 from particle_mesh.kernels import torch_impl as KT
 from particle_mesh.kernels.grid_ops import gaussian_smooth, neg_gradient, pressure_acceleration, pressure_of
 from particle_mesh.kernels.interface import PARKED, SUMS, Gas, ParticleKernels, Particles, Push
@@ -26,7 +28,7 @@ from particle_mesh.view_state import ViewWindow
 def nbody_accel(pos: torch.Tensor, masses: torch.Tensor, kind: int, charged: bool, strength: float, sigma: float,
                 soft2: float, inv_range: float) -> tuple[torch.Tensor, torch.Tensor]:
     """
-    Direct N-body accelerations with the fused Taichi kernel (taichi_impl.nbody_accel_kernel); returns (ax, ay)
+    Direct N-body accelerations with the fused Taichi kernel (taichi_nbody.nbody_accel_kernel); returns (ax, ay)
     on pos.device. Zero-copy where Taichi shares memory with torch (CUDA, CPU). Otherwise (torch XPU + Taichi
     Vulkan) it hops through small CPU tensors: N-body counts are small (8 bytes of position per particle), so
     that hop is cheap, unlike the PM grids. This module is the only place particle Taichi kernels are launched.
@@ -37,7 +39,7 @@ def nbody_accel(pos: torch.Tensor, masses: torch.Tensor, kind: int, charged: boo
     m = masses.contiguous() if shared else masses.to('cpu').contiguous()
     acc = torch.empty((N, 2), dtype=torch.float32, device=p.device)
     # These select a specialised kernel (Taichi template arguments, each compiled once)
-    launch(KTI.nbody_accel_kernel, (p, m, acc), N, (strength, sigma, soft2, inv_range),
+    launch(taichi_nbody.nbody_accel_kernel, (p, m, acc), N, (strength, sigma, soft2, inv_range),
            (int(kind), int(charged), int(inv_range > 0.0)))
     if not shared:
         acc = acc.to(pos.device)
@@ -51,8 +53,8 @@ class TorchBackend:
     def __init__(self):
         self.release_buffers()
 
-    def warm_up(self, particles: Particles) -> None:
-        pass                        # nothing to compile
+    def warm_up(self, particles: Particles, gas: bool) -> Iterator[str]:
+        return iter(())             # nothing to compile
 
     def release_buffers(self) -> None:
         self._buffers = KT.Buffers()
@@ -91,7 +93,7 @@ class TorchBackend:
                         stencil if gas_w == w and gas_h == h
                         else KT.cic_stencil(particles.pos, n, gas.cell_size, gas_w, gas_h))
         KT.gather_integrate(buffers, stencil, particles.pos, particles.vel, particles.masses, n, fx, fy, push.dt,
-                            push.damping, push.use_charge, push.strength, pressure, push.uniform)
+                            push.damping, push.use_charge, push.strength, pressure, push.uniform, push.tool)
         self._stencil = None
 
     def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
@@ -112,16 +114,16 @@ class TaichiBackend:
     fused = True
 
     def __init__(self, block_local: bool | None = None):
-        """block_local: deposit through shared memory (taichi_impl.BLOCK; CUDA only). None: wherever it runs."""
+        """block_local: deposit through shared memory (taichi_grid.BLOCK; CUDA only). None: wherever it runs."""
         self._block_local = block_local
         self._dummies = {}
 
     def release_buffers(self) -> None:
         pass                        # it keeps none
 
-    def warm_up(self, particles: Particles) -> None:
+    def warm_up(self, particles: Particles, gas: bool) -> Iterator[str]:
         """Launch every kernel once, in every specialisation that a step or a frame can ask for, on one parked particle and
-        a mesh of one cell. A new kernel or template argument belongs in here."""
+        a mesh of one cell, what is needed soonest first. A new kernel or template argument belongs in here."""
         device = particles.pos.device
 
         def cells():
@@ -131,43 +133,62 @@ class TaichiBackend:
             masses=torch.ones(1, dtype=torch.int8, device=device), num_active=1,
             escaped=torch.zeros(1, dtype=torch.int32, device=device), grid=GridSpec(1, 1, 1.0), tile=particles.tile)
         phi, density, window = cells(), cells(), ViewWindow(0.0, 0.0, 1.0, 1, 1)
-        for gas in (None, Gas(cells(), 1.0, 1.0), Gas(cells(), 1.0, 1.0, gamma=2.0)):
-            for view in (window, None):
-                self.advance(parked, phi, density, 1.0, Push(0.0), gas, view)
+
+        def advance(gamma, view):
+            pressure = None if gamma is None else Gas(cells(), 1.0, 1.0, gamma=gamma)
+            self.advance(parked, phi, density, 1.0, Push(0.0), pressure, view)
+
+        def smooth():
+            self.smooth(density, 1, torch.ones(1, device=device))
+        if gas:
+            smooth()
         self.deposit(parked.pos, parked.masses, 1, density, 1.0, 1, parked.tile)
+        advance(1.0 if gas else None, window)
+        self.splat_view(parked.pos, 1, window)
+        yield "the first step"
         self.add_deposit(parked.pos, parked.masses, density, 1.0, 1)
-        self.smooth(density, 1, torch.ones(1, device=device))
+        yield "new particles"
         for grid in (None, density):
             self.park_disk(parked, 0.0, 0.0, 1.0, grid)
-        for where, centre in ((slice(0, 1), (0.0, 0.0)), (torch.zeros(1, dtype=torch.int64, device=device), parked.pos)):
-            self.set_orbits(parked, phi, 1.0, where, centre, 1.0)
-        self.splat_view(parked.pos, 1, window)
+            yield "the eraser" if grid is None else "the eraser, and its field"
         self.sort_keys(parked.pos, 1, 1.0, 1, 1)
+        yield "sorting"
+        for with_gas, (where, centre) in itertools.product((False, True), (
+                (slice(0, 1), (0.0, 0.0)), (torch.zeros(1, dtype=torch.int64, device=device), parked.pos))):
+            self.set_orbits(parked, phi, 1.0, Gas(cells(), 1.0, 1.0) if with_gas else None, where, centre, 1.0)
+            yield f"orbits{'' if isinstance(where, slice) else ' of some'}{', with gas' * with_gas}"
+        smooth()
+        yield "smoothing"
+        for gamma, view in itertools.product((None, 1.0, 2.0), (window, None)):
+            advance(gamma, view)
+            yield f"steps: gamma {gamma}{'' if view else ', drawing nothing'}"
+        self.measure(parked, phi, Push(0.0), (0.0, 0.0), 0.0)
+        yield "what is conserved"
 
     def _uses_block_local(self, tile):
         if self._block_local is not None:
             return self._block_local
-        return ti.lang.impl.current_cfg().arch == ti.cuda and tile <= KTI.MAX_LOCAL_TILE
+        return ti.lang.impl.current_cfg().arch == ti.cuda and tile <= taichi_grid.MAX_LOCAL_TILE
 
     def deposit(self, pos: torch.Tensor, mass: torch.Tensor, n: int, density: torch.Tensor, cell_size: float,
                 grid_w: int, tile: int | None = None) -> None:
         # density may be wider than the mesh (contiguous (H, >= W) buffer; Taichi needs contiguous ndarrays): the
         # kernel only indexes columns < grid_w, so only those are cleared and the padding columns stay zero
         density[:, :grid_w].zero_()
-        kernel, scalars = KTI.deposit_kernel, (grid_w, density.shape[0], float(cell_size))
+        kernel, scalars = taichi_grid.deposit_kernel, (grid_w, density.shape[0], float(cell_size))
         if tile is not None and self._uses_block_local(tile):
-            kernel = KTI.deposit_local_kernel
+            kernel = taichi_grid.deposit_local_kernel
             scalars += (tile,)
         launch(kernel, (pos, mass, density), n, scalars)
 
     def add_deposit(self, pos: torch.Tensor, mass: torch.Tensor, density: torch.Tensor, cell_size: float, grid_w: int) -> None:
-        launch(KTI.deposit_kernel, (pos, mass, density), len(pos), (grid_w, density.shape[0], float(cell_size)))
+        launch(taichi_grid.deposit_kernel, (pos, mass, density), len(pos), (grid_w, density.shape[0], float(cell_size)))
 
     def park_disk(self, particles: Particles, x: float, y: float, radius: float, density: torch.Tensor | None = None,
                   lowest: float = 0.0) -> None:
         w, h, cell = particles.grid.width, particles.grid.height, float(particles.grid.cell_size)
         subtract = density is not None
-        launch(KTI.park_disk_kernel, (particles.pos, particles.vel, particles.masses, particles.escaped,
+        launch(taichi_particles.park_disk_kernel, (particles.pos, particles.vel, particles.masses, particles.escaped,
                                       density if subtract else self._dummy(torch.float32, particles.pos.device)),
                particles.num_active, (float(x), float(y), float(radius), w, h, cell), (subtract,))
         if not subtract:
@@ -177,31 +198,41 @@ class TaichiBackend:
                          for at, size in ((x, w), (y, h)))
         if len(rows) and len(columns):
             # A particle reaches the centres of cells up to sqrt(2) of them away
-            launch(KTI.tidy_disk_kernel, (density,), len(rows),
+            launch(taichi_grid.tidy_disk_kernel, (density,), len(rows),
                    (len(columns), rows.start, columns.start, float(x), float(y), radius - 1.5, float(lowest)))
 
-    def set_orbits(self, particles: Particles, phi_pad: torch.Tensor, strength: float, where: slice | torch.Tensor,
-                   centre: tuple[float, float] | torch.Tensor, vel_mult: float, drift: tuple[float, float] = (0.0, 0.0),
-                   kick: float = 0.0) -> None:
+    def set_orbits(self, particles: Particles, phi_pad: torch.Tensor, strength: float, gas: Gas | None,
+                   where: slice | torch.Tensor, centre: tuple[float, float] | torch.Tensor, vel_mult: float,
+                   drift: tuple[float, float] = (0.0, 0.0), kick: float = 0.0) -> None:
         grid, device, indexed = particles.grid, particles.pos.device, isinstance(where, torch.Tensor)
         if indexed:
             slots, centres, first, count, centre = where[:, None], centre, 0, len(where), (0.0, 0.0)
         else:
             slots, centres = self._dummy(torch.int64, device), self._dummy(torch.float32, device)
             first, count = where.start, where.stop - where.start
-        launch(KTI.orbit_kernel, (particles.pos, particles.vel, phi_pad, slots, centres), count,
+        rho, pressure, gas_scalars = self._pressure(gas, device)
+        launch(taichi_particles.orbit_kernel, (particles.pos, particles.vel, phi_pad, slots, centres, rho, pressure), count,
                (first, grid.width, grid.height, float(grid.cell_size), float(strength), float(centre[0]), float(centre[1]),
-                float(vel_mult), float(drift[0]), float(drift[1]), float(kick)), (indexed,))
+                float(vel_mult), float(drift[0]), float(drift[1]), float(kick), *gas_scalars), (indexed, gas is not None))
+
+    def measure(self, particles: Particles, phi_pad: torch.Tensor, push: Push, middle: tuple[float, float], own: float,
+                stride: int = 1) -> torch.Tensor:
+        grid, sums = particles.grid, torch.zeros(7, dtype=torch.float64, device=phi_pad.device)
+        launch(taichi_particles.measure_kernel, (particles.pos, particles.vel, particles.masses, phi_pad, sums),
+               -(-particles.num_active // stride),
+               (stride, grid.width, grid.height, float(grid.cell_size), float(push.dt), float(push.damping), float(push.strength),
+                int(push.use_charge), *map(float, (*push.uniform, *middle, own))))
+        return sums
 
     def mark_occupied(self, pos: torch.Tensor, n: int, spacing: float, reach: float, occupied: torch.Tensor) -> None:
-        launch(KTI.mark_occupied_kernel, (pos, occupied), n, (*occupied.shape, float(spacing), float(reach)))
+        launch(taichi_particles.mark_occupied_kernel, (pos, occupied), n, (*occupied.shape, float(spacing), float(reach)))
 
     def smooth(self, density: torch.Tensor, grid_w: int, weights: torch.Tensor, stride: int = 1) -> torch.Tensor:
         grid_h, taps = density.shape[0], len(weights)
         cols = grid_w // stride
         for along_x, rows, size in ((True, grid_h, grid_w), (False, grid_h // stride, grid_h)):
             smoothed = torch.empty((rows, cols), device=density.device)
-            launch(KTI.smooth_kernel, (density, smoothed, weights), rows, (cols, size, taps, stride), (along_x,))
+            launch(taichi_grid.smooth_kernel, (density, smoothed, weights), rows, (cols, size, taps, stride), (along_x,))
             density = smoothed
         return density
 
@@ -216,29 +247,33 @@ class TaichiBackend:
             self._dummies[key] = torch.zeros((1, 1), dtype=dtype, device=device)
         return self._dummies[key]
 
+    def _pressure(self, gas, device):
+        """(density, pressure, scalars) of a Gas for a kernel. Without one, something in their place."""
+        if gas is None:
+            unused = self._dummy(torch.float32, device)
+            return unused, unused, (1, 1, 1.0, 0.0, 0.0)
+        # The pressure is a grid of its own, because a power for each of the 12 cells that a particle reads took 8 ms more at
+        # 100M particles
+        rho = gas.density
+        return rho, pressure_of(gas, rho), (rho.shape[1], rho.shape[0], 1.0 / gas.cell_size,
+                                            gas.strength / (2.0 * gas.cell_size), float(gas.floor))
+
     def advance(self, particles: Particles, phi_pad: torch.Tensor, density: torch.Tensor, cell_size: float, push: Push,
                 gas: Gas | None = None, window: ViewWindow | None = None) -> torch.Tensor | None:
         w, h, device = particles.grid.width, particles.grid.height, phi_pad.device
         density[:, :w].zero_()
-        rho = pressure = self._dummy(torch.float32, device)
-        gas_scalars = (1, 1, 1.0, 0.0, 0.0)
-        if gas is not None:
-            # The pressure is a grid of its own, because a power for each of the 12 cells that a particle reads took 8 ms
-            # more at 100M particles
-            rho, pressure = gas.density, pressure_of(gas, gas.density)
-            gas_scalars = (rho.shape[1], rho.shape[0], 1.0 / gas.cell_size, gas.strength / (2.0 * gas.cell_size),
-                           float(gas.floor))
+        rho, pressure, gas_scalars = self._pressure(gas, device)
         counts, view = self._dummy(torch.int32, device), (0.0, 0.0, 1.0, 1, 1)
         if window is not None:
             counts = torch.zeros((window.width, window.height), dtype=torch.int32, device=device)
             view = window
         cam_x, cam_y, scale, view_w, view_h = view
-        kernel = KTI.advance_kernel
+        kernel = taichi_particles.advance_kernel
         scalars = (w, h, float(cell_size), float(push.dt), float(push.damping), float(push.strength),
-                   int(push.use_charge), float(push.uniform[0]), float(push.uniform[1]), *gas_scalars, float(cam_x),
-                   float(cam_y), float(scale), view_w, view_h)
+                   int(push.use_charge), float(push.uniform[0]), float(push.uniform[1]), *gas_scalars, *map(float, push.tool),
+                   float(cam_x), float(cam_y), float(scale), view_w, view_h)
         if self._uses_block_local(particles.tile):
-            kernel = KTI.advance_local_kernel
+            kernel = taichi_particles.advance_local_kernel
             scalars += (particles.tile,)
         launch(kernel, (particles.pos, particles.vel, particles.masses, phi_pad, rho, pressure, density,
                         particles.escaped, counts), particles.num_active, scalars, (gas is not None, window is not None))
@@ -247,21 +282,21 @@ class TaichiBackend:
     def splat_view(self, pos: torch.Tensor, n: int, window: ViewWindow) -> torch.Tensor:
         counts = torch.zeros((window.width, window.height), device=pos.device, dtype=torch.int32)
         if n > 0:
-            launch(KTI.splat_view_kernel, (pos, counts), n, (float(window.cam_x), float(window.cam_y),
+            launch(taichi_grid.splat_view_kernel, (pos, counts), n, (float(window.cam_x), float(window.cam_y),
                                                              float(window.scale), window.width, window.height))
         return counts
 
     def splat_sums(self, particles: Particles, window: ViewWindow, what: str, stride: int = 1) -> torch.Tensor:
         pos = particles.pos
         sums = torch.zeros((SUMS[what], window.width, window.height), device=pos.device)
-        launch(KTI.splat_sums_kernel, (pos, particles.vel, particles.masses, sums), -(-particles.num_active // stride),
+        launch(taichi_grid.splat_sums_kernel, (pos, particles.vel, particles.masses, sums), -(-particles.num_active // stride),
                (stride, float(window.cam_x), float(window.cam_y), float(window.scale), window.width, window.height),
                (list(SUMS).index(what),))
         return sums
 
     def sort_keys(self, pos: torch.Tensor, n: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
         keys = torch.empty(n, dtype=torch.int16, device=pos.device)
-        launch(KTI.sort_keys_kernel, (pos, keys), n, (1.0 / tile_size, tiles_x, tiles_y))
+        launch(taichi_grid.sort_keys_kernel, (pos, keys), n, (1.0 / tile_size, tiles_x, tiles_y))
         return keys
 
 

@@ -2,23 +2,27 @@
 from collections.abc import Callable, Hashable, Iterable
 
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS
+from particle_mesh.number_text import format_number
 from particle_mesh.physics import registry
+from particle_mesh.physics.scene_table import COUNTS
 from particle_mesh.render import color_modes
 from particle_mesh.render.palettes import PALETTES
 from particle_mesh.ui import readouts
+from particle_mesh.ui.edits import SECTIONS
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.layout import Column, Rect
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.widgets.base import Widget
-from particle_mesh.ui.kit.widgets.buttons import SectionHeader, Toggle
+from particle_mesh.ui.kit.widgets.buttons import SectionHeader, Sign, Toggle
 from particle_mesh.ui.kit.widgets.choices import IconTiles, Segmented, Swatches
 from particle_mesh.ui.kit.widgets.readouts import Divider
 from particle_mesh.ui.kit.widgets.sliders import Dial
 from particle_mesh.ui.kit.widgets.text import Text
 from particle_mesh.ui.screens.layout import INSPECTOR, PAD, Places
 from particle_mesh.ui.screens.parts import Parts
+from particle_mesh.ui.session import Session
 
-HEAD, SWITCH, DIAL = 38, 34, 52         # heights
+HEAD, SWITCH, DIAL, SIGN = 38, 34, 52, 24        # heights
 COLORS = [f"color.{key}" for key in (color_modes.AUTO, *color_modes.MODES)]
 COLOR_COLUMNS = 3
 FOLDED_FIRST = "resolution", "field", "gas"      # in a window that has no room for all of them
@@ -38,10 +42,32 @@ def inspector(parts: Parts, places: Places) -> Panel:
         """Which widgets there are depends on this."""
         engine = session.engine
         notes = tuple(key for keys in readouts.NOTES.values() for key in keys if parts.readings.text(key))
-        return engine.potential_type, engine.pressure_model, notes, frozenset(parts.folded)
+        return engine.solver.key, engine.potential_type, engine.pressure_model, notes, frozenset(parts.folded)
 
     return Panel("inspector", places.inspector, build=lambda panel: _Sections(parts, panel).all(), structure=structure,
                  fit=True, color=parts.color, folded=parts.folded)
+
+
+class _Reset:
+    """An Action: the settings of a section as config.json says. Its help names them."""
+    icon, shortcut = "restart", ""
+
+    def __init__(self, session: Session, section: str, title: str):
+        self.id, self.label = f"{section}.reset", "Back to the usual settings"
+        self._session, self._section, self._title = session, section, title
+
+    @property
+    def help(self) -> str:
+        return self._session.edits.usual_texts(self._section)
+
+    def run(self) -> None:
+        self._session.reset_section(self._section, self._title)
+
+    def enabled(self) -> bool:
+        return True
+
+    def active(self) -> bool:
+        return self._session.edits.differs(self._section)
 
 
 class _Sections:
@@ -69,8 +95,13 @@ class _Sections:
             self.place.skip(5)
             self.widgets.append(Divider(f"{key}.line", Rect(0, self.place.y, INSPECTOR, 1)))
             self.place.skip(5)
-        is_open = self.panel.is_open(key)
-        self.widgets.append(SectionHeader(key, self.place.take(HEAD), title, "" if is_open else summary))
+        is_open, place = self.panel.is_open(key), self.place.take(HEAD)
+        resets = key in SECTIONS
+        self.widgets.append(SectionHeader(key, place, title, "" if is_open else summary, SIGN * resets))
+        if resets:
+            left = place.x + self.parts.width(title, "strong") + 6
+            self.widgets.append(Sign(f"{key}.reset", Rect(left, place.centre[1] - SIGN / 2, SIGN, SIGN),
+                                     _Reset(self.session, key, title), icon_size=15))
         return is_open
 
     def _sliders(self, keys: Iterable[str]) -> None:
@@ -126,7 +157,7 @@ class _Sections:
                 Segmented("look.color", self.place.take(rows * 28 + 4, gap=13), self.parts.options(COLORS),
                           columns=COLOR_COLUMNS),
                 Swatches("look.palette", self.place.take(28, gap=11), self.parts.options(palettes),
-                         [palette.ramp for palette in PALETTES], columns=len(PALETTES))]
+                         self.session.sight.samples, columns=len(PALETTES))]
             self._sliders(("exposure", "contrast"))
             self._switch("auto_exposure")
             if self.session.engine.solver.has_field:
@@ -136,16 +167,26 @@ class _Sections:
         engine = self.session.engine
         kinds = [("physics", "Physics mesh", "mesh", PHYSICS_MULTIPLIERS)] * engine.solver.has_field
         kinds.append(("render", "Picture", "picture", RENDER_MULTIPLIERS))
-        if self._header("resolution", "Resolution", self._chosen(f"{kinds[0][0]}.x{m}" for m in kinds[0][3])):
+        solvers = [f"solver.{key}" for key in COUNTS]
+        solver = self._chosen(solvers)
+        cells = self._chosen(f"{kinds[0][0]}.x{m}" for m in kinds[0][3])
+        if self._header("resolution", "Solver and resolution", lambda: f"{solver()}, {cells()}"):
+            name, most = self.place.take(20, gap=4).split_left(90)
+            self.widgets += [
+                Text("solver.name", name, "Forces", "label", T.TEXT_2),
+                Text("solver.most", most, self._unless_it_changes("solver", lambda: (
+                    f"up to {format_number(engine.capacity())} particles")), "caption", T.TEXT_3, "r"),
+                Segmented("solver.kind", self.place.take(T.CTRL_H, gap=10), self.parts.options(solvers))]
             for kind, title, readout, multipliers in kinds:
                 name, size = self.place.take(20, gap=4).split_left(90)
                 self.widgets += [
                     Text(f"{kind}.name", name, title, "label", T.TEXT_2),
-                    Text(f"{kind}.size", size, self._size(kind, readout), "caption", T.TEXT_3, "r"),
+                    Text(f"{kind}.size", size, self._unless_it_changes(kind, self.parts.reading(readout)), "caption",
+                         T.TEXT_3, "r"),
                     Segmented(f"{kind}.cells", self.place.take(T.CTRL_H, gap=10),
                               self.parts.options(f"{kind}.x{m}" for m in multipliers))]
 
-    def _size(self, kind: str, readout: str) -> Callable[[], str]:
-        """The size as it is, or that another one is on its way: that can take a while."""
-        controls, text = self.session.controls, self.parts.reading(readout)
+    def _unless_it_changes(self, kind: str, text: Callable[[], str]) -> Callable[[], str]:
+        """What there is, or that another one is on its way: that can take a while."""
+        controls = self.session.controls
         return lambda: text() if getattr(controls.resolution, kind) is None else "Preparing..."

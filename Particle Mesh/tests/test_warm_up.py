@@ -13,13 +13,14 @@ from particle_mesh.kernels import taichi_launch
 from particle_mesh.kernels.interface import SUMS
 from particle_mesh.physics.registry import POTENTIALS
 from particle_mesh.physics.strokes import Stroke
+from particle_mesh.physics.warm_up import steps
 from particle_mesh.render import footprint
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.ggui_window import join
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState
-from support import DEVICE
+from support import DEVICE, add_disk
 
 pytestmark = [pytest.mark.machine,
               pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
@@ -32,19 +33,22 @@ PM_KERNELS = {
     "deposit_kernel": [()],
     "deposit_local_kernel": [()],
     "mark_occupied_kernel": [()],
-    "orbit_kernel": [(True,), (False,)],
+    "measure_kernel": [()],
+    "orbit_kernel": [(indexed, gas) for indexed in (True, False) for gas in (True, False)],
     "park_disk_kernel": [(True,), (False,)],
     "smooth_kernel": [(True,), (False,)],
     "sort_keys_kernel": [()],
     "splat_view_kernel": [()],
     "splat_sums_kernel": [(what,) for what in range(len(SUMS))],
     "tidy_disk_kernel": [()],
-    "column_conv": [()],                # on the 8192 mesh only
+    "column_conv": [()],                # these two on the 8192 mesh only
+    "inverse_rows": [()],
 }
 NBODY_KERNELS = {"nbody_accel_kernel": [(row.taichi_kind, row.uses_charge, screened) for row in POTENTIALS.values()
                                         for screened in (True, False)], "mark_occupied_kernel": [()],
                  "splat_view_kernel": [()], "splat_sums_kernel": PM_KERNELS["splat_sums_kernel"]}
 NOT_ON_CUDA = {"advance_kernel"}
+ON_REQUEST = {"column_conv_4096"}        # solver.prepare_faster()
 
 
 def taichi_kernels():
@@ -65,7 +69,7 @@ def compiled(monkeypatch):
 
 
 def test_every_kernel_is_known():
-    assert set(taichi_kernels()) == {*PM_KERNELS, *NBODY_KERNELS, *NOT_ON_CUDA}
+    assert set(taichi_kernels()) == {*PM_KERNELS, *NBODY_KERNELS, *NOT_ON_CUDA, *ON_REQUEST}
 
 
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
@@ -73,13 +77,56 @@ def test_warm_up_compiles_every_kernel(make_machine_engine, compiled, solver):
     eng = make_machine_engine(100, solver)
     eng.warm_up()
     expected = dict(PM_KERNELS if solver == "pm" else NBODY_KERNELS)
-    if solver == "pm" and eng.pm_solver.convolution.name != "taichi":
-        del expected["column_conv"]
+    if solver == "pm" and eng.solver.convolution.name != "taichi":
+        del expected["column_conv"], expected["inverse_rows"]
     kernels = taichi_kernels()
     assert compiled() == {(kernels[name], templates) for name, all_of_them in expected.items()
                           for templates in all_of_them}
     eng.set_physics_multiplier(2)       # the tiles of another mesh need no other variant
     assert len(compiled()) == sum(map(len, expected.values()))
+
+
+@pytest.mark.parametrize("solver,gas", [("pm", "none"), ("pm", "isothermal"), ("nbody", "none")])
+def test_the_first_part_is_enough_for_the_first_frames(make_machine_engine, compiled, solver, gas):
+    """The rest comes while they run, a part per frame, and what one of them needs sooner is not compiled again."""
+    eng = make_machine_engine(0, solver)
+    if gas != "none":
+        eng.set_pressure_model(gas)
+    window = SimulationCamera(eng.settings.width, eng.settings.height, eng.universe_w, eng.universe_h).window(
+        eng.settings.width, eng.settings.height, 1)
+    parts = steps(eng)
+    next(parts)
+    done = set(compiled())
+    if solver == "pm" and eng.solver.convolution.name == "taichi":
+        loaded = {kernel.__name__ for kernel, _ in done}
+        assert {"column_conv", "inverse_rows"} <= loaded, "0.7 s, which the first frames would show"
+    eng.precompute_kernel()
+    add_disk(eng, eng.universe_w / 2, eng.universe_h / 2, 100.0, count=2000)
+    for _ in range(3):
+        if eng.step(1e-3, window) is None:
+            eng.kernels.splat_view(eng.pos, eng.num_active, window)
+    late = {kernel.__name__ for kernel, _ in compiled() - done}
+    assert late <= ({"splat_view_kernel"} if solver == "nbody" else set())
+    names = list(parts)
+    assert len(names) == len(set(names)) < 40 and all(names)
+    before = set(compiled())
+    eng.warm_up()
+    assert compiled() == before
+
+
+def test_the_views_are_as_they_were_after_a_part(make_machine_engine):
+    """The parts come between frames: the range of the potential on the screen and its grid must not begin anew."""
+    eng = make_machine_engine(2000)
+    camera = SimulationCamera(eng.settings.width, eng.settings.height, eng.universe_w, eng.universe_h)
+    renderer, colors = MeshRenderer(eng.kernels, eng.settings, overlap=True), Palettes(eng.device).get(0)
+    view = ViewState(show_potential=True)
+    eng.precompute_kernel()
+    eng.step(1e-3)
+    renderer._image(eng, camera, colors, view)
+    kept = renderer._potential, renderer._arrows, renderer._view_grid, renderer.scale, renderer._potential.scale
+    list(renderer.warm_up(eng, camera, colors, view))
+    now = renderer._potential, renderer._arrows, renderer._view_grid, renderer.scale, renderer._potential.scale
+    assert all(a is b for a, b in zip(kept, now, strict=True))
 
 
 def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
@@ -91,17 +138,17 @@ def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
     eng.warm_up()
     eng.precompute_kernel()
     before = eng.pos[:2000].clone()
-    renderer.warm_up(eng, camera, colors, ViewState())
+    list(renderer.warm_up(eng, camera, colors, ViewState()))
     assert eng.num_active == 2000 and torch.equal(eng.pos[:2000], before) and eng.step_count == 0
     done = set(compiled())
-    eng.sort_interval = 1
+    eng.sorting.interval = 1
     for potential, gas in (("gravity", "none"), ("coulomb", "isothermal"), ("lennard_jones", "polytropic")):
         eng.set_potential(potential)
         eng.set_pressure_model(gas)
         for window in (renderer.window(camera), None):
-            eng.add_disk(eng.universe_w / 2, eng.universe_h / 2, 100.0, count=100, vel_mult=1.0)
+            add_disk(eng, eng.universe_w / 2, eng.universe_h / 2, 100.0, count=100, vel_mult=1.0)
             eng.step(1e-3, window)
-            eng.remove_particles(eng.universe_w / 2, eng.universe_h / 2, 50.0)
+            eng.editor.remove_particles(eng.universe_w / 2, eng.universe_h / 2, 50.0)
             eng.kernels.splat_view(eng.pos, eng.num_active, renderer.window(camera))
             for what in SUMS:
                 eng.kernels.splat_sums(eng.particles, renderer.window(camera), what)
@@ -160,8 +207,9 @@ def test_no_view_has_operations_of_its_own(make_machine_engine):
     footprint._weights.cache_clear()                    # from other tests
     with Operations() as warmed:
         eng.warm_up()
-        renderer.warm_up(eng, camera, colors, ViewState())
+        list(renderer.warm_up(eng, camera, colors, ViewState()))
         assert renderer._potential.scale is None and renderer._arrows.range.values is None   # nothing of it is left
+        assert renderer._view_grid is None
         renderer._image(eng, camera, colors, ViewState())           # what the first frame shows
     late = {}
     for potential, gas in (("gravity", "none"), ("coulomb", "isothermal")):

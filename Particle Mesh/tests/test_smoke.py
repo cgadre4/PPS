@@ -27,7 +27,7 @@ def run():
 def _phase(run, solver, name):
     _, phases, output = run(solver)
     assert name in phases, output
-    assert phases[name]["solver"] == solver
+    assert phases[name]["solver"] == solver and phases[name]["no_dialogs"]
     return phases[name]
 
 

@@ -12,7 +12,7 @@ from particle_mesh.ui.kit.events import KeyPress
 from particle_mesh.ui.playback import SPEEDS, Playback, next_speed
 from particle_mesh.ui.router import Tap
 from particle_mesh.view_state import ViewWindow
-from support import TEST_SETTINGS, WORLD_H, WORLD_W, make_session
+from support import TEST_SETTINGS, WORLD_H, WORLD_W, add_disk, make_session
 from test_presenter import PublicCanvas, make_app
 
 DT = 1e-3
@@ -177,7 +177,7 @@ def test_the_gas_follows_the_sliders_while_paused(make_engine, backend):
         for _ in range(5):
             engine.refresh(DT, need_field=True)
         seen.append(_field(engine))
-        engine._field_dirty = True
+        engine.solver.changed()
         engine.refresh(DT, need_field=True)
         assert torch.allclose(_field(engine), seen[-1], rtol=1e-3, atol=1e-3 * float(seen[-1].abs().max()))
     assert all(not torch.equal(a, b) for a, b in zip(seen, seen[1:], strict=False))
@@ -188,7 +188,7 @@ def test_a_disk_painted_while_paused_turns(make_engine, solver):
     engine = make_engine(100, solver)
     engine.precompute_kernel()
     engine.step(DT)
-    engine.add_disk(WORLD_W / 2, WORLD_H / 2, 100.0, count=3000, vel_mult=1.0)
+    add_disk(engine, WORLD_W / 2, WORLD_H / 2, 100.0, count=3000, vel_mult=1.0)
     assert float(engine.vel[100:3100].norm()) == 0.0
     engine.refresh(DT)
     pos, vel = engine.pos[100:3100].cpu(), engine.vel[100:3100].cpu()

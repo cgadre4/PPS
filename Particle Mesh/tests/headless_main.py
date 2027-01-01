@@ -25,7 +25,11 @@ import taichi as ti
 from _offscreen import SCENE, OffscreenWindow
 from fakes import place_of
 from particle_mesh import app as A
-from support import lit_fraction, machine_settings
+from particle_mesh.ui import win32
+from particle_mesh.ui.dialogs import NO_DIALOGS
+from support import forbid_dialogs, lit_fraction, machine_settings
+
+forbid_dialogs()
 
 
 class Phase(NamedTuple):
@@ -73,12 +77,13 @@ class ScriptedWindow(OffscreenWindow):
         app, = built
         print(json.dumps({
             "phase": self.phases.pop(0).name,
-            "solver": app.engine.solver_type,
+            "solver": app.engine.solver.key,
             "num_active": int(app.engine.num_active),
             "show_potential": bool(app.view.show_potential),
             "show_field": bool(app.view.show_field),
             "multipliers": [app.engine.physics_multiplier, app.mesh_renderer.render_multiplier],
             "lit_fraction": lit_fraction(self.last_image),
+            "no_dialogs": app.session.pictures.loader.dialogs is NO_DIALOGS,
         }), flush=True)
         if self.phases:
             self.begin()
@@ -90,8 +95,10 @@ built = []              # the App: main() returns it only at the end
 build_app = A.build_app
 
 
-def build_and_keep(*args, **kwargs):
-    built.append(build_app(*args, **kwargs))
+def build_and_keep(*args, dialogs, pictures_folder, user_file, **kwargs):
+    assert dialogs is win32.DIALOGS                 # what main() has for the user, and nobody gets here
+    assert os.path.basename(pictures_folder) == "Particle Mesh" and user_file.path
+    built.append(build_app(*args, dialogs=NO_DIALOGS, **kwargs))
     return built[0]
 
 

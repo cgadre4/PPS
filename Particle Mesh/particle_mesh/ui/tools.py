@@ -1,54 +1,29 @@
 """
 What the left button does in the scene, as one table. A new tool is a new row: its command, its key, the help and its place
-on the screen follow from that. ui.canvas_layer calls a tool from press to release; nothing here knows a button.
+on the screen follow from that. ui.tool_uses has what each of them does.
 """
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import NamedTuple, Protocol
+from typing import NamedTuple
 
-import numpy as np
-
-from particle_mesh.physics.outcome import full
-from particle_mesh.physics.strokes import Stroke
-from particle_mesh.ui import readouts
-from particle_mesh.ui.image_loader import Placement
+from particle_mesh.physics.emitters import SHAPES, half_length
+from particle_mesh.physics.force_tools import FORCE_TOOLS
+from particle_mesh.render.pins import mark_radius
+from particle_mesh.ui import brush, readouts
 from particle_mesh.ui.menus import PICTURE_MENU, MenuGroup
 from particle_mesh.ui.session import Session
-
-
-class Spot(NamedTuple):
-    """Where the brush is, in the picture that this frame draws."""
-    x: float                            # world units
-    y: float
-    radius: float                       # world units
-    screen: tuple[float, float]         # pixels, y down
-    screen_radius: float
+from particle_mesh.ui.tool_uses import EraseUse, ForceUse, PaintUse, PictureUse, PinUse, ThrowUse, ToolUse
 
 
 class Outline(NamedTuple):
-    """A rectangle around the pointer in the place of a ring."""
+    """What is drawn around the pointer in the place of a circle as large as the brush."""
     width: float                        # screen pixels
-    height: float
+    height: float                       # 0: a circle of this width. Else a rectangle
     at: tuple[float, float] | None = None       # world units: it stays there instead of following the pointer
-
-
-class ToolUse(Protocol):
-    """One use of a tool, from press to release: begin(), then move() in every frame, then end() or cancel()."""
-
-    def begin(self, spot: Spot) -> None:
-        """The button went down."""
-
-    def move(self, spot: Spot | None, seconds: float) -> None:
-        """seconds: since the last call. spot: None while the pointer is over a panel, where the user cannot see what the
-        tool does."""
-
-    def end(self) -> None:
-        """The button is up."""
-
-    def cancel(self) -> None:
-        """Esc, or something is about to replace the particles. What has been done stays."""
+    angle: float = 0.0                  # of a rectangle, radians counterclockwise
+    hole: float = 0.0                   # radius of a second circle inside
 
 
 @dataclass(frozen=True)
@@ -58,117 +33,22 @@ class Tool:
     help: str
     icon: str                                       # of ui.kit.icons
     digit: str                                      # the key that chooses it
+    group: int                                      # those of one group stand together
     use: Callable[[Session], ToolUse] | None        # None: the left button moves the view
     params: tuple[str, ...] = ()                    # rows of params.PARAMS that belong to it
     choices: tuple[tuple[str, ...], ...] = ()       # groups of commands that belong to it, each a choice or a switch
+    leads: int = 0                                  # so many of the choices stand before the parameters
     size: str | None = "brush_radius"               # the parameter that Ctrl + right drag changes. None: it has no size
     note: Callable[[Session], str] = lambda session: ""     # what to know about it now, in a sentence
     adds: Callable[[Session], str] | None = None    # how many particles one use adds. None: it adds none
     ring: str | None = "accent"                     # the colour role of the ring around the pointer. None: there is none
+    mark: Callable[[Session], str] = lambda session: ""     # what the ring has besides (render.ring.MARKS)
     outline: Callable[[Session], Outline | None] | None = None      # what there is instead of the ring; it may be nothing now
     menu: tuple[MenuGroup, ...] = ()                # what it can be used with...
     title: Callable[[Session], str] = lambda session: ""            # ...and which of that is chosen
     chosen: Callable[[Session], None] = lambda session: None        # called when the user takes it
     enabled: Callable[[Session], bool] = lambda session: True
     refusal: str = "Not possible now"
-
-
-class PaintUse:
-    """One disk at once, and more while the button is held (physics.strokes)."""
-
-    def __init__(self, session: Session):
-        self._session = session
-        self._stroke = None
-        self._recorded = False          # the history has the state from before
-        self._away = False              # the brush was over a panel in the last frame
-
-    def begin(self, spot: Spot) -> None:
-        self._record(spot)
-        controls = self._session.controls
-        count = max(1, int(math.pi * spot.screen_radius ** 2 * controls.spawn_density))
-        self._stroke = Stroke(self._session.engine, spot.radius, count, controls.spawn_vel, controls.brush_charge,
-                              controls.spawn_rate)
-        outcome = self._stroke.begin(spot.x, spot.y)
-        self._session.tell(outcome)
-        self._session.watch(outcome)
-
-    def move(self, spot: Spot | None, seconds: float) -> None:
-        if spot is not None:
-            self._record(spot)
-            if self._away:
-                self._stroke.lift(spot.x, spot.y)
-            self._stroke.radius = spot.radius
-            self._session.tell(self._stroke.spray(spot.x, spot.y, seconds))
-        self._away = spot is None
-
-    def end(self) -> None:
-        self._stroke.end()
-
-    cancel = end
-
-    def _record(self, spot):
-        """Beside the mesh and without any room nothing comes of it, and levels that change nothing would push the others
-        out of the history."""
-        if not self._recorded and _reaches(self._session, spot) and self._session.engine.free_slots(1):
-            self._recorded = True
-            self._session.record("paint")
-
-
-class EraseUse:
-    """Everything under the brush."""
-
-    def __init__(self, session: Session):
-        self._session = session
-        self._recorded = False
-
-    def begin(self, spot: Spot) -> None:
-        self.move(spot, 0.0)
-
-    def move(self, spot: Spot | None, seconds: float) -> None:
-        if spot is None:
-            return
-        engine = self._session.engine
-        if not self._recorded and engine.num_active > 0 and _reaches(self._session, spot):
-            self._recorded = True
-            self._session.record("erase")
-        self._session.tell(engine.remove_particles(spot.x, spot.y, spot.radius))
-
-    def end(self) -> None:
-        self._session.engine.end_erasing()
-
-    cancel = end
-
-
-class PictureUse:
-    """A click puts the picture there. Without one it asks for one."""
-
-    def __init__(self, session: Session):
-        self._session = session
-        self._asks = False
-
-    def begin(self, spot: Spot) -> None:
-        session, pictures = self._session, self._session.pictures
-        engine = session.engine
-        if pictures.loader.opening is not None:
-            session.notices.say(pictures.status, "warning")
-        elif pictures.image is None:
-            self._asks = True
-        elif engine.is_full:
-            session.notices.say(full(engine.num_active, engine.capacity()), "warning")
-        else:
-            pictures.place(Placement((spot.x, spot.y), readouts.picture_size(session), session.camera.zoom,
-                                     session.param("spawn_density"), (engine.universe_w, engine.universe_h),
-                                     int(np.random.randint(1 << 31))), session.notices)
-
-    def move(self, spot: Spot | None, seconds: float) -> None:
-        pass
-
-    def end(self) -> None:
-        if self._asks:                  # not before: the window of the dialog would never see the button come up
-            self._session.pictures.choose(None)
-
-    def cancel(self) -> None:
-        pass
 
 
 def _picture_outline(session):
@@ -180,25 +60,66 @@ def _picture_outline(session):
     return size and Outline(*size)
 
 
-def _reaches(session, spot):
-    """Whether the brush is over the mesh at all: otherwise there is nothing to do, and so nothing to undo."""
-    return session.engine.particles.reaches_mesh(spot.x, spot.y, spot.radius)
+def _shape_outline(session):
+    """Of the stamp that the brush would add, or of the nozzle."""
+    controls, shape = session.controls, brush.shape(session)
+    across = 2.0 * controls.radius * (brush.MOUTH if brush.has_nozzle(session) else 1.0)
+    if shape.half_width == 0.0:
+        return Outline(across, 0.0, hole=shape.hole * controls.radius)
+    return Outline(across * half_length(shape.half_width), across * shape.half_width, angle=math.radians(controls.brush_angle))
 
 
-# In the order of their keys. 5 to 9 are kept for tools that push particles around
+def _throw_note(session):
+    return _needs_time(session) if brush.pours(session) else readouts.stamp(session)
+
+
+def _needs_time(session):
+    """For a tool that acts on what moves."""
+    return "Works while the simulation runs. N goes on by one step" if session.playback.paused else ""
+
+
+def _pusher(key, label, digit, use, mark, choices=(), ring="accent", help=""):
+    """A tool that pushes particles around. key: also of FORCE_TOOLS."""
+    row = FORCE_TOOLS[key]
+    return Tool(key, label, help or row.help, row.icon, digit, 1, use, params=("brush_radius", "tool_strength"), choices=choices,
+                note=_needs_time, ring=ring, mark=mark)
+
+
+_SHAPES = tuple(f"shape.{key}" for key in SHAPES)
+CHARGES = "charge.plus", "charge.minus", "charge.mixed"
+
+# In the order of their keys
 TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
-    Tool("paint", "Paint", "A click adds a disk of particles. Hold or drag to spray more", "spray", "1", PaintUse,
-         params=("brush_radius", "spawn_velocity", "spawn_density", "spawn_rate"),
-         choices=(("spawn_mode",), ("charge.plus", "charge.minus", "charge.mixed")), note=readouts.stamp,
-         adds=readouts.brush_count),
+    Tool("paint", "Paint", "A click adds a disk of particles, or another shape. Hold or drag to spray more", "spray", "1", 0,
+         PaintUse, params=("brush_radius", "brush_angle", "spawn_velocity", "spawn_density", "spawn_rate"),
+         choices=(_SHAPES, ("paint.spray", "paint.stamp"), ("spawn_mode",), CHARGES), leads=1, note=readouts.stamp,
+         adds=readouts.brush_count, outline=_shape_outline),
     Tool("erase", "Erase", "Remove all particles under the brush. The right button does this with every tool", "erase", "2",
-         EraseUse, params=("brush_radius",), ring="danger"),
+         0, EraseUse, params=("brush_radius",), ring="danger"),
     Tool("picture", "Picture", "A click puts a picture there, made of particles: more of them where it is brighter", "image",
-         "3", PictureUse, params=("picture_size", "spawn_density"), choices=(("image.browse",),), size="picture_size",
-         note=lambda session: session.pictures.status, adds=readouts.picture_count, outline=_picture_outline,
-         menu=PICTURE_MENU, title=lambda session: session.pictures.title, chosen=lambda session: session.engine.expect_points()),
+         "3", 0, PictureUse, params=("picture_size", "spawn_density"), choices=(("image.browse",), ("start_turning",)),
+         size="picture_size", note=lambda session: session.pictures.status, adds=readouts.picture_count, outline=_picture_outline,
+         menu=PICTURE_MENU, title=lambda session: session.pictures.title,
+         chosen=lambda session: session.engine.editor.expect_points()),
     Tool("move", "Move view", "Drag the picture. With every other tool: middle drag, or Space and left drag", "hand", "4",
-         None, size=None, ring=None),
+         0, None, size=None, ring=None),
+    _pusher("attract", "Attract", "5", lambda session: ForceUse(session, "attract"), lambda session: "in"),
+    _pusher("repel", "Repel", "6", lambda session: ForceUse(session, "repel"), lambda session: "out"),
+    _pusher("stir", "Swirl", "7", lambda session: ForceUse(session, "stir", 1.0 if session.controls.whirl == "left" else -1.0),
+            lambda session: session.controls.whirl, choices=(("whirl.left", "whirl.right"),)),
+    _pusher("drag", "Grab", "8", lambda session: ForceUse(session, session.controls.grab), lambda session: "",
+            choices=(("grab.drag", "grab.calm"),), ring="hold",
+            help="What is under the brush moves with your hand, or comes to rest there"),
+    Tool("throw", "Throw", "Drag and let go: a disk or another shape flies off that way, the faster the longer the drag. Or hold "
+         "to pour a stream", "throw", "9", 2, ThrowUse,
+         params=("brush_radius", "brush_angle", "spawn_velocity", "spawn_density", "spawn_rate"),
+         choices=(("throw.once", "throw.stream"), _SHAPES, CHARGES), leads=2, note=_throw_note, adds=readouts.brush_count,
+         outline=_shape_outline),
+    Tool("pin", "Pin", "A click pins a heavy mass there, which pulls and never moves. A click on a pin removes it", "pin", "0", 2,
+         PinUse, params=("pin_mass",), choices=(CHARGES,), size="pin_mass", note=brush.pin_note,
+         mark=lambda session: "minus" if brush.pin_mass(session) < 0.0 else "plus",
+         outline=lambda session: Outline(2.0 * mark_radius(session.camera.height), 0.0),
+         enabled=lambda session: not session.engine.potential.crowded, refusal="Pins need a force with a long range"),
 )})
 # What the right button does, whatever the tool is
 ERASER = "erase"

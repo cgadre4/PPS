@@ -47,7 +47,7 @@ class ParamSpec:
         return self.clamp(self.low + t * (self.high - self.low))
 
     def text(self, value: float) -> str:
-        """The value as the user reads it, with its unit: "0.64", "1.5 units", "8.19 k units"."""
+        """The value as the user reads it, with its unit: "0.64", "1.5 units", "8192 units"."""
         if self.top_text and value >= self.high:
             return self.top_text
         number = format_number(value, self.digits)
@@ -55,7 +55,7 @@ class ParamSpec:
 
     def parse(self, text: str) -> float | None:
         """The number that the user has typed, which may lie outside the range. None: it is not one."""
-        if self.top_text and text.strip().lower() == self.top_text:
+        if self.top_text and text.strip().lower() == self.top_text.lower():
             return self.high
         return parse_number(text, self.unit)
 
@@ -86,13 +86,13 @@ PARAMS: Mapping[str, ParamSpec] = _table(
     ParamSpec("coulomb", "engine", "coulomb", "Charge strength", 0.01, 1000.0, 0.5, scale="log",
               help="The Coulomb constant: strength of the forces between charges"),
     ParamSpec("gravity_range", "engine", "gravity_range", "Force range", 1.0, 8192.0, 8192.0, "units", "log",
-              top_text="off", help="Forces fade out over this distance. Off: they reach everywhere"),
+              top_text="Unlimited", help="Forces fade out over this distance. Unlimited: they reach everywhere"),
     ParamSpec("softening_length", "engine", "softening_length", "Softening", 0.1, 10.0, 1.5, "units",
               help="Closer than this, forces fade out instead of growing without limit"),
     # ---- what else acts on the particles
     ParamSpec("friction", "engine", "friction", "Drag", 0.0, 5.0, 0.0, "per s", help="Slows every particle down"),
-    ParamSpec("sound_speed", "engine", "sound_speed", "Sound speed", 0.05, 2.0, 0.5, "x typical speed", "log",
-              help="How hard the gas pushes back when it is compressed"),
+    ParamSpec("sound_speed", "engine", "sound_speed", "Sound speed", 0.05, 2.0, 0.25, "x typical speed", "log",
+              help="How hard the gas pushes back when it is compressed. A little less with more than a million particles"),
     ParamSpec("polytropic_gamma", "engine", "gamma", "Gamma", 1.0, 3.0, 5.0 / 3.0,
               help="How fast the pressure rises with the density: 1.67 for a gas of single atoms, 1.4 for air"),
     ParamSpec("uniform_gravity_mag", "engine", "uniform_gravity_mag", "Strength", 0.0, 10000.0, 0.0, "units/s\u00b2",
@@ -112,6 +112,12 @@ PARAMS: Mapping[str, ParamSpec] = _table(
               help="What a brush that is held down or moved adds. A click always adds one disk"),
     ParamSpec("picture_size", "controls", "picture_size", "Picture size", 10.0, 100.0, 80.0, "%",
               help="Height of a picture that is placed, compared with what the panels leave free"),
+    ParamSpec("brush_angle", "controls", "brush_angle", "Angle", -90.0, 90.0, 0.0, "deg",
+              help="How far the block or the line is turned"),
+    ParamSpec("tool_strength", "controls", "tool_strength", "Strength", 0.1, 4.0, 1.0, "x", "log",
+              help="How hard the tools that push particles around do it"),
+    ParamSpec("pin_mass", "controls", "pin_mass", "Mass", 0.1, 10.0, 1.0, "%", "log",
+              help="Of the next pin, compared with all particles together. It keeps what it has"),
     # ---- the picture of the particles
     ParamSpec("exposure", "view", "exposure", "Exposure", -4.0, 4.0, 0.0, "EV",
               help="Brighter or darker: at +1, half as many particles look the same"),

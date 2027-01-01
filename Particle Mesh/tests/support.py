@@ -10,6 +10,7 @@ import functools
 import math
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -17,9 +18,12 @@ import torch
 
 from particle_mesh.physics import spawner
 from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.physics.orbits import Disk
+from particle_mesh.physics.outcome import OUTSIDE, Outcome, full
 from particle_mesh.physics.registry import POTENTIALS, ForceParams
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.settings import PROFILE_ENV, load_settings
+from particle_mesh.ui import win32
 from particle_mesh.view_state import ViewState
 
 TEST_SETTINGS = dataclasses.replace(load_settings(environ={PROFILE_ENV: "base"}), hold_upload_heap=False)
@@ -30,6 +34,18 @@ WORLD_W, WORLD_H = int(GRID.world_w), int(GRID.world_h)
 VIEW = TEST_SETTINGS.view
 
 
+def forbid_dialogs():
+    """From now on nothing in this process can open a window of the system: the functions of win32 that do raise instead.
+    Every harness calls it first. Nobody is handed the real dialogs in a test anyway (ui.dialogs); this is the second lock.
+    Returns the real functions by name."""
+    def forbidden(*_):
+        raise AssertionError("a test reached a real dialog")
+    real = {name: getattr(win32, name) for name in ("ask_for_file", "ask_to_save")}
+    for name in real:
+        setattr(win32, name, forbidden)
+    return real
+
+
 @functools.cache
 def machine_settings():
     """What the app starts with here: $PPS_PROFILE, or the profile of the installed torch build."""
@@ -38,23 +54,70 @@ def machine_settings():
 
 class Beside:
     """A Python process that runs while the other tests do: most of what it takes is starting. A module with such processes
-    lists them in BESIDE. conftest.py starts them as soon as the tests are collected, and runs those of the module last."""
-    _threads = ThreadPoolExecutor(max_workers=4)
+    lists them in BESIDE. conftest.py starts them once those tests are through that nothing may disturb, or as soon as the tests
+    are collected if they are in AT_ONCE as well, and runs those of the module last."""
+    _threads = ThreadPoolExecutor(max_workers=5)
 
-    def __init__(self, *args, timeout=600, **options):
-        """args: after the interpreter. options: of subprocess.run."""
-        self._run = functools.partial(subprocess.run, [sys.executable, *args], capture_output=True, text=True,
-                                      timeout=timeout, **options)
+    def __init__(self, *args, timeout=600, lane=None, **options):
+        """args: after the interpreter. lane: an executor of one thread, for processes that run one after the other.
+        options: of subprocess.run."""
+        self._command = functools.partial(subprocess.run, [sys.executable, *args], capture_output=True, text=True,
+                                          timeout=timeout, **options)
+        self._lane = lane or self._threads
         self._future = None
+        self.began = self.ended = None
+
+    def _run(self):
+        self.began = time.perf_counter()
+        try:
+            return self._command()
+        finally:
+            self.ended = time.perf_counter()
 
     def start(self):
         if self._future is None:
-            self._future = self._threads.submit(self._run)
+            self._future = self._lane.submit(self._run)
+
+    @property
+    def started(self) -> bool:
+        return self._future is not None
 
     def result(self) -> subprocess.CompletedProcess:
         """Waits until it has ended."""
         self.start()
         return self._future.result()
+
+
+def let_it_arrive():
+    """Waits for the device. What a step has asked it for is then there in the next one, also when other programs keep it busy."""
+    if DEVICE.type != "cpu":
+        getattr(torch, DEVICE.type).synchronize()
+
+
+def add_disk(engine, x, y, radius, count=5000, vel_mult=0.0, charge="+") -> Outcome:
+    """
+    Add a disk of particles. vel_mult: for a potential with orbits a multiple of the circular orbit speed, which each
+    particle gets in the next step (physics.orbits); for the others of Potential.thermal_speed. charge: one of
+    registry.CHARGES, for a potential that uses them.
+    With a crowded potential the disk becomes a piece of crystal, which has as many particles as there is room for,
+    whatever count is. The brush of the app is a physics.strokes.Stroke.
+    """
+    count, editor = int(count), engine.editor
+    if not engine.particles.reaches_mesh(x, y, radius):
+        return Outcome(count, 0, OUTSIDE)
+    if engine.potential.crowded:
+        lattice = spawner.Lattice(engine.universe_w, engine.universe_h, editor.crystal_spacing)
+        return editor.add_places(lattice, lattice.take(x, y, radius), vel_mult, charge)
+    room = editor.free_slots(count)
+    start = end = engine.num_active
+    if room > 0:
+        pos = spawner.disk(room, x, y, radius, engine.uniform_spawn, engine.device, soft=engine.potential.orbits)
+        # What would lie outside the mesh is not wanted. Only looked for if the brush reaches over an edge
+        wanted = None if engine.particles.contains_disk(x, y, radius) else engine.particles.inside(pos)
+        start, end = editor.spawn(pos, vel_mult, charge, wanted)
+    if start < end and engine.potential.orbits and vel_mult != 0.0:         # once the field has been measured
+        engine.orbits.disks.append(Disk(start, end, (x, y), vel_mult))
+    return Outcome(count, end - start, "" if room == count else full(engine.num_active, engine.capacity()))
 
 
 def make_engine(n=0, solver='pm', settings=TEST_SETTINGS, device=None, **overrides):
@@ -64,7 +127,7 @@ def make_engine(n=0, solver='pm', settings=TEST_SETTINGS, device=None, **overrid
     values = {"initial_particles": n, "nbody_initial_particles": n, "start_scene": "rectangle", "solver": solver, **overrides}
     eng = SimulationEngine(dataclasses.replace(settings, **values), device)
     eng.uniform_gravity_mag = 0.0
-    eng.sort_interval = 0
+    eng.sorting.interval = 0
     return eng
 
 
@@ -85,8 +148,10 @@ def make_session(engine, settings=TEST_SETTINGS, camera=None, renderer=None, pal
     renderer = renderer or SimpleNamespace(picture=settings.view, render_multiplier=settings.render_multiplier,
                                            scale=None, legend=None, frosted=False)
     palettes = palettes or SimpleNamespace(names=["one", "two", "three"], cycle=lambda index, step=1: (index + step) % 3)
+    if not hasattr(engine, "settings"):
+        engine.settings = settings
     return Session(engine, camera, Controls.from_settings(settings), ViewState.from_settings(settings), palettes, renderer,
-                   settings, **{"pictures": Pictures(scan=lambda folder: []), **options})
+                   **{"pictures": Pictures(scan=lambda folder: []), **options})
 
 
 def choose_force(session, kind):
@@ -106,7 +171,7 @@ def add_all(eng, points):
     pos = torch.as_tensor(points, dtype=torch.float32, device=eng.device)
     points = pos[eng.particles.inside(pos)].cpu().numpy()
     while len(points):
-        outcome = eng.add_points(points, wait=True)
+        outcome = eng.editor.add_points(points, wait=True)
         points = points[outcome.done:]
         if outcome.reason:
             break

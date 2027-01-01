@@ -1,23 +1,26 @@
 """
 Input that GGUI does not report, straight from the Windows message loop: the mouse wheel, every key press with its
-modifiers and repeats, typed text, and that the window has lost the focus. Taichi 1.7 GGUI (ti.ui.Window) only knows
-letters, arrows, Esc, Tab, Return, Backspace, Space and the modifiers, as keys that are down or not.
+modifiers and repeats, typed text, that the window has lost the focus and that it is to be closed. Taichi 1.7 GGUI
+(ti.ui.Window) only knows letters, arrows, Esc, Tab, Return, Backspace, Space and the modifiers, as keys that are down or not.
 
-The window procedure of the GGUI (GLFW) window is subclassed (comctl32 SetWindowSubclass), and every message is still
-passed on to GLFW. The hook runs on the thread that pumps the window's messages (the main thread, inside
-GGUI's event polling), so it only takes notes; ui.input reads them once per frame. Elsewhere, or if the window cannot be
-found, attach() returns None, and ui.input makes do with what GGUI reports. The file dialog is here, too.
+The window procedure of the GGUI (GLFW) window is subclassed (comctl32 SetWindowSubclass), and every message but the one
+that closes the window is still passed on to GLFW. The hook runs on the thread that pumps the window's messages (the main
+thread, inside GGUI's event polling), so it only takes notes; ui.input and the app read them once per frame. Elsewhere, or if
+the window cannot be found, attach() returns None, and ui.input makes do with what GGUI reports. The file dialogs are here, too.
 """
 import atexit
 import ctypes
 import os
 import sys
+import uuid
 from collections.abc import Sequence
 
+from particle_mesh.ui.dialogs import Dialogs
 from particle_mesh.ui.kit.events import KeyPress
 
 WM_SETFOCUS = 0x0007
 WM_KILLFOCUS = 0x0008
+WM_CLOSE = 0x0010
 WM_KEYDOWN = 0x0100
 WM_CHAR = 0x0102
 WM_MOUSEWHEEL = 0x020A
@@ -50,7 +53,7 @@ class WindowHook:
         self._notches = 0.0
         self._keys = []
         self._text = ""
-        self._focused, self._lost_focus = True, False
+        self._focused, self._lost_focus, self._closes = True, False, False
         self._attached = False
         comctl = ctypes.WinDLL("comctl32")
         lresult = ctypes.c_ssize_t
@@ -84,6 +87,11 @@ class WindowHook:
         elif msg in (WM_SETFOCUS, WM_KILLFOCUS):
             self._focused = msg == WM_SETFOCUS
             self._lost_focus |= not self._focused
+        elif msg == WM_CLOSE:
+            # There is no time limit: this runs where the frames do, so it could not help a program that hangs, and after a
+            # long frame it would close without a question. Windows offers to end a window that does not answer
+            self._closes = True
+            return 0
         elif msg == WM_NCDESTROY:
             self.detach()
         return self._default(hwnd, msg, wparam, lparam)
@@ -129,6 +137,11 @@ class WindowHook:
         lost, self._lost_focus = self._lost_focus, False
         return lost
 
+    def take_close(self) -> bool:
+        """Whether the user wants the window closed. Nothing else does it while this hook is attached."""
+        closes, self._closes = self._closes, False
+        return closes
+
     def take_text(self) -> str:
         """The characters that were typed, as the keyboard layout has them."""
         text, self._text = self._text, ""
@@ -161,8 +174,9 @@ def find_window(title: str) -> int | None:
     return found[0] if found else None
 
 
-OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_FILEMUSTEXIST = 0x4, 0x8, 0x1000
+OFN_OVERWRITEPROMPT, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OFN_FILEMUSTEXIST = 0x2, 0x4, 0x8, 0x800, 0x1000
 _COINIT_APARTMENTTHREADED = 0x2
+_PICTURES = uuid.UUID("33E28130-4E1E-4676-835A-98395C3BC3BB").bytes_le          # FOLDERID_Pictures of KnownFolders.h
 _MAX_PATH = 32_768              # characters
 
 
@@ -188,19 +202,31 @@ def ask_for_file(owner: int | None, title: str, kind: str, patterns: Sequence[st
     is closed, so call it in a thread of its own: our window goes on with its frames, which also answers the messages that
     the dialog sends to its owner.
     """
+    return _ask("GetOpenFileNameW", owner, title, kind, patterns, "", OFN_FILEMUSTEXIST)
+
+
+def ask_to_save(owner: int | None, title: str, kind: str, patterns: Sequence[str], name: str) -> str | None:
+    """The same for a file to be written. name: what stands there at first. Before one that is there is given back, Windows asks
+    whether it may be replaced. A name without an ending gets that of the first pattern."""
+    return _ask("GetSaveFileNameW", owner, title, kind, patterns, name, OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST)
+
+
+def _ask(function, owner, title, kind, patterns, name, flags):
     if sys.platform != "win32":
         raise OSError("only on Windows")
     dialogs, com = ctypes.WinDLL("comdlg32"), ctypes.WinDLL("ole32")
-    structure, path = _open_file_name(), ctypes.create_unicode_buffer(_MAX_PATH)
+    structure, path = _open_file_name(), ctypes.create_unicode_buffer(name, _MAX_PATH)
     filters = ctypes.create_unicode_buffer("\0".join((kind, ";".join(patterns), "All files", "*.*")) + "\0")
     request = structure(lStructSize=ctypes.sizeof(structure), hwndOwner=owner, nFilterIndex=1, nMaxFile=_MAX_PATH,
                         lpstrFilter=ctypes.cast(filters, ctypes.c_wchar_p), lpstrFile=ctypes.cast(path, ctypes.c_wchar_p),
-                        lpstrTitle=title, Flags=OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST)
-    dialogs.GetOpenFileNameW.argtypes = [ctypes.POINTER(structure)]
+                        lpstrTitle=title, Flags=OFN_HIDEREADONLY | OFN_NOCHANGEDIR | flags,
+                        lpstrDefExt=patterns[0].rpartition(".")[2])
+    ask = getattr(dialogs, function)
+    ask.argtypes = [ctypes.POINTER(structure)]
     folder = os.getcwd()                        # OFN_NOCHANGEDIR does nothing for this dialog, says its documentation
     started = com.CoInitializeEx(None, _COINIT_APARTMENTTHREADED) >= 0      # for the shell's extensions, which use COM
     try:
-        if dialogs.GetOpenFileNameW(ctypes.byref(request)):
+        if ask(ctypes.byref(request)):
             return path.value
         if error := dialogs.CommDlgExtendedError():
             raise OSError(f"Windows says 0x{error:04X}")
@@ -209,6 +235,24 @@ def ask_for_file(owner: int | None, title: str, kind: str, patterns: Sequence[st
         if started:
             com.CoUninitialize()
         os.chdir(folder)
+
+
+# The real ones, for app.main() alone. The functions are looked up when they are called, so that the tests can forbid them
+DIALOGS = Dialogs(open=lambda *request: ask_for_file(*request), save=lambda *request: ask_to_save(*request))
+
+
+def pictures_folder() -> str:
+    """Where the user keeps pictures. Only app.main() asks."""
+    if sys.platform == "win32":
+        path, text = ctypes.c_wchar_p(), ctypes.c_wchar_p
+        shell, com = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
+        shell.SHGetKnownFolderPath.argtypes = [ctypes.c_char_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(text)]
+        com.CoTaskMemFree.argtypes = [text]
+        found = shell.SHGetKnownFolderPath(_PICTURES, 0, None, ctypes.byref(path)) == 0 and path.value
+        com.CoTaskMemFree(path)
+        if found:
+            return found
+    return os.path.join(os.path.expanduser("~"), "Pictures")
 
 
 def attach(title: str) -> WindowHook | None:

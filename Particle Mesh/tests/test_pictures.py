@@ -1,21 +1,25 @@
 """Pictures that become particles: the thread that reads them (ui/image_loader.py), and what a session does with what comes of
 it (ui/pictures.py, the tool of ui/tools.py)."""
+import math
 import threading
 import time
 
 import numpy as np
 import pytest
+import torch
 from PIL import Image
 
 from fakes import CTRL, LMB, RMB, SCENE, Hands
 from particle_mesh.geometry import RENDER_MULTIPLIERS
-from particle_mesh.physics import engine as E
+from particle_mesh.physics import editor
+from particle_mesh.physics.spawner import Lattice
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.ui import commands, image_loader
+from particle_mesh.ui.dialogs import NO_DIALOGS
 from particle_mesh.ui.image_loader import Failed, ImageError, ImageLoader, Placement, Points, SourceImage, points_of, read_image
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.readouts import picture_count, picture_size
-from support import TEST_SETTINGS, WORLD_H, WORLD_W, depths, make_session
+from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_disk, choose_force, depths, make_session
 
 WHITE = np.ones((40, 80), np.float32)
 SOON = 5.0                      # seconds within which a thread has to answer
@@ -144,14 +148,32 @@ def test_more_where_it_is_brighter_and_any_part_shows_all_of_it():
         assert share == pytest.approx((8 / 9, 1 / 9, 0.0), abs=0.02)
 
 
+@pytest.mark.parametrize("zoom", [0.5, 4.0])
+def test_atoms_take_places_of_a_crystal(zoom):
+    """The same as those of the brush. White: all of them, whatever the density. Darker: fewer."""
+    lattice, size = Lattice(WORLD_W, WORLD_H, 20.0), (int(1000 * zoom), int(500 * zoom))
+    sites = points_of(picture(), placement(size=size, zoom=zoom, lattice=lattice))
+    x, y = lattice.middles(sites.T)
+    assert len({*map(tuple, sites)}) == len(sites) == pytest.approx(1000 * 500 / (math.sqrt(0.75) * 20.0 ** 2), rel=0.05)
+    assert abs(x - WORLD_W / 2).max() <= 500.0 and abs(y - WORLD_H / 2).max() <= 250.0
+    brush = {*map(tuple, lattice.take(WORLD_W / 2, WORLD_H / 2, 200.0).T)}
+    assert brush <= {*map(tuple, sites)}
+    grey = np.zeros((30, 60), np.float32)
+    grey[:15] = 0.5                         # the upper half
+    some = points_of(picture(grey), placement(size=size, zoom=zoom, lattice=lattice))
+    assert len(some) == pytest.approx(len(sites) / 4, rel=0.15) and lattice.middles(some.T)[1].min() > WORLD_H / 2 - 20.0
+    beside = points_of(picture(), placement(centre=(-1e5, 0.0), lattice=lattice))
+    assert beside.shape == (0, 2)
+
+
 # ---- the thread
 
 class SlowLoader:
     """An ImageLoader whose jobs wait until go() lets the next one end."""
 
-    def __init__(self, ask=lambda owner: None):
+    def __init__(self, dialogs=NO_DIALOGS):
         self._go = threading.Semaphore(0)
-        self.loader = ImageLoader(ask, self._slow(self.read), self._slow(self.make))
+        self.loader = ImageLoader(dialogs, self._slow(self.read), self._slow(self.make))
         self.asked = []             # of a placement: whether it was still wanted
 
     def _slow(self, work):
@@ -215,7 +237,7 @@ def test_a_failure_is_an_answer():
 
 def test_the_dialog():
     answers, owners = [None, "C:/x/c.png"], []
-    slow = SlowLoader(ask=lambda owner: (owners.append(owner), answers.pop(0))[1])
+    slow = SlowLoader(NO_DIALOGS._replace(open=lambda owner, *_: (owners.append(owner), answers.pop(0))[1]))
     loader = slow.loader
     loader.owner = 77
     loader.open(None)
@@ -232,7 +254,7 @@ def test_the_dialog():
 @pytest.fixture
 def place(make_engine, monkeypatch):
     """A session with the tool in hand and a white picture, whose points come 1000 at a time."""
-    monkeypatch.setattr(E, "PIECE", 1000)
+    monkeypatch.setattr(editor, "PIECE", 1000)
 
     class Place:
         def __init__(self, n=100, zoom=1.0, multiplier=1, brightness=WHITE, **options):
@@ -287,6 +309,29 @@ def test_it_lands_where_its_outline_was(place, zoom, multiplier):
         assert lit[:, along].min() == pytest.approx(middle - half, abs=1 + multiplier)
         assert lit[:, along].max() == pytest.approx(middle + half, abs=1 + multiplier)
     assert ring.centre == pytest.approx((0.35 * camera.width, 0.4 * camera.height))
+
+
+@pytest.mark.parametrize("solver", ["pm", "nbody"])
+def test_atoms_never_lie_on_each_other(place, solver):
+    """Neither on those of the picture nor on those that are there already."""
+    p = place(0, solver=solver)
+    choose_force(p.session, "lennard_jones")
+    p.session.set_param("sigma", 10.0)
+    p.click()
+    p.arrive()
+    engine = p.engine
+    engine.settle()
+    first = engine.live_count
+    said = p.said()
+    assert first > 50 and f"{first} places of a crystal" in said
+    assert float(picture_count(p.session).split()[1]) == pytest.approx(first, rel=0.15)
+    p.click()                               # once more at the same place: there is no room
+    p.arrive()
+    engine.settle()
+    assert engine.live_count < 1.05 * first
+    pos = engine.pos[:engine.num_active]
+    apart = torch.cdist(pos, pos).fill_diagonal_(torch.inf).min(dim=1).values
+    assert float(apart.min()) > 0.75 * engine.sigma
 
 
 def test_the_outline_stays_where_the_press_was(place):
@@ -383,6 +428,34 @@ def test_taken_back_before_it_arrives(place, command):
     assert p.pictures.placement is None and p.engine.num_active == count
 
 
+def test_a_picture_that_turns(place):
+    """About its middle, and each particle as fast as the weight of all of it asks for: also those that came first."""
+    p = place(0)
+    commands.run(p.session, "start_turning")
+    p.click()
+    centre = torch.tensor(p.pictures.placement.centre, device=DEVICE)
+    wait_for(lambda: (p.frame(), p.engine.step(1e-6), p.pictures.placement is None)[2])
+    engine, count = p.engine, p.engine.num_active
+    engine.step(1e-6)
+    assert count > 10_000 and not engine.orbits.strokes             # all of it is over
+    away = engine.pos[:count] - centre
+    spin = (away[:, 1] * engine.vel[:count, 0] - away[:, 0] * engine.vel[:count, 1]) / away.norm(dim=1)      # clockwise
+    assert float((spin > 0.0).float().mean()) > 0.95
+    first, last = float(spin[:1000].median()), float(spin[count - 1000:].median())
+    assert first == pytest.approx(last, rel=0.1) and first > 0.0
+
+
+def test_a_picture_turns_only_where_that_means_something(place):
+    p = place(0)
+    commands.run(p.session, "start_turning")
+    p.session.set_potential("lennard_jones")
+    p.session.finish_change()
+    assert not commands.COMMANDS["start_turning"].enabled(p.session)
+    p.click()
+    p.arrive()
+    assert p.engine.num_active > 0 and not p.engine.orbits.strokes
+
+
 def test_undo_while_it_arrives(place):
     p = place()
     p.click()
@@ -403,7 +476,7 @@ def test_another_edit_while_it_arrives(place):
     p.session.record("paint")
     count = p.engine.num_active
     assert count > 10_000 and p.pictures.placement is None
-    p.engine.add_disk(4000.0, 4000.0, 50.0, 10)
+    add_disk(p.engine, 4000.0, 4000.0, 50.0, 10)
     p.session.undo()
     assert p.engine.num_active == count
     p.session.undo()
@@ -414,7 +487,7 @@ def test_what_does_not_fit_is_left_out(place):
     p = place(solver="nbody", nbody_max_particles=2600)
     p.click()
     p.arrive()
-    assert p.engine.num_active == 2600 and p.said().startswith("white.png: 2.5 k of ") and "thinned out" in p.said()
+    assert p.engine.num_active == 2600 and p.said().startswith("white.png: 2500 of ") and "thinned out" in p.said()
     y = p.engine.pos[100:2600, 1]
     assert float(y.max() - y.min()) > 0.09 * p.camera.height                # all of it, not its first rows
     p.click()
@@ -433,7 +506,7 @@ def test_from_a_click_to_a_picture(place, tmp_path):
     Image.fromarray(np.full((20, 20, 3), 200, np.uint8)).save(tmp_path / "grey.png")
     answers = [str(tmp_path / "grey.png"), None]
     p = place(brightness=None)
-    p.pictures.loader = ImageLoader(ask=lambda owner: answers.pop(0))
+    p.pictures.loader = ImageLoader(NO_DIALOGS._replace(open=lambda *_: answers.pop(0)))
     assert p.hands.canvas.ring is None and p.pictures.title == "No picture" and "click" in p.pictures.status
     p.frame({LMB})
     assert p.pictures.loader.opening is None                                # the button is still down

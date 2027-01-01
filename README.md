@@ -21,13 +21,13 @@ cd "Particle Mesh"
 uv run python main.py
 ```
 
-With an NVIDIA card, the first start takes about 20 s longer, while the GPU kernels are compiled.
+With an NVIDIA card, the first start takes about 25 s longer, while the GPU kernels are compiled.
 
 ## Particle Mesh
 
 Up to 100 million particles (on an RTX 5090) that attract or repel each other: gravity, Lennard-Jones, springs or
 Coulomb charges, with optional gas pressure. There are two solvers: a particle mesh for many particles, and exact
-pairwise forces for up to 25,000. The world has open edges: what leaves it is gone.
+pairwise forces for up to 25,000. One can change between them while a scene runs. The world has open edges: what leaves it is gone.
 
 | | |
 |---|---|
@@ -35,6 +35,8 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | 16 million particles: two galaxies have fallen past each other | A little later, coloured by the direction of motion |
 | ![The potential with contour lines and force arrows](docs/potential.jpg) | ![8,000 particles with exact forces](docs/exact.jpg) |
 | The potential with contour lines, and the forces | 8,000 particles with exact forces, coloured by speed |
+| ![The gallery over a spiral galaxy](docs/gallery.jpg) | ![A droplet of atoms has hit a crystal](docs/crystal.jpg) |
+| The gallery of twelve scenes | 4,000 atoms: a droplet has hit a crystal |
 
 ### Controls
 
@@ -44,23 +46,35 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Right button | **Erase**. All particles under the brush, whatever the tool is |
 | Middle drag, Space + left drag | **Pan** |
 | Wheel | **Zoom to the pointer**. Out until the whole world is in view |
-| Ctrl + left drag, Up/Down | **Zoom evenly**. The drag about where it began, the keys about the pointer |
-| Ctrl + right drag | **Size of the brush**, or of the picture |
+| Ctrl + left drag, Up/Down | **Smooth zoom**. The drag about where it began, the keys about the pointer |
+| Ctrl + right drag | **Size, or mass of a pin**. The size is that of the brush, or of the picture |
 | Shift + drag a slider | **Fine steps** |
 | Double click a slider | **Back to its default** |
 | Click its number | **Type a value** |
-| 1 | **Paint**. Click: one disk of particles. Hold or drag: spray more (Spray rate, disks per second) |
+| 1 | **Paint**. Click: one disk of particles, or a ring, a block, a line or a cloud. Hold or drag: spray more (Spray rate, disks per second) |
 | 2 | **Erase**. For the left button, too |
 | 3 | **Picture**. Click: a picture made of particles, more of them where it is brighter. Its settings are the file, how high it is on the screen, and particles per pixel |
 | 4 | **Move view**. The left button pans |
+| 5 | **Attract**. Pulls everything under the brush towards its middle |
+| 6 | **Repel**. Blows everything under the brush away |
+| 7 | **Swirl**. Turns everything under the brush into a whirl, to the left or to the right |
+| 8 | **Grab**. What is under the brush moves with your hand, and keeps that speed when you let go. Or it comes to rest there |
+| 9 | **Throw**. Drag and let go: what the brush adds flies off that way, the faster the longer the drag. Or hold to pour a stream |
+| 0 | **Pin**. Click: a heavy mass that pulls and never moves, up to 16 of them. A click on one removes it, and so does the eraser |
 | Space | **Pause**. Stop the time, or let it go on. You can paint and erase meanwhile |
 | N, . | **One step**. Pause, and go on by a single step |
 | -, J | **Slower**. Smaller time steps |
 | +, K | **Faster**. Larger time steps |
-| Ctrl+Z, U | **Undo**. Back to before the last edit: painting, erasing, a picture, another force or scene, clear, restart |
+| Ctrl+Z, U | **Undo**. Back to before the last edit: painting, erasing, a picture, another force or scene, clear, restart. A changed setting comes back, too, and then nothing else moves |
 | Ctrl+Y, Ctrl+Shift+Z, Y | **Redo**. Bring back what was undone |
 | C | **Clear**. Remove all particles |
-| T | **Restart**. The start scene again. The force and all settings stay |
+| T | **Restart**. The scene again as it began. The force and all settings stay |
+| Ctrl+N | **Scenes**. The gallery: twelve scenes, each with its force and colours, and with how many particles they begin |
+| Ctrl+S | **Save**. The scene with its force, its settings and the view, to the file that it is from. A scene that has none yet asks for a name |
+| Ctrl+Shift+S | **Save as...**. The same, to another file |
+| Ctrl+O | **Open...**. A scene that has been saved. An undo brings the one before back |
+| F12 | **Picture of the scene**. A PNG file of the whole window without the panels, in the folder `Particle Mesh` among your pictures |
+| Shift+F12 | **Picture with the panels**. The same with everything that the window shows |
 | P | **Potential**. The potential of the field as a landscape with contour lines (particle mesh only) |
 | F | **Force arrows**. Where the particles are being pulled, and how hard (particle mesh only) |
 | V | **Next colour mode**. What the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the density with the particle mesh, the speed with the exact solver |
@@ -68,64 +82,75 @@ pairwise forces for up to 25,000. The world has open edges: what leaves it is go
 | Left | **Previous colours**. Another palette |
 | Right | **Next colours**. Another palette |
 | G | **Fit**. Show all particles, as large as they can be |
-| R | **Reset view**. The view of the start: all of the start scene, beside the panels |
+| R | **Reset view**. The view of the start: all of the scene, beside the panels |
 | M | **Show the panels**, or hide them for a view of the scene alone |
 | F1, H, ? | **Keys and mouse**. A list like this one |
 | Ctrl++ | **Larger buttons and texts**. In steps of 10 %, up to twice the usual size, as far as the window has room |
 | Ctrl+- | **Smaller buttons and texts**. In steps of 10 %, down to 75 % |
-| Ctrl+0 | **Usual size**. As `config.json` says |
+| Ctrl+0 | **Usual size** |
 | Esc | **Cancel or close**. End a drag, or close what is open; twice in a row: quit |
 | Ctrl+Q | **Quit**. Close the program. If you have changed the scene, it asks once |
 
 Around the scene are:
 
-- at the top the scene to start from, undo, the time, and what is shown;
+- at the top the scene, with a gallery of twelve that each bring their own force and settings, undo, the time, and what is shown;
 - on the left the tools;
-- on the right the forces, gas, colours and resolution;
+- on the right the forces, gas, colours, the solver and the resolution;
 - at the bottom the numbers of the simulation, the settings of the tool, and what the colours stand for. A click on the
-  numbers shows all of them.
+  numbers shows all of them, with how well energy and momentum have been conserved since your last edit.
 
-The frame rate cap and the size of buttons and texts are behind the three dots. In a small window, clear and restart are
-there, too.
+Saving, opening, pictures, the frame rate cap and the size of buttons and texts are behind the three dots. In a small window,
+clear and restart are there, too.
+
+A section whose settings are not what `config.json` says has a round arrow after its name: it takes them back. The button with
+the two parts at the upper right edge hides the settings, and M hides everything but the scene.
+
+The size of the interface, the colours, the frame rate cap, the brush, the strength of the tools, the number of particles of a
+scene and the folded sections are the same again at the next start. "Reset all settings" goes back to `config.json`. So does
+an entry of `config.json` that you edit, for itself. They are kept in `%APPDATA%\ParticleMesh\settings.json`.
+
+A saved scene is one file with every particle, 17 bytes each: a million make 17 MB, a hundred million 1.7 GB. It keeps the
+force and its settings, the pinned masses, the colours and the view, and brings its solver with it. The simulation goes on
+while it is written. A file that comes from elsewhere can do no harm: what makes no sense in it is not used.
 
 Rest the pointer on anything to read what it does. What does nothing at the moment is grey, and says why.
 
 What the brush paints depends on the force:
 
 - **Gravity, springs:** a disk with a soft edge that turns and holds its size (Spin 1).
-- **Coulomb:** positive charges, which push each other apart. The brush can switch to negative or mixed ones (behind its
-  three dots).
+- **Coulomb:** positive charges, which push each other apart. The bar of the tool switches to negative or
+  mixed ones.
 - **Lennard-Jones:** a piece of crystal, about 40 particles with the default brush, wherever there is room. A held brush
   fills every place once.
 
-**Gas** pushes back when it is compressed. Its sound speed is relative to how fast things move in the scene, so 0.5 does
-something visible with a hundred thousand particles and with a hundred million. A sound that is too fast for the time step is
+**Gas** pushes back when it is compressed. Its sound speed is relative to how fast things move in the scene, so the usual
+0.25 does something visible with a hundred thousand particles and with a hundred million. A sound that is too fast for the time step is
 slowed down, and a line under it says so.
 
 ### Resolution
 
-Two multipliers trade detail for speed. The section Resolution changes them while the app runs; the particles
-stay where they are.
+Two multipliers trade detail for speed. The section Solver and resolution changes them while the app
+runs; the particles stay where they are.
 
 - **Physics x1, x2, x4, x8** makes the cells of the physics mesh that many times as large. On the desktop that is
   8192 x 8192 cells at x1, 4096 x 4096 at x2, and so on, over the same world. It costs accuracy at short range: between
   particles less than about two cells apart, the force is too weak and points slightly wrong. Larger cells push that
   distance out, so clumps come out softer; forces over longer distances stay the same. Lennard-Jones needs an atom
   size of about 20 cells. The default of 40 gives that up to x2 on the desktop, and only 10 cells at x1 on the laptop.
+  With fewer the mesh heats the atoms, and a note under the force says so. The two scenes of atoms take larger ones there.
 - **Render x1, x2, x4** makes the cells of the picture that many screen pixels wide. It changes only what you see: the
-  picture gets coarser. It is about as bright, a little brighter where there are few particles, and single ones look
-  bigger. It works with the exact solver, too.
+  picture gets coarser. It stays as bright, within about 10 %, and single particles look bigger. It works with the exact solver, too.
 
 Milliseconds per frame on an RTX 5090 with a 3840 x 2160 picture, gravity, evenly filled start scene. They were measured
 without a visible window, so the real ones may differ. 8.3 ms are 120 frames per second.
 
 | Physics | Render | 1 million | 100 million |
 |---|---|---|---|
-| x1 | x1 | 8.9 | 12.7 |
-| x1 | x2 | 8.2 | 13.0 |
-| x2 | x1 | 4.9 | 8.1 |
-| x2 | x2 | 4.1 | 8.0 |
-| x4 | x1 | 4.5 | 6.6 |
+| x1 | x1 | 8.5 | 12.4 |
+| x1 | x2 | 8.0 | 13.6 |
+| x2 | x1 | 5.2 | 8.1 |
+| x2 | x2 | 4.6 | 8.1 |
+| x4 | x1 | 5.0 | 7.1 |
 
 ### Settings
 
@@ -145,8 +170,8 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 | `display.HOLD_UPLOAD_HEAP` | `"auto"` fills about 200 MB of GPU memory that slow down the picture's upload otherwise, which about halves the frame time at 4K with a few million particles. Only on NVIDIA cards under Windows without Resizable BAR. Other programs cannot use that memory meanwhile; `false` turns it off |
 | `display.POINT_SIZE` | radius of the smallest dot for a particle, in screen pixels. `"auto"`: 2 with up to 224,000 particles, less with more, single pixels from about 1.6 million on. Lennard-Jones atoms are larger |
 | `simulation.initial_particles`, `MAX_PARTICLES` | particles at the start, and at most |
-| `simulation.START_SCENE` | `"two_disks"` (two galaxies that fall past each other) or `"rectangle"` (evenly filled) |
-| `simulation.SOLVER` | `"pm"` (particle mesh) or `"nbody"` (exact, at most `NBODY_MAX_PARTICLES`; starts with `NBODY_INITIAL_PARTICLES`) |
+| `simulation.START_SCENE` | what the program begins with: `"two_disks"` (two galaxies that fall past each other), `"rectangle"` (evenly filled), `"spiral"`, `"collapse"`, `"ring"`, `"star_cloud"`, `"charges"`, `"plasma"`, `"crystal"`, `"melt"`, `"springs"` or, only with the particle mesh, `"rain"` |
+| `simulation.SOLVER` | what the program starts with: `"pm"` (particle mesh) or `"nbody"` (exact, at most `NBODY_MAX_PARTICLES`; starts with `NBODY_INITIAL_PARTICLES`) |
 | `simulation.UNDO_MEMORY_MB` | GPU memory that undo may use; 100 million particles need 1700 per level. `0`: no undo |
 | `simulation.PHYSICS_CELL_MULTIPLIER`, `RENDER_CELL_MULTIPLIER` | the resolution at the start, see above |
 | `sliders` | `[lowest, highest, start value]` of every slider |
@@ -155,11 +180,12 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 ### More
 
 `Particle Mesh/AGENTS.md` describes the architecture, the tests and the benchmark tools. `Particle Mesh/AUDIT.md` holds
-what was measured and tried, `docs/audit-early.md` the first audit of it.
+what was measured and tried in the last iteration, and how everything works in detail. What came before is in
+`docs/audit-iterations-1-4.md`, and the first audit in `docs/audit-early.md`.
 
 ```bash
 cd "Particle Mesh"
-uv run pytest              # about 45 s on the desktop
-uv run pytest -m actions   # two and a half minutes: everything a user can do, and 1,500 random actions with each solver
+uv run pytest              # about a minute on the desktop
+uv run pytest -m actions   # three minutes: everything a user can do, every tool everywhere, 1,200 random actions
 uv run ruff check
 ```

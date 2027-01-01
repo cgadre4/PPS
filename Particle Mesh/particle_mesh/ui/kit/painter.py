@@ -202,6 +202,17 @@ class Painter:
         below = self.surface[y0:y1, x0:x1]
         below[...] = (ink * part + below * (255 - part) + 127) // 255
 
+    def picture(self, x: int, y: int, pixels: np.ndarray, r: float) -> None:
+        """An image, (h, w, 3) uint8, in a rounded rectangle."""
+        h, w = pixels.shape[:2]
+        if box := self._visible(x, y, w, h):
+            x0, y0, x1, y1 = box
+            rows, columns = slice(y0 - y, y1 - y), slice(x0 - x, x1 - x)
+            part = round_rect_mask(w, h, r)[rows, columns].astype(np.uint16)[..., None]
+            ink = np.dstack((pixels[rows, columns], np.full((y1 - y0, x1 - x0), 255, np.uint8)))
+            below = self.surface[y0:y1, x0:x1]
+            below[...] = (ink * part + below * (255 - part) + 127) // 255
+
     def polyline(self, points: Sequence[tuple[float, float]], color: Color, width: float) -> None:
         """A line through the points: every pixel's distance to the segments."""
         p = np.asarray(points, np.float32)

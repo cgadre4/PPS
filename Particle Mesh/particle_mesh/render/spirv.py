@@ -22,7 +22,8 @@ _OPCODES = {"ExtInstImport": 11, "ExtInst": 12, "MemoryModel": 14, "EntryPoint":
             "ULessThan": 176, "FOrdGreaterThan": 186, "ShiftRightLogical": 194, "ShiftRightArithmetic": 195,
             "ShiftLeftLogical": 196, "BitwiseAnd": 199, "SelectionMerge": 247, "Label": 248, "Branch": 249,
             "BranchConditional": 250, "Return": 253}
-_FUNCTIONS = {"abs": 4, "min": 39, "max": 40, "clamp": 43, "packUnorm4x8": 55, "length": 66}      # min: of ints, max: of floats
+_FUNCTIONS = {"roundEven": 2, "abs": 4, "sin": 13, "cos": 14, "atan2": 25, "least": 37, "min": 39, "max": 40, "clamp": 43,
+              "packUnorm4x8": 55, "length": 66}         # min: of ints, least and max: of floats
 _ELEMENT = {"vec2": "float", "vec4": "float", "ivec2": "int"}
 
 

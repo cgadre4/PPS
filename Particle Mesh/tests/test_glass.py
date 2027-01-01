@@ -9,7 +9,8 @@ from particle_mesh.geometry import ViewSpec
 from particle_mesh.render import window_shader as W
 from particle_mesh.render.colormap import ALPHA, Indexed, pack
 from particle_mesh.render.glass import EVERY, EVERY_MOVING, Glass
-from particle_mesh.view_state import ViewWindow
+from particle_mesh.render.mesh_renderer import MeshRenderer
+from particle_mesh.view_state import ViewState, ViewWindow
 from support import DEVICE
 
 HERE = ViewWindow(0.0, 0.0, 1.0, 640, 360)
@@ -76,6 +77,23 @@ def test_when_it_is_made_again():
     assert made(HERE, "b")                                  # another scene, other colours
     assert [made(HERE._replace(cam_x=float(k)), "b") for k in range(1, 6)] == [False, True] * 2 + [False]
     assert EVERY_MOVING == 2
+
+
+def test_a_slider_of_the_light_does_not_hurry_the_glass(make_engine):
+    """It is made anew when the slider is let go, and in its usual rhythm while it moves."""
+    engine = make_engine(0)
+    renderer, view = MeshRenderer(engine.kernels, engine.settings), ViewState.from_settings(engine.settings)
+    before = renderer._look(engine, None, view)
+    renderer.changing = "exposure"
+    held = renderer._look(engine, None, view)
+    view.exposure += 1.0
+    assert renderer._look(engine, None, view) == held != before
+    renderer.changing = None
+    assert renderer._look(engine, None, view) not in (held, before)
+    renderer.changing = "friction"
+    seen = renderer._look(engine, None, view)
+    view.exposure += 1.0
+    assert renderer._look(engine, None, view) != seen
 
 
 def test_who_has_glass():

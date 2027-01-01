@@ -26,6 +26,11 @@ class Tap:
     def __init__(self):
         self._since = None          # when the press began that may still become a tap
 
+    @property
+    def begun(self) -> bool:
+        """Whether the key is down and may still become a tap."""
+        return self._since is not None
+
     def update(self, pressed: bool, held: bool, used: bool, now: float) -> bool:
         """One frame of input. Returns True when a tap has ended. pressed: the key went down since the last frame; it may
         already be up again. held: it is down. used: something else has happened that the key may have been meant for."""
@@ -65,6 +70,10 @@ class Layer(Protocol):
     def cancel(self) -> bool:
         """End whatever is going on (Esc). True if there was something."""
 
+    def let_go(self) -> None:
+        """The window has lost the focus during a drag of this layer. It ends, but not as if the user had let go: no button is
+        clicked and nothing is thrown."""
+
 
 class Router:
     """
@@ -97,6 +106,12 @@ class Router:
         """Who has the drag that is going on."""
         return self._owner
 
+    @property
+    def busy(self) -> bool:
+        """Whether a slow frame would be felt now: somebody has a drag, or Space is down, which counts only if it is let go
+        soon."""
+        return self._owner is not None or self._space.begun
+
     def over(self, layer: Layer) -> bool:
         """Whether the pointer is over this layer and nothing on top of it, whoever has the drag."""
         return self._under is layer
@@ -110,6 +125,8 @@ class Router:
         """One frame. The mouse comes first, because a command must find the drags as they are now."""
         pointer = frame.pointer
         if frame.lost_focus:
+            if self._owner is not None:
+                self._owner.let_go()
             pointer = pointer._replace(left=False, right=False, middle=False, ctrl=False, shift=False, space=False)
             frame = frame._replace(up=False, down=False)
         self._route_pointer(pointer)

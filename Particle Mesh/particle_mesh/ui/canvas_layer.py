@@ -8,13 +8,14 @@ import math
 from collections.abc import Mapping, Sequence
 
 from particle_mesh.render.camera import EASE_SECONDS
-from particle_mesh.render.ui_tiles import Ring
+from particle_mesh.render.ring import Ring
 from particle_mesh.ui.adapters import ParamValue
 from particle_mesh.ui.kit import tokens
 from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.router import Input, Router
 from particle_mesh.ui.session import FIRST_STEPS, Session
-from particle_mesh.ui.tools import ERASER, TOOLS, Spot, Tool
+from particle_mesh.ui.tool_uses import Spot
+from particle_mesh.ui.tools import ERASER, TOOLS, Tool
 
 # Drag sensitivity: zoom / brush radius scale by exp(DRAG_RATE * vertical drag in window heights)
 DRAG_RATE = 5.0
@@ -23,7 +24,8 @@ KEY_ZOOM_RATE = 120.0 * math.log(1.02)
 # Zoom factor per wheel notch, towards the cursor
 WHEEL_ZOOM_STEP = 1.2
 # By ui.tools.Tool.ring. "warning" is for a tool that adds particles, when it cannot
-RING_COLORS = {"accent": tokens.ACCENT[:3], "danger": tokens.DANGER[:3], "warning": tokens.WARN[:3]}
+RING_COLORS = {"accent": tokens.ACCENT[:3], "danger": tokens.DANGER[:3], "warning": tokens.WARN[:3],
+               "hold": tokens.HOLD[:3]}
 TAG_GAP = 0.02                  # of the window's height, between the ring and the words under it
 # The buttons of a GestureTracker
 LEFT, RIGHT, MIDDLE = 0, 1, 2
@@ -128,6 +130,9 @@ class CanvasLayer:
     def takes_keys(self) -> bool:
         return False
 
+    def let_go(self) -> None:
+        self.cancel()                           # nobody has let go here: nothing flies off, and no dialog opens
+
     def cancel(self) -> bool:
         """End the drag although its button is still down. Returns whether there was one."""
         if self._use is not None:
@@ -159,12 +164,12 @@ class CanvasLayer:
             session.set_param(tool.size, session.param(tool.size) * growth)
         if state.wheel:
             camera.zoom_around_mouse(x, y, WHEEL_ZOOM_STEP ** state.wheel, EASE_SECONDS)
-        session.move_camera(frame.seconds)
-        session.look_for_answers(busy=self._use is not None)
+        session.sight.move(frame.seconds)
+        session.look_for_answers(busy=self._use is not None)            # which may end the drag
 
         size = session.param(tool.size) if tool.size is not None else 0.0
-        if gesture is Gesture.TOOL:
-            spot = Spot(*camera.screen_to_world(x, y), size / camera.zoom, (state.x, state.y), size)
+        if self.gesture.owner is Gesture.TOOL:
+            spot = Spot(*camera.screen_to_world(x, y), size / camera.zoom)
             self._go_on(spot if router.over(self) else None, frame.seconds)
         self._show_brush(tool, gesture, size, router.over(self))
 
@@ -179,19 +184,24 @@ class CanvasLayer:
                 return
         resizes = gesture is Gesture.SIZE and tool.size is not None
         hidden = gesture in (Gesture.PAN, Gesture.ZOOM) or not (self._moved and over_scene)
-        stays = outline is not None and outline.at is not None
+        aim = getattr(self._use, "aim", None)
+        at = outline.at if aim is None and outline is not None else aim
+        stays = at is not None
         if tool.ring is None or (hidden and not resizes and not stays):
             return
         # It stays where a resize began, so that its size can be judged against the scene instead of chasing the cursor
         x, y = self._anchor if resizes else (self._state.x, self._state.y)
         if stays:
-            x, y = (outline.at[0] - camera.cam_x) * camera.zoom, camera.height - (outline.at[1] - camera.cam_y) * camera.zoom
-        refused = tool.adds is not None and (self.session.refused or self.session.engine.is_full)
-        half_width, half_height = (outline.width / 2, outline.height / 2) if outline else (size, 0.0)
-        self.ring = Ring((x, y), half_width, RING_COLORS["warning" if refused else tool.ring], half_height)
+            x, y = (at[0] - camera.cam_x) * camera.zoom, camera.height - (at[1] - camera.cam_y) * camera.zoom
+        refused = tool.adds is not None and (self.session.refused or self.session.engine.editor.is_full)
+        half_width, half_height, angle, hole = (
+            (outline.width / 2, outline.height / 2, outline.angle, outline.hole) if outline else (size, 0.0, 0.0, 0.0))
+        self.ring = Ring((x, y), half_width, RING_COLORS["warning" if refused else tool.ring], half_height, angle, hole,
+                         tool.mark(self.session), (self._state.x - x, self._state.y - y) if aim is not None else None)
         if resizes:
+            below = half_width * abs(math.sin(angle)) + half_height * math.cos(angle) if half_height else half_width
             words = [ParamValue(self.session, tool.size).text(size), *([tool.adds(self.session)] if tool.adds else [])]
-            self.tag = ", ".join(words), x, y + (half_height or size) + TAG_GAP * camera.height
+            self.tag = ", ".join(words), x, y + below + TAG_GAP * camera.height
 
     def _go_on(self, spot, seconds):
         """The tool at work. It begins as soon as the pointer is over the scene, and rests while it is not."""
@@ -199,5 +209,9 @@ class CanvasLayer:
             self._use.move(spot, seconds)
         elif spot is not None:
             self.session.notices.withdraw(FIRST_STEPS)
-            self._use = self._tool.use(self.session)
-            self._use.begin(spot)
+            # What still waits comes first, and what begins to wait ends the drag (Pending): so nothing changes the force or the
+            # solver between begin() and end(). It may have ended this drag as well
+            self.session.finish_change()
+            if self.gesture.owner is Gesture.TOOL:
+                self._use = self._tool.use(self.session)
+                self._use.begin(spot)

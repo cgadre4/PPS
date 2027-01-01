@@ -12,20 +12,23 @@ import difflib
 import functools
 import importlib.metadata
 import json
-import math
 import os
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from types import MappingProxyType
-from typing import Any, NamedTuple
 
 from particle_mesh import monitor
+from particle_mesh.config_values import NBODY_DEFAULTS, SLIDER_DEFAULTS, lower, option, parse_slider, parse_start_value, whole
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS, GridSpec, ViewSpec
 from particle_mesh.params import PARAMS, ParamSpec
 
 # config.json lives next to main.py, one level above this package
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.json')
 PROFILE_ENV = "PPS_PROFILE"
+SOLVERS = "pm", "nbody"
+SCENE_KEYS = ("two_disks", "rectangle", "spiral", "collapse", "ring", "star_cloud", "charges", "plasma", "crystal", "melt",
+              "springs", "rain")
+MESH_SCENES = "rain",           # those of physics.scene_table.SCENES that need the mesh. SCENE_KEYS: all of them
 
 
 class SettingsError(ValueError):
@@ -93,108 +96,13 @@ def _merged(config, overrides):
     return merged
 
 
-# ---------------------------------------------------------------------- checking values
-
-def _is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
-class Option(NamedTuple):
-    """Where in config.json a Settings field comes from, and what it may be."""
-    section: str
-    key: str
-    kind: type              # bool, int or float: that of the default. Not looked at if there are choices
-    choices: tuple | None = None
-    low: float | None = None        # inclusive, like high
-    high: float | None = None
-    cast: Callable | None = None    # applied to the value first
-    optional: bool = False          # null is a value, too
-    words: tuple[str, ...] = ()     # values beside the numbers
-
-    def parse(self, value: object) -> object:
-        """The value as the field stores it, or a ValueError whose message continues "<key>: "."""
-        if value is None and self.optional:
-            return None
-        if self.cast is not None:
-            value = self.cast(value)
-        if value in self.words:
-            return value
-        if self.choices is not None:
-            if any(type(value) is type(c) and value == c for c in self.choices):    # 1 == True, but 1 is no choice
-                return value
-            raise ValueError(f"must be one of {', '.join(map(json.dumps, self.choices))}, not {json.dumps(value)}")
-        if self.kind is bool:
-            if isinstance(value, bool):
-                return value
-            raise ValueError(f"must be true or false, not {json.dumps(value)}")
-        if not _is_number(value):
-            others = [*map(json.dumps, self.words), *["null"] * self.optional]
-            raise ValueError(f"must be {' or '.join(['a number', *others])}, not {json.dumps(value)}")
-        if self.kind is int and value != int(value):
-            raise ValueError(f"must be a whole number, not {json.dumps(value)}")
-        if self.low is not None and value < self.low:
-            raise ValueError(f"must be at least {self.low}, not {json.dumps(value)}")
-        if self.high is not None and value > self.high:
-            raise ValueError(f"must be at most {self.high}, not {json.dumps(value)}")
-        return self.kind(value)
-
-
-def option(default: object, section: str, key: str, *, choices: tuple | None = None, low: float | None = None,
-           high: float | None = None, cast: Callable | None = None, optional: type | None = None,
-           words: tuple[str, ...] = ()) -> Any:
-    """A Settings field that config.json's section.key sets. optional: the type of a value whose default is None. words:
-    what it can be instead of a number."""
-    kind = optional or (float if isinstance(default, str) and words else type(default))
-    return field(default=default, metadata={"option": Option(section, key, kind, choices, low, high, cast,
-                                                             optional is not None, words)})
-
-
-def _lower(value):
-    return value.lower() if isinstance(value, str) else value
-
-
 def _of_monitor(side):
     """A cast: "auto" is as wide (0) or as high (1) as the main monitor, or as the base profile says if that is not known."""
     def cast(value):
-        if _lower(value) != "auto":
+        if lower(value) != "auto":
             return value
         return (monitor.main_monitor() or (Settings.width, Settings.height))[side]
     return cast
-
-
-def _whole(value):
-    """2.0 -> 2: choices are compared by type as well."""
-    return int(value) if isinstance(value, float) and value.is_integer() else value
-
-
-# Shipped (min, max, default) for every slider, used when config.json lacks one
-_SLIDER_DEFAULTS = {spec.key: (spec.low, spec.high, spec.default) for spec in PARAMS.values()}
-# Those with a logarithmic scale, and lengths that something is divided by
-_POSITIVE_SLIDERS = {spec.key for spec in PARAMS.values() if spec.scale == "log"} | {"softening_length", "sigma"}
-
-
-# What the few particles of N-body start with instead: with the forces of a million they would hardly move
-_NBODY_DEFAULTS = {"gravity": 64.0, "coulomb": 50.0}
-
-
-def _parse_start_value(value):
-    if not _is_number(value):
-        raise ValueError(f"must be a number, not {json.dumps(value)}")
-    return value
-
-
-def _parse_slider(name, value):
-    """(min, max, default), or a ValueError like Option.parse."""
-    if not (isinstance(value, (list, tuple)) and len(value) == 3 and all(map(_is_number, value))):
-        raise ValueError(f"must be [min, max, default], three numbers, not {json.dumps(value)}")
-    low, high, default = value
-    if not low < high:
-        raise ValueError(f"min must be below max, not {json.dumps(value)}")
-    if not low <= default <= high:
-        raise ValueError(f"the default must lie between min and max, not {json.dumps(value)}")
-    if name in _POSITIVE_SLIDERS and low <= 0:
-        raise ValueError(f"min must be above 0, not {json.dumps(value)}")
-    return tuple(value)
 
 
 @dataclass(frozen=True)
@@ -211,40 +119,42 @@ class Settings:
     arrow_head_size: float = option(0.35, "display", "arrow_head_size", low=0)      # of the shaft
     arrow_head_angle: float = option(0.5, "display", "arrow_head_angle")            # radians
     # The radius of the smallest dot that stands for a particle, in screen pixels (render.footprint). 0: a single pixel
-    point_size: float | str = option("auto", "display", "POINT_SIZE", low=0, high=10, cast=_lower, words=("auto",))
-    overlap_frames: bool | str = option("auto", "display", "OVERLAP_FRAMES", choices=("auto", True, False), cast=_lower)
-    indexed_image: bool | str = option("auto", "display", "INDEXED_IMAGE", choices=("auto", True, False), cast=_lower)
-    ui_compositor: str = option("auto", "display", "UI_COMPOSITOR", choices=("auto", "shader", "torch"), cast=_lower)
-    glass: bool | str = option("auto", "display", "GLASS", choices=("auto", True, False), cast=_lower)
-    hold_upload_heap: bool | str = option("auto", "display", "HOLD_UPLOAD_HEAP", choices=("auto", False), cast=_lower)
+    point_size: float | str = option("auto", "display", "POINT_SIZE", low=0, high=10, cast=lower, words=("auto",))
+    overlap_frames: bool | str = option("auto", "display", "OVERLAP_FRAMES", choices=("auto", True, False), cast=lower)
+    indexed_image: bool | str = option("auto", "display", "INDEXED_IMAGE", choices=("auto", True, False), cast=lower)
+    ui_compositor: str = option("auto", "display", "UI_COMPOSITOR", choices=("auto", "shader", "torch"), cast=lower)
+    glass: bool | str = option("auto", "display", "GLASS", choices=("auto", True, False), cast=lower)
+    hold_upload_heap: bool | str = option("auto", "display", "HOLD_UPLOAD_HEAP", choices=("auto", False), cast=lower)
 
-    solver: str = option("pm", "simulation", "SOLVER", choices=("pm", "nbody"), cast=_lower)
+    solver: str = option("pm", "simulation", "SOLVER", choices=SOLVERS, cast=lower)
     max_particles: int = option(4000000, "simulation", "MAX_PARTICLES", low=1)
     nbody_max_particles: int = option(25000, "simulation", "NBODY_MAX_PARTICLES", low=1)
     initial_particles: int = option(1000000, "simulation", "initial_particles", low=0)
     nbody_initial_particles: int = option(8000, "simulation", "NBODY_INITIAL_PARTICLES", low=0)     # at most as many as fit
-    start_scene: str = option("two_disks", "simulation", "START_SCENE", choices=("two_disks", "rectangle"), cast=_lower)
+    start_scene: str = option("two_disks", "simulation", "START_SCENE", choices=SCENE_KEYS, cast=lower)
     # The mesh at multiplier 1. The multipliers make the cells of the mesh and of the picture larger (see grid and view);
     # both can be changed while the app runs
     grid_w: int = option(2048, "simulation", "PHYSICS_GRID_W", low=16)
     grid_h: int = option(2048, "simulation", "PHYSICS_GRID_H", low=16)
     physics_cell_size: float = option(4.0, "simulation", "PHYSICS_CELL_SIZE", low=0.001)
-    physics_multiplier: int = option(1, "simulation", "PHYSICS_CELL_MULTIPLIER", choices=PHYSICS_MULTIPLIERS, cast=_whole)
-    render_multiplier: int = option(1, "simulation", "RENDER_CELL_MULTIPLIER", choices=RENDER_MULTIPLIERS, cast=_whole)
+    physics_multiplier: int = option(1, "simulation", "PHYSICS_CELL_MULTIPLIER", choices=PHYSICS_MULTIPLIERS, cast=whole)
+    render_multiplier: int = option(1, "simulation", "RENDER_CELL_MULTIPLIER", choices=RENDER_MULTIPLIERS, cast=whole)
     taichi_backend: str | None = option(None, "simulation", "TAICHI_BACKEND",
-                                        choices=(None, "cuda", "vulkan", "opengl", "cpu"), cast=_lower)
-    kernel_backend: str = option("auto", "simulation", "KERNEL_BACKEND", choices=("auto", "torch", "taichi"), cast=_lower)
-    nbody_kernel: str = option("auto", "simulation", "NBODY_KERNEL", choices=("auto", "torch", "taichi"), cast=_lower)
-    fft_kernel: str = option("auto", "simulation", "FFT_KERNEL", choices=("auto", "torch", "taichi"), cast=_lower)
+                                        choices=(None, "cuda", "vulkan", "opengl", "cpu"), cast=lower)
+    kernel_backend: str = option("auto", "simulation", "KERNEL_BACKEND", choices=("auto", "torch", "taichi"), cast=lower)
+    nbody_kernel: str = option("auto", "simulation", "NBODY_KERNEL", choices=("auto", "torch", "taichi"), cast=lower)
+    fft_kernel: str = option("auto", "simulation", "FFT_KERNEL", choices=("auto", "torch", "taichi"), cast=lower)
     sort_interval: int = option(50, "simulation", "SORT_INTERVAL", low=0)           # steps; 0: never
+    # Of an isothermal gas of 50 million particles and more (particles.SORT_GAS_FROM), if that is less; 0: no other
+    sort_interval_gas: int = option(6, "simulation", "SORT_INTERVAL_GAS", low=0)
     field_interval: int = option(1, "simulation", "FIELD_INTERVAL", low=1)          # steps
     cic_deconvolve: bool = option(True, "simulation", "CIC_DECONVOLVE")
     undo_memory_mb: int = option(4096, "simulation", "UNDO_MEMORY_MB", low=0)       # of the device; 0: no undo
 
     # Name -> (min, max, default); param() has the rest
-    sliders: Mapping[str, tuple] = field(default_factory=lambda: MappingProxyType(_SLIDER_DEFAULTS))
+    sliders: Mapping[str, tuple] = field(default_factory=lambda: MappingProxyType(SLIDER_DEFAULTS))
     # Name -> the default with the N-body solver, for some of them. One outside of the slider's range is moved into it
-    nbody_sliders: Mapping[str, float] = field(default_factory=lambda: MappingProxyType(_NBODY_DEFAULTS))
+    nbody_sliders: Mapping[str, float] = field(default_factory=lambda: MappingProxyType(NBODY_DEFAULTS))
     profile: str = "base"           # the per-machine profile these came from
 
     def __post_init__(self):
@@ -256,9 +166,13 @@ class Settings:
                 problems.append(((name,), str(error)))
         for name, triple in self.sliders.items():
             try:
-                _parse_slider(name, triple)
+                parse_slider(name, triple)
             except ValueError as error:
                 problems.append(((f"sliders.{name}",), str(error)))
+        for section, known in (("sliders", PARAMS), ("nbody_sliders", self.sliders)):
+            for name in getattr(self, section):
+                if name not in known:
+                    problems.append(((f"{section}.{name}",), f"there is no such slider{_suggestion(name, known)}"))
         problems = problems or list(self._conflicts())      # those only make sense between valid values
         if problems:
             raise SettingsError(problems)
@@ -268,6 +182,8 @@ class Settings:
         if self.initial_particles > self.max_particles:
             yield (("initial_particles", "max_particles"),
                    f"must be at most MAX_PARTICLES ({self.max_particles}), not {self.initial_particles}")
+        if self.solver == "nbody" and self.start_scene in MESH_SCENES:
+            yield ("start_scene", "solver"), f"{self.start_scene!r} needs the particle mesh"
         if self.physics_multiplier not in self.base_grid.multipliers():
             yield (("physics_multiplier", "grid_w", "grid_h"),
                    f"a {self.grid_w} x {self.grid_h} mesh cannot be coarsened by {self.physics_multiplier}")
@@ -301,6 +217,16 @@ class Settings:
     def nbody_capacity(self) -> int:
         return min(self.max_particles, self.nbody_max_particles)
 
+    @property
+    def capacity(self) -> int:
+        """The most particles with this solver."""
+        return self.nbody_capacity if self.solver == "nbody" else self.max_particles
+
+    @property
+    def start_count(self) -> int:
+        """How many particles there are at the start."""
+        return min(self.nbody_initial_particles, self.nbody_capacity) if self.solver == "nbody" else self.initial_particles
+
     @functools.cached_property
     def params(self) -> Mapping[str, ParamSpec]:
         """The parameter table (params.PARAMS) with the configured ranges and defaults for this solver."""
@@ -316,8 +242,8 @@ class Settings:
 # ---------------------------------------------------------------------- reading the file
 
 _OPTIONS = {f.name: f.metadata["option"] for f in fields(Settings) if "option" in f.metadata}
-_SECTIONS = {"display": {}, "simulation": {}, "sliders": {name: name for name in _SLIDER_DEFAULTS},
-             "nbody_sliders": {name: name for name in _SLIDER_DEFAULTS}}
+_SECTIONS = {"display": {}, "simulation": {}, "sliders": {name: name for name in SLIDER_DEFAULTS},
+             "nbody_sliders": {name: name for name in SLIDER_DEFAULTS}}
 for _name, _option in _OPTIONS.items():
     _SECTIONS[_option.section][_option.key] = _name         # section -> key -> Settings field (or slider)
 # Keys of older versions, and what a local config that still has one is told to do
@@ -348,7 +274,7 @@ def _suggestion(name, known):
 def _read_sections(config, where="", others=()):
     """(problems, the Settings fields that are set) from a config dict. where: prefix for the messages. others: names
     that may stand next to the sections."""
-    problems, values, sliders, for_nbody = [], {}, dict(_SLIDER_DEFAULTS), dict(_NBODY_DEFAULTS)
+    problems, values, sliders, for_nbody = [], {}, dict(SLIDER_DEFAULTS), dict(NBODY_DEFAULTS)
     for section, entries in config.items():
         if section in others:
             continue
@@ -366,9 +292,9 @@ def _read_sections(config, where="", others=()):
                 if key not in known:
                     raise ValueError(f"unknown key{_suggestion(key, known)}")
                 if section == "sliders":
-                    sliders[key] = _parse_slider(key, value)
+                    sliders[key] = parse_slider(key, value)
                 elif section == "nbody_sliders":
-                    for_nbody[key] = _parse_start_value(value)
+                    for_nbody[key] = parse_start_value(value)
                 else:
                     values[known[key]] = _OPTIONS[known[key]].parse(value)
             except ValueError as error:

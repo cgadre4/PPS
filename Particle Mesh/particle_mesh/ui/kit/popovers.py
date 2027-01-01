@@ -2,6 +2,7 @@
 What floats above the cards: menu, tooltip, toasts and the shortcut overlay. Each is a layer with an image of its own
 that fades in and out. The functions here say what is on them and where they go; floating.py decides when.
 """
+import itertools
 import math
 from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple
@@ -12,18 +13,35 @@ from particle_mesh.ui.kit import fonts
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import Dirty, Tip, Touch
 from particle_mesh.ui.kit.layout import Column, Rect, Row
-from particle_mesh.ui.kit.model import DIVIDER, Action
+from particle_mesh.ui.kit.model import DIVIDER, Action, SimpleAction
 from particle_mesh.ui.kit.painter import Box, intersect
 from particle_mesh.ui.kit.panel import Panel
 from particle_mesh.ui.kit.surface import Surface
 from particle_mesh.ui.kit.widgets.base import Ctx, Widget
+from particle_mesh.ui.kit.widgets.buttons import Button
 from particle_mesh.ui.kit.widgets.readouts import Divider, Glyph, Keycaps
 from particle_mesh.ui.kit.widgets.text import Text
 
 EDGE = 8                        # how close to the edge of the window a popover may come
-MENU_ROW, MENU_ROWS, MENU_LINE, MENU_TITLE = 32, 12, 9, 24
+MENU_ROW, MENU_ROWS, MENU_LINE, MENU_TITLE = 32, 18, 9, 24         # MENU_ROWS: at once
 TIP_WIDTH = 280
 TOASTS, TOAST_WIDTH = 3, 480
+
+
+class Fade:
+    """How visible something is that comes and goes. It starts fast, ends slowly, and may turn round anywhere."""
+
+    def __init__(self, opacity: float, moves: bool = True):
+        """moves: False: at once."""
+        self.opacity, self.moves = opacity, moves
+
+    def move(self, comes: bool, passed: float) -> None:
+        """passed: seconds."""
+        self.opacity = 1.0 - self._less(1.0 - self.opacity, passed) if comes else self._less(self.opacity, passed)
+
+    def _less(self, distance, passed):
+        """What is left of the way."""
+        return max(0.0, math.sqrt(distance) - passed / T.Motion.FADE) ** 2 if self.moves else 0.0
 
 
 class Layer:
@@ -34,7 +52,7 @@ class Layer:
         is hidden, so that it opens at once. moves: False: no fades."""
         self.name, self.width, self.height, self.kept, self.moves = name, width, height, kept, moves
         self.open = False
-        self.opacity = 0.0
+        self._fade = Fade(0.0, moves)
         self.panels: list[Panel] = []
         self._surface: Surface | None = None
         self._painted = self._told = False      # all of the image is there; and somebody has it
@@ -46,14 +64,19 @@ class Layer:
         """The only card of a layer that has one."""
         return self.panels[0] if self.open else None
 
-    def load(self, panels: Sequence[Panel], scale: float) -> None:
+    @property
+    def opacity(self) -> float:
+        return self._fade.opacity
+
+    def load(self, panels: Sequence[Panel], scale: float, places: Sequence[Rect] = ()) -> None:
         """Replaces what is on it. All of it is laid out at once, so widgets can be found right away. Until it is
-        painted the screen shows what was there before."""
+        painted the screen shows what was there before. places: where else cards of it may be later."""
         self.panels = list(panels)
-        x0 = min(round(p.rect.x * scale) for p in panels)
-        y0 = min(round(p.rect.y * scale) for p in panels)
-        x1 = max(round(p.rect.right * scale) for p in panels)
-        y1 = max(round(p.rect.bottom * scale) for p in panels)
+        places = [*places, *(p.rect for p in panels)]
+        x0 = min(round(place.x * scale) for place in places)
+        y0 = min(round(place.y * scale) for place in places)
+        x1 = max(round(place.right * scale) for place in places)
+        y1 = max(round(place.bottom * scale) for place in places)
         m = round(T.SHADOW * scale)
         self._surface = Surface(self.name, x1 - x0 + 2 * m, y1 - y0 + 2 * m, scale, x0 - m, y0 - m)
         self._surface.panels = self.panels
@@ -61,6 +84,11 @@ class Layer:
         for panel in self.panels:
             panel.stale = True                  # the image is another one
         self._surface.lay_out()
+
+    @property
+    def told(self) -> bool:
+        """Whether take() has given all of it."""
+        return self._told
 
     def covered(self) -> list[Box]:
         """Where its cards are, in pixels of the screen."""
@@ -73,14 +101,26 @@ class Layer:
     def hide(self) -> None:
         self.open = False
 
+    def vanish(self) -> None:
+        """Hides it at once."""
+        self.open, self._fade.opacity = False, 0.0
+
+    def look_again(self) -> None:
+        """What is on it may have changed although it is hidden."""
+        self._painted = False
+
+    def hand_out_again(self) -> None:
+        """Another one had its place on the screen: take() begins with everything."""
+        self._told = False
+        if self._surface:
+            self._surface.forget_told()
+
     def refresh(self, time: float, budget: float = math.inf) -> bool:
         """Paints for so many seconds at most and moves the fade on. False: there is more to paint."""
         passed = max(0.0, time - self._time) if self._time is not None else 0.0
         self._time = time
-        if self.open and self._told:
-            self.opacity = 1.0 - self._less(1.0 - self.opacity, passed)
-        elif not self.open:
-            self.opacity = self._less(self.opacity, passed)
+        if not self.open or self._told and self._painted:
+            self._fade.move(self.open, passed)
         if self._surface is None or not (self.open or self.kept):
             return True
         if self.open or not self._painted:
@@ -90,21 +130,16 @@ class Layer:
         self._painted = self._surface.settle(budget)
         return self._painted
 
-    def _less(self, distance: float, passed: float) -> float:
-        """What is left of the way of a fade after so many seconds. It starts fast and ends slowly, and may turn round
-        anywhere."""
-        return max(0.0, math.sqrt(distance) - passed / T.Motion.FADE) ** 2 if self.moves else 0.0
-
     def take(self, room: float = math.inf) -> list[Dirty]:
         """What changed: all of the image if it is a new one, and an empty one when it is gone. room: as in
-        Surface.take, for a layer that is still hidden."""
+        Surface.take, for a layer that is kept: until all of it is there it stays hidden."""
         if not (self.open or self.opacity or self.kept and self._surface):
             self._surface, self.panels, there, self._there = None, [], self._there, False
             return [Dirty(self.name, 0, 0, np.zeros((0, 0, 4), np.uint8), (0, 0, 0, 0))] if there else []
         if not self._painted:
             return []
         out, screen = [], (0, 0, self.width, self.height)
-        for _, x, y, pixels, of in self._surface.take(room if self.kept else math.inf):
+        for _, x, y, pixels, of, *_ in self._surface.take(room if self.kept else math.inf):
             seen = intersect(of, screen)
             if part := seen and intersect((x, y, x + pixels.shape[1], y + pixels.shape[0]), seen):
                 cut = pixels[part[1] - y:part[3] - y, part[0] - x:part[2] - x]
@@ -161,13 +196,14 @@ class MenuRow(Widget):
 
 def menu_panel(anchor: Rect, actions: Sequence[Action], window: Rect, pick: Callable[[Action], None],
                scale: float) -> Panel:
-    """A menu under `anchor` (above it if there is more room), as wide as its texts need."""
+    """A menu under `anchor` (above it if there is more room), as wide as its texts need. One that has more than
+    fits ends in the middle of a row, so that it can be seen to go on."""
     rows = [a for a in actions if a.id != DIVIDER.id]
     checks, icons = any(a.active() for a in rows), any(a.icon for a in rows)
     texts = max((fonts.text_width(a.label, "body", scale) + 28 * bool(a.shortcut)
                  + fonts.text_width(a.shortcut.split(", ")[0], "caption", scale) for a in actions), default=0)
     width = min(360.0, max(anchor.w, 176.0, texts + 40 + 24 * checks + 26 * icons))
-    column, widgets, shown = Column(Rect(6, 6, width - 12, 0)), [], 0.0
+    column, widgets, middles = Column(Rect(6, 6, width - 12, 0)), [], []
     for i, action in enumerate(actions):
         if action.id == DIVIDER.id:
             if widgets:
@@ -178,10 +214,11 @@ def menu_panel(anchor: Rect, actions: Sequence[Action], window: Rect, pick: Call
                 widgets.append(Text(f"title{i}", place, action.label, "caption", T.TEXT_3))
             continue
         widgets.append(MenuRow(action.id, column.take(MENU_ROW), action, pick, (checks, icons)))
-        if sum(isinstance(w, MenuRow) for w in widgets) <= MENU_ROWS:
-            shown = column.y + 6
+        middles.append(widgets[-1].rect.centre[1])
     below, above = window.bottom - EDGE - anchor.bottom - 6, anchor.y - 6 - window.y - EDGE
-    height = min(shown, max(below, above))
+    height = column.y + 6
+    if height > max(below, above) or len(rows) > MENU_ROWS:
+        height = max((y for y in middles[:MENU_ROWS + 1] if y <= max(below, above)), default=max(below, above))
     y = anchor.bottom + 6 if height <= below or below >= above else anchor.y - 6 - height
     place = Rect(anchor.x, y, width, height).fitted(window.inset(EDGE))
     return Panel("menu", place, widgets, fit=True, foot=6, radius=T.R_TIP, color=T.POPOVER)
@@ -234,12 +271,13 @@ class Toast(NamedTuple):
     text: str
     level: str                  # "info", "ok", "warning" or "error"
     until: float
+    action: Action | None = None        # what its button does, if it has one
 
 
 def toast_panels(toasts: Sequence[Toast], centre: float, bottom: float, scale: float,
-                 have: Mapping[str, Panel]) -> list[Panel]:
+                 have: Mapping[str, Panel], answer: Callable[[Toast], None]) -> list[Panel]:
     """The messages one above the other, the newest at the bottom. have: panels by name; those that are still right are
-    only moved, which paints nothing."""
+    only moved, which paints nothing. answer: called with the message whose button is pressed."""
     panels = []
     for toast in reversed(toasts):
         name = f"{toast.level}: {toast.text}"
@@ -251,15 +289,21 @@ def toast_panels(toasts: Sequence[Toast], centre: float, bottom: float, scale: f
             panels.append(panel)
             bottom -= h + T.SM
             continue
-        lines = fonts.wrap(toast.text, "body", TOAST_WIDTH - 58, scale)
+        button = fonts.text_width(toast.action.label, "body", scale) + 26 if toast.action else 0.0
+        side = 58 + button + T.MD * bool(button)
+        lines = fonts.wrap(toast.text, "body", TOAST_WIDTH - side, scale)
         if len(lines) > 3:
             lines = [*lines[:2], " ".join(lines[2:])]
-        w = min(TOAST_WIDTH, max(fonts.text_width(line, "body", scale) for line in lines) + 58)
-        h = 20 + 20 * len(lines)
+        w = min(TOAST_WIDTH, max(fonts.text_width(line, "body", scale) for line in lines) + side)
+        h = 20 + 20 * len(lines) + 4 * bool(button)
         icon, color = _LEVELS[toast.level]
-        column = Column(Rect(42, 10, w - 58, 0))
-        widgets = [Glyph("icon", Rect(14, 10, 20, 20), icon, color),
+        top = (h - 20 * len(lines)) / 2
+        column = Column(Rect(42, top, w - side, 0))
+        widgets = [Glyph("icon", Rect(14, top, 20, 20), icon, color),
                    *(Text(f"line{i}", column.take(20), line) for i, line in enumerate(lines))]
+        if toast.action:
+            widgets.append(Button("answer", Rect(w - 10 - button, (h - 28) / 2, button, 28), SimpleAction(
+                toast.action.id, toast.action.label, command=lambda toast=toast: answer(toast))))
         panels.append(Panel(name, Rect(centre - w / 2, bottom - h, w, h), widgets, radius=T.R_TIP,
                             color=T.POPOVER))
         bottom -= h + T.SM
@@ -271,20 +315,21 @@ def toast_panels(toasts: Sequence[Toast], centre: float, bottom: float, scale: f
 
 def overlay_panel(groups: Sequence[tuple[str, Sequence[Action]]], window: Rect) -> Panel:
     """All shortcuts, in as many columns as it takes to fit the window, one to four, but not more than its width has
-    room for: then it scrolls."""
-    row, head, width, gap = 28, 34, 268, 40
+    room for: then its lines move closer together, and if that is not enough it scrolls."""
+    width, gap = 268, 40
     room = max(1, int((window.w - 2 * EDGE - 2 * T.XL + gap) // (width + gap)))         # for columns
-    heights = [head + row * len(actions) + T.MD for _, actions in groups]
-    for count in range(min(3, len(groups), room), min(4, room) + 1):
+    counts = range(min(3, len(groups), room), min(4, room) + 1)
+    for (row, head, below), count in itertools.product(((28, 34, T.MD), (23, 30, T.SM)), counts):
+        heights = [head + row * len(actions) + below for _, actions in groups]
         limit = max(sum(heights) / count, *heights)
-        columns, filled = [[]], 0.0
+        columns, filled, tallest = [[]], 0.0, 0.0
         for group, h in zip(groups, heights, strict=True):
             if filled and filled + h > limit + row and len(columns) < count:
                 columns.append([])
                 filled = 0.0
             columns[-1].append(group)
             filled += h
-        tallest = max(sum(head + row * len(actions) + T.MD for _, actions in column) for column in columns)
+            tallest = max(tallest, filled)
         if tallest + 100 <= window.h - 2 * T.XL:
             break
     total = len(columns) * (width + gap) - gap + 2 * T.XL
@@ -301,7 +346,7 @@ def overlay_panel(groups: Sequence[tuple[str, Sequence[Action]]], window: Rect) 
                 keys, label = line.split_right(Keycaps.width(action.shortcut), T.MD)
                 widgets += [Keycaps(f"keys {action.id}", keys, action.shortcut),
                             Text(action.id, label, action.label, "body", T.TEXT_2)]
-            places.skip(T.MD)
+            places.skip(below)
     height = min(max(w.rect.bottom for w in widgets) + 20, window.h - 2 * T.LG)
     place = Rect(window.x + (window.w - total) / 2, window.y + (window.h - height) / 2, total, height)
     return Panel("overlay", place.fitted(window.inset(EDGE)), widgets, fit=True, foot=20, color=T.POPOVER)

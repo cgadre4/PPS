@@ -1,6 +1,6 @@
 """One of several: a row of texts, of tiles with icons, or of colour ramps. Every option is an Action; the one that is
 active() is marked."""
-from collections.abc import Hashable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 
 import numpy as np
 
@@ -9,7 +9,7 @@ from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.events import KeyPress, Tip, Touch
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.model import Action
-from particle_mesh.ui.kit.widgets.base import Ctx, Widget
+from particle_mesh.ui.kit.widgets.base import Ctx, Glide, Widget
 
 
 class Choice(Widget):
@@ -102,6 +102,19 @@ class Segmented(Choice):
         """columns: 0: all in one row."""
         super().__init__(key, rect, options)
         self.columns = columns or len(options)
+        self._mark = Glide()            # the ground of the active one, from the corner of the widget
+
+    def glide(self, seconds: float | None) -> bool:
+        i = self.active()
+        place = tuple(self.option_rect(i).moved(-self.rect.x, -self.rect.y)) if i >= 0 else ()
+        return self._mark.follow(place, seconds)
+
+    def state(self) -> Hashable:
+        return *super().state(), self._mark.at
+
+    def changed(self) -> list[Rect]:
+        moves = self.shown is not None and self.shown[-1][-1] != self._mark.at
+        return [self.rect] if moves else super().changed()
 
     def option_rect(self, i: int) -> Rect:
         x, y, w, h = self.rect
@@ -110,12 +123,16 @@ class Segmented(Choice):
 
     def draw(self, c: Ctx) -> None:
         c.fill(self.rect, T.FILL_1, T.R_CTRL)
+        if not self._mark.at:
+            self.glide(None)
+        if self._mark.at:
+            ground = T.FILL_3 if self.options[self.active()].enabled() else T.FILL_1
+            c.fill(Rect(*self._mark.at).moved(self.rect.x, self.rect.y), ground, T.R_SEG)
         for i, option in enumerate(self.options):
             box = self.option_rect(i)
             active, lit, on, pressed = self._look_of(i)
-            if active or lit:
-                fill = T.FILL_3 if active and on else T.FILL_2 if pressed else T.FILL_1
-                c.fill(box, fill, T.R_SEG)
+            if lit and not active:
+                c.fill(box, T.FILL_2 if pressed else T.FILL_1, T.R_SEG)
             self._draw_option(c, box, option, active, lit, on)
 
     @staticmethod
@@ -148,15 +165,28 @@ class IconTiles(Segmented):
         c.text(x, box.bottom - 13, option.label, "caption", color, "c", room=box.w - self.MARGIN)
 
 
+class IconSegments(Segmented):
+    """Icons alone, for a row of shapes: a tooltip has their names."""
+
+    def _draw_option(self, c: Ctx, box: Rect, option: Action, active: bool, lit: bool, on: bool) -> None:
+        c.icon(*box.centre, option.icon, 20, T.ACCENT if active and on else self._ink(active, lit, on))
+
+
 class Swatches(Choice):
     """Colour ramps in rows of `columns`, the active one ringed."""
     spill = 4
 
-    def __init__(self, key: str, rect: Rect, options: Sequence[Action], ramps: Sequence[np.ndarray], *,
-                 columns: int = 3, gap: float = 10):
-        """ramps: one (n, 3) uint8 array per option."""
+    def __init__(self, key: str, rect: Rect, options: Sequence[Action],
+                 ramps: Sequence[np.ndarray] | Callable[[], Sequence[np.ndarray]],
+                 *, columns: int = 3, gap: float = 10):
+        """ramps: one (n, 3) uint8 array per option, or what returns them now: the same objects as long as they look the
+        same."""
         super().__init__(key, rect, options)
-        self.ramps, self.columns, self.gap = ramps, columns, gap
+        self.ramps = ramps if callable(ramps) else lambda: ramps
+        self.columns, self.gap = columns, gap
+
+    def state(self) -> Hashable:
+        return tuple(zip(super().state(), map(id, self.ramps()), strict=True))
 
     @staticmethod
     def height(count: int, columns: int = 3, chip: float = 28, gap: float = 10) -> float:
@@ -178,7 +208,7 @@ class Swatches(Choice):
         return self.rect.inset(-6), T.R_CTRL + 3
 
     def draw(self, c: Ctx) -> None:
-        for i, ramp in enumerate(self.ramps):
+        for i, ramp in enumerate(self.ramps()):
             box = self.option_rect(i)
             active, lit, on, _ = self._look_of(i)
             if active or lit:

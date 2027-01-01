@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import torch
 
-from particle_mesh.physics.scenes import START_SCENES
+from particle_mesh.physics.scene_table import SCENES, SceneChoice, load_scene
 from particle_mesh.render.camera import CLOSEST_FIT, EASE_SECONDS, MARGIN, MAX_ZOOM, SimulationCamera
 from particle_mesh.render.viewport import EDGE, draw_mesh_edge
 from particle_mesh.view_state import ViewWindow
@@ -128,7 +128,7 @@ def test_fit_puts_the_scene_beside_the_panel():
     assert cam.zoom == 1.0 and cam.screen_to_world(*cam.middle) == pytest.approx((WORLD / 2, WORLD / 2))
 
 
-@pytest.mark.parametrize("scene", START_SCENES)
+@pytest.mark.parametrize("scene", ["two_disks", "rectangle"])
 @pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (3840, 2160)])
 def test_the_start_scene_lies_beside_the_panels(make_engine, scene, size):
     """The disks lay partly under the settings."""
@@ -136,7 +136,7 @@ def test_the_start_scene_lies_beside_the_panels(make_engine, scene, size):
     engine = make_engine(5000, start_scene=scene, width=width, height=height, max_particles=5000)
     cam = SimulationCamera(width, height, 8192, 8192)
     cam.universe_w, cam.universe_h = engine.universe_w, engine.universe_h
-    show = START_SCENES[scene].extent(width, height)
+    show = SCENES[scene].extent(width, height, math.sqrt(engine.universe_w * engine.universe_h))
     cam.reset(show=show)
     assert cam.zoom == 1.0                              # nothing lies over the window
     cam.free_area = area
@@ -148,6 +148,22 @@ def test_the_start_scene_lies_beside_the_panels(make_engine, scene, size):
     # And no smaller than that needs
     tight = min((x1 - x0) / (high[0] - low[0]), (y1 - y0) / (high[1] - low[1]))
     assert cam.zoom == 1.0 or tight < 1.06
+
+
+@pytest.mark.parametrize("scene", ["crystal", "melt", "rain"])
+@pytest.mark.parametrize("size", [(1280, 720), (1920, 1080), (3840, 2160)])
+def test_a_scene_as_large_in_every_window_is_shown_as_a_whole(make_engine, scene, size):
+    """The crystal lay half under the cards of a small window."""
+    engine = make_engine(0, width=size[0], height=size[1], max_particles=5000)
+    load_scene(engine, SceneChoice(scene, 4000))
+    cam = SimulationCamera(*size, engine.universe_w, engine.universe_h)
+    cam.free_area = left, bottom, right, top = 90.0, 80.0, size[0] - 390.0, size[1] - 70.0
+    cam.reset(show=SCENES[scene].extent(*size, math.sqrt(engine.universe_w * engine.universe_h)))
+    (x0, y0), (x1, y1) = cam.screen_to_world(left, bottom), cam.screen_to_world(right, top)
+    pos = engine.pos[:engine.num_active]
+    low, high = pos.amin(dim=0).tolist(), pos.amax(dim=0).tolist()
+    assert x0 <= low[0] and y0 <= low[1] and high[0] <= x1 and high[1] <= y1
+    assert cam.zoom == 1.0 or min((x1 - x0) / (high[0] - low[0]), (y1 - y0) / (high[1] - low[1])) < 1.2
 
 
 def test_the_extent_of_the_particles_leaves_out_the_outermost(make_engine, monkeypatch):

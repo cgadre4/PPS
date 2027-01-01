@@ -6,7 +6,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from particle_mesh.physics.scenes import START_SCENES
 from particle_mesh.ui.kit.model import Action
 from particle_mesh.ui.session import Session
 
@@ -55,16 +54,15 @@ def pictures(session: Session) -> list[str | MenuRow]:
                               for path, name in session.pictures.offered())]
 
 
-SCENE_MENU: tuple[MenuGroup, ...] = (
-    MenuGroup("Scenes", lambda session: [f"scene.{key}" for key in START_SCENES]),
-)
 # Of the tool that places one of them
-PICTURE_MENU: tuple[MenuGroup, ...] = (MenuGroup("Pictures", pictures),)
+PICTURE_MENU: tuple[MenuGroup, ...] = (MenuGroup("Pictures", pictures),
+                                       MenuGroup("Of this scene", lambda session: ["picture.scene"]))
 # Comes before the next one in a window that is too small for these buttons
 EDIT_MENU: tuple[MenuGroup, ...] = (MenuGroup("", lambda session: ["clear", "restart"]),)
 # What has no place of its own
 MORE_MENU: tuple[MenuGroup, ...] = (
+    MenuGroup("File", lambda session: ["save", "save_as", "open", "picture.scene", "picture.window"]),
     MenuGroup("Frame rate", frame_rates),
-    MenuGroup("Size of the interface", lambda session: ["ui_scale.larger", "ui_scale.smaller", "ui_scale.reset"]),
-    MenuGroup("", lambda session: ["reset_view", "quit"]),
+    MenuGroup("Interface size", lambda session: ["ui_scale.larger", "ui_scale.smaller", "ui_scale.reset", "toggle_panel"]),
+    MenuGroup("", lambda session: ["settings.reset", "reset_view", "quit"]),
 )

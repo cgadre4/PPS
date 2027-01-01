@@ -11,7 +11,7 @@ from particle_mesh.kernels.grid_ops import gaussian_smooth, gaussian_weights, pr
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pm_solver import ParticleMeshSolver
 from particle_mesh.physics.potentials import PotentialsManager
-from support import CS, DEVICE, GRID, WORLD_H, WORLD_W, add_all, force_law, force_params, machine_settings
+from support import CS, DEVICE, GRID, WORLD_H, WORLD_W, add_all, add_disk, force_law, force_params, machine_settings
 
 CENTRE_Y = WORLD_H / 2.0 + CS / 2
 # LJ checks scale with the grid: PM resolves the core only to about the CIC width (sigma = 20 cells here)
@@ -79,8 +79,8 @@ def test_nothing_wraps_around_at_any_edge(make_engine, solver):
 
 def test_open_spawn_outside_the_mesh_is_dropped(make_engine):
     eng = make_engine(0)
-    eng.add_disk(0.0, CENTRE_Y, 50.0, count=10000, vel_mult=1.0)     # disk centred on the left edge
-    eng.add_disk(-51.0, CENTRE_Y, 50.0, count=10000)                 # all of it is outside
+    add_disk(eng, 0.0, CENTRE_Y, 50.0, count=10000, vel_mult=1.0)     # disk centred on the left edge
+    add_disk(eng, -51.0, CENTRE_Y, 50.0, count=10000)                 # all of it is outside
     assert eng.num_active <= 10000
     eng.step(1e-6)
     eng.settle()
@@ -113,7 +113,7 @@ def test_pressure_smoothing_does_not_wrap(make_engine):
     eng.sound_speed = 30.0 / math.sqrt(eng.G * n)
     eng.precompute_kernel()
     eng.step(1e-6)
-    gas = eng.pm_solver.gas
+    gas = eng.solver.gas
     px, _ = pressure_acceleration(gas, *(torch.empty_like(gas.density) for _ in range(2)))
     assert float(px[:, :8].abs().max()) > 0
     assert float(px[:, -8:].abs().max()) <= 1e-4 * float(px[:, :8].abs().max())
@@ -170,8 +170,8 @@ def test_harmonic_springs_stay_attractive(make_engine):
 def test_isolated_kernel_is_square(make_engine):
     eng = make_engine(0)
     s = GRID.isolated_size
-    assert eng.pm_solver.effective_kernel(eng.potential, eng.force_params).shape == (s, s // 2 + 1)
-    assert eng.pm_solver.phi.shape == (GRID.height, GRID.width)
+    assert eng.solver.effective_kernel(eng.potential, eng.force_params).shape == (s, s // 2 + 1)
+    assert eng.solver.phi.shape == (GRID.height, GRID.width)
 
 
 def test_force_range_at_max_means_no_screening(make_engine):
@@ -212,7 +212,7 @@ def test_sample_forces_matches_the_cic_gather(backend, gamma, stride):
     solver.phi_scaled = phi_pad[:, :w]
     solver.strength = 0.7
     if gamma is not None:
-        solver.gas = K.Gas(torch.rand(h // stride, w // stride, generator=g), stride * cs, 2.0, gamma, 0.2, 0.7, 1.1)
+        solver.gas_grid.gas = K.Gas(torch.rand(h // stride, w // stride, generator=g), stride * cs, 2.0, gamma, 0.2, 0.7, 1.1)
     edges = torch.tensor([[0.1, 20.0], [0.9, 20.2], [w * cs - 0.1, 31.0], [w * cs - 0.9, 30.0], [50.0, 0.1],
                           [50.3, h * cs - 0.1], [0.2, 0.3], [w * cs - 0.2, h * cs - 0.3], [w * cs - 0.2, 0.3]])
     x = torch.cat((edges, torch.rand(2000, 2, generator=g) * torch.tensor([w * cs, h * cs])))
@@ -252,7 +252,7 @@ def test_fft_padding_stays_zero(make_engine):
     """The padding of the persistent buffers is never written: after field solves, pressure and potential switches it
     is still exactly zero."""
     eng = make_engine(20000)
-    s = eng.pm_solver
+    s = eng.solver
     eng.set_pressure_model('isothermal')
     for potential in ('gravity', 'coulomb', 'lennard_jones', 'gravity'):
         eng.set_potential(potential)
@@ -261,5 +261,5 @@ def test_fft_padding_stays_zero(make_engine):
         assert not s._row_pad[:, s.grid.width:].any()
         if s.convolution.name == 'torch':
             assert not s.convolution._columns[:, s.grid.height:].any()
-    assert s._number is not None                                        # the Coulomb pressure path ran
+    assert s.gas_grid._number is not None                                        # the Coulomb pressure path ran
     assert s.density_grid.data_ptr() == s._row_pad.data_ptr()

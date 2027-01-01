@@ -63,6 +63,13 @@ def block_sums(grid: torch.Tensor, size: int) -> torch.Tensor:
     return _row_block_sums(_row_block_sums(grid, size).t(), size)
 
 
+def own_block_count(counts: torch.Tensor, size: int) -> torch.Tensor:
+    """How many particles share a particle's own block of size x size cells, itself included, on average: sum(c^2) / sum(c)
+    over the blocks' counts c, and 0 on an empty grid. counts: particles per cell."""
+    c = block_sums(counts, size)
+    return (c * c).sum() / c.sum().clamp(min=1.0)
+
+
 class Corners(NamedTuple):
     """The four cells around each of M positions, and what sampling a gradient there needs. All (4, M), indices int64."""
     i: torch.Tensor

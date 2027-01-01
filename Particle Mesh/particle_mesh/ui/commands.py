@@ -4,18 +4,22 @@ card (ui.screens) both just run a command, so they always do the same. A new com
 place on a card or in a menu. Choices between the rows of another table (tools, scenes, potentials) make their own rows.
 """
 import math
+import random
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS
 from particle_mesh.physics import registry
-from particle_mesh.physics.scenes import START_SCENES
+from particle_mesh.physics.emitters import SHAPES
+from particle_mesh.physics.scene_table import SCENES, refusal
+from particle_mesh.physics.solver import LABELS
+from particle_mesh.physics.solver_switch import no_room
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import EASE_SECONDS
 from particle_mesh.render.palettes import PALETTES
 from particle_mesh.settings import UI_SCALES
-from particle_mesh.ui import tools
+from particle_mesh.ui import brush, tools
 from particle_mesh.ui.scale import fitting_scale
 from particle_mesh.ui.session import Session
 
@@ -24,6 +28,28 @@ ZOOM_STEP = 1.5
 
 MESH_ONLY = "Only with the mesh solver"
 CHARGES_ONLY = "Only with charges (Coulomb)"
+# What a choice among a few words sets: the attribute of ui.state.Controls, what it is about, its group in the help, and by value
+# its name and its help
+_WORDS = (
+    ("paint", "Held brush", "Brush", {"spray": ("Spray", "A held brush adds more and more"),
+                                      "stamp": ("Stamp", "A click adds one stamp, however long it is held")}),
+    ("throw", "Throw", "Brush", {"once": ("Once", "One stamp flies off when you let go"),
+                                 "stream": ("Stream", "A nozzle pours for as long as you hold it, to where you drag")}),
+    ("whirl", "Swirl", "Tools", {"left": ("Left", "Everything turns against the clock"),
+                                 "right": ("Right", "Everything turns with the clock")}),
+    ("grab", "Grab", "Tools", {"drag": ("Follow", "What is under the brush moves with your hand, and keeps that speed"),
+                               "calm": ("Calm down", "What is under the brush comes to rest")}),
+)
+
+
+# What each solver is for, by its key
+_SOLVERS = {"pm": "For many particles, from about a hundred thousand: they pull on each other through a fine mesh. Gas needs it",
+            "nbody": "For a few thousand particles: each pair by itself, as exactly as can be. Of a larger scene only "
+                     "some come along"}
+
+
+# Those that are not what is set, but what comes of it
+_IN_USE = {"throw": lambda session: "stream" if brush.pours(session) else "once"}
 
 
 def always(session: Session) -> bool:
@@ -92,9 +118,9 @@ def _single_step(session):
 
 def _change_palette(step):
     def change(session):
-        view, palettes = session.view, session.palettes
-        view.palette = palettes.cycle(view.palette, step)
-        session.notices.say(f"Colours: {palettes.names[view.palette]}")
+        name = session.palettes.names[session.palettes.cycle(session.view.palette, step)]
+        session.edits.change("palette", name)
+        session.notices.say(f"Colours: {name}")
     return change
 
 
@@ -103,12 +129,16 @@ def _fixed_colors(session):
     engine, view = session.engine, session.view
     if view.show_potential:
         return color_modes.SIGNS if engine.potential.signed else ""
-    return color_modes.in_use(view.color_by, engine.potential, engine.solver.has_field).fixed
+    return session.sight.mode.fixed
 
 
 # For the commands that choose a palette
 _PALETTE = {"enabled": lambda session: not _fixed_colors(session),
             "refusal": lambda session: f"These colours are fixed: {_fixed_colors(session)}"}
+
+
+# For the commands that write a picture
+_PNG = {"enabled": lambda session: session.store.pictures_folder is not None, "refusal": "There is no folder for pictures"}
 
 
 def _color_mode_of(session, key):
@@ -119,7 +149,7 @@ def _color_mode_of(session, key):
 
 def _next_color_mode(session):
     keys = [key for key in (color_modes.AUTO, *color_modes.MODES) if _color_mode_of(session, key)]
-    session.color_by(keys[(keys.index(session.view.color_by) + 1) % len(keys)])
+    session.sight.color_by(keys[(keys.index(session.view.color_by) + 1) % len(keys)])
 
 
 def _show_density(session):
@@ -127,12 +157,12 @@ def _show_density(session):
 
 
 def _reset_view(session):
-    session.reset_view()
+    session.sight.reset()
     session.notices.say("View reset")
 
 
 def _no_history(usual):
-    return lambda session: usual if session.settings.undo_memory_mb else "It is turned off by UNDO_MEMORY_MB in config.json"
+    return lambda session: usual if session.settings.undo_memory_mb else "It is turned off in the configuration file"
 
 
 def _next_size(session, step):
@@ -157,14 +187,45 @@ def _scale_ui(step):
                                 "This window is too small for another size", "warning")
             return
         controls.ui_scale = wanted
-        keep = "" if wanted == usual else f". To keep it, set display.UI_SCALE to {wanted:g} in config.json"
-        session.notices.say(f"Size of the interface: {wanted:.0%}{keep}", seconds=6.0 if keep else 3.0)
+        session.notices.say(f"Interface size: {wanted:.0%}", seconds=3.0)
     return scale
+
+
+def _file(work):
+    """work(store, session): with the file of a scene. It closes the gallery, which would hide what is said about it."""
+    def run(session):
+        session.controls.page = ""
+        work(session.store, session)
+    return run
 
 
 def _ask_for(kind, multiplier):
     """Changing the resolution can block, so the app does it after a frame has said so (ui.state.ResolutionRequest)."""
     return lambda session: setattr(session.controls.resolution, kind, multiplier)
+
+
+def _open(page):
+    """Opens a page of ui.app_ui.PAGES, or closes it."""
+    return {"run": lambda session: setattr(session.controls, "page", "" if session.controls.page == page else page),
+            "active": lambda session: session.controls.page == page}
+
+
+def _surprise(session):
+    """Another scene, and its particles in other places than the last time."""
+    present, solver = session.engine.scene.key, session.engine.solver
+    others = [key for key, scene in SCENES.items() if key != present and not refusal(solver, scene)]
+    session.load_scene(random.choice(others), seed=random.randrange(2 ** 31))
+
+
+def _again(session):
+    scene = session.engine.scene
+    session.load_scene(scene.key, seed=scene.seed)
+
+
+def _another_count(session):
+    """Whether the present scene would have another number of particles now."""
+    scene = session.engine.scene
+    return not refusal(session.engine.solver, SCENES[scene.key]) and session.scene_count(scene.key) != scene.count
 
 
 def _use_tool(tool):
@@ -181,18 +242,20 @@ def _choices():
         yield Command(f"tool.{key}", f"Tool: {tool.label.lower()}", "Tools", tool.help, run=_use_tool(tool),
                       active=lambda s, key=key: s.controls.tool == key, enabled=tool.enabled, refusal=tool.refusal,
                       short=tool.label)
-    for key, scene in START_SCENES.items():
-        yield Command(f"scene.{key}", scene.label, "Scene", f"{scene.help}. The force and all settings stay",
-                      run=lambda s, key=key: s.restart(key), active=lambda s, key=key: s.engine.start_scene == key)
+    for key, scene in SCENES.items():
+        yield Command(f"scene.{key}", scene.label, "Scene", scene.help, run=lambda s, key=key: s.load_scene(key),
+                      active=lambda s, key=key: s.engine.scene.key == key,
+                      enabled=lambda s, scene=scene: not refusal(s.engine.solver, scene), refusal=MESH_ONLY)
     for index, palette in enumerate(PALETTES):
         yield Command(f"palette.{palette.name.lower()}", f"Colours: {palette.name}", "View",
-                      "The colours from a few particles to many", run=lambda s, i=index: setattr(s.view, "palette", i),
+                      "The colours from a few particles to many",
+                      run=lambda s, name=palette.name: s.edits.change("palette", name),
                       active=lambda s, i=index: s.view.palette == i, short=palette.name, **_PALETTE)
     for key in (color_modes.AUTO, *color_modes.MODES):
         mode = color_modes.MODES.get(key)
         yield Command(f"color.{key}", f"Show: {mode.label.lower() if mode else 'automatic'}", "View",
                       mode.help if mode else "Charges where there are any, the speed of a few particles, the density of many",
-                      run=lambda s, key=key: s.color_by(key),       # which also leads back from the potential
+                      run=lambda s, key=key: s.sight.color_by(key),       # which also leads back from the potential
                       active=lambda s, key=key: s.view.color_by == key and not s.view.show_potential,
                       enabled=lambda s, key=key: _color_mode_of(s, key), refusal=CHARGES_ONLY,
                       short=mode.label if mode else "Automatic")
@@ -202,7 +265,7 @@ def _choices():
                       active=lambda s, key=key: s.force == key, short=potential.label)
     for key, model in registry.GAS_MODELS.items():
         yield Command(f"gas.{key}", f"Gas: {model.label}", "Gas", model.help,
-                      run=lambda s, key=key: s.engine.set_pressure_model(key),
+                      run=lambda s, key=key: s.edits.change("gas", key),
                       active=lambda s, key=key: s.engine.pressure_model == key,
                       enabled=lambda s: s.engine.solver.has_gas, refusal=MESH_ONLY, short=model.label)
     for sign, name in zip(registry.CHARGES, ("plus", "minus", "mixed"), strict=True):
@@ -211,6 +274,26 @@ def _choices():
                       active=lambda s, sign=sign: s.controls.brush_charge == sign,
                       enabled=lambda s: s.engine.potential.uses_charge, refusal=CHARGES_ONLY,
                       short={"-": "\u2212"}.get(sign, sign.capitalize()))
+    for key, shape in SHAPES.items():
+        yield Command(f"shape.{key}", f"Shape: {shape.label.lower()}", "Brush", shape.help,
+                      run=lambda s, key=key: setattr(s.controls, "shape", key),
+                      active=lambda s, key=key: brush.shape(s).key == key,
+                      enabled=lambda s, key=key: not brush.has_nozzle(s) and (key == "disk" or not brush.no_shape(s)),
+                      refusal=brush.no_shape,
+                      short=shape.label)
+    for attribute, about, group, words in _WORDS:
+        now = _IN_USE.get(attribute, lambda s, a=attribute: getattr(s.controls, a))
+        for word, (name, help) in words.items():
+            yield Command(f"{attribute}.{word}", f"{about}: {name.lower()}", group, help,
+                          run=lambda s, a=attribute, word=word: setattr(s.controls, a, word),
+                          active=lambda s, now=now, word=word: now(s) == word, short=name,
+                          enabled=lambda s, id=f"{attribute}.{word}": id != "throw.stream" or not s.engine.potential.crowded,
+                          refusal="These atoms keep their distance and cannot be poured")
+    for key, help in _SOLVERS.items():
+        yield Command(f"solver.{key}", f"Solver: {LABELS[key].lower()}", "Resolution", help,
+                      run=lambda s, key=key: s.set_solver(key), active=lambda s, key=key: s.engine.solver.key == key,
+                      enabled=lambda s, key=key: not no_room(s.engine, key), refusal=lambda s, key=key: no_room(s.engine, key),
+                      short=LABELS[key])
     for multiplier in PHYSICS_MULTIPLIERS:
         yield Command(f"physics.x{multiplier}", f"Physics x{multiplier}", "Resolution",
                       "Cells of the physics mesh, compared with the finest one: larger ones are faster",
@@ -233,13 +316,29 @@ def build() -> Mapping[str, Command]:
         Command("single_step", "One step", "Time", "Pause, and go on by a single step", _single_step),
         Command("slower", "Slower", "Time", "Smaller time steps", lambda s: s.change_speed(faster=False)),
         Command("faster", "Faster", "Time", "Larger time steps", lambda s: s.change_speed(faster=True)),
-        Command("undo", "Undo", "Edit", "Back to before the last edit: painting, erasing, clearing, a picture, another force "
-                "or scene", Session.undo, refusal=_no_history("Nothing to undo"),
+        Command("undo", "Undo", "Edit", "Back to before the last edit: painting, erasing, a picture, another force or scene, or "
+                "a changed setting", Session.undo, refusal=_no_history("Nothing to undo"),
                 enabled=lambda s: s.can_undo, says_it_all=True),
         Command("redo", "Redo", "Edit", "Bring back what was undone", Session.redo, enabled=lambda s: s.can_redo,
                 refusal=_no_history("Nothing to redo"), says_it_all=True),
         Command("clear", "Clear", "Edit", "Remove all particles", Session.clear),
-        Command("restart", "Restart", "Edit", "The start scene again. The force and all settings stay", Session.restart),
+        Command("restart", "Restart", "Edit", "The scene again as it began. The force and all settings stay", Session.restart),
+        Command("scene.gallery", "Scenes", "Edit", "Another scene, with the force and the colours that belong to it",
+                **_open("gallery")),
+        Command("scene.surprise", "Surprise me", "Scene", "Any other scene, with its particles in new places", _surprise),
+        Command("scene.again", "Load again", "Scene", "The same scene, with the number of particles that is chosen here",
+                _again, enabled=_another_count, refusal="The present scene has as many already"),
+        Command("save", "Save", "File", "The scene with its force, its settings and the view, to the file that it is from",
+                _file(lambda store, s: store.save(s, store.path))),
+        Command("save_as", "Save as...", "File", "The same, to another file", _file(lambda store, s: store.save(s))),
+        Command("open", "Open...", "File", "A scene that has been saved. An undo brings this one back",
+                _file(lambda store, s: store.open(s))),
+        Command("picture.scene", "Picture of the scene", "File", "A PNG file of the whole window without the panels, in "
+                "Pictures/Particle Mesh", lambda s: s.store.picture(s, panels=False), **_PNG),
+        Command("picture.window", "Picture with the panels", "File", "The same with everything that the window shows",
+                lambda s: s.store.picture(s, panels=True), **_PNG),
+        Command("settings.reset", "Reset all settings", "Edit", "Everything on the sliders, the gas, the colours and the size of "
+                "the panels back to the usual settings. The scene and its force stay", Session.reset_settings),
         Command("view_density", "Particles", "View", "Show the particles, in the colours chosen for them", _show_density,
                 enabled=_has_field, active=lambda s: not s.view.show_potential, refusal=MESH_ONLY),
         Command("view_potential", "Potential", "View", "Show the potential of the field instead of the particles",
@@ -248,29 +347,34 @@ def build() -> Mapping[str, Command]:
                 **_flip("view", "show_field"), enabled=_has_field, refusal=MESH_ONLY),
         Command("auto_exposure", "Automatic exposure", "View",
                 "Keep the densest places just below white. Off: keep the exposure as it is",
-                **_flip("view", "auto_exposure")),
+                lambda s: s.edits.change("auto_exposure", not s.view.auto_exposure), active=lambda s: s.view.auto_exposure),
         Command("color_by_next", "Next colour mode", "View", "What the colours stand for: density, speed, direction, ...",
                 _next_color_mode),
         Command("palette_previous", "Previous colours", "View", "Another palette", _change_palette(-1), **_PALETTE),
         Command("palette_next", "Next colours", "View", "Another palette", _change_palette(1), **_PALETTE),
-        Command("reset_view", "Reset view", "View", "The view of the start: all of the start scene", _reset_view),
-        Command("fit", "Fit", "View", "Show all particles, as large as they can be", lambda s: s.fit()),
+        Command("reset_view", "Reset view", "View", "The view of the start: all of the scene", _reset_view),
+        Command("fit", "Fit", "View", "Show all particles, as large as they can be", lambda s: s.sight.fit()),
         Command("zoom_in", "Zoom in", "View", "Closer to the middle of the picture",
-                lambda s: s.zoom_by(ZOOM_STEP, EASE_SECONDS)),
-        Command("zoom_out", "Zoom out", "View", "Further away", lambda s: s.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),
-        Command("spawn_mode", "Even disks", "Brush", "Paint disks that are as dense at the edge as in the middle",
-                **_flip("engine", "uniform_spawn")),
+                lambda s: s.sight.zoom_by(ZOOM_STEP, EASE_SECONDS)),
+        Command("zoom_out", "Zoom out", "View", "Further away", lambda s: s.sight.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),
+        Command("spawn_mode", "Uniform disks", "Brush", "Paint disks that are as dense at the edge as in the middle",
+                **_flip("engine", "uniform_spawn"), enabled=lambda s: brush.shape(s).key == "disk", refusal="Only for disks"),
+        Command("start_turning", "Start turning", "Picture", "The picture turns about its middle, as fast as its own weight asks "
+                "for", **_flip("controls", "start_turning"), enabled=lambda s: s.engine.potential.orbits,
+                refusal="Nothing turns under this force"),
         Command("image.browse", "Choose a picture...", "Picture", "Take a picture from any folder",
                 lambda s: s.pictures.choose(None)),
+        Command("toggle_settings", "Show the settings", "Program", "The card at the right edge. M hides all of them",
+                Session.toggle_settings, active=lambda s: s.controls.settings_open),
         Command("toggle_panel", "Show the panels", "Program", "Without them there is only the scene",
                 Session.toggle_panels, active=lambda s: s.controls.ui_open),
         Command("help", "Keys and mouse", "Program", "What every key and every button does",
-                **_flip("controls", "help_open")),
+                **_open("help")),
         Command("ui_scale.larger", "Larger buttons and texts", "Program", "In steps of 10 %, as far as the window has room",
                 _scale_ui(1), enabled=lambda s: s.controls.ui_scale < UI_SCALES[1], refusal="It is as large as it can be"),
         Command("ui_scale.smaller", "Smaller buttons and texts", "Program", "In steps of 10 %", _scale_ui(-1),
                 enabled=lambda s: s.controls.ui_scale > UI_SCALES[0], refusal="It is as small as it can be"),
-        Command("ui_scale.reset", "Usual size", "Program", "Buttons and texts as large as config.json says", _scale_ui(0)),
+        Command("ui_scale.reset", "Usual size", "Program", "Buttons and texts in their usual size", _scale_ui(0)),
         Command("cancel", "Cancel or close", "Program", "End a drag, or close what is open; twice in a row: quit",
                 Session.cancel),
         Command("quit", "Quit", "Program", "Close the program. If you have changed the scene, it asks once",

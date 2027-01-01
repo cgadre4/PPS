@@ -7,10 +7,11 @@ import torch
 from particle_mesh import kernels as K
 from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.interface import ALIVE_MIN, PARKED
-from particle_mesh.physics import scenes
+from particle_mesh.physics import scene_builders
 from particle_mesh.physics.particles import SORT_PATIENCE, ParticleStore
+from particle_mesh.physics.registry import POTENTIALS
 from particle_mesh.runtime import device
-from support import DEVICE, WORLD_H, WORLD_W, SlowEvent
+from support import DEVICE, WORLD_H, WORLD_W, SlowEvent, force_params
 
 FUSED = K.make_backend(DEVICE).fused
 needs_parking = pytest.mark.skipif(not FUSED, reason="this machine's backend never parks particles")
@@ -41,8 +42,11 @@ def test_the_start_scene_needs_no_second_copy(monkeypatch, scene, limit):
     store = _store(capacity=1000000)
     accelerator.reset_peak_memory_stats()
     before = accelerator.memory_allocated()
-    monkeypatch.setattr(scenes, "CHUNK", 50000)
-    scenes.START_SCENES[scene].fill(store.pos, store.vel, scenes.StartArea(500.0, 300.0, 100.0, 40.0, None))
+    monkeypatch.setattr(scene_builders, "CHUNK", 50000)
+    # Under a force without orbits, so that both scenes are almost at rest
+    area = scene_builders.SceneArea(500.0, 300.0, 100.0, 40.0, 1000.0, 600.0, POTENTIALS["lennard_jones"], force_params(), 1.0,
+                                    1.0, len(store.pos), torch.Generator(DEVICE).manual_seed(0))
+    getattr(scene_builders, scene)(store.pos, store.vel, store.masses, area)
     assert accelerator.max_memory_allocated() - before < limit
     if scene == "rectangle":
         low, high = store.pos.min(dim=0).values.tolist(), store.pos.max(dim=0).values.tolist()
@@ -365,7 +369,7 @@ def test_remove_particles_keeps_survivors_in_order(make_engine):
     eng.num_active = 3 * per
     expected_pos = torch.cat((eng.pos[:per], eng.pos[2 * per:3 * per])).clone()
     expected_vel = torch.cat((eng.vel[:per], eng.vel[2 * per:3 * per])).clone()
-    eng.remove_particles(cx, cy, 60.0)
+    eng.editor.remove_particles(cx, cy, 60.0)
     eng.settle()                                    # fused kernels park the erased ones first
     assert eng.num_active == 2 * per
     assert torch.equal(eng.pos[:2 * per], expected_pos)

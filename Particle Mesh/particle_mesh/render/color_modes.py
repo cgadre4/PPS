@@ -8,7 +8,7 @@ kernels.splat_sums makes. The hue is a row of a table of shades, the brightness 
 """
 import functools
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -28,6 +28,8 @@ LEVELS = 256                    # brightnesses per hue: the sRGB grey with the s
 HUES = MAX_COLORS // LEVELS
 # Those of the directions: hues, and steps from grey to the full hue. So few that they are dithered: see _flow_row
 ANGLES, FRESHNESS = 36, 7
+# Of a picture that is to have at most colormap.MOST colours: rows and brightnesses, dithered as well. See few_shades
+FEW_HUES, FEW_LEVELS = 25, 40
 # More particles than this are not needed for a mean: of larger scenes only every so many-th is looked at
 MAX_SAMPLES = 25_000_000
 # The part of the palette that stands for the slowest to the fastest: its ends have hardly any hue
@@ -38,11 +40,16 @@ INSTEAD = next(palette for palette in PALETTES if palette.name == "Dusk")
 # The upper end is this much brighter than the lower one: dark yellow does not look like more than bright violet
 EMPHASIS = 1.5
 # A place turns white by at most this part, however many particles there are: a dense core would lose its hue otherwise
-WHITEST = 0.55
+WHITEST = 0.06
+# What a hue has of white in it is raised to a power of up to 1 + this, for the same reason. What is nearly grey stays so
+PURER = 5.0
+# Grey places get at most this part of the light of the others, and pale ones more than that by a power of how much colour
+# they have: they would be the brightest of all, and say the least
+GREY_LIGHT, PALE = 0.6, 3.0
 # The part of SIGNED_HUES that is grey
 GREY_PART = 0.2
-# The brightness of the legend's bar
-BAR_LEVEL = 120
+# The brightness of the legend's bar, and of the samples of the palettes
+BAR_LEVEL = 160
 # A flow has its full hue from this part of the scale's end on
 FULL_FLOW = 0.4
 
@@ -73,8 +80,10 @@ class ColorMode:
     emphasis: float = 0.0       # how much brighter the last row is than the first, relative to it
     crowd: int = 0              # take the means over about this many particles, not over those of a single cell
     near: int = 0               # take them over about three times this many screen pixels each way, unless dots are larger
+    wider: int = 0              # by how many of those cells further each way, where the mean is near 0: what is left is chance
     share: float = 0.98         # the scale ends where the amount of this share of the lit cells does
     uses_charge: bool = False   # only for potentials that do
+    even: bool = True           # rows beside each other are alike, so fewer of them do: few_shades
     fixed: str = ""             # what its colours stand for, if they are the same with every palette
 
 
@@ -163,14 +172,14 @@ MODES: Mapping[str, ColorMode] = _table(
     ColorMode("direction", "Direction", "Where they move: a hue for every direction, grey where they do not agree or rest",
               "velocity", amount=lambda means: torch.hypot(*means), row=_flow_row, hues=_flow_hues,
               ends=lambda top: (0.0, 360.0), unit="degrees", scale="directions", bar=_flow_bar, unknown=0,
-              fixed="every direction has its own"),
+              even=False, fixed="every direction has its own"),
     ColorMode("spread", "Spread", "How different the velocities at one place are: the temperature of the crowd", "spread",
               amount=_spread, row=lambda means, top: _spread(means).mul_((HUES - 1) / top), hues=_palette_hues,
               unit="units/s", emphasis=EMPHASIS, crowd=12),
     ColorMode("charge", "Charge", "Orange: more positive than negative, blue: the reverse, grey: as many of both", "charge",
               amount=lambda means: means[0].abs(), row=lambda means, top: (means[0] / top + 1.0).mul_((HUES - 1) / 2.0),
               hues=_constant(_signed(SIGNED_HUES.ramp)), ends=lambda top: (-top, top), unit="per particle",
-              near=6, share=0.95, uses_charge=True, fixed=SIGNS),
+              near=6, wider=3, share=0.95, uses_charge=True, fixed=SIGNS),
 )
 
 
@@ -212,23 +221,61 @@ def crowd_window(window: ViewWindow, size: int) -> ViewWindow:
     return window._replace(scale=window.scale / size, width=-(-window.width // size), height=-(-window.height // size))
 
 
-def shades(mode: ColorMode, color_map: torch.Tensor) -> torch.Tensor:
-    """
-    (rows * LEVELS,) packed colours: every hue of the mode with every luminance, those of the level times the emphasis. A
-    hue is darkened as it is, and lightened, once its strongest component is at its maximum, by adding white: more and more
-    slowly, up to WHITEST. So the luminance is exact up to there, brighter places stay brighter and nothing is cut off.
-    """
+def pure_hues(mode: ColorMode, color_map: torch.Tensor) -> torch.Tensor:
+    """(rows, 3) linear light: the hues of the mode as bright as they can be, with hardly any white in those that are one."""
     hue = mode.hues(color_map)
     hue = hue / hue.amax(dim=1, keepdim=True)
+    color = (1.0 - hue.amin(dim=1, keepdim=True)).clamp(min=1e-6)           # 0: grey, 1: without any white
+    return 1.0 - (1.0 - hue) * ((1.0 - (1.0 - color).clamp(min=0.0) ** (1.0 + PURER * color)) / color)
+
+
+def shades(mode: ColorMode, color_map: torch.Tensor, levels: Sequence[int] = range(LEVELS)) -> torch.Tensor:
+    """
+    (rows * levels,) packed colours: every hue of the mode with every luminance, those of the level times the emphasis. A
+    hue is darkened as it is, and lightened, once its strongest component is at its maximum, by adding white, up to WHITEST.
+    That is the most it can have, which the last level does. Towards it the luminance rises more and more slowly, so brighter
+    places stay brighter and nothing is cut off. Dark ones have the luminance of their level.
+    """
+    hue = pure_hues(mode, color_map)
     own = (hue @ const_tensor(LUMINANCE, hue.device, torch.float32))[:, None]
-    wanted = to_linear(torch.arange(LEVELS, device=hue.device, dtype=torch.float32) / (LEVELS - 1))[None]
+    wanted = to_linear(const_tensor(tuple(levels), hue.device, torch.float32) / (LEVELS - 1))[None]
     gain = torch.linspace(1.0, 1.0 + mode.emphasis, len(hue), device=hue.device)[:, None]
     wanted = 1.0 - (1.0 - wanted) ** gain               # times the gain where it is dark, and never above white
+    most = own + (1.0 - own) * WHITEST
+    color = (1.0 - hue.amin(dim=1)[:, None]) ** PALE
+    most = torch.lerp(GREY_LIGHT * (most * color).sum() / color.sum(), most, color)
+    wanted = wanted / (1.0 + wanted * (1.0 / most - 1.0))
     dark = hue[:, None] * (wanted / own)[..., None]
     white = ((wanted - own) / (1.0 - own).clamp(min=1e-6)).clamp(min=0.0)
-    white = white / (1.0 + white * (1.0 / WHITEST - 1.0))
     light = 1.0 - (1.0 - hue[:, None]) * (1.0 - white)[..., None]
     return pack(to_srgb(torch.where((wanted <= own)[..., None], dark, light)) * 255.0).view(-1)
+
+
+@functools.cache
+def samples(mode: ColorMode) -> tuple[np.ndarray, ...]:
+    """What the palettes look like in this mode: (256, 3) uint8 for each, its legend from left to right."""
+    if mode.hues is None:
+        return tuple(palette.ramp for palette in PALETTES)
+    rows = mode.bar(torch.linspace(0.0, 1.0, 256)).round_().int()
+    made = (shades(mode, torch.tensor(palette.ramp, dtype=torch.float32), (BAR_LEVEL,))[rows] for palette in PALETTES)
+    return tuple(torch.stack([(colors >> shift) & 255 for shift in (0, 8, 16)], dim=1).byte().numpy() for colors in made)
+
+
+def few_shades(table: torch.Tensor) -> torch.Tensor:
+    """(FEW_HUES * FEW_LEVELS,) of the shades of an even mode, evenly in both directions, for few_numbers. A window takes three
+    numbers of so few in the place of two, and with few bodies a frame waits for just that."""
+    rows, levels = (torch.linspace(0, most - 1, few, device=table.device).round_().long()
+                    for most, few in ((len(table) // LEVELS, FEW_HUES), (LEVELS, FEW_LEVELS)))
+    return table[(rows[:, None] * LEVELS + levels).view(-1)]
+
+
+def few_numbers(rows: torch.Tensor, levels: torch.Tensor) -> torch.Tensor:
+    """The numbers in few_shades for the row and the brightness (0 to LEVELS - 1) of every cell. Dithered, so the mean over 4 x 4
+    cells is that of all the shades. Overwrites rows. What is black stays black."""
+    dither = _dither(*rows.shape, rows.device)
+    number = rows.mul_((FEW_HUES - 1) / (HUES - 1)).add_(dither.flip(0)).round_().clamp_(0, FEW_HUES - 1)
+    level = (levels * ((FEW_LEVELS - 1) / (LEVELS - 1))).add_(dither).round_().clamp_(0, FEW_LEVELS - 1)
+    return number.mul_(FEW_LEVELS).add_(level).int()
 
 
 def grey_map(color_map: torch.Tensor) -> torch.Tensor:

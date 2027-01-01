@@ -61,6 +61,23 @@ class Slider(Widget):
 
     # ---- painting
 
+    def changed(self) -> list[Rect]:
+        """If only the value is another one, the number and the piece of the track between the two places of the knob:
+        all of it took half a millisecond at 4K, in every frame of a drag."""
+        *flags, now = self.look()
+        *before, was = self.shown or (None,)
+        if flags != before:
+            return [self.rect]
+        value, (_, _, y), number = self.value, self.track(), self.number_box()
+        a, b = sorted(self._at(value.to_unit(v)) for v in (was, now))
+        track, texts = Rect(a - HALO, y - HALO, b - a + 2 * HALO, 2 * HALO), {value.text(v) for v in (was, now)}
+        if len(texts) == 1:
+            return [track]
+        wide = max(fonts.text_width(text, "strong") for text in texts) + 2
+        if wide > number.w:                     # the label may be cut in another place now
+            return [self.rect]
+        return [Rect(number.right - wide, number.y, wide, number.h), track]
+
     def draw(self, c: Ctx) -> None:
         x, y, w, _ = self.rect
         n = self._draw_number(c, y + 11, w)
@@ -101,6 +118,7 @@ class Slider(Widget):
     # ---- mouse and keys
 
     def press(self, touch: Touch) -> None:
+        self.value.grabbed()
         self._grip, self._typing, self.wants_keys = None, False, False
         if touch.double:
             self.value.set(self.value.default)
@@ -131,6 +149,7 @@ class Slider(Widget):
         if self._typing and self.number_box().contains(touch.x, touch.y):
             self.panel.edit(self.value, self.key, self.field_box())
         self._grip, self._typing = None, False
+        self.value.released()
 
     def _move(self, unit: float) -> None:
         unit = min(max(unit, 0.0), 1.0)
@@ -207,10 +226,14 @@ class Dial(Widget):
         c.circle(x + end * dx, y + end * dy, 5, T.KNOB if on else T.KNOB_OFF)
 
     def press(self, touch: Touch) -> None:
+        self.value.grabbed()
         if touch.double:
             self.value.set(self.value.default)
         else:
             self.drag(touch)
+
+    def release(self, touch: Touch, inside: bool) -> None:
+        self.value.released()
 
     def drag(self, touch: Touch) -> None:
         x, y = self.rect.centre

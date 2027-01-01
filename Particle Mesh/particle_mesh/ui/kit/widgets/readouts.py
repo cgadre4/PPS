@@ -83,15 +83,15 @@ class Figure(Widget):
 
     def __init__(self, key: str, rect: Rect, number: Live[str], rest: Live[str], tip: Tip | None = None):
         super().__init__(key, rect, tip)
-        self.number, self.rest = number, rest
+        self.number, self.of = number, rest
 
     def state(self) -> Hashable:
-        return current(self.number), current(self.rest)
+        return current(self.number), current(self.of)
 
     def draw(self, c: Ctx) -> None:
         x, y, w, h = self.rect
         n = c.text(x, y + h / 2, current(self.number), "title", T.TEXT, room=w) + 7
-        c.text(x + n, y + h / 2 + .5, current(self.rest), "label", T.TEXT_2, room=w - n)
+        c.text(x + n, y + h / 2 + .5, current(self.of), "label", T.TEXT_2, room=w - n)
 
 
 class Meter(Widget):

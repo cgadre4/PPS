@@ -24,10 +24,10 @@ def test_set_potential_coulomb_randomises_charges(make_engine):
 
 def test_set_potential_rebuilds_kernel(make_engine):
     eng = make_engine(100)
-    before = eng.pm_solver.kernel_version
+    before = eng.solver.kernel_version
     eng.set_potential("harmonic")
-    assert eng.pm_solver.kernel_version == before + 1
-    assert eng._field_dirty
+    assert eng.solver.kernel_version == before + 1
+    assert eng.solver._field_dirty
 
 
 def test_set_potential_rejects_unknown(make_engine):
@@ -77,15 +77,15 @@ def test_nbody_starts_with_a_count_of_its_own(make_engine):
 def test_pm_has_no_cap(make_engine):
     n = TEST_SETTINGS.nbody_max_particles + 1
     eng = make_engine(n, "pm")
-    assert eng.num_active == n and eng.solver_type == "pm"
+    assert eng.num_active == n and eng.solver.key == "pm"
 
 
 def test_erasing_does_not_grow_the_constant_cache(make_engine):
     """The erase brush runs every frame at a new position; it must not leave a cached device constant per call."""
     from particle_mesh.runtime import device as D
     eng = make_engine(1000)
-    eng.remove_particles(WORLD_W / 2, WORLD_H / 2, 1.0)
+    eng.editor.remove_particles(WORLD_W / 2, WORLD_H / 2, 1.0)
     before = len(D._CONSTS)
     for i in range(50):
-        eng.remove_particles(WORLD_W / 2 + 0.37 * i, WORLD_H / 2, 1.0)
+        eng.editor.remove_particles(WORLD_W / 2 + 0.37 * i, WORLD_H / 2, 1.0)
     assert len(D._CONSTS) == before
