@@ -50,6 +50,26 @@ def test_a_picture_is_always_the_same():
     assert np.array_equal(first, picture("rectangle", 96, 54))
 
 
+def test_a_scene_without_colours_of_its_own_gets_those_of_the_user(session):
+    """And not what another scene left behind."""
+    def now():
+        return session.edits.read("palette")
+    usual = now()
+    session.load_scene("spiral")
+    assert now() == SCENES["spiral"].palette != usual and SCENES["ring"].palette is None
+    session.load_scene("ring")
+    assert now() == usual
+    session.edits.change("palette", "Ice")
+    session.load_scene("spiral")
+    session.load_scene("springs")
+    session.load_scene("ring")
+    assert now() == "Ice"
+    session.undo()
+    assert now() == SCENES["springs"].palette
+    session.load_scene("collapse")
+    assert now() == "Ice"
+
+
 # ---- how many particles
 
 def chosen(session):

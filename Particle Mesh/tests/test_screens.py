@@ -398,14 +398,20 @@ def test_all_of_it_fits_into_the_atlas(interface, solver, size, factor):
     assert ui.ui.floating.menu.open and len(ui.ui.floating.messages) == 3
     draw(ui, 120, tiles)
     assert tiles.size == before
-    ui.session.controls.page = "help"
-    draw(ui, 60, tiles)
-    assert ui.ui.dim == 0.5 and tiles.size > before
-    before, ui.session.controls.page = tiles.size, ""
-    draw(ui, 60, tiles)
-    ui.session.controls.page = "help"
-    draw(ui, 60, tiles)
-    assert ui.ui.dim == 0.5 and tiles.size == before
+    def turn_to(page, dim):
+        ui.session.controls.page = page
+        for _ in range(600):                # a busy computer paints less in a frame
+            draw(ui, 1, tiles)
+            if ui.ui.dim == dim:
+                break
+        draw(ui, 10, tiles)
+        assert ui.ui.dim == dim
+    turn_to("help", 0.5)
+    assert tiles.size > before
+    before = tiles.size
+    turn_to("", 0.0)
+    turn_to("help", 0.5)
+    assert tiles.size == before
 
 
 # ---- what the user does

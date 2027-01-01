@@ -8,6 +8,7 @@ import torch
 from particle_mesh.physics.scene_table import SceneChoice, load_scene
 from particle_mesh.physics.solver import LABELS, settings_for
 from particle_mesh.physics.solver_switch import switch
+from particle_mesh.render.palettes import Palettes
 from particle_mesh.settings import SOLVERS
 from particle_mesh.ui import commands
 from particle_mesh.ui.commands import COMMANDS
@@ -176,7 +177,7 @@ def test_a_crystal_comes_as_a_whole_or_not_at_all(make_engine):
 
 def test_from_exact_forces_to_a_large_mesh_scene(make_engine):
     """What the arrays of N-body have no room for."""
-    session = make_session(make_engine(2000, "nbody", max_particles=1_000_000, **FEW))
+    session = make_session(make_engine(2000, "nbody", max_particles=1_000_000, **FEW), palettes=Palettes(DEVICE))
     session.set_solver("pm")
     granted(session)
     session.load_scene("rain", 1_000_000)

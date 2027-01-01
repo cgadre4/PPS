@@ -83,6 +83,7 @@ class Session:
         self._quit_asked = -math.inf            # when Esc last found nothing to cancel
         self._loss_asked = -math.inf            # when the user was last told what quitting would lose
         self.edited = False                     # since the start scene or another one was made
+        self._own_palette = ""                  # the last one that did not come with a scene
         self._offer = ""                        # the message that offers a scene for the force
         self._refusal = ""                      # why nothing, or not all, came of the last use of a tool
         self._knows_the_key = False             # that brings the panels back
@@ -288,11 +289,12 @@ class Session:
         self.end_drag()
         self.pictures.drop()
         self.record("scene")
+        if (palette := self.edits.read("palette")) != SCENES[engine.scene.key].palette:
+            self._own_palette = palette
         with self.edits.together():
             outcome = load_scene(engine, SceneChoice(key, self.scene_count(key) if count is None else count, seed))
             self.view.color_by = spec.color_by
-            if spec.palette:
-                self.edits.apply("palette", spec.palette)
+            self.edits.apply("palette", spec.palette or self._own_palette or self.edits.usual()["palette"])
             self.sight.reset()
         self._made_a_scene(spec.label)
         self.tell(outcome)

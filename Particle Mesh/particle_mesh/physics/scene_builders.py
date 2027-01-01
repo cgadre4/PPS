@@ -52,6 +52,8 @@ class SceneArea(NamedTuple):
         return self.centre_x + right * self.height, self.centre_y + up * self.height
 
 
+VIEW_MARGIN = 1.05          # the camera shows so much more than a scene takes
+
 # Fills (n, 2) positions and velocities and (n,) int8 masses in place, in pieces of at most CHUNK. Returns the disks that
 # get their orbit speeds from the first field: either none, or disks that hold all the particles
 Builder = Callable[[torch.Tensor, torch.Tensor, torch.Tensor, SceneArea], list[Disk]]
@@ -153,7 +155,7 @@ def two_disks(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: 
     return disks if area.potential.orbits else []
 
 
-def two_disks_extent(width: float, height: float) -> tuple[float, float]:
+def two_disks_extent(width: float, height: float, world: float) -> tuple[float, float]:
     """How much of the world they take."""
     return 2.0 * (DISK_OFFSET[0] * width + DISK_RADIUS * height), 2.0 * (DISK_OFFSET[1] + DISK_RADIUS) * height
 
@@ -303,6 +305,12 @@ def rain(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: Scene
     return []
 
 
+def rain_extent(width: float, height: float, world: float) -> tuple[float, float]:
+    """How much of the world star and jet take, which are as large in every window."""
+    radius = VIEW_MARGIN * STAR_RADIUS * world
+    return 2.0 * radius, (2.0 + JET_GAP + JET_LENGTH) * radius
+
+
 # ---------------------------------------------------------------------- charges
 
 # The pinwheel: how many arms of either charge it has, by how many radians they are bent from the middle to the rim, its
@@ -368,6 +376,12 @@ SLAB = 1.6                  # height of the crystal relative to its width
 CHILL = 0.05                # random speeds of both: enough that every seed gives another scene
 
 
+def crystal_extent(area: float) -> tuple[float, float]:
+    """How much of the world the crystal and the droplet take, which cover this area together."""
+    half_width, drop = math.sqrt((1.0 - DROP) * area / (math.pi * SLAB)), math.sqrt(DROP * area / math.pi)
+    return VIEW_MARGIN * 2.0 * (half_width + (1.0 + DROP_GAP) * drop), VIEW_MARGIN * 2.0 * SLAB * half_width
+
+
 def crystal(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: SceneArea) -> list[Disk]:
     count, drop = len(pos), int(DROP * len(pos))
     spacing = _resting_distance(count, area)
@@ -387,6 +401,12 @@ def crystal(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: Sc
 COLD, HOT = 0.2, 4.0
 
 
+def melt_extent(area: float) -> tuple[float, float]:
+    """How much of the world the block takes, which covers this area."""
+    side = math.sqrt(area / (1.5 * math.sqrt(3.0)))
+    return VIEW_MARGIN * 2.0 * side, VIEW_MARGIN * math.sqrt(3.0) * side
+
+
 def melt(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: SceneArea) -> list[Disk]:
     spacing = _resting_distance(len(pos), area)
     pos[:] = _crystal(len(pos), area.centre, spacing, pos.device, hexagon=True)
@@ -399,18 +419,26 @@ def melt(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: Scene
 
 # ---------------------------------------------------------------------- springs
 
-# The two blobs: radius and places in heights of the area, how fast they turn, and their speed past each other in that of two
-# bodies which circle each other
+# The two blobs: radius and places in heights of the area, how fast they turn, compared with what would hold the rim in place,
+# and their speed past each other in that of two bodies which circle each other. They get no orbit speeds from the first field:
+# that has the pull of the other blob in it, which wins on the near side, and the speeds would jump there
 BLOB, BLOBS_AT, BLOB_TURN, BLOB_PASS = 0.22, (0.45, 0.12), 0.6, 0.5
+# The side that looks at the other blob hardly turns, so that the blobs fold: where that begins, and over what length, in radii
+BLOB_LAZY, BLOB_SOFT = 0.4, 0.1
 
 
 def springs(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: SceneArea) -> list[Disk]:
-    half, disks = len(pos) // 2, []
-    vel.zero_()
+    half, radius = len(pos) // 2, BLOB * area.height
     speed = BLOB_PASS * area.circling_speed(2.0 * math.hypot(*BLOBS_AT) * area.height)
+    turn = BLOB_TURN * math.sqrt(2.0) * area.circling_speed(radius) / radius
     for start, end, side in ((0, half, -1.0), (half, len(pos), 1.0)):
         centre = area.at(side * BLOBS_AT[0], side * BLOBS_AT[1])
-        _dome(pos[start:end], BLOB * area.height, centre, area)
-        disks.append(Disk(start, end, centre, BLOB_TURN, (0.0, -side * speed)))
+        _dome(pos[start:end], radius, centre, area)
+        for p, v in _pieces(pos[start:end], vel[start:end]):
+            right, up = (p - p.new_tensor(centre)).unbind(1)
+            # 1 where the rim is next to the other blob
+            near = -side * (right * BLOBS_AT[0] + up * BLOBS_AT[1]) / (math.hypot(*BLOBS_AT) * radius)
+            share = turn * torch.sigmoid((BLOB_LAZY - near) / BLOB_SOFT)
+            v[:, 0], v[:, 1] = -share * up, share * right - side * speed
     _new_masses(masses, area)
-    return disks if area.potential.orbits else []
+    return []

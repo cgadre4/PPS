@@ -39,7 +39,8 @@ class Sight:
         """Back to the middle of the world: at zoom 1, or so far away that the panels cover nothing of the start scene."""
         self._extent = None
         camera = self._aim()
-        camera.reset(seconds, SCENES[self._session.engine.scene.key].extent(camera.width, camera.height))
+        camera.reset(seconds, SCENES[self._session.engine.scene.key].extent(
+            camera.width, camera.height, math.sqrt(camera.universe_w * camera.universe_h)))
         self._start = camera.target()
 
     def keep_start(self) -> None:

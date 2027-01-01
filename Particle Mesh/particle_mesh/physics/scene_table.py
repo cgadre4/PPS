@@ -14,6 +14,7 @@ from particle_mesh.physics import scene_builders as builders
 from particle_mesh.physics.outcome import Outcome, full
 from particle_mesh.physics.registry import CALM_COUNT, FINE_ATOMS, calmer
 from particle_mesh.physics.scene_builders import Builder, SceneArea
+from particle_mesh.physics.spawner import LJ_DISTANCE
 
 if TYPE_CHECKING:
     from particle_mesh.physics.engine import SimulationEngine
@@ -53,18 +54,19 @@ class SceneSpec:
     counts: tuple[int, int] = (1_000_000, 100_000_000)      # a sensible number at the start, and the most
     nbody_count: int | None = 8_000                 # None: not with the exact solver
     suits: Callable[[float], int] | None = None     # instead of counts[0], if that depends on the size of a cell of the mesh
-    span: float = 1.0                               # what the camera shows, relative to the start window
+    span: float = 1.0                               # where the particles may be, relative to the start window
     color_by: str = "auto"                          # a key of render.color_modes.MODES, or "auto"
-    palette: str | None = None                      # a name of render.palettes.PALETTES. None: the present one
+    palette: str | None = None                      # a name of render.palettes.PALETTES. None: the user's
     # Whether velocities and masses have nothing to do with the positions, within each disk or, if there are none, in the
     # whole scene. Then the positions alone can be sorted
     shuffled: bool = False
-    # How much of the world it takes, (width, height), around the middle of a window of this width and height. None: span
-    takes: Callable[[float, float], tuple[float, float]] | None = None
+    # How much of the world it takes, (width, height), around the middle, in a window of this width and height. world: the
+    # geometric mean of the world's own. None: as much as span says
+    takes: Callable[[float, float, float], tuple[float, float]] | None = None
 
-    def extent(self, width: float, height: float) -> tuple[float, float]:
+    def extent(self, width: float, height: float, world: float) -> tuple[float, float]:
         """How much of the world the camera is to show, in a window of this size."""
-        return self.takes(width, height) if self.takes else (width * self.span, height * self.span)
+        return self.takes(width, height, world) if self.takes else (width * self.span, height * self.span)
 
 
 # Atoms as large as the crystal of the scenes allows, up to twice the default. The mesh has to have FINE_ATOMS cells for each
@@ -83,6 +85,10 @@ def _atoms(count, cell):
 
 def _atoms_for(cell):
     return round(CRYSTAL * (40.0 / _atom_size(cell)) ** 2)
+
+
+# The area of these crystals. Larger atoms are fewer, so it is always the same
+CRYSTAL_AREA = CRYSTAL * (40.0 * LJ_DISTANCE) ** 2 * builders.ROW_HEIGHT
 
 
 SCENES: Mapping[str, SceneSpec] = MappingProxyType({spec.key: spec for spec in (
@@ -105,15 +111,18 @@ SCENES: Mapping[str, SceneSpec] = MappingProxyType({spec.key: spec for spec in (
               builders.plasma, potential="coulomb", params=_by_count(coulomb=4e6), color_by="charge"),
     SceneSpec("crystal", "Crystal and droplet", "A droplet of atoms hits a crystal at rest. A coarse mesh heats it", "lj",
               builders.crystal, potential="lennard_jones", params=_atoms, counts=(CRYSTAL, CRYSTAL),
-              nbody_count=CRYSTAL, suits=_atoms_for, span=2.0, color_by="speed"),
+              nbody_count=CRYSTAL, suits=_atoms_for, span=2.0, color_by="speed",
+              takes=lambda width, height, world: builders.crystal_extent(CRYSTAL_AREA)),
     SceneSpec("melt", "Melting block", "One end of a crystal is hot and boils away. A coarse mesh heats all of it", "repel",
               builders.melt, potential="lennard_jones", params=_atoms, counts=(CRYSTAL, CRYSTAL),
-              nbody_count=CRYSTAL, suits=_atoms_for, span=2.0, color_by="speed"),
+              nbody_count=CRYSTAL, suits=_atoms_for, span=2.0, color_by="speed",
+              takes=lambda width, height, world: builders.melt_extent(CRYSTAL_AREA)),
     SceneSpec("springs", "Spring blobs", "Two turning blobs circle each other and fold themselves up", "spring", builders.springs,
               potential="harmonic", params=_by_count({"spring_k": 3.0, "gravity_range": 1500.0}), palette="Aurora"),
     SceneSpec("rain", "Gas under gravity", "A jet of gas falls on a star and splashes", "throw", builders.rain,
               params=_balanced(builders.STAR_SOUND, 2.0 * GRAVITY, polytropic_gamma=2.0),
-              gas="polytropic", counts=(4_000_000, 100_000_000), nbody_count=None, span=2.6),
+              gas="polytropic", counts=(4_000_000, 100_000_000), nbody_count=None, span=2.6,
+              takes=builders.rain_extent, color_by="speed", palette="Ice"),
 )})
 
 
