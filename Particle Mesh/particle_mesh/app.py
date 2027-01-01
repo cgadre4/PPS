@@ -256,14 +256,23 @@ class App:
         gc.freeze()
         limiter = FrameLimiter()
         try:
-            while self.window.running:
+            while not self._ended():
                 self.frame()
                 limiter.wait(self.controls.fps_cap)
-            if self.memory is not None:
-                self.memory.write()
-            self.session.store.finish(self.session)         # a save that goes on
         finally:
             self.close()
+
+    def _ended(self):
+        """Whether the window is closed and everything is written. If a save fails that was still going on, the app goes on as
+        well: the user has to hear of it, and the scene is still there."""
+        if self.window.running:
+            return False
+        if self.memory is not None:
+            self.memory.write()
+        if self.session.store.finish(self.session):
+            return True
+        self.window.running, self.session.quit = True, False
+        return False
 
     def close(self) -> None:
         """Give back what other programs could use. May be called more than once."""

@@ -13,13 +13,19 @@ import pytest
 import torch
 from PIL import Image
 
+from particle_mesh import app as A
+from particle_mesh.app import build_app
 from particle_mesh.physics import state_io
 from particle_mesh.physics.pins import Pin
+from particle_mesh.physics.state_io import StateError
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.render.screenshot import Shot, write_png
 from particle_mesh.ui import commands, store
 from particle_mesh.ui.dialogs import Dialogs
+from particle_mesh.ui.kit.events import PointerState
+from particle_mesh.ui.router import Input
 from support import DEVICE, WORLD_H, WORLD_W, add_disk, make_session
+from test_injection import SMALL, FakeWindow
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2
@@ -83,7 +89,6 @@ def test_a_scene_comes_back_as_it_was(session, tmp_path):
     view.palette, view.color_by, view.auto_exposure, view.show_field = 3, "speed", False, True
     one.sight.go_to(CX + 200.0, CY + 100.0, 2.5)
     one.playback.toggle()
-    assert one.edited is False
     one.record("painting")
     add_disk(engine, CX, CY, 100.0, 500)
     save(one, path)
@@ -386,3 +391,128 @@ def test_pictures_get_names_of_their_own_and_mistakes_are_said(session, tmp_path
     one.store.pictures_folder = None
     commands.run(one, "picture.scene")
     assert "no folder for pictures" in said(one) and len(shots) == 3
+
+
+def asks(session, **options):
+    """(a session, the names that it was asked for: each answer is the next one of `answers`)"""
+    asked, answers = [], []
+    one = session(dialogs=Dialogs(open=None, save=lambda *request: asked.append(request[-1]) or answers.pop(0)), **options)
+    return one, asked, answers
+
+
+def test_another_scene_is_never_saved_over_the_file_of_the_last_one(session, tmp_path):
+    one, asked, answers = asks(session)
+    mine, other = str(tmp_path / "mine.npz"), str(tmp_path / "other.npz")
+    save(one, mine)
+    for change in (lambda: one.load_scene("crystal", 500), one.restart):
+        change()
+        answers.append(None)
+        commands.run(one, "save")
+        frames(one)
+        assert asked.pop() == "Scene.npz" and len(state_io.read(mine).pos) == 3000
+        one.undo()
+        frames(one)
+        assert one.store.path == mine, "undo brings the scene back, and with it its file"
+        one.redo()
+        frames(one)
+        assert one.store.path is None
+        one.undo()
+        frames(one)
+    one.load_scene("crystal", 500)
+    save(one, other)
+    one.undo()
+    frames(one)
+    assert one.store.path == mine and one.edited
+    one.redo()
+    frames(one)
+    assert one.store.path == other and one.edited
+
+
+def test_undoing_an_open_does_not_keep_its_file(session, tmp_path):
+    path, one = str(tmp_path / "mine.npz"), session(700)
+    save(one, path)
+    two, asked, answers = asks(session, n=300)
+    two.store.open(two, path)
+    frames(two)
+    assert two.store.path == path and two.engine.num_active == 700
+    two.undo()
+    frames(two)
+    assert two.engine.num_active == 300 and two.store.path is None
+    answers.append(None)
+    commands.run(two, "save")
+    frames(two)
+    assert asked == ["Scene.npz"] and len(state_io.read(path).pos) == 700
+    two.redo()
+    frames(two)
+    assert two.engine.num_active == 700 and two.store.path == path
+
+
+def test_a_scene_that_comes_during_a_save_is_not_in_that_file(session, tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "PIECE", 700)
+    one = session()
+    one.store.save(one, str(tmp_path / "a.npz"))
+    frames(one, lambda: one.store._pieces)
+    one.load_scene("crystal", 500)
+    frames(one)
+    assert os.listdir(tmp_path) == ["a.npz"] and one.store.path is None
+    one.undo()
+    frames(one)
+    assert one.store.path == str(tmp_path / "a.npz")
+
+
+def test_what_has_changed_since_the_save(session, tmp_path):
+    """An undo, a redo and the pins are changes of the scene like any other."""
+    one, path = session(), str(tmp_path / "a.npz")
+    one.pin(CX, CY, 10.0)
+    assert one.edited
+    for change in (one.undo, one.redo, lambda: one.unpin(CX, CY, 1.0), one.undo):
+        save(one, path)
+        assert not one.edited
+        change()
+        assert one.edited
+    one.record("painting")
+    add_disk(one.engine, CX, CY, 100.0, 500)
+    for change in (one.undo, one.redo):
+        save(one, path)
+        change()
+        assert one.edited
+    save(one, path)
+    assert one.unpin(0.0, 0.0, 1.0) == 0 and not one.edited
+    one.clear()
+    one.pin(CX, CY, 10.0)
+    one.ask_to_quit()
+    assert not one.quit, "a pin in an empty world is something, too"
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_the_end_of_the_program_during_a_save(tmp_path, monkeypatch, works):
+    """It waits for the file. If that fails it goes on, or the scene would be lost without a word."""
+    app = build_app(SMALL, window_factory=FakeWindow, warm_up=False)
+    one, target, shown = app.session, str(tmp_path / "a.npz"), []
+    monkeypatch.setattr(A, "FrameLimiter", lambda: SimpleNamespace(wait=lambda cap: None))
+    real = state_io.write
+    if not works:
+        def refuse(state, path):
+            raise StateError("Access is denied")
+        monkeypatch.setattr(state_io, "write", refuse)
+    one.edited = app.window.running = True
+    app.reader.read = lambda: Input(PointerState(300.0, 200.0), seconds=0.01)
+
+    def frame(draw=app.frame):
+        draw()
+        shown.append(one.notices.current.text)
+        if len(shown) == 1:
+            one.store.save(one, target)
+        elif not one.edited and not one.quit:       # the copy is made, and now it is written
+            one.ask_to_quit()
+            assert one.quit
+        elif "denied" in shown[-1]:
+            assert one.edited and not one.quit
+            monkeypatch.setattr(state_io, "write", real)
+            one.ask_to_quit()
+            assert not one.quit and "not saved" in one.notices.current.text
+            one.ask_to_quit()
+        assert len(shown) < 2000
+    app.frame = frame
+    app.run()
+    assert os.path.exists(target) == works and ("Access is denied" in " ".join(shown)) != works

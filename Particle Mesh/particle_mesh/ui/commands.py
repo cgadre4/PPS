@@ -187,9 +187,16 @@ def _scale_ui(step):
                                 "This window is too small for another size", "warning")
             return
         controls.ui_scale = wanted
-        keep = "" if wanted == usual else f". To keep it, set display.UI_SCALE to {wanted:g} in config.json"
-        session.notices.say(f"Interface size: {wanted:.0%}{keep}", seconds=6.0 if keep else 3.0)
+        session.notices.say(f"Interface size: {wanted:.0%}", seconds=3.0)
     return scale
+
+
+def _file(work):
+    """work(store, session): with the file of a scene. It closes the gallery, which would hide what is said about it."""
+    def run(session):
+        session.controls.page = ""
+        work(session.store, session)
+    return run
 
 
 def _ask_for(kind, multiplier):
@@ -322,10 +329,10 @@ def build() -> Mapping[str, Command]:
         Command("scene.again", "Load again", "Scene", "The same scene, with the number of particles that is chosen here",
                 _again, enabled=_another_count, refusal="The present scene has as many already"),
         Command("save", "Save", "File", "The scene with its force, its settings and the view, to the file that it is from",
-                lambda s: s.store.save(s, s.store.path)),
-        Command("save_as", "Save as...", "File", "The same, to another file", lambda s: s.store.save(s)),
+                _file(lambda store, s: store.save(s, store.path))),
+        Command("save_as", "Save as...", "File", "The same, to another file", _file(lambda store, s: store.save(s))),
         Command("open", "Open...", "File", "A scene that has been saved. An undo brings this one back",
-                lambda s: s.store.open(s)),
+                _file(lambda store, s: store.open(s))),
         Command("picture.scene", "Picture of the scene", "File", "A PNG file of the whole window without the panels, in "
                 "Pictures/Particle Mesh", lambda s: s.store.picture(s, panels=False), **_PNG),
         Command("picture.window", "Picture with the panels", "File", "The same with everything that the window shows",

@@ -130,6 +130,9 @@ class CanvasLayer:
     def takes_keys(self) -> bool:
         return False
 
+    def let_go(self) -> None:
+        self.cancel()                           # nobody has let go here: nothing flies off, and no dialog opens
+
     def cancel(self) -> bool:
         """End the drag although its button is still down. Returns whether there was one."""
         if self._use is not None:
@@ -162,11 +165,11 @@ class CanvasLayer:
         if state.wheel:
             camera.zoom_around_mouse(x, y, WHEEL_ZOOM_STEP ** state.wheel, EASE_SECONDS)
         session.sight.move(frame.seconds)
-        session.look_for_answers(busy=self._use is not None)
+        session.look_for_answers(busy=self._use is not None)            # which may end the drag
 
         size = session.param(tool.size) if tool.size is not None else 0.0
-        if gesture is Gesture.TOOL:
-            spot = Spot(*camera.screen_to_world(x, y), size / camera.zoom, (state.x, state.y), size)
+        if self.gesture.owner is Gesture.TOOL:
+            spot = Spot(*camera.screen_to_world(x, y), size / camera.zoom)
             self._go_on(spot if router.over(self) else None, frame.seconds)
         self._show_brush(tool, gesture, size, router.over(self))
 
@@ -206,5 +209,9 @@ class CanvasLayer:
             self._use.move(spot, seconds)
         elif spot is not None:
             self.session.notices.withdraw(FIRST_STEPS)
-            self._use = self._tool.use(self.session)
-            self._use.begin(spot)
+            # What still waits comes first, and what begins to wait ends the drag (Pending): so nothing changes the force or the
+            # solver between begin() and end(). It may have ended this drag as well
+            self.session.finish_change()
+            if self.gesture.owner is Gesture.TOOL:
+                self._use = self._tool.use(self.session)
+                self._use.begin(spot)

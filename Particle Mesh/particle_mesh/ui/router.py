@@ -70,6 +70,10 @@ class Layer(Protocol):
     def cancel(self) -> bool:
         """End whatever is going on (Esc). True if there was something."""
 
+    def let_go(self) -> None:
+        """The window has lost the focus during a drag of this layer. It ends, but not as if the user had let go: no button is
+        clicked and nothing is thrown."""
+
 
 class Router:
     """
@@ -121,6 +125,8 @@ class Router:
         """One frame. The mouse comes first, because a command must find the drags as they are now."""
         pointer = frame.pointer
         if frame.lost_focus:
+            if self._owner is not None:
+                self._owner.let_go()
             pointer = pointer._replace(left=False, right=False, middle=False, ctrl=False, shift=False, space=False)
             frame = frame._replace(up=False, down=False)
         self._route_pointer(pointer)

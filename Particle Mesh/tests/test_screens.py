@@ -633,6 +633,33 @@ def test_the_gallery(desk):
     assert session.engine.scene.key == "crystal" and "Load it" not in desk.texts()
 
 
+@pytest.mark.parametrize("button", ["open", "save"])
+def test_a_button_for_files_closes_the_gallery(desk, button):
+    """It lies over the messages, and nobody would see that the file is damaged."""
+    desk = desk()
+    session, begun = desk.session, []
+    session.store.save = session.store.open = lambda *args: begun.append(args)
+    desk.press("n", ctrl=True)
+    panel = desk.app_ui.ui.floating.overlay.panel
+    desk.click(desk.at(*panel.to_screen(*panel.get(button).rect.centre)))
+    desk.frame(frames=2)
+    assert len(begun) == 1 and not session.controls.page and not desk.app_ui.ui.floating.overlay.open
+
+
+def test_escape_passes_cards_that_nobody_sees(interface):
+    ui = interface()
+    draw(ui)
+    press(ui, "status")
+    draw(ui, 2)
+    ui.session.toggle_panels()
+    draw(ui, 2)
+    ui.session.cancel()
+    assert "Press Esc again to quit" in ui.session.notices.current.text
+    ui.session.toggle_panels()
+    draw(ui, 2)
+    assert ui.details.visible and ui.cancel()
+
+
 def test_the_gallery_follows_while_it_is_hidden(desk):
     """Or it would show for a moment what it was before."""
     desk = desk()

@@ -103,6 +103,9 @@ class FakePanel:
         was_open, self.session.controls.page = bool(self.session.controls.page), ""
         return was_open
 
+    def let_go(self):
+        pass
+
 
 def place_of(app_ui, name):
     """(widget, where the cursor of the window has to be) for the widget that runs this command, sets this parameter or has

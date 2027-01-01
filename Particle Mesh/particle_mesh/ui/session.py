@@ -30,7 +30,7 @@ from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.playback import Playback, next_speed
 from particle_mesh.ui.sight import Sight
 from particle_mesh.ui.state import Controls
-from particle_mesh.ui.store import Store
+from particle_mesh.ui.store import SceneFile, Store
 from particle_mesh.view_state import ViewState
 
 # A second Esc within this many seconds quits
@@ -157,7 +157,8 @@ class Session:
                 self.notices.say(NO_FREE_PLACE, "warning")
         self.pending.look()
         self.store.poll(self)
-        self.pictures.follow(self.engine, self.record, self.notices, hold=busy)
+        # While a file is on its way none begins: the file would take it along in the middle of that
+        self.pictures.follow(self.engine, self.record, self.notices, hold=busy or self.pending.waits)
 
     def record(self, edit: str) -> None:
         """Call before every change of the particles, with what it is about to do. If it cannot be undone, the user is
@@ -207,7 +208,7 @@ class Session:
 
     def _undo(self):
         done = self.history.undo()
-        self.edited |= done is not None and done.sim_time is not None
+        self._went_to(done)
         if done is None:
             self.notices.say("Nothing to undo")
         elif done.problem:
@@ -219,6 +220,10 @@ class Session:
         else:
             self.notices.say(f"Undone: {done.label}. Not enough memory for redo", "warning")
         self.sight.check()
+
+    def _went_to(self, done):
+        """The scene after an undo or redo is not the one that was saved last, unless only settings have changed."""
+        self.edited |= done is not None and (done.sim_time is not None or "pins" in done.values)
 
     def _now(self, values, before):
         """What a setting is now, if it is a single one."""
@@ -238,6 +243,7 @@ class Session:
 
     def _redo(self):
         done = self.history.redo()
+        self._went_to(done)
         if done is None:
             self.notices.say("Nothing to redo")
         elif done.problem:
@@ -249,12 +255,16 @@ class Session:
     def pin(self, x: float, y: float, mass: float) -> None:
         """Pin a mass, in particles, to this place. One change."""
         with self.edits.one("pins", "a pinned mass"):
-            self.tell(self.engine.pins.add(Pin(x, y, mass), self.engine.potential))
+            outcome = self.engine.pins.add(Pin(x, y, mass), self.engine.potential)
+        self.edited |= outcome.done > 0
+        self.tell(outcome)
 
     def unpin(self, x: float, y: float, radius: float) -> int:
         """Remove the pins within radius of there. Returns how many that were."""
         with self.edits.one("pins", "a pinned mass"):
-            return self.engine.pins.remove(x, y, radius)
+            removed = self.engine.pins.remove(x, y, radius)
+        self.edited |= removed > 0
+        return removed
 
     def clear(self) -> None:
         self.end_drag()
@@ -270,6 +280,7 @@ class Session:
 
     def restart(self) -> None:
         """The scene as it began, with the present force law and parameters."""
+        self.finish_change()                    # it may be another solver, which not every scene is for
         if reason := refusal(self.engine.solver, SCENES[self.engine.scene.key]):
             self.notices.say(reason, "warning")
             return
@@ -278,6 +289,7 @@ class Session:
         self.record("restart")
         with self.edits.together():
             self.engine.restart()
+            self.store.file = SceneFile()
         self.made_a_scene("Started again")
 
     def scene_count(self, key: str) -> int:
@@ -287,6 +299,7 @@ class Session:
     def load_scene(self, key: str, count: int | None = None, seed: int = 0) -> None:
         """Another scene, a key of scene_table.SCENES, with all that belongs to it: force, parameters, gas, colours and view.
         One edit. count: of particles; default: what the user has chosen, or what suits it. Another seed puts them elsewhere."""
+        self.finish_change()                    # it may be another solver, which not every scene is for
         engine, spec = self.engine, SCENES[key]
         if reason := refusal(engine.solver, spec):
             self.notices.say(reason, "warning")
@@ -301,6 +314,7 @@ class Session:
             self.view.color_by = spec.color_by
             self.edits.apply("palette", spec.palette or self._own_palette or self.edits.usual()["palette"])
             self.sight.reset()
+            self.store.file = SceneFile()
         self.made_a_scene(spec.label)
         self.tell(outcome)
 
@@ -410,7 +424,7 @@ class Session:
     @property
     def _would_be_lost(self):
         """Whether there is something that the user has made."""
-        return bool(self.edited and self.engine.live_count)
+        return bool(self.edited and (self.engine.live_count or self.engine.pins))
 
     def ask_to_quit(self) -> None:
         """End the app. If that would lose something that the user has made, only when asked for a second time."""

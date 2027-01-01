@@ -323,7 +323,7 @@ def test_spawn_and_erase_respect_panel(rig):
     assert intent.spawn and not intent.erase
     c = rig.controls
     x, y = rig.camera.screen_to_world(0.5 * W, 0.5 * H)
-    assert intent.spot == (x, y, c.radius / rig.camera.zoom, (0.5 * W, 0.5 * H), c.radius)
+    assert intent.spot == (x, y, c.radius / rig.camera.zoom)
     intent = rig.frame(held={ti.ui.RMB}, cursor=(0.5, 0.5))
     assert intent.erase and not intent.spawn
     rig.frame()

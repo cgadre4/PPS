@@ -154,7 +154,7 @@ def test_the_size_of_the_interface_goes_in_steps_of_ten_percent():
     for id_, scale in (("larger", 1.0), ("larger", 1.1), ("smaller", 1.0), ("smaller", 0.9), ("smaller", 0.8), ("smaller", 0.75)):
         commands.run(session, f"ui_scale.{id_}")
         assert controls.ui_scale == pytest.approx(scale)
-        assert f"{scale:.0%}" in session.notices.current.text and f"UI_SCALE to {scale:g} in" in session.notices.current.text
+        assert session.notices.current.text == f"Interface size: {scale:.0%}"
     commands.run(session, "ui_scale.smaller")
     assert session.notices.current.text.endswith("it is as small as it can be") and controls.ui_scale == 0.75
     commands.run(session, "ui_scale.reset")

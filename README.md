@@ -47,7 +47,7 @@ pairwise forces for up to 25,000. One can change between them while a scene runs
 | Middle drag, Space + left drag | **Pan** |
 | Wheel | **Zoom to the pointer**. Out until the whole world is in view |
 | Ctrl + left drag, Up/Down | **Smooth zoom**. The drag about where it began, the keys about the pointer |
-| Ctrl + right drag | **Size of the brush**, or of the picture |
+| Ctrl + right drag | **Size, or mass of a pin**. The size is that of the brush, or of the picture |
 | Shift + drag a slider | **Fine steps** |
 | Double click a slider | **Back to its default** |
 | Click its number | **Type a value** |
@@ -70,7 +70,7 @@ pairwise forces for up to 25,000. One can change between them while a scene runs
 | C | **Clear**. Remove all particles |
 | T | **Restart**. The scene again as it began. The force and all settings stay |
 | Ctrl+N | **Scenes**. The gallery: twelve scenes, each with its force and colours, and with how many particles they begin |
-| Ctrl+S | **Save**. The scene with its force, its settings and the view, to the file that it is from |
+| Ctrl+S | **Save**. The scene with its force, its settings and the view, to the file that it is from. A scene that has none yet asks for a name |
 | Ctrl+Shift+S | **Save as...**. The same, to another file |
 | Ctrl+O | **Open...**. A scene that has been saved. An undo brings the one before back |
 | F12 | **Picture of the scene**. A PNG file of the whole window without the panels, in the folder `Particle Mesh` among your pictures |
@@ -118,8 +118,8 @@ Rest the pointer on anything to read what it does. What does nothing at the mome
 What the brush paints depends on the force:
 
 - **Gravity, springs:** a disk with a soft edge that turns and holds its size (Spin 1).
-- **Coulomb:** positive charges, which push each other apart. The brush can switch to negative or mixed ones (behind its
-  three dots).
+- **Coulomb:** positive charges, which push each other apart. The bar of the tool switches to negative or
+  mixed ones.
 - **Lennard-Jones:** a piece of crystal, about 40 particles with the default brush, wherever there is room. A held brush
   fills every place once.
 

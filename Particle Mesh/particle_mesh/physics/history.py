@@ -13,7 +13,8 @@ from particle_mesh.runtime.device import empty_cache
 MAX_SNAPSHOTS = 20
 MAX_LEVELS = 100
 
-Value = float | str | bool | tuple      # of a setting. They are only handed on here
+# Of a setting: a number, a word, a tuple, or an object that only equals itself. They are only handed on here
+Value = float | str | bool | tuple | object
 
 
 class Restored(NamedTuple):
@@ -74,11 +75,12 @@ class History:
         self._push(Level(label, snapshot, {}, {}))
         return True
 
-    def amend(self, before: Mapping[str, Value], after: Mapping[str, Value]) -> None:
-        """Call after the edit that record() was called for, if it has changed settings, too: the values of those. Without room
-        for its snapshot this does nothing."""
+    def amend(self, before: Mapping[str, Value], after: Mapping[str, Value]) -> bool:
+        """Call after the edit that record() was called for, if it has changed settings, too: the values of those. Returns False,
+        and does nothing, if there was no room for its snapshot, or if it is not the last level any more."""
         if self._recorded:
             self._undo[-1] = self._undo[-1]._replace(before=dict(before), after=dict(after))
+        return self._recorded
 
     def record_change(self, label: str, before: Mapping[str, Value], after: Mapping[str, Value]) -> None:
         """Call before or after a change of settings that has touched no particle."""

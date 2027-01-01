@@ -8,6 +8,7 @@ from particle_mesh.physics.pins import Pin
 from particle_mesh.ui import commands
 from particle_mesh.ui.adapters import ParamValue
 from particle_mesh.ui.edits import ONE_CHANGE, SECTIONS
+from particle_mesh.ui.store import SceneFile
 from support import WORLD_H, WORLD_W, add_disk, depths, make_session
 
 DT = 1e-3
@@ -16,7 +17,8 @@ OTHER = {**{key: spec.from_unit(0.7 if abs(spec.to_unit(spec.default) - 0.7) > 0
          "gas": "polytropic", "whirl": "right", "grab": "calm", "shape": "line", "paint": "stamp", "throw": "stream",
          "even_disks": True, "brush_charge": "-", "start_turning": True, "color_by": "speed",
          "palette": "Ice", "auto_exposure": False, "fps_cap": 240.0, "ui_scale": 1.2, "scene_count": 4_000_000,
-         "camera": (WORLD_W * 0.4, WORLD_H * 0.6, 1.7), "pins": (Pin(WORLD_W * 0.3, WORLD_H * 0.3, 5e4),)}
+         "camera": (WORLD_W * 0.4, WORLD_H * 0.6, 1.7), "pins": (Pin(WORLD_W * 0.3, WORLD_H * 0.3, 5e4),),
+         "file": SceneFile("a.npz")}
 
 
 @pytest.fixture
@@ -162,7 +164,7 @@ def test_reset_and_undo_of_the_reset(session):
     changed = settings_of(session)
     commands.run(session, "settings.reset")
     now = settings_of(session)
-    kept = {key: changed[key] for key in ("camera", "pins")}        # they belong to the scene
+    kept = {key: changed[key] for key in ("camera", "pins", "file")}        # they belong to the scene
     assert now == usual | kept
     session.undo()
     assert settings_of(session) == changed and session.notices.current.text == "Undone: all settings"

@@ -240,3 +240,15 @@ def test_the_memory_of_the_mesh_is_given_back(make_engine):
             held.append(torch.cuda.memory_allocated())
     assert max(held[2::2]) <= held[0] * 1.01 and max(held[3::2]) <= held[1] * 1.01
     assert held[1] - held[0] > 4_000_000 * 2 * 17           # the arrays, and their spare ones
+
+
+def test_a_scene_that_the_coming_solver_cannot_show(make_engine):
+    """It is refused before anything has happened to the present one."""
+    engine = make_engine(3000, **FEW)
+    session = make_session(engine, palettes=Palettes(DEVICE))
+    session.record("painting")
+    session.set_solver("nbody")
+    session.load_scene("rain")
+    assert engine.solver.key == "nbody" and engine.scene.key == "rectangle" and session.edited
+    assert "needs the particle mesh" in session.notices.current.text
+    assert session.history._undo[-1].label == "another solver"

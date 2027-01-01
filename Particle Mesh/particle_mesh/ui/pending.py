@@ -2,6 +2,7 @@
 What the user has asked for and what takes longer than a frame: another force law, and another solver. Part of the
 ui.session.Session.
 """
+import os
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -12,6 +13,7 @@ from particle_mesh.physics.state_io import SavedState, restore
 
 if TYPE_CHECKING:
     from particle_mesh.ui.session import Session
+    from particle_mesh.ui.store import SceneFile
 
 
 class Pending:
@@ -65,7 +67,9 @@ class Pending:
         self.later(kind, change, f"Getting ready: {LABELS[kind].lower()}")
 
     def later(self, kind: str, change: Callable[[], None], text: str) -> None:
-        """The same with another message. kind: the solver that it leads to, if that is another one."""
+        """The same with another message. kind: the solver that it leads to, if that is another one. A drag ends here: a tool at
+        work must not see the change."""
+        self._session.end_drag()
         if kind not in self._used:
             self._used.add(kind)
             self._session.notices.withdraw(text)
@@ -91,10 +95,10 @@ class Pending:
             self.finish()
 
 
-def take_state(session: "Session", state: SavedState, name: str) -> bool:
-    """Put a saved scene in the place of the present one, as one edit, with the solver that it was made for. name: of its file.
-    Returns whether that has worked. Ask state_io.refusal() before."""
-    engine = session.engine
+def take_state(session: "Session", state: SavedState, file: "SceneFile") -> bool:
+    """Put a saved scene in the place of the present one, as one edit, with the solver that it was made for. file: where it is
+    from. Returns whether that has worked. Ask state_io.refusal() before."""
+    engine, name = session.engine, os.path.basename(file.path)
     session.end_drag()
     session.pictures.drop()
     session.record("opening a file")
@@ -102,6 +106,7 @@ def take_state(session: "Session", state: SavedState, name: str) -> bool:
     with session.edits.together():
         if not (problem := engine.use_solver(state.solver)):
             outcome = restore(engine, state)
+            session.store.file = file
             wrong = session.edits.apply_view(state.view)
         session.sight.check()
     if problem:

@@ -28,9 +28,10 @@ OTHERS = {"gas": "Gas pressure", "even_disks": "Uniform disks", "brush_charge": 
           "shape": "Shape of the brush", "paint": "Held brush", "throw": "Throw", "whirl": "Turn of the swirl",
           "grab": "Grab", "start_turning": "Start turning", "color_by": "Colour by", "palette": "Colours",
           "auto_exposure": "Automatic exposure", "fps_cap": "Frame rate cap",
-          "ui_scale": "Interface size", "scene_count": "Particles of a scene", "camera": "View", "pins": "Pinned masses"}
+          "ui_scale": "Interface size", "scene_count": "Particles of a scene", "camera": "View", "pins": "Pinned masses",
+          "file": "File"}
 # Those of them that belong to the scene: config.json knows nothing of them
-_OF_THE_SCENE = "camera", "pins"
+_OF_THE_SCENE = "camera", "pins", "file"
 # Some parameters have a name that only says enough below the title of their section
 _NAMES = {"uniform_gravity_mag": "Uniform field"}
 # Those of them whose changes can be undone one by one, with all parameters but those of the brush: all of the inspector. If
@@ -64,6 +65,8 @@ class Edits:
             return getattr(getattr(session, owner), attribute)
         if key == "palette":
             return session.palettes.names[session.view.palette]
+        if key == "file":
+            return session.store.file
         return session.engine.pins.items if key == "pins" else session.camera.target()
 
     def apply(self, key: str, value: Value) -> None:
@@ -80,6 +83,8 @@ class Edits:
             session.view.palette = session.palettes.names.index(value)
         elif key == "pins":
             session.engine.pins.items = value
+        elif key == "file":
+            session.store.file = value
         else:
             session.sight.go_to(*value)
 

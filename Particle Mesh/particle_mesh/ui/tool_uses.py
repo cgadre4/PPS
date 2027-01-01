@@ -26,8 +26,6 @@ class Spot(NamedTuple):
     x: float                            # world units
     y: float
     radius: float                       # world units
-    screen: tuple[float, float]         # pixels, y down
-    screen_radius: float
 
 
 class ToolUse(Protocol):
@@ -110,8 +108,12 @@ class EraseUse:
             self._recorded = True
             self._session.record("erase")
         if pinned:
+            before, history = engine.pins.items, self._session.history
             engine.pins.remove(*spot[:3])
-            self._session.history.amend({"pins": self._pins}, {"pins": engine.pins.items})
+            if not history.amend({"pins": self._pins}, {"pins": engine.pins.items}):
+                # A change of a setting has come between, with a key, or there was no room for the particles
+                self._session.edits.end_change()
+                history.record_change("a pinned mass", {"pins": before}, {"pins": engine.pins.items})
         self._session.tell(engine.editor.remove_particles(spot.x, spot.y, spot.radius))
         self._session.conservation.edited()
 

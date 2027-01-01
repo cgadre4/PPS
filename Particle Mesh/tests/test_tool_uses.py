@@ -1,16 +1,23 @@
 """What the tools of the scene do to real particles, from the press of the button to its release, and what undo makes of it."""
 import math
+from types import SimpleNamespace
 
 import pytest
 import torch
 
-from fakes import LMB, PANEL, FakeClock, FakeHook, Hands
+from fakes import LMB, PANEL, RMB, FakeClock, FakeHook, Hands
 from particle_mesh.kernels.interface import NO_FORCE
-from particle_mesh.physics import emitters
+from particle_mesh.physics import emitters, state_io
 from particle_mesh.physics.pins import Pins
 from particle_mesh.ui import brush, commands
+from particle_mesh.ui.dialogs import Dialogs
+from particle_mesh.ui.image_loader import ImageLoader
 from particle_mesh.ui.kit.events import KeyPress
-from support import add_disk, depths, make_session
+from particle_mesh.ui.pending import take_state
+from particle_mesh.ui.pictures import Pictures
+from particle_mesh.ui.state import ResolutionRequest
+from particle_mesh.ui.store import SceneFile
+from support import add_disk, depths, let_it_arrive, make_session
 
 BOTH = pytest.mark.parametrize("solver", ["pm", "nbody"])
 PUSHERS = "attract", "repel", "stir", "drag"
@@ -60,6 +67,134 @@ def hand(make_engine):
         engine.set_param("gravity", engine.settings.param("gravity").low)
         return Hand(engine, tool)
     return make
+
+
+def grant(h):
+    """What the app does at the beginning of a frame (App._change_resolution), when a frame has said so."""
+    request, h.session.controls.resolution = h.session.controls.resolution, ResolutionRequest()
+    if request.solver:
+        request.solver()
+
+
+@pytest.mark.parametrize("waits", ["solver", "file", "force", "undo"])
+@pytest.mark.parametrize("tool", ["paint", "erase", "attract", "repel", "stir", "drag", "throw", "stream", "pin"])
+def test_a_press_while_something_else_is_on_its_way(hand, tool, waits, tmp_path):
+    """What was asked for first happens first, and the tool neither fails nor leaves its force behind."""
+    h = hand("throw" if tool == "stream" else tool)
+    session = h.session
+    session.controls.throw = "stream" if tool == "stream" else session.controls.throw
+    if waits == "file":
+        path = str(tmp_path / "scene.npz")
+        state_io.write(state_io.collect(h.engine, {}), path)
+        session.store.open(session, path)
+        while not session.pending.waits:            # the thread reads it, and a frame takes it
+            h.frame((), SCENE)
+    elif waits == "solver":
+        session.set_solver("nbody")
+    else:
+        session.set_potential("coulomb")
+        if waits == "undo":
+            session.finish_change()
+            h.frame(())
+            session.undo()
+    assert session.pending.waits
+    h.frame({LMB}, SCENE)
+    assert not session.pending.waits
+    h.drag(3)
+    session.playback.toggle()
+    h.frame({LMB})
+    session.playback.toggle()
+    h.drag(3)
+    grant(h)
+    h.frame((), ASIDE, frames=3)
+    assert h.engine.tool_force == NO_FORCE and not h.engine.orbits.due
+    assert h.engine.settings.solver == ("nbody" if waits == "solver" else "pm")
+    assert h.engine.potential_type == ("coulomb" if waits == "force" else "gravity")
+    if waits in ("force", "undo") and tool == "paint":
+        assert h.engine.num_active > 2000, "the press still counts"
+
+
+@pytest.mark.parametrize("tool", ["paint", "drag", "stir"])
+def test_what_begins_to_wait_ends_the_use(hand, tool):
+    """One that has not recorded yet, because the time stands still, would do so after the change."""
+    h = hand(tool)
+    h.session.playback.toggle()
+    h.frame({LMB}, frames=2)
+    h.session.set_solver("nbody")
+    h.session.playback.toggle()
+    h.drag(4)
+    grant(h)
+    h.frame({LMB}, frames=2)
+    assert h.engine.solver.key == "nbody" and h.engine.tool_force == NO_FORCE and not h.engine.orbits.due
+
+
+def test_a_stream_knows_the_force_that_was_chosen_before(hand):
+    """Atoms cannot be poured: they would lie on top of each other."""
+    h = hand("throw", count=0)
+    h.session.controls.throw = "stream"
+    h.session.set_potential("lennard_jones")
+    h.drag(8)
+    assert h.engine.potential_type == "lennard_jones" and h.engine.num_active == 0
+    h.frame(())
+    h.engine.step(h.session.step_dt)
+    let_it_arrive()
+    assert h.engine.num_active > 0 and h.engine.crowding.value == pytest.approx(1.0), "one crystal flies off"
+
+
+def test_another_program_is_no_release(hand):
+    """Who changes to another window in the middle of a drag has not let go: nothing flies off, and no dialog opens there."""
+    h = hand("throw")
+    h.drag()
+    h.hook.lost_focus = True
+    h.frame()
+    h.frame((), frames=2)
+    assert h.engine.num_active == 2000 and h.levels == 0
+    asked = []
+    h.session.pictures = Pictures(ImageLoader(Dialogs(open=lambda *_: asked.append(1), save=None)), scan=lambda folder: [])
+    h.session.controls.tool = "picture"
+    h.frame({LMB})
+    h.hook.lost_focus = True
+    h.frame()
+    h.frame((), frames=2)
+    assert h.session.pictures.loader.opening is None and not asked
+
+
+def test_a_pin_that_is_erased_after_a_key_comes_back(hand):
+    """The change of a setting in the middle of a stroke is a level of its own, above that of the stroke."""
+    h = hand("pin")
+    place = h.session.camera.screen_to_world(*(a * b for a, b in zip(ASIDE, (h.session.camera.width, h.session.camera.height),
+                                                                     strict=True)))
+    h.session.pin(*place, 100.0)
+    pins, levels = h.engine.pins.items, h.levels
+    h.session.set_param("brush_radius", 10.0)
+    h.frame({RMB}, SCENE, frames=2)
+    h.session.edits.change("exposure", 2.0)
+    h.session.edits.end_change()
+    assert h.engine.pins.items == pins
+    h.frame({RMB}, ASIDE, frames=2)
+    assert not h.engine.pins
+    h.frame(())
+    while h.levels > levels:
+        h.session.undo()
+    assert h.engine.pins.items == pins
+    while h.session.history.can_redo:
+        h.session.redo()
+    assert not h.engine.pins
+
+
+def test_a_picture_waits_for_a_file(hand, tmp_path):
+    """The file takes the place of the scene that it was meant for."""
+    h, state = hand("attract"), None
+    state = state_io.collect(h.engine, {})
+    pictures = h.session.pictures
+    pictures._placed = SimpleNamespace(name="a.png", placement=SimpleNamespace(lattice=None, turning=False, centre=(0, 0)))
+    pictures._points = h.engine.pos[:50].cpu().numpy()
+    h.session.pending.later("pm", lambda: take_state(h.session, state, SceneFile("a.npz")), "Opening")
+    h.frame(())
+    assert h.engine.num_active == 2000
+    grant(h)
+    h.frame(())
+    assert h.engine.num_active == 2000 and not pictures.status.startswith("Placing")
 
 
 @BOTH

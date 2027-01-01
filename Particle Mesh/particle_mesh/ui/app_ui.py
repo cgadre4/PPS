@@ -123,12 +123,15 @@ class AppUi:
     def takes_keys(self) -> bool:
         return self.ui.takes_keys
 
+    def let_go(self) -> None:
+        self.ui.let_go()
+
     def cancel(self) -> bool:
         """Closes what has been opened last. The kit does that itself for a number field, a menu and the overlay, as long as
         the keys go through it."""
         opened, floating = self._parts.opened, self.ui.floating
         shown = [name for name, card in (("options", self.options.card), ("details", self.details))
-                 if name in opened and card.visible]        # a tool without more settings does not show their card
+                 if name in opened and card.visible and self.session.controls.ui_open]     # nobody misses what he cannot see
         if floating.modal:
             floating.modal.hide()
         elif typing := next((panel for panel in self.ui.panels if panel.editor), None):

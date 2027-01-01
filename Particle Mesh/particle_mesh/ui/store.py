@@ -41,9 +41,18 @@ PATIENCE = 0.5                  # seconds after which the user is told what goes
 ASKS = "A window asks for the file"
 
 
+class SceneFile:
+    """Where a scene is kept. Every scene has one of its own, and undo and redo change it together with the scene (ui.edits),
+    so that no scene is ever saved over another one without a question."""
+
+    def __init__(self, path: str | None = None):
+        self.path = path                        # None: it has neither been saved nor opened
+
+
 class _Save(NamedTuple):
     """What a save is about, as it was when it began."""
     path: str
+    file: SceneFile             # of the scene
     state: SavedState           # without the particles
     copy: SavedParticles        # on the device
     crowding: tuple             # of potentials.Crowding.save()
@@ -138,7 +147,8 @@ class Store:
         self.owner: int | None = None           # the handle of our window, for the dialogs. ui.win32 has it
         self.dialogs = dialogs
         self.pictures_folder = pictures_folder
-        self.path: str | None = None            # of the scene, once it has been saved or opened
+        self.file = SceneFile()                 # of the present scene
+        self._lost = False                      # a save has failed since finish() began
         self._what = ""                         # it is doing, in a sentence without its end
         self._since = 0.0                       # when that began
         self._said = ""                         # the message about it
@@ -157,6 +167,11 @@ class Store:
         """What it is doing, with per cent if that is known. "": nothing. Pictures do not count."""
         pieces = self._pieces
         return f"{self._what}, {pieces.arrived / max(pieces.count, 1):.0%}" if self._what and pieces else self._what
+
+    @property
+    def path(self) -> str | None:
+        """Where the present scene is saved, if it is."""
+        return self.file.path
 
     def save(self, session: "Session", path: str | None = None) -> None:
         """Save the scene as it is in the first frame in which every particle has its speed. None: the user says where."""
@@ -211,12 +226,15 @@ class Store:
     def _begins(self, what):
         self._what, self._said, self._since = what, "", time.perf_counter()
 
-    def finish(self, session: "Session") -> None:
-        """Wait until nothing is left to do: the program ends. A window that asks the user something is not waited for."""
+    def finish(self, session: "Session") -> bool:
+        """Wait until nothing is left to do: the program ends. A window that asks the user something is not waited for. Returns
+        False if a save has failed meanwhile."""
+        self._lost = False
         while self._waits or self._what.startswith("Saving"):
             session.engine.flush_orbits()           # no step will do it
             self.poll(session)
             time.sleep(0.001)
+        return not self._lost
 
     def _start(self, work, then):
         """work() in the thread, then(session, what it returns) in a frame. A StateError is the result then."""
@@ -274,7 +292,7 @@ class Store:
         if result is None:
             self._what = ""
         elif isinstance(result, StateError):
-            self._over(session, str(result), "error", 8.0)
+            self._fails(session, str(result))
         else:
             if self._what == ASKS:
                 self._begins(f"Saving {os.path.basename(result[0])}")
@@ -297,9 +315,9 @@ class Store:
             copy, wait = SavedParticles(*(t[:count] for t in (particles.pos, particles.vel, particles.masses)),
                                         particles.escaped, 0), True
         try:
-            save, gathered = _Save(path, state, copy, crowding), _Gathered(count, state.world)
+            save, gathered = _Save(path, self.file, state, copy, crowding), _Gathered(count, state.world)
         except (MemoryError, OSError):
-            self._over(session, "Not saved: there is not enough memory for a copy of the scene", "error", 8.0)
+            self._fails(session, "Not saved: there is not enough memory for a copy of the scene")
             return
         pieces = self._pieces = _Pieces(save, self._buffers, lambda buffer, rows: self._gather(gathered, buffer, rows))
         was_edited, session.edited = session.edited, False
@@ -307,7 +325,8 @@ class Store:
         def go_on(session):
             if pieces.go_on(wait):
                 self._next = None
-                self._start(lambda: self._write(save, gathered), lambda session, result: self._saved(session, result, was_edited))
+                self._start(lambda: self._write(save, gathered),
+                            lambda session, result: self._saved(session, save.file, result, was_edited))
         self._next = go_on
         while wait and self._next:
             go_on(session)
@@ -330,13 +349,17 @@ class Store:
         state_io.write(save.state._replace(pos=pos, vel=vel, masses=masses, crowding=crowding), save.path)
         return save.path
 
-    def _saved(self, session, result, was_edited):
+    def _saved(self, session, file, result, was_edited):
         if isinstance(result, StateError):
             session.edited |= was_edited
-            self._over(session, str(result), "error", 8.0)
+            self._fails(session, str(result))
             return
-        self.path = result
+        file.path = result                      # of the scene that it was: there may be another one by now
         self._over(session, f"Saved as {os.path.basename(result)}")
+
+    def _fails(self, session, text):
+        self._lost = True
+        self._over(session, text, "error", 8.0)
 
     # ------------------------------------------------------------------ open
 
@@ -364,11 +387,7 @@ class Store:
                 self._over(session, f"{name} is not opened. {reason}", "warning", 8.0)
                 return
             self._over(session, f"{self._what}...")             # the next frame says so, and the one after does it
-            session.pending.later(state.solver, lambda: self._take(session, state, path), self._said)
-
-    def _take(self, session, state, path):
-        if take_state(session, state, os.path.basename(path)):
-            self.path = path
+            session.pending.later(state.solver, lambda: take_state(session, state, SceneFile(path)), self._said)
 
     # ------------------------------------------------------------------ settings and pictures
 

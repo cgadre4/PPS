@@ -250,7 +250,7 @@ class Ui:
     def _move_grabbed(self, x: float, y: float, state: PointerState) -> None:
         widget = self._grabbed
         if not self._on_screen(widget.panel):   # laid out again, hidden or closed meanwhile
-            self._let_go()
+            self.let_go()
             return
         touch = Touch(*widget.panel.to_content(x, y), state.shift)
         inside = widget.hit(touch.x, touch.y) and widget.panel.contains(x, y)
@@ -267,7 +267,7 @@ class Ui:
             return False
         return panel in self.cards.live or any(layer.open and panel in layer.panels for layer in self.floating.layers)
 
-    def _let_go(self) -> None:
+    def let_go(self) -> None:
         """Ends the press on a widget as if the button had gone up far away from it."""
         widget, self._grabbed = self._grabbed, None
         if widget:
