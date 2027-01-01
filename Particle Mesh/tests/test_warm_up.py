@@ -12,6 +12,7 @@ from particle_mesh import kernels as K
 from particle_mesh.kernels import taichi_launch
 from particle_mesh.kernels.interface import SUMS
 from particle_mesh.physics.registry import POTENTIALS
+from particle_mesh.physics.snapshots import snapshot
 from particle_mesh.physics.strokes import Stroke
 from particle_mesh.physics.warm_up import steps
 from particle_mesh.render import footprint
@@ -177,7 +178,7 @@ def test_the_first_stroke_has_no_operations_of_its_own(make_machine_engine, solv
         eng.precompute_kernel()
         for _ in range(3):
             eng.step(1e-3)
-        eng.snapshot()                                  # before every edit
+        snapshot(eng)                                  # before every edit
     late = {}
     for potential in ("gravity", "coulomb"):
         for even in (False, True):

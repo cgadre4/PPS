@@ -125,7 +125,7 @@ class ForceArrows:
             world[:, 0] += window.cam_x
             world[:, 1] += window.cam_y
             self._samples = (solver.corners(world), solver.gas_corners(world),
-                             engine.particles.inside(world).logical_and_(self._free))
+                             engine.particles.on_mesh(world).logical_and_(self._free))
             self._samples_key = key
         return self._samples
 

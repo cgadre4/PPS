@@ -12,7 +12,7 @@ MOUTH = 0.35
 
 def pours(session: Session) -> bool:
     """Whether a throw is a stream."""
-    return session.controls.throw == "stream" and not session.engine.potential.crowded
+    return session.controls.throw == "stream" and not session.engine.potential.lattice
 
 
 def has_nozzle(session: Session) -> bool:
@@ -22,7 +22,7 @@ def has_nozzle(session: Session) -> bool:
 
 def no_shape(session: Session) -> str:
     """Why there is no choice of a shape. "": there is one."""
-    if session.engine.potential.crowded:
+    if session.engine.potential.lattice:
         return f"{session.engine.potential.label} atoms are laid as a round piece of crystal"
     return "A stream comes out of a nozzle" if has_nozzle(session) else ""
 

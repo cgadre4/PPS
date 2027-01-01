@@ -6,8 +6,8 @@ import torch
 
 from particle_mesh import kernels as K
 from particle_mesh.kernels.grid_ops import neg_gradient
-from particle_mesh.physics import particles
-from particle_mesh.physics.particles import PARKED_CLEANUP_INTERVAL
+from particle_mesh.physics import particles, sorting
+from particle_mesh.physics.sorting import PARKED_CLEANUP_INTERVAL
 from particle_mesh.runtime import device
 from support import CS, DEVICE, WORLD_H, WORLD_W, SlowEvent, add_all, add_disk, dense_disk, let_it_arrive
 
@@ -412,9 +412,9 @@ def test_nobody_reads_the_unused_half_of_the_potential(make_engine, monkeypatch)
 
 
 def test_many_particles_that_are_a_gas_are_sorted_more_often(make_engine, monkeypatch):
-    monkeypatch.setattr(particles, "SORT_GAS_FROM", 1000)
+    monkeypatch.setattr(sorting, "SORT_GAS_FROM", 1000)
     eng = make_engine(1000)
-    eng.sorting = particles.SortSchedule(6, 3)
+    eng.sorting = sorting.SortSchedule(6, 3)
     begun, begin = [], eng.particles.begin_sort
     monkeypatch.setattr(eng.particles, "begin_sort", lambda: (begun.append(eng.step_count), begin()))
     for model in ("none", "polytropic", "isothermal"):
@@ -425,7 +425,7 @@ def test_many_particles_that_are_a_gas_are_sorted_more_often(make_engine, monkey
     assert begun == [6, 12, 18, 24, 27, 30, 33]
     assert eng.sorting.interval_for(999, True) == eng.sorting.interval_for(1000, False) == 6
     # Neither makes them sort who are not to be sorted at all, nor less often than the others
-    assert [particles.SortSchedule(*both).interval_for(1000, True) for both in ((0, 3), (6, 0), (2, 3))] == [0, 6, 2]
+    assert [sorting.SortSchedule(*both).interval_for(1000, True) for both in ((0, 3), (6, 0), (2, 3))] == [0, 6, 2]
 
 
 @pytest.mark.skipif(DEVICE.type != "cuda", reason="only here a sort has an event to poll")

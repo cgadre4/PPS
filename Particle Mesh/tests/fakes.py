@@ -187,13 +187,17 @@ class FakeEngine:
         self.solver = SimpleNamespace(key=solver, has_field=solver == "pm")
         self.num_active = self.live_count = 0
         self.editor = SimpleNamespace(is_full=False)
-        self.potential = SimpleNamespace(crowded=False, signed=False)
+        self.potential = SimpleNamespace(crowded=False, lattice=False, signed=False)
         self.scene = SceneChoice("rectangle", 0)
         self.pressure_model, self.uniform_spawn = "none", False
         self.pins = Pins()
         for spec in PARAMS.values():
             if spec.owner == "engine":
                 setattr(self, spec.attribute, spec.default)
+
+    @property
+    def shows_field(self):
+        return self.solver.has_field
 
 
 class FakeClock:

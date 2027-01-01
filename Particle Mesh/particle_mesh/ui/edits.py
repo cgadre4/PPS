@@ -183,7 +183,7 @@ class Edits:
                 wrong.append(self.name(key))
         for key in _LOOKS:
             if isinstance(view.get(key, False), bool):
-                setattr(session.view, key, view.get(key, False) and engine.solver.has_field)
+                setattr(session.view, key, view.get(key, False) and engine.shows_field)
             else:
                 wrong.append("What the picture shows")
         place = [view.get(key) for key in ("x", "y", "zoom")]

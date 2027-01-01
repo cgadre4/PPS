@@ -31,7 +31,7 @@ VARIANTS: Mapping[str, Callable[[Session], ParamSpec | None]] = MappingProxyType
 
 def _crystal(session):
     potential = session.engine.potential
-    return f"{potential.label} particles are laid as a crystal, spaced by the atom size" if potential.crowded else ""
+    return f"{potential.label} particles are laid as a crystal, spaced by the atom size" if potential.lattice else ""
 
 
 def _no_spray(session):

@@ -53,7 +53,7 @@ class Pins:
 
     def add(self, pin: Pin, potential: Potential) -> Outcome:
         """potential: the force that is in use. Not every one goes with pins."""
-        if potential.crowded:
+        if potential.lattice:
             return Outcome(1, 0, "Pins need a force with a long range")
         if len(self.items) >= self.MOST:
             return Outcome(1, 0, f"There are {self.MOST} pins already. Remove one first")
@@ -75,7 +75,7 @@ class Pins:
 
     def suit(self, potential: Potential) -> None:
         """What is left of them under another force: nothing if it is short, and no negative mass without charges."""
-        if potential.crowded:
+        if potential.lattice:
             self.clear()
         elif not potential.uses_charge:
             self.items = tuple(pin._replace(mass=abs(pin.mass)) for pin in self.items)

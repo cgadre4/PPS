@@ -119,7 +119,7 @@ TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
          PinUse, params=("pin_mass",), choices=(CHARGES,), size="pin_mass", note=brush.pin_note,
          mark=lambda session: "minus" if brush.pin_mass(session) < 0.0 else "plus",
          outline=lambda session: Outline(2.0 * mark_radius(session.camera.height), 0.0),
-         enabled=lambda session: not session.engine.potential.crowded, refusal="Pins need a force with a long range"),
+         enabled=lambda session: not session.engine.potential.lattice, refusal="Pins need a force with a long range"),
 )})
 # What the right button does, whatever the tool is
 ERASER = "erase"

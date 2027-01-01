@@ -32,7 +32,7 @@ from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, let_it_arrive, make
 DT = 1.0 / 120.0
 COUNT, NBODY_COUNT = 20_000, 2_000
 STEPS = 240
-LATTICES = [key for key, spec in SCENES.items() if POTENTIALS[spec.potential].crowded]
+LATTICES = [key for key, spec in SCENES.items() if POTENTIALS[spec.potential].lattice]
 EVERY = pytest.mark.parametrize("key", SCENES)
 # Every scene with every solver that can show it
 CASES = [(key, "pm") for key in SCENES] + [(key, "nbody") for key, spec in SCENES.items() if spec.nbody_count is not None]

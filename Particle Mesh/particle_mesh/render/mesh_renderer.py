@@ -121,7 +121,7 @@ class MeshRenderer:
                 Glass(ViewSpec(8, 8)).picture(image, None)
         yield "the window"
         yield from self._density.warm_up(color_map, view)
-        if not engine.solver.has_field:
+        if not engine.shows_field:
             return
         # What they see now is not a picture to follow
         potential, self._potential, unused = self._potential, PotentialPicture(), self._view_grid is None
@@ -228,10 +228,10 @@ class MeshRenderer:
         point, size = self.settings.point_size, footprint.SPREAD
         if point == "auto":
             point = footprint.point_size(engine.live_count)
-            if engine.potential.crowded and engine.live_count <= FEW_ATOMS:         # atoms that fill some of their place
+            if engine.potential.lattice and engine.live_count <= FEW_ATOMS:         # atoms that fill some of their place
                 size = max(size, ATOM * engine.sigma)
         window, sums, counted, crowd_cell = self.window(camera), None, False, 0
-        mode = color_modes.in_use(view.color_by, engine.potential, engine.solver.has_field)
+        mode = color_modes.in_use(view.color_by, engine.potential, engine.shows_field)
         if mode.sums:
             # As if they were spread over a window, like those of the start scenes
             area, dot = self.settings.width * self.settings.height, footprint.dot(camera.zoom, point, size)[0]
@@ -246,7 +246,7 @@ class MeshRenderer:
             counts = self.kernels.splat_view(engine.pos, engine.num_active, window)
         picture = Picture(counts, window.scale, self.picture.cell, point, size,
                           engine.live_count / (self.picture.screen_w * self.picture.screen_h),
-                          engine.scene_version, mode, sums, crowd_cell, self._numbers and not engine.solver.has_field)
+                          engine.scene_version, mode, sums, crowd_cell, self._numbers and not engine.shows_field)
         return self._density.draw(picture, color_map, view)
 
     def _potential_image(self, engine, camera, color_map, view):

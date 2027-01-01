@@ -4,6 +4,7 @@ import math
 import pytest
 import torch
 
+from particle_mesh.physics.snapshots import restore, snapshot
 from particle_mesh.render import tone
 from particle_mesh.render.density import DensityPicture, Picture, scatter
 from particle_mesh.render.exposure import MIN_CHANGE, AutoExposure, Measured, _bright
@@ -107,11 +108,11 @@ def test_a_new_scene_jumps(clock):
 @pytest.mark.parametrize("change", ["clear", "restart", "undo", "potential"])
 def test_what_makes_a_new_scene(make_engine, change):
     eng = make_engine(100)
-    before, snapshot = eng.scene_version, eng.snapshot()
+    before, saved = eng.scene_version, snapshot(eng)
     eng.step(1e-3)
     add_disk(eng, eng.universe_w / 2, eng.universe_h / 2, 100.0, count=100)
     assert eng.scene_version == before
-    {"clear": eng.clear, "restart": eng.restart, "undo": lambda: eng.restore(snapshot),
+    {"clear": eng.clear, "restart": eng.restart, "undo": lambda: restore(eng, saved),
      "potential": lambda: eng.set_potential("harmonic")}[change]()
     assert eng.scene_version > before
 

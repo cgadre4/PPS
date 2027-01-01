@@ -12,6 +12,7 @@ from particle_mesh.physics.conservation import INTERVAL, SETTLING_STEPS, Conserv
 from particle_mesh.physics.measurement import measure, stride_for, with_torch
 from particle_mesh.physics.pins import Pin
 from particle_mesh.physics.registry import POTENTIALS
+from particle_mesh.physics.snapshots import restore, snapshot
 from support import CS, DEVICE, WORLD_H, WORLD_W, add_disk, let_it_arrive
 
 DT = 1.0 / 120.0
@@ -266,7 +267,7 @@ CHANGES = {
     "painting": lambda e, w: add_disk(e, CX, CY, 100.0, 50),
     "erasing": lambda e, w: (e.editor.remove_particles(CX, CY, 100.0), w.edited()),
     "clear": lambda e, w: (e.clear(), add_disk(e, CX, CY, 500.0, 1000)),
-    "restore": lambda e, w: e.restore(e.snapshot()),
+    "restore": lambda e, w: restore(e, snapshot(e)),
     "another force": lambda e, w: e.set_potential("harmonic"),
     "gravity": lambda e, w: e.set_param("gravity", 50.0),
     "range": lambda e, w: e.set_param("gravity_range", 500.0),

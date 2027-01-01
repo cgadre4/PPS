@@ -82,7 +82,7 @@ class ParticleEditor:
 
     @property
     def crystal_spacing(self) -> float:
-        """Distance between neighbours in the crystals that crowded potentials are painted as."""
+        """Distance between neighbours in the crystals that potentials on a lattice are painted as."""
         return spawner.LJ_DISTANCE * self.engine.sigma
 
     def new_lattice(self) -> spawner.Lattice:

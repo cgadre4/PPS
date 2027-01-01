@@ -16,6 +16,7 @@ from particle_mesh.physics.force_tools import FORCE_TOOLS
 from particle_mesh.physics.history import History
 from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.physics.pins import Pin
+from particle_mesh.physics.snapshots import snapshot
 from particle_mesh.physics.step_guard import StepGuard
 from particle_mesh.physics.strokes import Stroke, pour
 from particle_mesh.render import mesh_renderer as MR
@@ -480,7 +481,7 @@ def test_another_force_does_not_wait(make_machine_engine, queue_work):
 
     def change(kind):
         if eng.prepare_potential(kind):
-            eng.snapshot()
+            snapshot(eng)
             eng.set_potential(kind)
     for kind in ("coulomb", "gravity"):
         for _ in range(STAGES):

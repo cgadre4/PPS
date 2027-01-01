@@ -28,7 +28,7 @@ def pour(engine: SimulationEngine, stream: Stream, mouth: tuple[float, float], s
     if len(pos) == 0:
         return Outcome(0, 0)
     reach = stream.radius + 1.5 * stream.speed * seconds
-    if not engine.particles.reaches_mesh(*mouth, reach):
+    if not engine.particles.reaches_inside(*mouth, reach):
         return Outcome(len(pos), 0, OUTSIDE)
     asked = len(pos)
     room = engine.editor.free_slots(asked)
@@ -44,7 +44,7 @@ class Stroke:
     """
     One press of the paint button: begin(), then spray() in every frame, then end(). Coordinates and radius are in world
     units; the radius may change on the way.
-    With a crowded potential (Lennard-Jones) there is nothing to spray: the brush adds the places of a crystal that it
+    With a potential on a lattice (Lennard-Jones) there is nothing to spray: the brush adds the places of a crystal that it
     covers for the first time, however many particles were asked for.
     """
 
@@ -62,7 +62,7 @@ class Stroke:
         self.rate = rate
         self.shape, self.angle, self.drift = shape, angle, drift
         self._orbits = StrokeOrbits(engine.particles, vel_mult, drift)
-        self._lattice = None            # for a crowded potential: which places have been offered
+        self._lattice = None            # for a potential on a lattice: which places have been offered
         self._at = (0.0, 0.0)           # where the brush was last
         self._held = 0.0                # seconds since begin()
         self._moved = 0.0               # way since then
@@ -96,10 +96,10 @@ class Stroke:
 
     def _add(self, count, x, y):
         """`count` particles, or the crystal's places, along the way to (x, y)."""
-        engine, reaches = self.engine, self.engine.particles.reaches_mesh
+        engine, reaches = self.engine, self.engine.particles.reaches_inside
         if not (reaches(x, y, self.radius) or reaches(*self._at, self.radius)):
             return Outcome(count, 0, OUTSIDE if count else "")
-        if engine.potential.crowded:
+        if engine.potential.lattice:
             return self._add_places(x, y)
         if count == 0:
             return Outcome(0, 0)

@@ -55,7 +55,7 @@ def _time_scale(session):
 
 def _mesh(session):
     engine, grid = session.engine, session.engine.grid
-    if not engine.solver.has_field:
+    if not engine.shows_field:
         return ""
     return f"{grid.width} x {grid.height}, cell {grid.cell_size:g} (x{engine.physics_multiplier})"
 
@@ -84,7 +84,7 @@ def _coarse_atoms(session):
 
 def _sound_speed(session):
     engine = session.engine
-    if not engine.solver.has_gas:
+    if not engine.has_gas:
         return ""
     used, wanted = engine.solver.sound_speed
     limited = engine.pressure.active and used < wanted
@@ -94,7 +94,7 @@ def _sound_speed(session):
 def stamp(session: Session) -> str:
     """What the brush adds, if that is not what its density says."""
     engine = session.engine
-    if not engine.potential.crowded:
+    if not engine.potential.lattice:
         limit = disk_limit(engine)
         return f"N-body: a stamp has at most {limit:,} particles" if limit is not None else ""
     places = crystal_count(session.controls.radius / session.camera.zoom, engine.editor.crystal_spacing)
@@ -104,7 +104,7 @@ def stamp(session: Session) -> str:
 def brush_count(session: Session) -> str:
     """How many particles a click adds, if there is room for them."""
     engine, controls = session.engine, session.controls
-    if engine.potential.crowded:
+    if engine.potential.lattice:
         count = crystal_count(controls.radius / session.camera.zoom, engine.editor.crystal_spacing)
     else:
         count = brush.count(session)
@@ -120,7 +120,7 @@ def picture_size(session: Session) -> tuple[int, int] | None:
 def picture_count(session: Session) -> str:
     """About how many particles the picture stands for."""
     engine, size, density = session.engine, picture_size(session), session.param("spawn_density")
-    if engine.potential.crowded:            # a place of the crystal for each
+    if engine.potential.lattice:            # a place of the crystal for each
         density = 1.0 / (ROW_HEIGHT * (engine.editor.crystal_spacing * session.camera.zoom) ** 2)
     return f"about {format_number(session.pictures.count(size, density), 2)} particles" if size else ""
 

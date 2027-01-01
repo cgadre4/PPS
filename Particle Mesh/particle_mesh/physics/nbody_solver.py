@@ -6,11 +6,12 @@ import torch
 from particle_mesh.kernels import Push, nbody_accel
 from particle_mesh.kernels.interface import NO_FORCE, apply_tool
 from particle_mesh.physics.orbits import Orbits, turn_with
-from particle_mesh.physics.particles import ParticleStore, SortSchedule
+from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pins import Pins
 from particle_mesh.physics.potentials import Crowding
 from particle_mesh.physics.registry import POTENTIALS, ForceParams, Potential
 from particle_mesh.physics.solver import LABELS, Law
+from particle_mesh.physics.sorting import SortSchedule
 from particle_mesh.view_state import ViewWindow
 
 # Elements per (tile_rows x N) pairwise tensor. Memory is O(N * tile) instead of O(N^2) (AUDIT 3.5).

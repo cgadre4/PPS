@@ -74,7 +74,9 @@ def _session(**state):
                                sound_speed=values["sound_speed"]),
         grid=dataclasses.replace(TEST_SETTINGS.grid, cell_size=values["cell"]), sigma=values["sigma"],
         pressure=SimpleNamespace(active=values["active"]),
-        potential=SimpleNamespace(crowded=values["crowded"]), crowding=SimpleNamespace(value=values["value"]),
+        shows_field=values["has_field"], has_gas=values["has_field"],
+        potential=SimpleNamespace(crowded=values["crowded"], lattice=values["crowded"]),
+        crowding=SimpleNamespace(value=values["value"]),
         editor=SimpleNamespace(crystal_spacing=45.0))
     return SimpleNamespace(engine=engine, fps=values["fps"], speed=values["speed"], settings=TEST_SETTINGS,
                            step_guard=SimpleNamespace(too_large=values["too_large"]),

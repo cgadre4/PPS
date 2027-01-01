@@ -87,7 +87,7 @@ def run(session: Session, command_id: str) -> None:
 # ---------------------------------------------------------------------- what the rows do
 
 def _has_field(session):
-    return session.engine.solver.has_field
+    return session.engine.shows_field
 
 
 def _flip(owner, attribute):
@@ -267,7 +267,7 @@ def _choices():
         yield Command(f"gas.{key}", f"Gas: {model.label}", "Gas", model.help,
                       run=lambda s, key=key: s.edits.change("gas", key),
                       active=lambda s, key=key: s.engine.pressure_model == key,
-                      enabled=lambda s: s.engine.solver.has_gas, refusal=MESH_ONLY, short=model.label)
+                      enabled=lambda s: s.engine.has_gas, refusal=MESH_ONLY, short=model.label)
     for sign, name in zip(registry.CHARGES, ("plus", "minus", "mixed"), strict=True):
         yield Command(f"charge.{name}", f"Charge: {sign}", "Brush", "What the brush paints when particles have charges",
                       run=lambda s, sign=sign: setattr(s.controls, "brush_charge", sign),
@@ -287,7 +287,7 @@ def _choices():
             yield Command(f"{attribute}.{word}", f"{about}: {name.lower()}", group, help,
                           run=lambda s, a=attribute, word=word: setattr(s.controls, a, word),
                           active=lambda s, now=now, word=word: now(s) == word, short=name,
-                          enabled=lambda s, id=f"{attribute}.{word}": id != "throw.stream" or not s.engine.potential.crowded,
+                          enabled=lambda s, id=f"{attribute}.{word}": id != "throw.stream" or not s.engine.potential.lattice,
                           refusal="These atoms keep their distance and cannot be poured")
     for key, help in _SOLVERS.items():
         yield Command(f"solver.{key}", f"Solver: {LABELS[key].lower()}", "Resolution", help,

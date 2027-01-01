@@ -72,7 +72,7 @@ class Conservation:
         self._collect()
         if steps == 1 and self._running is None and self._arriving is None and self._steps >= self._from \
                 and now - self._measured >= INTERVAL and engine.num_active > 0:
-            if not self._prepared and engine.solver.has_field:
+            if not self._prepared and engine.shows_field:
                 own_energy(engine)             # it is kept, and the next frame measures
                 self._prepared = True
                 return
@@ -161,7 +161,7 @@ def _reasons(engine):
     """Why the energy and why the momentum need not stay the same: "" if they should."""
     friction = ["friction"] * (engine.friction > 0.0)
     uniform = ["uniform field"] * any(engine.uniform_acceleration)
-    gas = ["gas"] * (engine.pressure.active and engine.solver.has_gas)
+    gas = ["gas"] * (engine.pressure.active and engine.has_gas)
 
     def sentence(those):
         return f"{' and '.join(those)} change{'s' * (len(those) == 1)} it" if those else ""

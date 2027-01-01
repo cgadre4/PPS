@@ -7,6 +7,8 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from particle_mesh.number_text import format_number
+from particle_mesh.physics.registry import POTENTIALS
+from particle_mesh.physics.scene_table import SCENES, scene_for
 from particle_mesh.physics.solver import LABELS
 from particle_mesh.physics.solver_switch import switch
 from particle_mesh.physics.state_io import SavedState, restore
@@ -132,3 +134,19 @@ def take_solver(session: "Session", kind: str) -> None:
     count = format_number(done)
     which = f"{count} of {format_number(requested)} particles" if done < requested else f"the {count} particles of this scene"
     session.notices.say(f"{LABELS[kind]}, with {which}" + (f". {reason}" if reason else ""), seconds=8.0)
+
+
+def take_force(session: "Session", kind: str) -> None:
+    """Another force law now. Atoms and charges are not much to look at in a scene that was made for another force: then offer
+    one."""
+    engine = session.engine
+    session.record("another force")
+    with session.edits.together():
+        engine.set_potential(kind)
+        session.sight.check()
+    session.notices.withdraw(session.offer)
+    force, made_for = engine.potential, POTENTIALS[SCENES[engine.scene.key].potential]
+    if force.lattice > made_for.lattice or force.uses_charge > made_for.uses_charge:
+        spec = scene_for(engine.potential_type, engine.solver)
+        session.offer = f"{force.label} shows best in the scene {spec.label}"
+        session.notices.say(session.offer, seconds=8.0, action=("Load it", f"scene.{spec.key}"))

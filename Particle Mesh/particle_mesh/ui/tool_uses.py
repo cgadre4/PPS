@@ -143,7 +143,7 @@ class PictureUse:
             pictures.place(Placement((spot.x, spot.y), readouts.picture_size(session), session.camera.zoom,
                                      session.param("spawn_density"), (engine.universe_w, engine.universe_h),
                                      int(np.random.randint(1 << 31)), session.controls.start_turning,
-                                     engine.editor.new_lattice() if engine.potential.crowded else None), session.notices)
+                                     engine.editor.new_lattice() if engine.potential.lattice else None), session.notices)
 
     def move(self, spot: Spot | None, seconds: float) -> None:
         pass
@@ -304,9 +304,10 @@ def _stamp(session):
 
 
 def _has_room(session, spot):
-    """Beside the mesh and without any room nothing comes of it, and levels that change nothing would push the others out of the
-    history."""
-    return _reaches(session, spot) and session.engine.editor.free_slots(1) > 0
+    """Where nothing may be added and without any room nothing comes of it, and levels that change nothing would push the others
+    out of the history."""
+    engine = session.engine
+    return engine.particles.reaches_inside(spot.x, spot.y, spot.radius) and engine.editor.free_slots(1) > 0
 
 
 def _reaches(session, spot):

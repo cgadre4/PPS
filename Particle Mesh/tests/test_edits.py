@@ -3,6 +3,7 @@ import pytest
 import torch
 
 from particle_mesh.params import PARAMS
+from particle_mesh.physics import snapshots
 from particle_mesh.physics.history import MAX_LEVELS, MAX_SNAPSHOTS, History
 from particle_mesh.physics.pins import Pin
 from particle_mesh.ui import commands
@@ -218,7 +219,7 @@ def test_old_snapshots_take_what_lies_behind_them_along(make_engine):
     assert depths(past) == (2 * MAX_SNAPSHOTS, 0)
     labels = [done.label for done in iter(past.undo, None)]
     assert labels[-1] == "5" and labels[0] == f"change {MAX_SNAPSHOTS + 4}"
-    past = History(engine, int(2.5 * engine.snapshot_bytes), lambda key, value: None)
+    past = History(engine, int(2.5 * snapshots.snapshot_bytes(engine)), lambda key, value: None)
     for i in range(4):
         past.record(str(i))
         past.record_change(f"change {i}", {"x": 1}, {"x": 2})
@@ -226,13 +227,14 @@ def test_old_snapshots_take_what_lies_behind_them_along(make_engine):
     assert [level.label for level in past._undo] == ["change 1", "2", "change 2", "3", "change 3"]
 
 
-def test_the_values_come_before_the_particles(make_engine):
+def test_the_values_come_before_the_particles(make_engine, monkeypatch):
     """So that the field kernel is made once, for the right ones."""
     engine, order = make_engine(100), []
     past = History(engine, 2 ** 30, lambda key, value: order.append(key))
     past.record("scene")
     past.amend({"x": 1.0}, {"x": 2.0})
-    engine.restore = lambda snapshot, restore=engine.restore: (order.append("particles"), restore(snapshot))
+    monkeypatch.setattr(snapshots, "restore", lambda *those, restore=snapshots.restore: (order.append("particles"),
+                                                                                          restore(*those)))
     past.undo()
     past.redo()
     assert order == ["x", "particles"] * 2

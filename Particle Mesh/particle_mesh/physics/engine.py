@@ -1,6 +1,5 @@
 import math
 from collections.abc import Callable, Generator
-from typing import NamedTuple
 
 import torch
 
@@ -10,32 +9,17 @@ from particle_mesh.physics import registry
 from particle_mesh.physics.editor import ParticleEditor
 from particle_mesh.physics.orbits import Orbits
 from particle_mesh.physics.outcome import Outcome
-from particle_mesh.physics.particles import ParticleStore, SavedParticles, SortSchedule
+from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pins import Pins
 from particle_mesh.physics.potentials import Crowding
 from particle_mesh.physics.registry import ForceParams, Potential, Pressure
 from particle_mesh.physics.scene_table import SceneChoice, fill_scene, start_scene
 from particle_mesh.physics.solver import FieldSolver, Law, Solver, make_solver, settings_for
+from particle_mesh.physics.sorting import SortSchedule
 from particle_mesh.physics.warm_up import steps
 from particle_mesh.runtime.device import empty_cache, get_torch_device
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewWindow
-
-
-class Snapshot(NamedTuple):
-    """What an edit can change, as SimulationEngine.snapshot found it. Not the parameters."""
-    solver: str                 # a key of solver.LABELS
-    particles: SavedParticles
-    potential: str
-    crowding: tuple
-    disks: tuple                # those that still wait for their speeds: orbits.Disk
-    sim_time: float
-    scene: SceneChoice
-
-    @property
-    def nbytes(self) -> int:
-        """Of the device's memory."""
-        return self.particles.nbytes
 
 
 class SimulationEngine:
@@ -111,7 +95,7 @@ class SimulationEngine:
         old = self.settings
         if kind == old.solver:
             return ""
-        problem = self._try(self._take_solver, settings_for(old, kind))
+        problem = _problem_of(self._take_solver, settings_for(old, kind))
         if problem:         # not in an except block: see set_physics_multiplier
             self._take_solver(old)
         self.grid_version += 1
@@ -147,6 +131,16 @@ class SimulationEngine:
         return self.solver
 
     @property
+    def shows_field(self) -> bool:
+        """Whether there is a potential to look at: the solver has a mesh, and the force acts through it."""
+        return self.solver.has_field and not self.potential.near
+
+    @property
+    def has_gas(self) -> bool:
+        """Whether gas pressure is possible."""
+        return self.solver.has_gas and not self.potential.near
+
+    @property
     def uniform_acceleration(self) -> tuple[float, float]:
         """What the uniform field does to every particle, whatever the potential."""
         if self.uniform_gravity_mag <= 0:
@@ -173,7 +167,7 @@ class SimulationEngine:
         if multiplier == old:
             return Outcome(multiplier, old)
         self.flush_orbits()            # while the mesh they were spawned on is still there
-        problem = self._try(self._use_mesh, multiplier)
+        problem = _problem_of(self._use_mesh, multiplier)
         if problem is None:
             return Outcome(multiplier, multiplier)
         # Not in an except block: the traceback would keep the tensors of the half-made solver alive meanwhile
@@ -182,14 +176,6 @@ class SimulationEngine:
         self._use_mesh(old)
         grid = self.base_grid.coarsened(multiplier)
         return Outcome(multiplier, old, f"No {grid.width} x {grid.height} mesh: {problem}")
-
-    @staticmethod
-    def _try(make, what):
-        """make(what), but returns what went wrong, or None. Of the exception only the message is kept."""
-        try:
-            make(what)
-        except Exception as error:      # whatever it is, the engine must not be left without a solver
-            return "not enough memory" if isinstance(error, torch.OutOfMemoryError) else f"{type(error).__name__}: {error}"
 
     def _release_mesh(self):
         if parts := self.warming():
@@ -366,33 +352,6 @@ class SimulationEngine:
         force law and parameters."""
         return fill_scene(self, self.scene)
 
-    @property
-    def snapshot_bytes(self) -> int:
-        """How much of the device's memory a snapshot() takes now."""
-        return self.particles.nbytes
-
-    def snapshot(self) -> Snapshot:
-        """A copy of everything that an edit can change, on the device. It does not wait for it, and changes nothing."""
-        return Snapshot(self.settings.solver, self.particles.save(), self.potential_type, self.crowding.save(),
-                        tuple(self.orbits.disks), self.sim_time, self.scene)
-
-    def restore(self, snapshot: Snapshot) -> None:
-        """Go back to a snapshot, exactly. The parameters and the mesh stay as they are. It has to be one of this solver: call
-        use_solver() before."""
-        if snapshot.solver != self.settings.solver:
-            raise ValueError(f"this snapshot is one of {snapshot.solver!r}: call use_solver() first")
-        self.particles.restore(snapshot.particles)
-        self.orbits.forget()
-        self.orbits.disks.extend(snapshot.disks)
-        self.crowding.restore(snapshot.crowding)
-        self.scene_version += 1
-        self.sim_time, self.scene = snapshot.sim_time, snapshot.scene
-        self.solver.changed()
-        self.potential_type = snapshot.potential
-        if not self.solver.is_ready(self.law):      # not within the next steps: atoms of another size would fly apart
-            self.precompute_kernel()
-        self.sorting.soon(self.step_count)
-
     def step(self, dt: float, window: ViewWindow | None = None) -> torch.Tensor | None:
         """
         Advance the simulation by dt. window: the part of the world on screen (view_state.ViewWindow), if the caller
@@ -429,3 +388,12 @@ class SimulationEngine:
         self.solver.refresh(self.particles, law, dt, self.orbits, need_field)
         if self.potential.crowded:
             self.crowding.poll()
+
+
+def _problem_of(make, what):
+    """What goes wrong in make(what), or None. Of the exception only the message is kept."""
+    try:
+        make(what)
+    except Exception as error:      # whatever it is, the engine must not be left without a solver
+        return "not enough memory" if isinstance(error, torch.OutOfMemoryError) else f"{type(error).__name__}: {error}"
+    return None

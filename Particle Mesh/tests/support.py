@@ -99,13 +99,13 @@ def add_disk(engine, x, y, radius, count=5000, vel_mult=0.0, charge="+") -> Outc
     Add a disk of particles. vel_mult: for a potential with orbits a multiple of the circular orbit speed, which each
     particle gets in the next step (physics.orbits); for the others of Potential.thermal_speed. charge: one of
     registry.CHARGES, for a potential that uses them.
-    With a crowded potential the disk becomes a piece of crystal, which has as many particles as there is room for,
+    With a potential on a lattice the disk becomes a piece of crystal, which has as many particles as there is room for,
     whatever count is. The brush of the app is a physics.strokes.Stroke.
     """
     count, editor = int(count), engine.editor
-    if not engine.particles.reaches_mesh(x, y, radius):
+    if not engine.particles.reaches_inside(x, y, radius):
         return Outcome(count, 0, OUTSIDE)
-    if engine.potential.crowded:
+    if engine.potential.lattice:
         lattice = spawner.Lattice(engine.universe_w, engine.universe_h, editor.crystal_spacing)
         return editor.add_places(lattice, lattice.take(x, y, radius), vel_mult, charge)
     room = editor.free_slots(count)

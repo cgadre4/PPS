@@ -90,7 +90,7 @@ def collect(engine: SimulationEngine, view: Mapping[str, float | str]) -> SavedS
 def refusal(state: SavedState, capacity: int) -> str:
     """Why a solver with room for so many particles cannot go on with this. "": it can."""
     count = len(state.pos)
-    if count <= capacity or not POTENTIALS[state.potential].crowded:
+    if count <= capacity or not POTENTIALS[state.potential].lattice:
         return ""
     return f"It has {format_number(count)} atoms, and there is room for {format_number(capacity)}. A part of a crystal is none"
 
@@ -145,7 +145,7 @@ def restore(engine: SimulationEngine, state: SavedState) -> Outcome:
 
 def _pins(engine, saved, shift):
     """Those that are in this world and can act under this force."""
-    if engine.potential.crowded:
+    if engine.potential.lattice:
         return ()
     most, charged = PIN_SHARE * engine.capacity(), engine.potential.uses_charge
     there = [Pin(x + shift[0], y + shift[1], min(max(mass, -most), most) if charged else min(abs(mass), most))

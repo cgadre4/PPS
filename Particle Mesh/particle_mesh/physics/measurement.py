@@ -190,7 +190,7 @@ class Measurement:
     def __init__(self, engine: SimulationEngine, dt: float, stride: int):
         """All that has to see the particles as they are now happens here."""
         self.sums = torch.zeros(TYPICAL + 1, dtype=torch.float64, device=engine.device)
-        self.stride, self._motion_too = stride, engine.solver.has_field
+        self.stride, self._motion_too = stride, engine.shows_field
         n = engine.num_active
         self._rest: Iterator[None] = iter(())
         if n == 0:
@@ -201,7 +201,7 @@ class Measurement:
             self._rest = self._after_the_mesh(engine, n - engine.particles.escaped[0])
         else:
             pos, vel = engine.pos[:n] - engine.vel[:n] * dt, engine.vel[:n].clone()
-            self._rest = self._pairs(engine, push, engine.particles.inside(engine.pos[:n]), pos, vel, engine.masses[:n].clone())
+            self._rest = self._pairs(engine, push, engine.particles.on_mesh(engine.pos[:n]), pos, vel, engine.masses[:n].clone())
         if engine.potential.crowded:        # what the forces are divided by, exactly: its `value` is rounded and late
             _, held, _ = engine.crowding.save()
             self.sums[POTENTIAL].masked_fill_(held > 1.0, math.nan)         # which stays, whatever is added to it
@@ -262,7 +262,7 @@ class Measurement:
 def stride_for(engine: SimulationEngine) -> int:
     """Every so many-th particle is enough, so that no frame takes noticeably longer."""
     n = engine.num_active
-    if not engine.solver.has_field:
+    if not engine.shows_field:
         return max(1, math.ceil(n * n / MOST_PAIRS))
     return max(1, math.ceil(n / (SAMPLED_FROM if engine.kernels.fused else SAMPLED_BY_TORCH)))
 
@@ -277,7 +277,7 @@ def measure(engine: SimulationEngine, dt: float, stride: int = 1) -> Totals:
 
 def warm_up(engine: SimulationEngine) -> Iterator[str]:
     """Use everything that a measurement uses, a part per item: torch loads the code of an operation when it is first needed."""
-    if engine.num_active > 0 and (not engine.solver.has_field or engine.field.phi_scaled is not None):
+    if engine.num_active > 0 and (not engine.shows_field or engine.field.phi_scaled is not None):
         measurement, parts = Measurement(engine, 0.0, max(stride_for(engine), engine.num_active)), 0
         yield "energy and momentum"
         while not measurement.advance():

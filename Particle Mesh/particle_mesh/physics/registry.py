@@ -59,6 +59,9 @@ class Potential:
     uses_charge: bool = False       # the masses are charges of +1 and -1
     signed: bool = False            # the potential of a scene lies on both sides of zero, and its sign means something
     crowded: bool = False           # divide the force by potentials.Crowding
+    # Its particles are painted on a lattice and keep their distance: a part of them is not the same scene, and no pin is for them
+    lattice: bool = False
+    near: bool = False              # only acts between neighbours, without a field
     deconvolve: bool = True         # undo the smoothing of deposit and gather (PotentialsManager.deconvolve)
     inner_mass_only: bool = False   # of a round body only the mass nearer to its middle acts, and all of it as from there
     orbits: bool = False            # painted disks turn at the circular speed, times the spawn velocity
@@ -121,7 +124,8 @@ POTENTIALS: Mapping[str, Potential] = _table(
         strength=lambda p, n: p.epsilon,
         # Its sampled kernel has a huge, steep core, and the boosted high frequencies would ring that out past sigma: on
         # a 2048^2 mesh with cells of 4 the attractive tail turned repulsive, and the force at 2 sigma was ~10x too strong
-        taichi_kind=3, params=("epsilon", "sigma"), crowded=True, signed=True, deconvolve=False,
+        taichi_kind=3, params=("epsilon", "sigma"), crowded=True, lattice=True, signed=True,
+        deconvolve=False,
         thermal_speed=lambda p, n: 0.3 * math.sqrt(p.epsilon),
         speed_scale=lambda p, n: math.sqrt(p.epsilon)),
     Potential(
@@ -183,5 +187,5 @@ class Pressure(NamedTuple):
 
     @property
     def wants_order(self) -> bool:
-        """Whether more frequent sorts pay (particles.SortSchedule)."""
+        """Whether more frequent sorts pay (sorting.SortSchedule)."""
         return self.active and GAS_MODELS[self.model].wants_order

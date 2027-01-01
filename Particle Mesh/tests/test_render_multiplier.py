@@ -61,7 +61,7 @@ def _at_pixels(camera, pixels):
 def no_scene():
     """Stands for an engine whose scene is always the same."""
     return SimpleNamespace(scene_version=0, num_active=10 ** 6, live_count=10 ** 6, potential=POTENTIALS["gravity"],
-                           solver=SimpleNamespace(has_field=True))
+                           shows_field=True)
 
 
 @pytest.mark.parametrize("dots", [False, True])

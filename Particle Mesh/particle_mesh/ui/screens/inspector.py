@@ -80,7 +80,7 @@ class _Sections:
 
     def all(self) -> list[Widget]:
         self._force()
-        if self.session.engine.solver.has_gas:
+        if self.session.engine.has_gas:
             self._gas()
         self._field()
         self._look()
@@ -160,12 +160,12 @@ class _Sections:
                          self.session.sight.samples, columns=len(PALETTES))]
             self._sliders(("exposure", "contrast"))
             self._switch("auto_exposure")
-            if self.session.engine.solver.has_field:
+            if self.session.engine.shows_field:
                 self._switch("arrows")
 
     def _resolution(self) -> None:
         engine = self.session.engine
-        kinds = [("physics", "Physics mesh", "mesh", PHYSICS_MULTIPLIERS)] * engine.solver.has_field
+        kinds = [("physics", "Physics mesh", "mesh", PHYSICS_MULTIPLIERS)] * engine.shows_field
         kinds.append(("render", "Picture", "picture", RENDER_MULTIPLIERS))
         solvers = [f"solver.{key}" for key in COUNTS]
         solver = self._chosen(solvers)

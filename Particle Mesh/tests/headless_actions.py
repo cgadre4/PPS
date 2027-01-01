@@ -455,7 +455,7 @@ def _reach(name):
         _open(f"unfold {section}", section)
     if tool := _tool_for(name):
         if name == "brush_angle":                       # only for what is not round, which a crystal and a nozzle always are
-            if ENG.potential.crowded:
+            if ENG.potential.lattice:
                 return None
             press("a shape with an angle", "tool.paint", "shape.line")
             tool = TOOLS["paint"]
