@@ -13,6 +13,7 @@ from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.color_modes import MODES
 from particle_mesh.render.colormap import MOST, to_linear
 from particle_mesh.render.density import DensityPicture, Picture, _enlarged, _means
+from particle_mesh.render.footprint import point_size
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import PALETTES, Palettes
 from particle_mesh.ui import commands
@@ -48,7 +49,9 @@ def draw(mode, store, window=WINDOW, palette=0):
     picture, sums, cell = DensityPicture(), None, 0
     counts = KERNELS.splat_view(store.pos, store.num_active, window).clone()
     if mode.sums:
-        cell = color_modes.crowd_cell(mode, window, store.num_active, 320.0 * 180.0)
+        # The small window stands for a part of a large one: where a mode is different for few, this is a crowd
+        count = 10 ** 6 if mode.near else store.num_active
+        cell = color_modes.crowd_cell(mode, window, count, 320.0 * 180.0)
         sums = KERNELS.splat_sums(store, color_modes.crowd_window(window, cell) if cell else window, mode.sums)
     image = picture.draw(Picture(counts, window.scale, mode=mode, sums=sums, crowd_cell=cell), COLORS.get(palette),
                          ViewState()).image()
@@ -262,7 +265,7 @@ def test_the_scale_of_the_charge_follows_what_there_is():
             charge = charge[torch.randperm(40_000, device=DEVICE)]
         store = particles(pos, torch.zeros_like(pos), charge)
         mode, picture = MODES["charge"], DensityPicture()
-        cell = color_modes.crowd_cell(mode, WINDOW, 40_000, 320.0 * 180.0)
+        cell = color_modes.crowd_cell(mode, WINDOW, 10 ** 6, 320.0 * 180.0)
         sums = KERNELS.splat_sums(store, color_modes.crowd_window(WINDOW, cell), "charge")
         counts = KERNELS.splat_view(store.pos, store.num_active, WINDOW)
         picture.draw(Picture(counts, WINDOW.scale, mode=mode, sums=sums, crowd_cell=cell), COLORS.get(0), ViewState())
@@ -272,11 +275,12 @@ def test_the_scale_of_the_charge_follows_what_there_is():
     assert ends[0] == pytest.approx(1.0, abs=0.01) and ends[1] < 0.3
 
 
-def test_large_dots_keep_the_sign_of_their_particle():
+def test_dots_of_few_particles_and_large_ones_keep_their_sign():
     """From near by, or in a scene of few, a dot is the neighbourhood of its own."""
     charge, spread = MODES["charge"], MODES["spread"]
     assert [color_modes.crowd_cell(charge, WINDOW, 10 ** 6, 1e6, dot, cell)
             for dot, cell in ((0.7, 1), (1.99, 1), (2.0, 1), (0.7, 2), (0.0, 4), (16.0, 4))] == [6, 6, 0, 3, 2, 0]
+    assert color_modes.crowd_cell(charge, WINDOW, 200_000, 1e6, point_size(200_000)) == 0
     assert color_modes.crowd_cell(spread, WINDOW, 10 ** 9, 1e6, 16.0) == 1
     assert color_modes.crowd_cell(MODES["speed"], WINDOW, 10 ** 6, 1e6) == 0
 

@@ -195,7 +195,8 @@ def test_a_scene_of_many_is_drawn_without_dots(make_engine, monkeypatch):
     camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, eng.universe_w, eng.universe_h)
     colors, view = Palettes(DEVICE).get(0), ViewState(auto_exposure=False)
     counts = eng.kernels.splat_view(eng.pos, 1000, renderer.window(camera))
-    many = SimpleNamespace(num_active=10 ** 7, live_count=10 ** 7, scene_version=0, potential=eng.potential, shows_field=True)
+    many = SimpleNamespace(num_active=10 ** 7, live_count=10 ** 7, scene_version=0, potential=eng.potential,
+                           force_params=eng.force_params, shows_field=True)
     calls = []
     monkeypatch.setattr(footprint, "spread", lambda counts, *_: calls.append(1) or (counts.float(), 1.0))
     renderer._density_image(counts.clone(), many, camera, colors, view)
@@ -244,11 +245,11 @@ def test_atoms_fill_their_place(make_engine, monkeypatch, zoom):
     dots = []
     monkeypatch.setattr(footprint, "spread", lambda counts, scale, point, cell, size:
                         dots.append((point, size)) or (counts.float(), 1.0))
-    for many in (False, True):
-        if many:
-            monkeypatch.setattr("particle_mesh.render.mesh_renderer.FEW_ATOMS", 50)
+    for few in (100, 50, 10):
+        monkeypatch.setattr("particle_mesh.render.mesh_renderer.FEW_ATOMS", few)
         renderer._density_image(None, eng, camera, PALETTES.get(0), ViewState(auto_exposure=False))
-    assert dots == [(MAX_POINT, pytest.approx(0.22 * 40.0)), (MAX_POINT, SPREAD)]
+    # Not from one to the other at once: a stroke would change them all
+    assert dots == [(MAX_POINT, pytest.approx(0.22 * 40.0)), (MAX_POINT, pytest.approx(0.22 * 40.0 / 4.0)), (MAX_POINT, SPREAD)]
 
 
 # ---------------------------------------------------------------------- the rim, and who says how large a dot is
@@ -281,6 +282,7 @@ def test_a_dot_has_a_rim_and_keeps_its_light(monkeypatch, point, zoom, multiplie
 def test_the_picture_of_a_million_stays_as_it_was():
     """Their dots are too small for a rim."""
     assert edge(1.0, point_size(1_000_000)) == SOFT and edge(1.0, MAX_POINT).half < 0.25
+    assert all(edge(zoom, point_size(1_000_000)) == SOFT for zoom in (0.2, 0.3, 0.5))      # one table of colours for them all
     assert edge(1.5, 0.0).half == 0.5 and edge(8.0, 0.0).half < 0.15        # seen from near by they are larger
 
 

@@ -83,7 +83,7 @@ def test_a_scene_comes_back_as_it_was(session, tmp_path):
     engine, view = one.engine, one.view
     engine.set_pressure_model("polytropic")
     for key, value in (("gravity", 1.25), ("gravity_range", 700.0), ("polytropic_gamma", 1.4), ("friction", 0.2),
-                       ("exposure", 1.5), ("contrast", 0.75), ("time_scale", 0.5)):
+                       ("exposure", 1.5), ("contrast", 0.75), ("dot_size", 7.0), ("time_scale", 0.5)):
         one.set_param(key, value)
     one.pin(CX + 50.0, CY - 20.0, 1234.0)
     view.palette, view.color_by, view.auto_exposure, view.show_field = 3, "speed", False, True
@@ -102,7 +102,7 @@ def test_a_scene_comes_back_as_it_was(session, tmp_path):
         assert np.array_equal(mine, theirs)
     assert other.engine.force_params == engine.force_params and other.engine.pressure == engine.pressure
     assert other.engine.pins.items == (Pin(CX + 50.0, CY - 20.0, 1234.0),) and other.engine.scene == engine.scene
-    for key in ("palette", "color_by", "auto_exposure", "exposure", "contrast", "time_scale", "friction"):
+    for key in ("palette", "color_by", "auto_exposure", "exposure", "contrast", "dot_size", "time_scale", "friction"):
         assert other.edits.read(key) == one.edits.read(key), key
     assert other.view.show_field and other.edits.read("camera") == pytest.approx(one.edits.read("camera"))
 

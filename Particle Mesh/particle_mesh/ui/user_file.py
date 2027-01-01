@@ -14,7 +14,8 @@ if TYPE_CHECKING:
     from particle_mesh.ui.session import Session
 
 # By key of ui.edits. Those of BY_SCENE come with a scene, too, and then they are not the user's choice
-KEYS = ("ui_scale", "palette", "color_by", "fps_cap", "brush_radius", "spawn_density", "tool_strength", "scene_count")
+KEYS = ("ui_scale", "palette", "color_by", "fps_cap", "brush_radius", "spawn_density", "tool_strength", "scene_count", "grab",
+        "let_go")
 BY_SCENE = "palette", "color_by"
 FOLDED = "folded"               # the sections of the settings that are folded, as a list of names
 WRITE_AFTER = 2.0               # seconds after the last change
@@ -85,6 +86,17 @@ def _entry(pair):
     return Entry(*(tuple(value) if isinstance(value, list) else value for value in (pair["value"], pair["replaces"])))
 
 
+def _are_names(value):
+    return isinstance(value, tuple) and all(isinstance(name, str) for name in value)
+
+
+def _fold(sections, folded, unfolded):
+    """Only what the user has changed: a newer version may have more sections, and fold others at the start."""
+    for section in (folded - sections.folded) | (unfolded & sections.folded):
+        if sections.get(section):
+            sections.toggle(section)
+
+
 class Memory:
     """Brings the settings back at the start, and keeps the file up to date while the app runs."""
 
@@ -111,15 +123,14 @@ class Memory:
         for key, (value, replaces) in entries.items():
             if key not in self._usual:
                 continue                            # of another version
-            if replaces != self._usual[key]:        # config.json has been edited
-                self._unsaved.add(key)
-            elif key != FOLDED:
-                if not edits.apply_if_valid(key, value):
+            if key == FOLDED:
+                if _are_names(value) and _are_names(replaces):
+                    _fold(sections, set(value) - set(replaces), set(replaces) - set(value))
+                else:
                     wrong.append(key)
-            elif isinstance(value, tuple) and all(isinstance(section, str) for section in value):
-                for section in sections.folded ^ {section for section in value if sections.get(section)}:
-                    sections.toggle(section)
-            else:
+            elif replaces != self._usual[key]:      # config.json has been edited
+                self._unsaved.add(key)
+            elif not edits.apply_if_valid(key, value):
                 wrong.append(key)
         if wrong:
             self._unsaved.update(wrong)

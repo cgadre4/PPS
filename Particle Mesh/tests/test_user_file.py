@@ -11,7 +11,7 @@ from particle_mesh.ui.user_file import WRITE_AFTER, Entry, UserFile
 from test_injection import SMALL, FakeWindow
 
 CHOSEN = {"ui_scale": 1.3, "palette": "Ice", "color_by": "speed", "fps_cap": 0.0, "brush_radius": 77.0, "tool_strength": 2.0,
-          "scene_count": 4_000_000}
+          "scene_count": 4_000_000, "grab": "calm", "let_go": "rest"}
 
 
 @pytest.fixture
@@ -62,6 +62,15 @@ def test_the_next_start_has_what_was_chosen(start, tmp_path):
     assert not second.session.can_undo and "last time" not in second.session.notices.current.text
     leave(second)
     assert set(kept(tmp_path)) == {*CHOSEN, "folded"}
+
+
+def test_sections_that_an_older_version_did_not_have_stay_as_they_are(start, tmp_path):
+    usual = set(start(None).app_ui.inspector.folded)
+    assert "boundary" in usual
+    old = sorted(usual - {"boundary"})
+    (tmp_path / "settings.json").write_text(json.dumps({"version": 1, "settings": {
+        "folded": {"value": sorted({*old, "look"}), "replaces": old}}}))
+    assert start().app_ui.inspector.folded == usual | {"look"}
 
 
 def test_without_a_file_nothing_is_read_or_written(start, tmp_path, monkeypatch):
@@ -149,6 +158,7 @@ def test_a_damaged_file_is_said_once_and_replaced(start, tmp_path, text):
 
 WRONG = {"ui_scale": (99.0, "1", None, True, float("nan")), "palette": ("?", 3, ["x"]), "color_by": ("?", 1.0),
          "fps_cap": (0.001, "x", -1.0), "brush_radius": ("x", 10 ** 400, float("inf")), "scene_count": (17, 4e6, "x"),
+         "grab": ("?", 1), "let_go": ("?", [1]),
          "folded": ("look", 3, [1])}
 
 
