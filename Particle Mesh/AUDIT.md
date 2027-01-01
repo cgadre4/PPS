@@ -1,6 +1,6 @@
 # Particle Mesh: what was measured, tried and rejected
 
-Every section is as old as its title says. The newest numbers are in §16, how it all works now is in §15. §1 to §5, the first audit of October 2026, are in [`docs/audit-early.md`](../docs/audit-early.md); comments like "AUDIT 2.3" in the code mean those. §6 to §13 are records of their time: many modules that they name have other names now, or are gone.
+Every section is as old as its title says. The newest numbers are in §17 to §19, how it all works now is in §15 and §18. §1 to §5, the first audit of October 2026, are in [`docs/audit-early.md`](../docs/audit-early.md); comments like "AUDIT 2.3" in the code mean those. §6 to §13 are records of their time: many modules that they name have other names now, or are gone.
 
 "Verified" means reproduced, or confirmed in the source of the library.
 
@@ -1226,3 +1226,48 @@ The tools that push matter work in the same pass as the step, with eight more nu
 | exact forces, 8,000 | 0.81 | -0.01 | +0.10 |
 
 Whole frames, 7 pairs each, say the same but cannot show less than half a millisecond: +0.35, -0.16, -0.19 and -0.23 ms with nobody holding a tool.
+
+## 19. Tools, gallery and choice of the solver (2026-12-31)
+
+### All of it against `b1a01c1`, a second time
+
+Whole frames at 4K with the interface open, 7 alternating pairs each: the median of the paired differences, and in how many pairs its sign is the same. Other programs kept the computer busy, so the pairs spread more widely than in §17, and less than half a millisecond cannot be told from nothing.
+
+| Scene | Difference |
+|---|---|
+| 1M | −1.17 ms [−1.57, −0.33], 7 of 7 |
+| 1M, physics x2 | −0.58 ms [−0.89, +1.31], 4 of 7 |
+| 1M, physics x4 | −0.89 ms [−2.70, +0.57], 6 of 7 |
+| 1M, physics and picture x2 | +0.37 ms [−1.66, +1.13], 4 of 7. Repeated once: +0.03 [−0.53, +3.05], 4 of 7 |
+| 100,000 | −0.47 ms [−1.95, +2.06], 4 of 7 |
+| 16M | −0.35 ms [−4.11, −0.02], 7 of 7 |
+| 100M, frames 60 to 160 | −1.38 ms [−3.80, +0.65], 6 of 7 |
+| 100M, frames 160 to 800 | −0.99 ms [−1.40, +1.83], 5 of 7 |
+| N-body, 8,000 | −0.56 ms [−1.79, +0.98], 4 of 7; with the interface hidden −0.29, 6 of 7 |
+| N-body, 25,000 | +0.02 ms [−1.35, +1.14], 4 of 7 |
+
+- **No row is slower beyond the noise.** Only 1M and 16M are faster in every pair.
+- **Single long frames at 100M.** In frames 160 to 800 some runs of both versions had one frame of 100 to 750 ms, more often the new one (the median of the pairs is +86 ms). Six runs of each on a quieter computer afterwards had none: at most 37 ms before and 47 ms now. So they came from the other programs.
+- **A tool that is held**, against the same version without one: "Attract" +0.63, +0.44 and −0.12 ms (1M, 100M, N-body with 8,000), "Grab" +0.40, +0.26 and +0.14. Only the two at 100M have the same sign in 6 of 7 pairs.
+
+### How the gallery opens
+
+At 4K with 1M particles, where the median frame takes 8.7 ms, four times with the key and four times with the mouse. The limit was two frames, none of them longer than the median + 4 ms.
+
+- No frame was longer than the median + 2.4 ms.
+- With the mouse it is there in the next frame every time, because it is painted while the pointer is on its button. With the key too, from the second time on.
+- **The first time with the key takes 7 frames**, about 60 ms, and **misses** the two. All at once it was one frame of 12 ms more.
+- The gallery needs less room than the help, so it is still the largest card that makes the atlas grow, once: from 8,192 to 10,240 slots at 4K.
+
+### Painting on a busy computer
+
+Cards of another size are painted for as long as a frame has time. The clock was read before the first piece, so on a computer that was busy enough no frame painted any: 3,000 frames without a result. Now each frame paints at least one piece, and it takes 169 at most.
+
+### What the pictures of all scenes showed
+
+Twelve scenes and ten tools, offscreen at 1280x720, 1920x1080 and 3840x2160. What changed after looking at them:
+
+- **Scenes of a fixed size** (crystal, melting block, star with a jet) reached under the cards in small windows. `SceneSpec.takes` tells the start view how much room they need.
+- **Two blobs on springs** began with a bright line across each. Their orbit speeds came from a field with the pull of the other blob in it, and jumped to 0 where that is stronger. Now each turns as the springs alone ask for, and its side towards the other one more slowly.
+- **Colours.** A scene without a palette kept the one of the scene before. It gets the last one that the user chose.
+- **Left as it is:** particles at rest under a gas show a grain like a fingerprint.
