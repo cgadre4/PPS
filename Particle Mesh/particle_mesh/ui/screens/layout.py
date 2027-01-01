@@ -15,7 +15,6 @@ SHORT_STATUS, SHORT_RAMP = 280, 96  # ...in a window that is not ROOMY
 PAD = 16                            # inside a card
 # The tools: the side of a button, the space between two and around them, and that for the line between two groups
 TOOL, TOOL_GAP, TOOL_PAD, TOOL_LINE = 44, 4, 8, 9
-RAIL = TOOL + 2 * TOOL_PAD          # width with one column of them
 # Windows, in logical pixels. In one smaller than ROOMY some cards leave something out, in one that is not even FAIR more of
 # them do. None is smaller than ui.scale.SMALLEST
 ROOMY, FAIR = (1600, 900), (1280, 720)

@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
+from particle_mesh.number_text import is_number
 from particle_mesh.physics.history import Value
 from particle_mesh.physics.registry import COMMON_PARAMS, GAS_MODELS
 from particle_mesh.physics.scene_table import COUNTS, SCENES, SceneChoice
@@ -182,7 +183,7 @@ class Edits:
                 wrong.append("What the picture shows")
         place = [view.get(key) for key in ("x", "y", "zoom")]
         if place != [None] * 3:
-            if all(map(_is_number, place)) and place[2] > 0.0 and abs(place[0]) <= engine.universe_w / 2.0 \
+            if all(map(is_number, place)) and place[2] > 0.0 and abs(place[0]) <= engine.universe_w / 2.0 \
                     and abs(place[1]) <= engine.universe_h / 2.0:
                 session.sight.go_to(place[0] + engine.universe_w / 2.0, place[1] + engine.universe_h / 2.0, place[2])
             else:
@@ -195,7 +196,7 @@ class Edits:
     def apply_if_valid(self, key: str, value: object) -> bool:
         """Set a setting to what a file says, clamped to its range. False: it makes no sense there, and nothing has changed."""
         if key in self._session.settings.params:
-            valid = _is_number(value)
+            valid = is_number(value)
         else:
             valid = key in _VALID and _VALID[key](self._session, value)
         if valid:
@@ -254,17 +255,13 @@ _SHOWN = "time_scale", "exposure", "contrast", "auto_exposure", "color_by", "pal
 _LOOKS = "show_potential", "show_field"
 
 
-def _is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
 # Whether a value from a file makes sense for a setting that is no parameter
 _VALID: Mapping[str, Callable[["Session", object], bool]] = {
     "color_by": lambda session, value: isinstance(value, str) and (value == color_modes.AUTO or value in color_modes.MODES),
     "palette": lambda session, value: isinstance(value, str) and value in session.palettes.names,
     "auto_exposure": lambda session, value: isinstance(value, bool),
-    "fps_cap": lambda session, value: _is_number(value) and value in session.fps_caps,
-    "ui_scale": lambda session, value: _is_number(value) and UI_SCALES[0] <= value <= UI_SCALES[1],
+    "fps_cap": lambda session, value: is_number(value) and value in session.fps_caps,
+    "ui_scale": lambda session, value: is_number(value) and UI_SCALES[0] <= value <= UI_SCALES[1],
     "scene_count": lambda session, value: type(value) is int and value in {0, *itertools.chain(*COUNTS.values())}}
 
 # The settings in each section of the inspector

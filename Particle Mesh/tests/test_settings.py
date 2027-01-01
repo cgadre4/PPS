@@ -168,6 +168,7 @@ def test_the_fps_cap_may_be_null(value, stored):
     ("simulation", "MAX_PARTICLES", True, "must be a number, not true"),
     ("simulation", "MAX_PARTICLES", None, "must be a number, not null"),
     ("simulation", "PHYSICS_CELL_SIZE", float("nan"), "must be a number, not NaN"),
+    ("simulation", "PHYSICS_CELL_SIZE", 10 ** 400, f"must be a number, not {10 ** 400}"),
     ("simulation", "PHYSICS_CELL_SIZE", 0, "must be at least 0.001, not 0"),
     ("simulation", "CIC_DECONVOLVE", 1, "must be true or false, not 1"),
     ("simulation", "SOLVER", "fmm", 'must be one of "pm", "nbody", not "fmm"'),

@@ -3,9 +3,15 @@ Numbers as the user reads and types them. Standard library only: every layer use
 """
 import math
 import re
+import sys
 
 _SUFFIXES = {"": 1.0, "k": 1e3, "M": 1e6, "G": 1e9}
 _NUMBER = re.compile(r"\s*([+-]?(?:\d+[.,]?\d*|[.,]\d+)(?:[eE][+-]?\d+)?)\s*([kKMG]?)(.*)", re.DOTALL)
+
+
+def is_number(value: object) -> bool:
+    """Whether what a file holds is a finite number, and no whole one that is too large for a float."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and abs(value) <= sys.float_info.max
 
 
 def format_number(value: float, digits: int = 3) -> str:

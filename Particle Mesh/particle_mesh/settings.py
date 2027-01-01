@@ -12,7 +12,6 @@ import difflib
 import functools
 import importlib.metadata
 import json
-import math
 import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields, replace
@@ -21,6 +20,7 @@ from typing import Any, NamedTuple
 
 from particle_mesh import monitor
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS, GridSpec, ViewSpec
+from particle_mesh.number_text import is_number
 from particle_mesh.params import PARAMS, ParamSpec
 
 # config.json lives next to main.py, one level above this package
@@ -99,10 +99,6 @@ def _merged(config, overrides):
 
 # ---------------------------------------------------------------------- checking values
 
-def _is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
 class Option(NamedTuple):
     """Where in config.json a Settings field comes from, and what it may be."""
     section: str
@@ -131,7 +127,7 @@ class Option(NamedTuple):
             if isinstance(value, bool):
                 return value
             raise ValueError(f"must be true or false, not {json.dumps(value)}")
-        if not _is_number(value):
+        if not is_number(value):
             others = [*map(json.dumps, self.words), *["null"] * self.optional]
             raise ValueError(f"must be {' or '.join(['a number', *others])}, not {json.dumps(value)}")
         if self.kind is int and value != int(value):
@@ -182,14 +178,14 @@ _NBODY_DEFAULTS = {"gravity": 64.0, "coulomb": 50.0}
 
 
 def _parse_start_value(value):
-    if not _is_number(value):
+    if not is_number(value):
         raise ValueError(f"must be a number, not {json.dumps(value)}")
     return value
 
 
 def _parse_slider(name, value):
     """(min, max, default), or a ValueError like Option.parse."""
-    if not (isinstance(value, (list, tuple)) and len(value) == 3 and all(map(_is_number, value))):
+    if not (isinstance(value, (list, tuple)) and len(value) == 3 and all(map(is_number, value))):
         raise ValueError(f"must be [min, max, default], three numbers, not {json.dumps(value)}")
     low, high, default = value
     if not low < high:

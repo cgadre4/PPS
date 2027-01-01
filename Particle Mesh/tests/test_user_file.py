@@ -148,7 +148,7 @@ def test_a_damaged_file_is_said_once_and_replaced(start, tmp_path, text):
 
 
 WRONG = {"ui_scale": (99.0, "1", None, True, float("nan")), "palette": ("?", 3, ["x"]), "color_by": ("?", 1.0),
-         "fps_cap": (0.001, "x", -1.0), "brush_radius": ("x", None, float("inf")), "scene_count": (17, 4e6, "x"),
+         "fps_cap": (0.001, "x", -1.0), "brush_radius": ("x", 10 ** 400, float("inf")), "scene_count": (17, 4e6, "x"),
          "folded": ("look", 3, [1])}
 
 
