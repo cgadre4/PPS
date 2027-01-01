@@ -75,9 +75,10 @@ def test_while_the_time_stands_still_the_field_follows(hand):
     assert not solver.density_is_current(particles)
     h.session.playback.toggle()
     h.engine.step(1e-3)
-    assert solver.density_is_current(particles)
+    fused = h.engine.kernels.fused                  # the others add up the density when they need it
+    assert solver.density_is_current(particles) == fused
     h.frame({LMB}, SCENE)
-    assert solver.density_is_current(particles), "the next step adds it up anyway"
+    assert solver.density_is_current(particles) == fused, "the next step adds it up anyway"
 
 
 def test_it_takes_nobody_on_its_way(hand):
