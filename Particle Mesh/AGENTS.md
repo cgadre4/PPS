@@ -140,6 +140,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `runtime/` | `bootstrap` (the only `ti.init`), `device` (`AsyncCounter`, `Readback`: device values without a wait), `upload_heap` |
 | `kernels/` | the protocols `ParticleKernels` and, for the fused backend, `FusedKernels`; the two backends (`taichi_particles`, `taichi_grid`, `taichi_nbody`; `torch_impl`), the FFT convolution, grid operations, `launch` for every Taichi kernel |
 | `physics/engine.py`, `particles.py` | `SimulationEngine`: parameters, `step`; `ParticleStore`: the arrays, sorting, parking |
+| `physics/box.py` | `Box` (`engine.box`): where the reflecting walls are now, and how they glide to where `engine.walls` and `engine.box_size` want them. `ParticleStore.box` and `bounds` follow it: whoever adds particles asks `inside`, `reaches_inside` or `contains_disk`; whoever takes some away or pushes them asks `on_mesh` or `reaches_mesh` |
 | `physics/sorting.py`, `snapshots.py` | `SortSchedule` (`engine.sorting`): when the particles are sorted. What undo keeps of the engine, and the way back: `snapshot(engine)`, `restore(engine, saved)` |
 | `physics/warm_up.py` | what an engine compiles and loads: a first part before its first step, the others one per frame (`App.warming`). They end with the solver that they are for (`engine.warming`), which they would keep alive. After the start the scene stands still until they are through or the user does something (`App.opening`): a script that starts the app and counts steps or seconds has to know that. |
 | `physics/editor.py` | `ParticleEditor` (`engine.editor`): everything that adds or removes some of the particles: `spawn`, `add_points`, `remove_particles`. Tests add disks with `support.add_disk` |
@@ -234,12 +235,12 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 - New particles go through `engine.editor` (`ParticleEditor.add`, `spawn` or `add_places`); edits by the user through the `Session` methods, which record them for undo. What such an edit changes besides the particles goes into `with session.edits.together():`. A setting that the user changes goes through `session.edits.change`.
 
 **World:**
-- The boundary is open, the only one (the user's choice): what leaves the mesh is gone. Don't bring back wrapped FFTs or CIC indices, minimum images or unpadded smoothing. The CIC deconvolution stays, too.
+- The boundary is open (what leaves the mesh is gone), or has reflecting walls: both are the user's choice, and open is the default. The walls act on particles only, in the pass that moves them (`Push.walls`); the field does not know them. Nothing wraps around, and there are no images: don't bring back wrapped FFTs or CIC indices, minimum images or unpadded smoothing. The CIC deconvolution stays, too.
 - One force law: every field kernel is the sampled potential of `Potential.attraction`, the N-body law, softening and screening included. G, the Coulomb constant, spring_k and ε only scale the field and act at once (`Potential.strength`). Range, softening and σ need a new kernel, built over seven steps (`KernelBuild`); until then the old one stays in use. Another force chosen by the user waits for its kernel, too (`Session.force`, `engine.prepare_potential`), and acts in one step when that is there. Any other edit makes it act at once first.
 - Anything cached that depends on the mesh has `engine.grid_version` in its key, never the solver, which would keep the old grids alive.
 - Friction is `exp(-friction·dt)`. Its default is 0: with any more, disks sink into themselves.
 - Lennard-Jones divides its force by the crowding, which only rises until the scene is erased or changed. That is why its brush paints crystals.
-- The gas's sound speed is relative to the scene's own speeds, and lowered where the time step is too long for it; its section says so.
+- The gas's sound speed is relative to the scene's own speeds, and lowered where the time step is too long for it; its section says so. Its smoothed density is corrected at the walls (`GasGrid._behind_walls`), or it would pile up there.
 
 **Arrays:** grids are `[row=y, col=x]`; `density_grid` and `phi_scaled` are non-contiguous views, so Taichi gets the `(H, S)` buffers behind them. Pictures are `[x, y]`, packed RGBA8 int32, y = 0 at the bottom.
 

@@ -28,6 +28,10 @@ With an NVIDIA card, the first start takes about 25 s longer, while the GPU kern
 Up to 100 million particles (on an RTX 5090) that attract or repel each other: gravity, Lennard-Jones, springs or
 Coulomb charges, with optional gas pressure. There are two solvers: a particle mesh for many particles, and exact
 pairwise forces for up to 25,000. One can change between them while a scene runs. The world has open edges: what leaves it is gone.
+Or it has walls that throw everything back.
+
+Gravity and the electric force fall with 1/r here. That is their law in two dimensions, where a field spreads over a circle and
+not over a sphere. In space it is 1/r².
 
 | | |
 |---|---|
@@ -127,6 +131,18 @@ What the brush paints depends on the force:
 **Gas** pushes back when it is compressed. Its sound speed is relative to how fast things move in the scene, so the usual
 0.25 does something visible with a hundred thousand particles and with a hundred million. A sound that is too fast for the time step is
 slowed down, and a line under it says so.
+
+### Walls
+
+W, or the section Boundary, puts a square box in the middle of the world. What reaches a wall is thrown back. That suits atoms, which
+melt and fill their box instead of flying away: the scene Melting block begins with it.
+
+- **Box size:** the walls glide in and gather what is outside, slowly for atoms, which need time to make room. A finer line
+  shows where they are going. They go out at once. At the upper end the box is the whole world.
+- **Bounce:** with 1 a particle keeps its speed, with 0 it stays at the wall.
+
+Only the particles meet the walls. Forces reach through them, and a pinned mass may stand outside. Nothing ever comes back in at the
+opposite side.
 
 ### Resolution
 

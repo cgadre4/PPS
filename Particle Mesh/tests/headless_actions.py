@@ -203,8 +203,8 @@ LEAVE_WITHIN = 6                    # steps
 COMPARE_EVERY = 50                  # frames between two comparisons of the tiles with the cards, each of which takes a while
 COMPARED = 0                        # the frame of the last one
 BUTTONS = {LMB, RMB, MMB}
-STATS = {"steps": 0, "frames": 0, "presses": 0, "slow_taps": 0, "slides": 0, "compared": 0, "ways_back": 0, "max_active": 0,
-         "min_zoom": CAM.zoom, "max_zoom": CAM.zoom, "seconds_of": {}}
+STATS = {"steps": 0, "step": 0, "frames": 0, "presses": 0, "slow_taps": 0, "slides": 0, "compared": 0, "ways_back": 0,
+         "max_active": 0, "min_zoom": CAM.zoom, "max_zoom": CAM.zoom, "seconds_of": {}}
 T0 = time.perf_counter()
 
 
@@ -280,9 +280,10 @@ def check(label):
         problems.append(f"num_active {n} outside [0, {ENG.capacity()}]")
     if n:
         p = ENG.pos[:n]
-        # Every row is on the mesh, or parked at exactly PARKED until the next sort and counted as such
+        # Every row is on the mesh, or parked at exactly PARKED until the next sort and counted as such. After a step it is within
+        # the walls, if there are any; while the time stands still they may have begun further in than the outermost ones
         parked = (p == PARKED).all(dim=1)
-        inside = ENG.particles.inside(p)
+        inside = (ENG.particles.on_mesh if ENG.step_count == STATS["step"] else ENG.particles.inside)(p)
         finite_pos, finite_vel, at_home, dead, counted = torch.stack([       # one wait for all of them
             torch.isfinite(p).all(), torch.isfinite(ENG.vel[:n]).all(), (inside | parked).all(),
             parked.sum(), ENG.particles.escaped.reshape(())]).tolist()
@@ -291,11 +292,12 @@ def check(label):
         if not finite_vel:
             problems.append("non-finite velocities")
         if not (_all_leave(inside) if not ENG.solver.has_field else at_home):
-            problems.append("particle outside the mesh (open boundary)")
+            problems.append("particle outside the mesh or the walls")
         if dead != counted:
             problems.append(f"{dead} parked particles, but {counted} counted")
         if not n - dead <= ENG.live_count <= n:
             problems.append(f"live_count {ENG.live_count} outside [{n - dead}, {n}]")
+    STATS["step"] = ENG.step_count
     if not all(math.isfinite(v) for v in (CAM.cam_x, CAM.cam_y, CAM.zoom)):
         problems.append("non-finite camera")
     if CAM.zoom < CAM.min_zoom * (1 - 1e-9):
@@ -758,8 +760,9 @@ def sliders_at_their_ends():
     """Every slider, those of the forces with each potential and each gas model, painting at both ends."""
     own = {key for potential in registry.POTENTIALS.values() for key in potential.params} | GAS_PARAMS
     pictures = ["exposure", "contrast"]
-    # brush_and_zoom, time_and_strokes, place_pictures, tools_in_hand
-    elsewhere = {"brush_radius", "spawn_rate", "picture_size", "tool_strength", "brush_angle", *pictures}
+    # brush_and_zoom, time_and_strokes, place_pictures, tools_in_hand, and the walls below
+    elsewhere = {"brush_radius", "spawn_rate", "picture_size", "tool_strength", "brush_angle", "box_size", "wall_bounce",
+                 *pictures}
     shared = [key for key in SETTINGS.params if key not in own | elsewhere]
     typed = {"uniform_gravity_angle"}               # a dial has no number to type into
     for kind, potential in registry.POTENTIALS.items():
@@ -807,6 +810,18 @@ def sliders_at_their_ends():
     expect(VIEW.color_by == "charge", "the colours do not stand for the charge")
     press("no charges any more", "potential.gravity", frames=FRAMES)
     expect(VIEW.color_by == "auto", "the colours stand for charges that are not there")
+
+    press("walls", "walls", frames=FRAMES)
+    for kind in "lennard_jones", "gravity":
+        press(f"walls: potential {kind}", f"potential.{kind}", frames=FRAMES)
+        for key in "wall_bounce", "box_size":
+            for end in ("min", "max", "default"):
+                expect(slide(f"walls: {key} {end}", FRAMES, **{key: end}), f"there is no slider for {key}")
+                paint(f"walls: {key} {end} + spawn")
+            _type_a_number(f"walls with {kind}", key)
+            slide(f"walls: {key} back", **{key: "default"})
+    press("no walls any more", "walls", frames=FRAMES)
+    expect(not ENG.walls and ENG.box.side == 0.0, "the walls are still there")
 
     for model, row in registry.GAS_MODELS.items() if PM else ():
         press(f"gas {model}", f"gas.{model}", frames=FRAMES)

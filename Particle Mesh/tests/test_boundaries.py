@@ -1,4 +1,4 @@
-"""Open boundary (deletion + isolated, zero-padded square FFT), the only boundary, and the shared PM / N-body force
+"""Open boundary (deletion + isolated, zero-padded square FFT), which is the default, and the shared PM / N-body force
 law."""
 import math
 

@@ -109,10 +109,13 @@ def _table(*rows):
     return MappingProxyType({row.key: row for row in rows})
 
 
+# For the help of those whose force is that of a point in a plane
+FLAT = ". It falls with 1/r, the law in two dimensions, not with 1/r² as in space"
+
 # In the order in which they are shown
 POTENTIALS: Mapping[str, Potential] = _table(
     Potential(
-        "gravity", "Gravity", "Every particle attracts every other one, as stars do", "gravity",
+        "gravity", "Gravity", "Every particle attracts every other one, as stars do" + FLAT, "gravity",
         attraction=lambda p, d: _inverse_distance(p.gravity, p, d),
         strength=lambda p, n: p.gravity,
         taichi_kind=0, params=("gravity",), orbits=True, inner_mass_only=True,
@@ -136,7 +139,7 @@ POTENTIALS: Mapping[str, Potential] = _table(
         thermal_speed=lambda p, n: 0.0,
         speed_scale=lambda p, n: math.sqrt(p.spring_k) * 1000.0),       # everything oscillates with frequency sqrt(k)
     Potential(
-        "coulomb", "Coulomb", "Electric charges: equal ones repel, opposite ones attract each other", "coulomb",
+        "coulomb", "Coulomb", "Electric charges: equal ones repel, opposite ones attract each other" + FLAT, "coulomb",
         attraction=lambda p, d: _inverse_distance(-p.coulomb, p, d),    # the solvers multiply by the target's charge
         strength=lambda p, n: p.coulomb,
         taichi_kind=1, params=("coulomb",), uses_charge=True, signed=True, inner_mass_only=True,

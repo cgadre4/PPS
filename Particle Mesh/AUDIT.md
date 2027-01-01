@@ -36,11 +36,11 @@ The passes of a step and what differs between devices: AGENTS.md. The CPU does w
 - **Nothing fails silently:** a `strokes.Stroke`, the engine's `editor.remove_particles`, `editor.add_places` and `editor.add_points` and `set_physics_multiplier` return an `outcome.Outcome`: requested, done, and a sentence for the user if they differ. `done` is -1 where only the GPU knows; for the places of a crystal the number arrives a few frames later (`Outcome.arriving`, a `Readback`). The caller in `ui/` passes the reason on to `Session.notices`. A picture that does not fit is thinned out at random. `image_loader.read_image` raises `ImageError` for a file that cannot be read.
 - **View state:** `App.view`, a `ViewState`: what is shown and how. Input and panel write it, the renderers get it as an argument, and the engine does not know it.
 - **UI state:** `App.session`, a `Session`, has all of it: the engine, the camera, the `ViewState`, `Controls` (brush radius, spawn velocity/density, time scale, FPS cap, whether the panels and the help are open, a requested resolution), the `Palettes` and the `Notices`. The keys, the cards and scripts work on it; `session.param(key)` and `set_param` reach every row of `params.PARAMS`, whatever holds it. A new thing to ask for is a row in `ui/commands.py`, with its key in `ui/keymap.py` and its place on a card or in a menu. Choices between the rows of another table (palettes, potentials, gas models, charges, cell sizes) make their own rows. A command that is not `enabled` says why instead of doing nothing.
-- **Boundary: open, the only one** (the user's choice, December 2026: nothing may wrap around to the opposite edge):
+- **Boundary: open, or reflecting walls by choice** (the user's choice, December 2026: nothing may wrap around to the opposite edge; January 2027: walls as an option, §24):
   - Particles that leave the physics mesh `[0, universe)` are gone: parked by the fused pass (above), or deleted at the end of the step (`ParticleStore.drop_outside`, one GPU→CPU sync) with the torch backend. In N-body they are counted without a wait and deleted a step or two later (`drop_outside_soon`). Spawns or image loads outside the mesh are dropped. How many of a painted disk are is known on the device only, so with the fused pass `ParticleStore.append_some` adds them as parked slots, which waits for nothing.
   - The PM field is an **isolated** solve (zero-padded square FFT), so there are no periodic images; the pressure smoothing is a real-space Gaussian with zeros around the mesh, so it doesn't leak across an edge either. N-body uses plain displacements.
   - CIC clamps at the edge (edge-replicated halo in torch; Taichi clamps to `[0, W-1]`), which only affects the outer half cell. The force differences are one-sided at the edges.
-  - The periodic torus (and before it, reflective walls) was removed: there is no `boundary_mode`, `toggle_boundary` or `kernels.wrap`. Don't reintroduce a wrapped FFT, wrapped CIC indices, minimum-image distances or an unpadded smoothing.
+  - The periodic torus was removed: there is no `boundary_mode`, `toggle_boundary` or `kernels.wrap`. Don't reintroduce a wrapped FFT, wrapped CIC indices, minimum-image distances or an unpadded smoothing.
   - Mirror symmetry in the default scene is the initial condition, not a bug: the startup particles are a uniform rectangle centred in the universe, which collapses symmetrically.
 - **Particle kernels (`particle_mesh.kernels`)** have one interface (`interface.ParticleKernels`: `deposit`, `smooth`, `advance`, `splat_view`, `splat_sums`, `sort_keys`, `mark_occupied`, and `park_disk` on the fused one) with two implementations. `backend.fused` says which contract `advance` follows.
   - `TaichiBackend` (`taichi_particles.py` and `taichi_grid.py`, shared memory only, `fused = True`): `advance` is one pass that gathers straight from phi and, with gas pressure, from the smoothed density (no force grids), kicks, drifts, parks escapes, deposits the moved particles for the next solve and splats the view. Escapes are counted in `particles.escaped`.
@@ -138,7 +138,7 @@ All image math runs in PyTorch on the simulation device; Taichi only receives fi
 - **Legend** (`render/legend.py`): every picture says what its colours stand for in its `scale` (`ColorScale`): a `Legend` (quantity, unit, low, high, linear or log) and a function that makes the colours from low to high, out of the same tables as the picture. `LegendRamp` brings 256 of them to the CPU without waiting, some frames late: at once for another palette, and while the exposure moves in every 12th frame at most. The legend's card in the lower right corner shows them (`ui/screens/bottom.py`), with numbers that change 4 times a second at most. Whoever changes a curve or a scale has to change its `scale` with it (`tests/test_legend.py` compares colours and picture).
 - **N-body** frames are the same picture, with `kernels.splat_view` for the counts. What they cost next to the circles that were drawn before: §14.
 - **Exposure** (`render/exposure.AutoExposure`): every 4th frame, the density that 99.7 % of the lit cells do not exceed is measured on the very numbers that are coloured, and copied to the host without waiting. `top` moves there with a time constant of 1.2 s, shorter in proportion the further it is off; the table is made again (0.3 ms, 0.85 ms with averages) when it moved by 1/32 octave. A shorter time constant follows every swing of a collapsing cluster and makes the picture pulse. It jumps instead when `engine.scene_version` or the multiplier changes (start, restart, clear, undo, another potential): whatever replaces all particles at once has to raise that number. The very first picture waits for its measurement. The slider `exposure` (in stops) comes on top; with `view.auto_exposure` off (key E) `top` stays where it is.
-- **Potential view** (`render/potential.PotentialPicture`): samples `phi_scaled` with `grid_sample`, rescales the viewport by `phi_unit · strength`, and colours it linearly between its 1 % and 99 % quantiles, wells bright. With charges and Lennard-Jones atoms (`Potential.signed`) the colours are `DIVERGING`, even around zero; if the whole picture lies on one side of zero, they begin at the value closest to it. The range is followed like the exposure, but with a time constant of 0.05 s, because the potential is smooth and wells deepen fast; key E stops it, too. 12 contour lines over the range, 1.5 screen pixels wide by the local slope, which fade where they would touch. Beyond the mesh it is black (`viewport.cells_on_mesh`). The view grid is cached while the camera is still.
+- **Potential view** (`render/potential.PotentialPicture`): samples `phi_scaled` with `grid_sample`, rescales the viewport by `phi_unit · strength`, and colours it linearly between its 1 % and 99 % quantiles, wells bright. With charges and Lennard-Jones atoms (`Potential.signed`) the colours are `DIVERGING`, even around zero; if the whole picture lies on one side of zero, they begin at the value closest to it. The range is followed like the exposure, but with a time constant of 0.05 s, because the potential is smooth and wells deepen fast; key E stops it, too. 12 contour lines over the range, 1.5 screen pixels wide by the local slope, which fade where they would touch. Beyond the mesh it is black (`viewport.cells_within`). The view grid is cached while the camera is still.
 - **Presentation (`FramePresenter`):** `submit(image, lines)` copies a frame to a pinned host slot, `present(canvas)` hands a slot to GGUI.
   - Overlapped (two slots): the copy is only queued, and `present` waits for and draws the *previous* frame, while the GPU computes the new one. One frame of latency; the window's shader draws the brush ring and the cards as they are now, so they lead the picture by one frame (blended with torch they come with it). Without particles a black picture takes the same way.
   - It only pays off while nothing in the frame waits for the GPU. Keep syncs out of the step and the renderers: `.item()`, `bool(tensor)`, boolean-mask indexing, indexing with a 0-dim tensor, and also creating a small tensor from Python values on the device (`torch.tensor(..., device=...)` waits for the upload; use scalars or `const_tensor`).
@@ -157,7 +157,7 @@ All image math runs in PyTorch on the simulation device; Taichi only receives fi
 - **Keys:** a key press runs a command (`ui/keymap.KEYMAP` → `ui/commands.COMMANDS`), and so does every button and choice on the cards. Presses come from the window hook if there is one, otherwise from `KeyEdges`, never from both. GGUI's `is_pressed` knows a-z, the arrows, Esc, Tab, Return, Backspace, Space and the left Shift and Ctrl only, so every command that has keys needs one of those. What is held down (Ctrl, Space, Up, Down, the buttons) comes from `is_pressed`; only the hook knows the right Ctrl key.
   - **Esc** closes a number field, a menu or the help, ends the drag in the scene that is going on, or closes a card that was opened: one of them each time. If there is none it says "Press Esc again to quit", and only a second one within 2 s quits: nothing is saved. Ctrl+Q and Quit in the menu close the app at once, unless the scene was edited since it was made: then the first one says that it is not saved, and a second one within 6 s closes it.
   - **Typing into a slider:** a click on its number, or Enter while it has the focus, opens a field. While that, a menu or the help is open, the router gives all keys to the cards, and the next press, too, wherever it is: it accepts the number or closes what is open, and paints nothing. The wheel still zooms. Any other press in the scene takes the keyboard from the cards.
-- **Camera** (`render/camera.py`): zoom-out stops where the mesh takes up half the view along the axis it fills first, or a little later on very wide screens, so that all of it is in view (`min_zoom`, 0.23 at 3840×2160 and an 8192 universe); zoom-in stops at `MAX_ZOOM` (1000: a world unit is then a quarter as wide as a 4K screen). The middle of the window stays on the world. Where the edge of the mesh is in view, `viewport.draw_mesh_edge` draws a faint line around it into the image.
+- **Camera** (`render/camera.py`): zoom-out stops where the mesh takes up half the view along the axis it fills first, or a little later on very wide screens, so that all of it is in view (`min_zoom`, 0.23 at 3840×2160 and an 8192 universe); zoom-in stops at `MAX_ZOOM` (1000: a world unit is then a quarter as wide as a 4K screen). The middle of the window stays on the world. Where the edge of the mesh is in view, `viewport.draw_outline` draws a faint line around it into the image, or a brighter one around the walls.
   - A glide goes evenly in log2(zoom), with the corner moving in proportion to 1/zoom, so the point under the cursor stays. `CanvasLayer` moves the camera last (`Session.move_camera`), before it says where the brush is: brush, ring and picture of a frame always agree.
   - `fit` reads the extent of at most 200,000 particles back without waiting (`ParticleStore.extent`), so the view moves a few frames after the key. `zoom_around_mouse` ignores non-finite or non-positive factors.
 
@@ -673,3 +673,52 @@ At 1920×1080 with 4M the 99th percentile of the brightness, in linear light, is
 ### Tests
 
 3,401 passed and 5 skipped on the default profile (56 to 76 s, and 101 s when the computer was busiest), 3,392 and 14 on the `xpu` profile. The action tests found nothing, but `test_they_end_in_time` failed in two of three runs: 172, 177 and 157 s, with a limit of 170. Two runs of `c4045a2` in between took 184 and 170 s, and the first of them failed, too. So it is the busy computer and not this change. The limit stays as it is.
+
+## 24. Reflecting walls (2027-01-01)
+
+The user wanted walls that reflect, above all for Lennard-Jones atoms, which fly apart in an open world. They are an option, off by default: a square box in the middle of the world. Nothing wraps around, and the field does not know of them.
+
+### In the particle pass
+
+- After the drift, a particle outside the box is folded back in closed form, however often it crosses the box in a step (`taichi_particles._thrown_back`; `interface.reflect` is the same with torch and for the exact solver). Each step takes the factor `bounce` once per axis.
+- Only particles slower than `TOO_FAST` (1e30) are folded. On CUDA `ti.max(NaN, low)` is `low`, so one with an infinite speed would stay at the wall for ever and spoil every sum. Now it is parked, as before.
+- Off means a box as large as the mesh and a bounce of -1. One pass over 1M particles is then the same as before to the last bit: 12 combinations of kernel, gas, tool and charge.
+- Five more kernel arguments, 45 of the 64 that Taichi 1.7.4 allows.
+
+### The box (`physics/box.py`)
+
+- The walls come in with 4,000 units per second each, or 300 where atoms need time to make room: a crystal that is cut at once gets 5 to 15 epsilon per atom. They begin around the matter and not at the edge of the world, from where they would need 7 seconds. `ParticleStore.extent` says where it is, some frames later and without a wait. The few outermost particles are folded in at once.
+- They go out at once, and an empty world has them at once. While the time stands still they do not move, but they may be put around the matter: until the next step a few particles can then be outside of them.
+- The side they have now is part of a snapshot and of a file (`SavedState.walls`; missing in older files: no walls).
+
+### Gas at a wall
+
+The smoothed density misses the half that would be behind the wall, so the pressure pushed gas against it: 1.49 times (isothermal) and 1.55 times (polytropic) the mean within 5 units of a wall, and 1.11 and 1.12 in the corners. Divided by the smoothed box, it is 1.00 at the wall and 1.02 or less in the corners (200,000 particles in a box of 1,000 units, mesh cells of 4 units, 2.5 s).
+
+### Speed
+
+Whole frames at 3840x2160, offscreen, cards open, RTX 5090, 7 alternating pairs of processes; medians in ms. Other programs ran, and disturbed runs were repeated.
+
+| | `9da05b7` | walls off | median of the pairs |
+|---|---|---|---|
+| 1M | 8.20 | 8.21 | +0.00 |
+| 100M | 12.40 | 12.47 | +0.11 |
+| 1M, physics x4 | 4.61 | 4.79 | -0.16 [-1.30, +1.29] |
+| exact forces, 8,000 | 5.18 | 5.14 | +0.09 [-9.27, +1.25] |
+| 1M, isothermal gas | 9.69 | 9.71 | -0.06 |
+| 4,000 atoms | 9.55 | 9.46 | -0.10 |
+| 1M coloured by speed | 9.83 | 9.95 | +0.06 |
+
+The rows with x4 and with exact forces scatter by more than the limit of 0.3 ms, so they only show that nothing large has changed.
+
+| Walls on against off | off | on | median of the pairs |
+|---|---|---|---|
+| 1M, box of 4,096 | 8.92 | 8.96 | +0.05 |
+| 100M, whole world | 12.50 | 12.55 | +0.03 |
+| 1M, isothermal gas, box of 4,096 | 9.83 | 10.11 | +0.18, 6 of 7 |
+
+The gas pays for the correction at the walls.
+
+### The settings
+
+The new section Boundary needs a header. They are 31 units high now, not 38, or the settings would scroll in a window of 900 lines. It is the first section to be folded where there is no room for all, which is so at 1440 lines and at 4K, too.
