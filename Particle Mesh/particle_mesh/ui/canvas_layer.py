@@ -15,7 +15,7 @@ from particle_mesh.ui.kit.events import KeyPress, PointerState
 from particle_mesh.ui.router import Input, Router
 from particle_mesh.ui.session import FIRST_STEPS, Session
 from particle_mesh.ui.tool_uses import Spot
-from particle_mesh.ui.tools import ERASER, TOOLS, Tool
+from particle_mesh.ui.tools import ERASER, TOOLS, Tool, amount_of
 
 # Drag sensitivity: zoom / brush radius scale by exp(DRAG_RATE * vertical drag in window heights)
 DRAG_RATE = 5.0
@@ -168,7 +168,7 @@ class CanvasLayer:
             session.set_param(tool.size, session.param(tool.size) * growth)
         if state.wheel.plain:
             camera.zoom_around_mouse(x, y, WHEEL_ZOOM_STEP ** state.wheel.plain, EASE_SECONDS)
-        for notches, what, key, step in ((state.wheel.ctrl, "density", tool.amount, AMOUNT_STEP),
+        for notches, what, key, step in ((state.wheel.ctrl, "density", amount_of(session, tool), AMOUNT_STEP),
                                          (state.wheel.shift, "size", tool.size, SIZE_STEP)):
             if notches:
                 self._said = self._multiply(tool, what, key, step ** notches), state.time + SAID_SECONDS
@@ -182,8 +182,8 @@ class CanvasLayer:
         self._show_brush(tool, gesture, size, router.over(self))
 
     def _multiply(self, tool, what, key, factor):
-        """Make a setting of a tool so many times as large, as no edit: nothing in the scene changes. Returns what there is to say
-        about it. what: how to call it if the tool has none."""
+        """Make a setting of a tool so many times as large, which is an edit only if its slider makes one. Returns what there is
+        to say about it. what: how to call it if the tool has none."""
         if key is None:
             return f"{tool.label} has no {what}"
         value = ParamValue(self.session, key)
@@ -191,7 +191,7 @@ class CanvasLayer:
             return f"{tool.label} has no {value.label.lower()} now"
         if value.idle:
             return value.idle
-        self.session.set_param(key, value.get() * factor)
+        value.set(value.get() * factor)
         return f"{value.label} {self._words(tool, key)}"
 
     def _words(self, tool, key):

@@ -46,6 +46,7 @@ _WORDS = (
 # When such a choice means something, and what is said otherwise. It always does for those that are not here
 _WORD_NEEDS = {
     "throw.stream": (lambda session: not session.engine.potential.lattice,
+                     lambda session: "Springs are thrown one blob at a time" if session.engine.potential.near else
                      "These atoms keep their distance and cannot be poured"),
     **dict.fromkeys(("let_go.on", "let_go.rest"),
                     (lambda session: session.controls.grab == "hold", "Only for a hand that holds"))}
@@ -277,6 +278,10 @@ def _choices():
         yield Command(f"potential.{key}", f"Force: {potential.label}", "Force", potential.help,
                       run=lambda s, key=key: s.set_potential(key),
                       active=lambda s, key=key: s.force == key, short=potential.label)
+    for key, kind in registry.LATTICES.items():
+        yield Command(f"lattice.{key}", f"Lattice: {kind.label.lower()}", "Force", kind.help,
+                      run=lambda s, key=key: s.edits.change("lattice", key), active=lambda s, key=key: s.engine.lattice == key,
+                      enabled=lambda s: s.engine.potential.near, refusal="Only with springs", short=kind.label)
     for key, model in registry.GAS_MODELS.items():
         yield Command(f"gas.{key}", f"Gas: {model.label}", "Gas", model.help,
                       run=lambda s, key=key: s.edits.change("gas", key),
@@ -292,9 +297,8 @@ def _choices():
         yield Command(f"shape.{key}", f"Shape: {shape.label.lower()}", "Brush", shape.help,
                       run=lambda s, key=key: setattr(s.controls, "shape", key),
                       active=lambda s, key=key: brush.shape(s).key == key,
-                      enabled=lambda s, key=key: not brush.has_nozzle(s) and (key == "disk" or not brush.no_shape(s)),
-                      refusal=brush.no_shape,
-                      short=shape.label)
+                      enabled=lambda s, key=key: not brush.has_nozzle(s) and (key == "disk" or not brush.no_shape(s, key)),
+                      refusal=lambda s, key=key: brush.no_shape(s, key), short=shape.label)
     for attribute, about, group, words in _WORDS:
         now = _IN_USE.get(attribute, lambda s, a=attribute: getattr(s.controls, a))
         for word, (name, help) in words.items():
@@ -374,7 +378,8 @@ def build() -> Mapping[str, Command]:
                 lambda s: s.sight.zoom_by(ZOOM_STEP, EASE_SECONDS)),
         Command("zoom_out", "Zoom out", "View", "Further away", lambda s: s.sight.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),
         Command("spawn_mode", "Uniform disks", "Brush", "Paint disks that are as dense at the edge as in the middle",
-                **_flip("engine", "uniform_spawn"), enabled=lambda s: brush.shape(s).key == "disk", refusal="Only for disks"),
+                **_flip("engine", "uniform_spawn"), refusal="Only for disks of single particles",
+                enabled=lambda s: brush.shape(s).key == "disk" and not s.engine.potential.near),
         Command("start_turning", "Start turning", "Picture", "The picture turns about its middle, as fast as its own weight asks "
                 "for", **_flip("controls", "start_turning"), enabled=lambda s: s.engine.potential.orbits,
                 refusal="Nothing turns under this force"),

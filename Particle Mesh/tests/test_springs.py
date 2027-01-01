@@ -353,7 +353,8 @@ def test_what_does_not_go_with_springs(make_engine):
         kept.update(engine, float(i))
     assert guard.too_large == "" and kept.energy_text == "not measured with springs" and "%" in kept.momentum_text
     assert session.edits.differs("force") is False
-    assert set(SECTIONS["force"](session)) == {"stiffness", "spring_damping", "spring_reach", "stickiness", "spacing", "friction"}
+    assert set(SECTIONS["force"](session)) == {"stiffness", "spring_damping", "spring_reach", "stickiness", "spacing", "lattice",
+                                               "friction"}
 
 
 def test_the_usual_settings_do_not_tear_a_blob_apart(make_engine):

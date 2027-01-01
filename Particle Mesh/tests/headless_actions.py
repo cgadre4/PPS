@@ -97,7 +97,7 @@ from particle_mesh.ui.menus import EDIT_MENU, MORE_MENU, PICTURE_MENU
 from particle_mesh.ui.router import Tap
 from particle_mesh.ui.screens.gallery import count_choices
 from particle_mesh.ui.session import QUIT_SECONDS
-from particle_mesh.ui.tools import CHARGES, TOOLS
+from particle_mesh.ui.tools import CHARGES, TOOLS, amount_of
 from support import NO_WIDGET, forbid_dialogs, lit_fraction, machine_settings
 
 forbid_dialogs()
@@ -457,7 +457,7 @@ def _reach(name):
         _open(f"unfold {section}", section)
     if tool := _tool_for(name):
         if name == "brush_angle":                       # only for what is not round, which a crystal and a nozzle always are
-            if ENG.potential.lattice:
+            if ENG.potential.lattice and not ENG.potential.near:
                 return None
             press("a shape with an angle", "tool.paint", "shape.line")
             tool = TOOLS["paint"]
@@ -965,12 +965,13 @@ def the_wheel_with_a_key():
     """Density and size of each tool, at the pointer; over a card neither of them, nor does it scroll."""
     for key, tool in TOOLS.items():
         press(f"wheel: {key}", f"tool.{key}")
-        for held, param in ((CTRL, tool.amount), (SHIFT, tool.size)):
+        for held, param in ((CTRL, amount_of(SESSION, tool)), (SHIFT, tool.size)):
             before = param and SESSION.param(param)
             for notches in (-1, 3):
                 step(f"wheel with {held}: {key}", 2, held={held}, cursor=SCENE, wheel=notches)
                 expect(APP.canvas_layer.tag is not None, f"wheel with {held}: {key}: it says nothing")
             hidden = param == "tool_strength" and APP.controls.grab == "hold" and key == "drag"
+            hidden = hidden or param == "spacing" and ENG.live_count > 0
             expect(param is None or hidden or SESSION.param(param) != before, f"wheel with {held}: {key}: {param} stayed")
             if param is not None and not hidden:
                 SESSION.set_param(param, before)

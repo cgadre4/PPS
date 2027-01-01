@@ -130,6 +130,9 @@ class _Sections:
         kinds = [f"potential.{key}" for key in registry.POTENTIALS]
         if self._header("force", "Force", self._chosen(kinds)):
             self.widgets.append(IconTiles("force.kind", self.place.take(64, gap=9), self.parts.options(kinds)))
+            if self.session.engine.potential.near:
+                lattices = self.parts.options(f"lattice.{key}" for key in registry.LATTICES)
+                self.widgets.append(Segmented("force.lattice", self.place.take(T.CTRL_H, gap=8), lattices))
             self._sliders(self.session.engine.potential.all_params)
             self._notes("force")
 
@@ -188,6 +191,9 @@ class _Sections:
                 Text("solver.most", most, self._unless_it_changes("solver", lambda: (
                     f"up to {format_number(engine.capacity())} particles")), "caption", T.TEXT_3, "r"),
                 Segmented("solver.kind", self.place.take(T.CTRL_H, gap=10), self.parts.options(solvers))]
+            if engine.potential.near:
+                self.widgets.append(Text("solver.same", self.place.take(20, gap=6), "Springs are the same with both", "caption",
+                                         T.TEXT_3))
             for kind, title, readout, multipliers in kinds:
                 name, size = self.place.take(20, gap=4).split_left(90)
                 self.widgets += [

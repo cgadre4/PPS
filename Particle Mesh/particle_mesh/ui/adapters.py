@@ -31,11 +31,15 @@ VARIANTS: Mapping[str, Callable[[Session], ParamSpec | None]] = MappingProxyType
 
 def _crystal(session):
     potential = session.engine.potential
+    if potential.near:
+        return "The spacing of the springs says how dense a blob is"
     return f"{potential.label} particles are laid as a crystal, spaced by the atom size" if potential.lattice else ""
 
 
 def _no_spray(session):
     """The rate is that of a held brush, and of a nozzle."""
+    if session.engine.potential.near:
+        return "A held brush adds to the blob at once, wherever it goes"
     controls = session.controls
     once = "Only for a stream" if controls.tool == "throw" and controls.throw == "once" else (
         "Only for a brush that sprays" if controls.tool == "paint" and controls.paint == "stamp" else "")
@@ -43,8 +47,16 @@ def _no_spray(session):
 
 
 def _no_turn(session):
+    if session.engine.potential.near:
+        return "Blobs are laid at rest"
     shape = brush.shape(session)
     return f"A {shape.label.lower()} does not turn" if session.engine.potential.orbits and not shape.turns else ""
+
+
+def _fixed_spacing(session):
+    """It would tear the springs apart that are there, or press them together."""
+    engine = session.engine
+    return "Clear the world to change the spacing" if engine.potential.near and engine.live_count else ""
 
 
 def _without_particles(session):
@@ -54,7 +66,7 @@ def _without_particles(session):
 # Why a parameter does nothing at present. "": it does something. Its slider is grey then and says so
 IDLE: Mapping[str, Callable[[Session], str]] = MappingProxyType({
     "exposure": _without_particles, "contrast": _without_particles, "dot_size": _without_particles,
-    "spawn_density": _crystal, "spawn_rate": _no_spray, "spawn_velocity": _no_turn,
+    "spawn_density": _crystal, "spawn_rate": _no_spray, "spawn_velocity": _no_turn, "spacing": _fixed_spacing,
     "sound_speed": lambda session: "Only with gas pressure" if session.engine.pressure_model == "none" else "",
 })
 

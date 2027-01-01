@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from particle_mesh.number_text import is_number
 from particle_mesh.physics.history import Value
-from particle_mesh.physics.registry import GAS_MODELS
+from particle_mesh.physics.registry import GAS_MODELS, LATTICES
 from particle_mesh.physics.scene_table import COUNTS, SCENES, SceneChoice
 from particle_mesh.render import color_modes
 from particle_mesh.settings import UI_SCALES
@@ -29,7 +29,7 @@ OTHERS = {"gas": "Gas pressure", "even_disks": "Uniform disks", "brush_charge": 
           "grab": "Grab", "let_go": "After release", "start_turning": "Start turning", "color_by": "Colour by",
           "palette": "Colours", "auto_exposure": "Automatic exposure", "fps_cap": "Frame rate cap",
           "ui_scale": "Interface size", "scene_count": "Particles of a scene", "camera": "View", "pins": "Pinned masses",
-          "walls": "Reflecting walls",
+          "walls": "Reflecting walls", "lattice": "Lattice",
           "file": "File"}
 # Those of them that belong to the scene: config.json knows nothing of them
 _OF_THE_SCENE = "camera", "pins", "file"
@@ -95,6 +95,8 @@ class Edits:
             return self._session.settings.param(key).text(value)
         if key == "gas":
             return GAS_MODELS[value].label
+        if key == "lattice":
+            return LATTICES[value].label
         if key == "color_by":
             return color_modes.MODES[value].label if value in color_modes.MODES else "Automatic"
         if key == "pins":
@@ -216,8 +218,9 @@ class Edits:
         session, settings = self._session, self._session.settings
         fresh = {"controls": Controls.from_settings(settings), "view": ViewState.from_settings(settings)}
         values: dict[str, Value] = {key: spec.default for key, spec in settings.params.items()}
+        of_the_engine = {"gas": "none", "lattice": "hexagonal"}         # and no walls, no even disks
         for key, (owner, attribute) in _ATTRIBUTES.items():
-            values[key] = getattr(fresh[owner], attribute) if owner in fresh else {"gas": "none"}.get(key, False)
+            values[key] = getattr(fresh[owner], attribute) if owner in fresh else of_the_engine.get(key, False)
         return values | {"palette": session.palettes.names[fresh["view"].palette]}
 
     def _different(self, keys):
@@ -254,6 +257,7 @@ class Edits:
 # Where the session keeps what is no parameter
 _ATTRIBUTES: Mapping[str, tuple[str, str]] = {
     "gas": ("engine", "pressure_model"), "even_disks": ("engine", "uniform_spawn"), "walls": ("engine", "walls"),
+    "lattice": ("engine", "lattice"),
     "brush_charge": ("controls", "brush_charge"),
     **{key: ("controls", key) for key in ("shape", "paint", "throw", "whirl", "grab", "let_go", "start_turning")},
     "color_by": ("view", "color_by"), "auto_exposure": ("view", "auto_exposure"), "fps_cap": ("controls", "fps_cap"),
@@ -276,7 +280,7 @@ _VALID: Mapping[str, Callable[["Session", object], bool]] = {
 
 # The settings in each section of the inspector
 SECTIONS: Mapping[str, Callable[["Session"], Iterable[str]]] = {
-    "force": lambda session: session.engine.potential.all_params,
+    "force": lambda session: session.engine.potential.all_params + ("lattice",) * session.engine.potential.near,
     "gas": lambda session: ("gas", "sound_speed", "polytropic_gamma"),
     "field": lambda session: ("uniform_gravity_mag", "uniform_gravity_angle"),
     "boundary": lambda session: ("walls", "box_size", "wall_bounce"),
