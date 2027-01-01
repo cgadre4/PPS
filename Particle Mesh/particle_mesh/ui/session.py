@@ -12,6 +12,7 @@ from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.history import History
 from particle_mesh.physics.outcome import NO_FREE_PLACE, NO_FREE_PLACE_FOR_A_BLOB, Outcome
 from particle_mesh.physics.pins import Pin
+from particle_mesh.physics.registry import POTENTIALS
 from particle_mesh.physics.scene_table import SCENES, SceneChoice, count_for, load_scene, refusal
 from particle_mesh.physics.snapshots import snapshot_bytes
 from particle_mesh.physics.solver_switch import no_room
@@ -300,12 +301,19 @@ class Session:
 
     def load_scene(self, key: str, count: int | None = None, seed: int = 0) -> None:
         """Another scene, a key of scene_table.SCENES, with all that belongs to it: force, parameters, gas, colours and view.
-        One edit. count: of particles; default: what the user has chosen, or what suits it. Another seed puts them elsewhere."""
+        One edit. count: of particles; default: what the user has chosen, or what suits it. Another seed puts them elsewhere.
+        The first one with springs comes some frames later."""
         self.finish_change()                    # it may be another solver, which not every scene is for
         engine, spec = self.engine, SCENES[key]
         if reason := refusal(engine.solver, spec):
             self.notices.say(reason, "warning")
-            return
+        elif POTENTIALS[spec.potential].near:
+            self.pending.with_force(spec.potential, lambda: self._load_scene(key, count, seed))
+        else:
+            self._load_scene(key, count, seed)
+
+    def _load_scene(self, key, count, seed):
+        engine, spec = self.engine, SCENES[key]
         self.end_drag()
         self.pictures.drop()
         self.record("scene")

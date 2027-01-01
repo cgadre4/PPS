@@ -170,6 +170,8 @@ class CanvasLayer:
             camera.zoom_around_mouse(x, y, WHEEL_ZOOM_STEP ** state.wheel.plain, EASE_SECONDS)
         for notches, what, key, step in ((state.wheel.ctrl, "density", amount_of(session, tool), AMOUNT_STEP),
                                          (state.wheel.shift, "size", tool.size, SIZE_STEP)):
+            if key == "spacing":                # less of it is denser, by the square
+                step **= -0.5
             if notches:
                 self._said = self._multiply(tool, what, key, step ** notches), state.time + SAID_SECONDS
         session.sight.move(frame.seconds)

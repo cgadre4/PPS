@@ -229,6 +229,19 @@ def test_what_the_solver_can_never_do_is_not_there(interface):
     assert "sound_speed" not in keys and "mesh" not in keys and "solver" in keys
 
 
+def test_the_potential_goes_and_comes_with_the_force(interface):
+    """Springs have none. The switch stayed on its card, or was missing after a start with springs."""
+    ui = interface()
+
+    def there():
+        return any(widget.key == "view" for panel in follow(ui) for widget in panel.widgets)
+    assert there()
+    ui.session.engine.set_potential("springs")
+    assert not there()
+    ui.session.engine.set_potential("gravity")
+    assert there()
+
+
 # ---- where the cards are
 
 def _cut(panel, scale):

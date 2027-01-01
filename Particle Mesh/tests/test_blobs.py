@@ -334,7 +334,7 @@ def test_the_spacing_is_for_an_empty_world(hand):
     session.clear()
     h.hook.wheel = type(h.hook.wheel)(0.0, 1.0)
     h.frame({CTRL})
-    assert engine.spacing == pytest.approx(12.0 * 1.3) and canvas.tag[0].startswith("Spacing 15.6 units")
+    assert engine.spacing == pytest.approx(12.0 / 1.3 ** 0.5) and canvas.tag[0].startswith("Spacing 10.5 units")
     session.undo()
     assert engine.spacing == 12.0 and engine.num_active == 0
     session.undo()

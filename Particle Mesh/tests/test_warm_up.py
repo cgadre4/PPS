@@ -160,13 +160,15 @@ def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
     assert compiled() == done
 
 
+@pytest.mark.parametrize("scene", [False, True])
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
-def test_springs_are_compiled_when_they_are_chosen(make_machine_engine, compiled, solver):
-    """A part per frame, while the scene goes on and a message says so. The start does it if it is with springs."""
+def test_springs_are_compiled_when_they_are_chosen(make_machine_engine, compiled, solver, scene):
+    """A part per frame, while the scene goes on and a message says so, also for the scene that has them. The start does it if it
+    is with springs."""
     eng = make_machine_engine(2000, solver)
-    session, kernels = make_session(eng), taichi_kernels()
+    session, kernels = make_session(eng, palettes=Palettes(eng.device)), taichi_kernels()
     expected = {(kernels[name], templates) for name, all_of_them in NEAR_KERNELS.items() for templates in all_of_them}
-    session.set_potential("springs")
+    session.load_scene("springs") if scene else session.set_potential("springs")
     texts = [notice.text for notice in session.notices.showing]
     assert eng.potential_type == "gravity" and "Getting ready: springs" in texts
     sizes = []
@@ -176,6 +178,7 @@ def test_springs_are_compiled_when_they_are_chosen(make_machine_engine, compiled
         assert len(sizes) < 20
     assert sizes[:5] == [0, 1, 2, 3, 4] and expected <= compiled()
     assert "Getting ready: springs" not in [notice.text for notice in session.notices.showing]
+    assert eng.scene.key == ("springs" if scene else "rectangle")
     taichi_launch._COMPILED.clear()
     other = make_machine_engine(0, solver)
     other.set_potential("springs")

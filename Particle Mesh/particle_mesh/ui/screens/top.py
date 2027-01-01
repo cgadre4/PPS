@@ -64,5 +64,5 @@ def view_card(parts: Parts, places: Places) -> Panel:
         panel.place(places.top_right(row.x + 7))
         return widgets
 
-    return Panel("view", places.top_right(BAR), build=build, structure=lambda: parts.session.engine.solver.key,
+    return Panel("view", places.top_right(BAR), build=build, structure=lambda: parts.session.engine.shows_field,
                  color=parts.color)
