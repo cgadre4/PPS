@@ -16,7 +16,7 @@ import pytest
 PM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG_DIR = os.path.join(PM_DIR, "particle_mesh")
 # Lowest first. __main__ only starts the app
-LAYERS = ("geometry", "monitor", "number_text", "params", "settings",
+LAYERS = ("geometry", "monitor", "number_text", "params", "config_values", "settings",
           "view_state", "runtime", "kernels", "physics", "render", "ui", "app",
           "__main__")
 

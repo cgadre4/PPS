@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from particle_mesh.physics import step_guard
-from particle_mesh.physics.conservation import measure
+from particle_mesh.physics.measurement import measure
 from particle_mesh.physics.pins import Pin
 from particle_mesh.physics.scene_table import SCENES, SceneChoice, load_scene, suggested_count
 from particle_mesh.physics.step_guard import EVERY, MOST_OF_AN_ATOM, MOST_TURN, TOO_LARGE, StepGuard

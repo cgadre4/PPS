@@ -7,8 +7,8 @@ import pytest
 import torch
 
 from particle_mesh.kernels.interface import ALIVE_MIN
-from particle_mesh.physics import orbits, scene_builders
-from particle_mesh.physics.conservation import measure
+from particle_mesh.physics import bound_scenes, orbits, scene_builders
+from particle_mesh.physics.measurement import measure
 from particle_mesh.physics.registry import FINE_ATOMS, GAS_MODELS, POTENTIALS
 from particle_mesh.physics.scene_table import (
     COUNTS,
@@ -352,5 +352,5 @@ def test_the_same_choice_gives_the_same_scene():
 
 def test_the_builders_have_no_loop_over_particles():
     """And ask the device for nothing: .item(), .tolist() and float() of a tensor wait for it."""
-    source = inspect.getsource(scene_builders)
+    source = inspect.getsource(scene_builders) + inspect.getsource(bound_scenes)
     assert ".item()" not in source and ".tolist()" not in source and ".cpu()" not in source

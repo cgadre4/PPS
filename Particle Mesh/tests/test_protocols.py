@@ -86,7 +86,8 @@ def _reads(tree):
 def test_the_views_read_only_what_a_field_solver_promises():
     promised, read = _values(FieldSolver) | set(_methods(FieldSolver)), set()
     for module, path in MODULES:
-        if module.startswith(("particle_mesh.render", "particle_mesh.ui")) or module == "particle_mesh.physics.conservation":
+        if module.startswith(("particle_mesh.render", "particle_mesh.ui", "particle_mesh.physics.conservation",
+                              "particle_mesh.physics.measurement")):
             with open(path, encoding="utf-8") as file:
                 tree = ast.parse(file.read())
             for line, name in _reads(tree):

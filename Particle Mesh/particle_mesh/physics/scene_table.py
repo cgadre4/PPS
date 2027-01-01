@@ -1,6 +1,7 @@
 """
 The scenes on offer, as a table: what each is called, the force, the parameters and the gas that it needs, how many
-particles suit it and how it is best looked at. A new scene is a row here and a builder in scene_builders.
+particles suit it and how it is best looked at. A new scene is a row here and a builder in scene_builders or
+bound_scenes.
 """
 import math
 from collections.abc import Callable, Mapping
@@ -10,6 +11,8 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import torch
 
+from particle_mesh.kernels.interface import ROW_HEIGHT
+from particle_mesh.physics import bound_scenes
 from particle_mesh.physics import scene_builders as builders
 from particle_mesh.physics.outcome import Outcome, full
 from particle_mesh.physics.registry import CALM_COUNT, FINE_ATOMS, calmer
@@ -88,7 +91,7 @@ def _atoms_for(cell):
 
 
 # The area of these crystals. Larger atoms are fewer, so it is always the same
-CRYSTAL_AREA = CRYSTAL * (40.0 * LJ_DISTANCE) ** 2 * builders.ROW_HEIGHT
+CRYSTAL_AREA = CRYSTAL * (40.0 * LJ_DISTANCE) ** 2 * ROW_HEIGHT
 
 
 SCENES: Mapping[str, SceneSpec] = MappingProxyType({spec.key: spec for spec in (
@@ -110,15 +113,16 @@ SCENES: Mapping[str, SceneSpec] = MappingProxyType({spec.key: spec for spec in (
     SceneSpec("plasma", "Hot plasma", "Streams of both charges pass through each other and bunch up", "arrows",
               builders.plasma, potential="coulomb", params=_by_count(coulomb=4e6), color_by="charge"),
     SceneSpec("crystal", "Crystal and droplet", "A droplet of atoms hits a crystal at rest. A coarse mesh heats it", "lj",
-              builders.crystal, potential="lennard_jones", params=_atoms, counts=(CRYSTAL, CRYSTAL),
+              bound_scenes.crystal, potential="lennard_jones", params=_atoms, counts=(CRYSTAL, CRYSTAL),
               nbody_count=CRYSTAL, suits=_atoms_for, span=2.0, color_by="speed",
-              takes=lambda width, height, world: builders.crystal_extent(CRYSTAL_AREA)),
+              takes=lambda width, height, world: bound_scenes.crystal_extent(CRYSTAL_AREA)),
     SceneSpec("melt", "Melting block", "One end of a crystal is hot and boils away. A coarse mesh heats all of it", "repel",
-              builders.melt, potential="lennard_jones", params=_atoms, counts=(CRYSTAL, CRYSTAL),
+              bound_scenes.melt, potential="lennard_jones", params=_atoms, counts=(CRYSTAL, CRYSTAL),
               nbody_count=CRYSTAL, suits=_atoms_for, span=2.0, color_by="speed",
-              takes=lambda width, height, world: builders.melt_extent(CRYSTAL_AREA)),
-    SceneSpec("springs", "Spring blobs", "Two turning blobs circle each other and fold themselves up", "spring", builders.springs,
-              potential="harmonic", params=_by_count({"spring_k": 3.0, "gravity_range": 1500.0}), palette="Aurora"),
+              takes=lambda width, height, world: bound_scenes.melt_extent(CRYSTAL_AREA)),
+    SceneSpec("springs", "Spring blobs", "Two turning blobs circle each other and fold themselves up", "spring",
+              bound_scenes.springs, potential="harmonic", params=_by_count({"spring_k": 3.0, "gravity_range": 1500.0}),
+              palette="Aurora"),
     SceneSpec("rain", "Gas under gravity", "A jet of gas falls on a star and splashes", "throw", builders.rain,
               params=_balanced(builders.STAR_SOUND, 2.0 * GRAVITY, polytropic_gamma=2.0),
               gas="polytropic", counts=(4_000_000, 100_000_000), nbody_count=None, span=2.6,

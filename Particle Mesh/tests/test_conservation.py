@@ -7,8 +7,9 @@ import pytest
 import torch
 
 from particle_mesh.kernels.interface import NO_FORCE, Push, ToolForce
-from particle_mesh.physics import conservation
-from particle_mesh.physics.conservation import INTERVAL, SETTLING_STEPS, Conservation, measure, stride_for, with_torch
+from particle_mesh.physics import conservation, measurement
+from particle_mesh.physics.conservation import INTERVAL, SETTLING_STEPS, Conservation
+from particle_mesh.physics.measurement import measure, stride_for, with_torch
 from particle_mesh.physics.pins import Pin
 from particle_mesh.physics.registry import POTENTIALS
 from support import CS, DEVICE, WORLD_H, WORLD_W, add_disk, let_it_arrive
@@ -176,8 +177,8 @@ def test_the_noise_of_a_sample(make_engine, solver):
 
 def test_a_large_scene_is_only_sampled(make_engine, monkeypatch):
     """Every particle of 100 million would take the GPU an eighth of a second."""
-    monkeypatch.setattr(conservation, "SAMPLED_FROM", 1000)
-    monkeypatch.setattr(conservation, "SAMPLED_BY_TORCH", 1000)
+    monkeypatch.setattr(measurement, "SAMPLED_FROM", 1000)
+    monkeypatch.setattr(measurement, "SAMPLED_BY_TORCH", 1000)
     engine, watch, looked = make_engine(4500), Conservation(), []
     kernel = engine.solver.measure
     monkeypatch.setattr(engine.solver, "measure", lambda *args: looked.append(args[-1]) or kernel(*args))
@@ -192,7 +193,7 @@ def test_a_large_scene_is_only_sampled(make_engine, monkeypatch):
 
 def test_a_scene_that_is_cleared_while_it_is_prepared(make_engine):
     engine = make_engine(1000)
-    parts = conservation.warm_up(engine)
+    parts = measurement.warm_up(engine)
     next(parts)
     next(parts)
     engine.clear()
@@ -252,7 +253,7 @@ def test_the_comparison(run):
 def test_it_measures_twice_a_second_and_not_while_nothing_moves(run, monkeypatch):
     run.settle_down()
     measured = []
-    monkeypatch.setattr(conservation, "_Measurement", lambda *a: measured.append(a) or pytest.fail("not now"))
+    monkeypatch.setattr(conservation, "Measurement", lambda *a: measured.append(a) or pytest.fail("not now"))
     run.watch._measured = run.now + 0.01        # less than INTERVAL ago from here on
     run(4)
     for _ in range(100):                        # paused
@@ -418,7 +419,7 @@ def test_an_update_never_waits(run, monkeypatch):
 
 def test_the_pairs_are_summed_in_several_frames(make_engine, monkeypatch):
     """A million of them, and the particles move on meanwhile: the sum is that of the first frame."""
-    monkeypatch.setattr(conservation, "PAIRS_PER_UPDATE", 100_000)
+    monkeypatch.setattr(measurement, "PAIRS_PER_UPDATE", 100_000)
     engine, watch = make_engine(1000, "nbody"), Conservation()
     engine.set_param("gravity", 100.0)
     for i in range(SETTLING_STEPS + 1):

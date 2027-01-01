@@ -195,5 +195,5 @@ class FusedKernels(ParticleKernels, Protocol):
         Sums over every stride-th live particle at the moment that phi_pad belongs to: before the last step, which was `push`,
         with half of its kick. (7,) float64 on the device: momentum along x and y, angular momentum about middle, speed, kinetic
         and potential energy, and the square of a particle's energy. own: what a unit charge has of its own field. The
-        particles are not touched. In physics.conservation is the same with torch.
+        particles are not touched. In physics.measurement is the same with torch.
         """
