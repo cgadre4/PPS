@@ -114,7 +114,7 @@ def test_a_broken_file_says_why(tmp_path):
 
 def placement(**changes):
     values = {"centre": (WORLD_W / 2, WORLD_H / 2), "size": (400, 200), "zoom": 1.0, "density": 0.5,
-              "world": (WORLD_W, WORLD_H), "seed": 1}
+              "bounds": (0.0, 0.0, WORLD_W, WORLD_H), "seed": 1}
     return Placement(**{**values, **changes})
 
 
@@ -134,6 +134,17 @@ def test_only_what_is_on_the_mesh():
     assert points.min() >= 0.0 and points[:, 0].max() < 200.5 and points[:, 1].max() < WORLD_H
     assert points[:, 1].min() == pytest.approx(WORLD_H - 100.0, abs=1.0)
     assert points_of(picture(), placement(centre=(-1e5, 0.0))).shape == (0, 2)
+
+
+def test_only_what_is_within_the_walls():
+    left, bottom, right, top = bounds = WORLD_W / 2 - 50.0, WORLD_H / 2 - 20.0, WORLD_W / 2 + 60.0, WORLD_H / 2 + 30.0
+    points = points_of(picture(), placement(bounds=bounds, density=2.0))
+    assert len(points) == pytest.approx(110 * 50 * 2, rel=0.01)
+    assert (points >= (left, bottom)).all() and (points < (right, top)).all()
+    lattice = Lattice(WORLD_W, WORLD_H, 10.0)
+    x, y = lattice.middles(points_of(picture(), placement(bounds=bounds, lattice=lattice)).T)
+    assert len(x) == pytest.approx(110 * 50 / (math.sqrt(0.75) * 10.0 ** 2), rel=0.15)
+    assert x.min() >= left and x.max() < right and y.min() >= bottom and y.max() < top
 
 
 def test_more_where_it_is_brighter_and_any_part_shows_all_of_it():

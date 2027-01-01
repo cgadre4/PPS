@@ -5,7 +5,8 @@ without a wait for the GPU.
 
 Forces that are divided by the crowding, or that a gas, friction or a uniform field add to, have no energy that stays the
 same: then only what is still conserved is compared, and Conservation.text says why. A pinned mass takes up momentum and has
-half of the energy that it shares with the others, and a tool pushes from outside: with them nothing is compared.
+half of the energy that it shares with the others, and a tool pushes from outside: with them nothing is compared. Walls take
+up momentum, and energy, too, if they do not throw everything back as fast as it came.
 """
 import math
 from typing import NamedTuple
@@ -149,7 +150,8 @@ def _scene_of(engine):
     """Everything that enters the energy but the particles. Not num_active, which a sort lowers when it drops those that
     have left, nor sim_time."""
     return (engine.scene_version, engine.potential_type, engine.force_params, engine.pressure, engine.uniform_acceleration,
-            engine.friction, engine.grid_version, engine.pins.items, engine.tool_force is NO_FORCE)
+            engine.friction, engine.grid_version, engine.pins.items, engine.tool_force is NO_FORCE,
+            engine.box.side, engine.wall_bounce)
 
 
 def _pushed_by(engine):
@@ -163,6 +165,9 @@ def _reasons(engine):
     uniform = ["uniform field"] * any(engine.uniform_acceleration)
     gas = ["gas"] * (engine.pressure.active and engine.has_gas)
 
+    walls = ["walls"] * (engine.box.side > 0.0)
+
     def sentence(those):
-        return f"{' and '.join(those)} change{'s' * (len(those) == 1)} it" if those else ""
-    return sentence(friction + gas + uniform), sentence(friction + uniform)
+        alone = len(those) == 1 and those != ["walls"]
+        return f"{' and '.join(those)} change{'s' * alone} it" if those else ""
+    return sentence(friction + gas + uniform + walls * (engine.wall_bounce < 1.0)), sentence(friction + uniform + walls)

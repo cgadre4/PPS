@@ -417,6 +417,23 @@ class Scene:
         self.eng.tool_force = FORCE_TOOLS["stir"].make(*self.centre, 300.0, (100.0, 0.0), 1.0, speed)
         self.step()
 
+    def draw_with_walls(self):
+        """They come in, to another place in every frame, and the matter is looked for again and again."""
+        self.eng.walls = True
+        self.eng.set_param("box_size", 3000.0 - self.eng.step_count % 50)
+        for _ in range(3):
+            self.step()
+            self.eng.box._rests = True
+        self.draw()
+
+    def paint_with_walls_and_a_gas(self):
+        """Across a wall, while they move."""
+        self.eng.walls = True
+        self.eng.set_pressure_model("isothermal")
+        self.eng.set_param("box_size", 3000.0 - self.eng.step_count % 50)
+        add_disk(self.eng, *self.eng.particles.bounds[:2], 200.0, count=2000, vel_mult=1.0)
+        self.step()
+
     def paint_over_the_edge(self):
         add_disk(self.eng, 10.0, self.centre[1], 200.0, count=2000, vel_mult=1.0)
         self.step()
@@ -451,7 +468,8 @@ class Scene:
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",
                                     "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge",
                                     "stir", "throw", "pour", "save_the_scene",
-                                    "look_at_pins", "drag_a_mass", "follow_what_is_conserved"])
+                                    "look_at_pins", "drag_a_mass", "follow_what_is_conserved",
+                                    "draw_with_walls", "paint_with_walls_and_a_gas"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 

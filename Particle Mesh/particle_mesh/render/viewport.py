@@ -11,23 +11,24 @@ from particle_mesh.render.colormap import ALPHA
 from particle_mesh.view_state import ViewWindow
 
 EDGE = ALPHA + (0x5C << 16 | 0x50 << 8 | 0x4A)      # the outline of the mesh: a dark bluish grey
+WALL = ALPHA + (0xD2 << 16 | 0xBE << 8 | 0xAA)      # of the box that throws particles back: a light one
 
 
-def cells_on_mesh(window: ViewWindow, universe_w: float, universe_h: float) -> tuple[slice, slice]:
-    """The render cells, along x and along y, whose centres lie on the mesh. Both are empty if none does."""
-    def along(start, cells, size):
-        first = math.ceil(-start * window.scale - 0.5)
-        end = math.ceil((size - start) * window.scale - 0.5)
+def cells_within(window: ViewWindow, left: float, bottom: float, right: float, top: float) -> tuple[slice, slice]:
+    """The render cells, along x and along y, whose centres lie in this part of the world. Both are empty if none does."""
+    def along(start, cells, low, high):
+        first = math.ceil((low - start) * window.scale - 0.5)
+        end = math.ceil((high - start) * window.scale - 0.5)
         return slice(min(max(first, 0), cells), min(max(end, 0), cells))
-    x, y = along(window.cam_x, window.width, universe_w), along(window.cam_y, window.height, universe_h)
+    x, y = along(window.cam_x, window.width, left, right), along(window.cam_y, window.height, bottom, top)
     return (x, y) if x.stop > x.start and y.stop > y.start else (slice(0, 0), slice(0, 0))
 
 
-def draw_mesh_edge(image: torch.Tensor, window: ViewWindow, universe_w: float, universe_h: float, width: int,
-                   color: int = EDGE) -> None:
-    """A faint line around the mesh where its edge is in view, `width` render cells wide and outside of it. image: packed
-    colours, [x, y], or numbers like `color`."""
-    x, y = cells_on_mesh(window, universe_w, universe_h)
+def draw_outline(image: torch.Tensor, window: ViewWindow, box: tuple[float, float, float, float], width: int,
+                 color: int = EDGE) -> None:
+    """A line around a part of the world (left, bottom, right, top) where its edge is in view, `width` render cells wide and
+    outside of it. image: packed colours, [x, y], or numbers like `color`."""
+    x, y = cells_within(window, *box)
     if x.start == x.stop:
         return
     along_x = slice(max(x.start - width, 0), x.stop + width)

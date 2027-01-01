@@ -276,6 +276,7 @@ CHANGES = {
     "friction": lambda e, w: e.set_param("friction", 0.1),
     "uniform field": lambda e, w: e.set_param("uniform_gravity_mag", 10.0),
     "cells": lambda e, w: e.set_physics_multiplier(2),
+    "walls": lambda e, w: (e.set_param("box_size", 8192.0), setattr(e, "walls", True)),
 }
 
 
@@ -290,7 +291,13 @@ def test_changes_on_purpose_start_it_again(run, change):
     run(2 * round(INTERVAL / 0.1) + 2)
     assert run.watch._baseline not in (None, before)
     drift = run.watch.drift
-    if change in ("gas", "friction", "uniform field"):
+    if change == "walls":           # they throw everything back as fast as it came
+        assert abs(drift.energy) < 2.0 and drift.momentum is None and run.watch.momentum_text == "walls change it"
+        run.engine.set_param("wall_bounce", 0.5)
+        run.engine.set_param("friction", 0.1)
+        run.settle_down()
+        assert run.watch.energy_text == run.watch.momentum_text == "friction and walls change it"
+    elif change in ("gas", "friction", "uniform field"):
         assert drift.energy is None and run.watch.energy_text == f"{change} changes it"
         assert run.watch.momentum_text == (f"{drift.momentum:.2f} %" if change == "gas" else f"{change} changes it")
         assert (drift.momentum is None) == (change != "gas")

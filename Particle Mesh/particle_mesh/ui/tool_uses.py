@@ -10,7 +10,7 @@ import numpy as np
 from particle_mesh.kernels.interface import NO_FORCE
 from particle_mesh.physics.emitters import Stream, Throw
 from particle_mesh.physics.force_tools import FORCE_TOOLS
-from particle_mesh.physics.outcome import OUTSIDE, Outcome, full
+from particle_mesh.physics.outcome import OUTSIDE, OUTSIDE_THE_BOX, Outcome, full
 from particle_mesh.physics.strokes import Stroke, pour
 from particle_mesh.render.pins import mark_radius
 from particle_mesh.ui import brush, readouts
@@ -141,7 +141,7 @@ class PictureUse:
             session.notices.say(full(engine.num_active, engine.capacity()), "warning")
         else:
             pictures.place(Placement((spot.x, spot.y), readouts.picture_size(session), session.camera.zoom,
-                                     session.param("spawn_density"), (engine.universe_w, engine.universe_h),
+                                     session.param("spawn_density"), engine.particles.bounds,
                                      int(np.random.randint(1 << 31)), session.controls.start_turning,
                                      engine.editor.new_lattice() if engine.potential.lattice else None), session.notices)
 
@@ -269,7 +269,7 @@ class ThrowUse:
         outcome = pour(session.engine, stream, self.aim, session.step_dt, controls.brush_charge)
         session.conservation.edited()
         session.tell(outcome)
-        self._dry = outcome.reason not in ("", OUTSIDE)         # the world is full: it begins again with another press
+        self._dry = outcome.reason not in ("", OUTSIDE, OUTSIDE_THE_BOX)         # full: it begins again with another press
 
 
 class PinUse:

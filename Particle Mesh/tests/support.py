@@ -19,7 +19,7 @@ import torch
 from particle_mesh.physics import spawner
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.orbits import Disk
-from particle_mesh.physics.outcome import OUTSIDE, Outcome, full
+from particle_mesh.physics.outcome import Outcome, full, outside
 from particle_mesh.physics.registry import POTENTIALS, ForceParams
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.settings import PROFILE_ENV, load_settings
@@ -104,7 +104,7 @@ def add_disk(engine, x, y, radius, count=5000, vel_mult=0.0, charge="+") -> Outc
     """
     count, editor = int(count), engine.editor
     if not engine.particles.reaches_inside(x, y, radius):
-        return Outcome(count, 0, OUTSIDE)
+        return Outcome(count, 0, outside(engine.particles.box))
     if engine.potential.lattice:
         lattice = spawner.Lattice(engine.universe_w, engine.universe_h, editor.crystal_spacing)
         return editor.add_places(lattice, lattice.take(x, y, radius), vel_mult, charge)

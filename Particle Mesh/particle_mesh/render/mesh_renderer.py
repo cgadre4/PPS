@@ -24,12 +24,12 @@ from particle_mesh.render.pins import PinMarks
 from particle_mesh.render.potential import BLACK, PotentialPicture
 from particle_mesh.render.screenshot import Shot, Wanted, screen
 from particle_mesh.render.ui_tiles import UiTiles
-from particle_mesh.render.viewport import EDGE, build_view_grid, cells_on_mesh, draw_mesh_edge, sample_view
+from particle_mesh.render.viewport import EDGE, WALL, build_view_grid, cells_within, draw_outline, sample_view
 from particle_mesh.runtime.device import const_tensor
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewState, ViewWindow
 
-EDGE_WIDTH = 2          # screen pixels of the outline of the mesh, on a screen of 2160 lines
+EDGE_WIDTH = 2          # screen pixels of the outline of the mesh or of the walls, on a screen of 2160 lines
 # Of particles that repel each other: the standard deviation of a dot relative to sigma, in scenes of at most so many
 ATOM, FEW_ATOMS = 0.15, 100_000
 
@@ -115,7 +115,7 @@ class MeshRenderer:
         in between."""
         self._presenter.warm_up(engine.device)
         blank = torch.zeros((8, 8), dtype=torch.int32, device=engine.device)
-        blank[:1] = EDGE                    # as draw_mesh_edge does
+        blank[:1] = EDGE                    # as draw_outline does
         if self._glass is not None:
             for image in blank, Indexed(blank, blank[0]):
                 Glass(ViewSpec(8, 8)).picture(image, None)
@@ -181,6 +181,8 @@ class MeshRenderer:
             image = Indexed(torch.zeros(size, dtype=torch.int32, device=device), black, compact=compact(black))
         else:
             image = torch.full(size, ALPHA, dtype=torch.int32, device=device)
+        if engine.particles.box:
+            image = self._outlined(image, engine, camera)
         self._show(canvas, image, lambda: self._lines(engine, self.window(camera)), ui)
 
     def take_shot(self, panels: bool, then: Callable[[Shot], None]) -> None:
@@ -217,11 +219,19 @@ class MeshRenderer:
             picture, self.scale = self._density_image(counts, engine, camera, color_map, view), self._density.scale
         fits = picture.compact is not None or len(picture.colors) <= MAX_COLORS and self.picture.height % 2 == 0
         numbers = self._numbers and fits
-        image = picture.index if numbers else picture.image()
+        return self._outlined(picture if numbers else picture.image(), engine, camera)
+
+    def _outlined(self, picture, engine, camera):
+        """The same with the walls, and with where they are going if they are on their way. Without walls: with the edge of the
+        mesh. picture: packed colours, or an Indexed."""
+        box, goal, numbers = engine.particles.box, engine.box.goal(engine), isinstance(picture, Indexed)
+        image, color = picture.index if numbers else picture, WALL if box else EDGE
+        mark, window = picture.mark if numbers else color, self.window(camera)
         width = max(round(EDGE_WIDTH * self.picture.screen_h / 2160 / self.picture.cell), 1)
-        draw_mesh_edge(image, self.window(camera), engine.universe_w, engine.universe_h, width,
-                       picture.mark if numbers else EDGE)
-        return picture._replace(marks=const_tensor((EDGE,), engine.device, torch.int32)) if numbers else image
+        draw_outline(image, window, box or (0.0, 0.0, *engine.particles.size), width, mark)
+        if box and 0.0 < goal < engine.box.side:
+            draw_outline(image, window, engine.box.edges(engine, goal), max(width // 2, 1), mark)
+        return picture._replace(marks=const_tensor((color,), engine.device, torch.int32)) if numbers else image
 
     def _density_image(self, counts, engine, camera, color_map, view):
         """The particles in colour. Overwrites counts; None: they are counted here."""
@@ -255,7 +265,7 @@ class MeshRenderer:
         solver = engine.field
         phi = sample_view(solver.phi_scaled, self._view_grid_for(camera, engine))
         phi.mul_(solver.phi_unit * solver.strength)
-        x, y = cells_on_mesh(self.window(camera), engine.universe_w, engine.universe_h)
+        x, y = cells_within(self.window(camera), 0.0, 0.0, engine.universe_w, engine.universe_h)
         # Coloured through the transposed view, so the packed image comes out in GGUI's [x, y] layout
         inside = self._potential.draw(phi[y, x].t(), color_map, engine.potential.signed, view.auto_exposure,
                                       engine.scene_version, self.picture.cell)

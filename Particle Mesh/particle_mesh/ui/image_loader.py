@@ -39,7 +39,7 @@ class Placement(NamedTuple):
     size: tuple[int, int]           # width and height in screen pixels
     zoom: float
     density: float                  # particles per screen pixel where the picture is white
-    world: tuple[float, float]      # width and height
+    bounds: tuple[float, float, float, float]       # where particles may be: ParticleStore.bounds
     seed: int
     turning: bool = False           # it gets orbit speeds about its centre, if the potential has orbits
     lattice: Lattice | None = None  # for atoms, which must not lie on each other: they take places of it, whatever the density
@@ -170,7 +170,8 @@ def places_of(image: SourceImage, placement: Placement) -> np.ndarray:
     lattice = placement.lattice
     width, height = (side / placement.zoom for side in placement.size)
     left, top = placement.centre[0] - width / 2, placement.centre[1] + height / 2
-    sites = lattice.within(left, top - height, left + width, top)
+    low_x, low_y, high_x, high_y = placement.bounds
+    sites = lattice.within(max(left, low_x), max(top - height, low_y), min(left + width, high_x), min(top, high_y))
     # About one pixel for each place, or fine lines would come and go
     columns, rows = (max(1, min(round(side / lattice.spacing), LONGEST)) for side in (width, height))
     whole, brightness = image.brightness.shape[::-1], np.empty((rows, columns), np.float32)
@@ -186,15 +187,16 @@ def places_of(image: SourceImage, placement: Placement) -> np.ndarray:
 def points_of(image: SourceImage, placement: Placement, wanted: Callable[[], bool] = lambda: True) -> np.ndarray:
     """
     The particles that a picture stands for: at random, `density` per screen pixel on average where it is white and fewer
-    where it is darker. Only those on the mesh. They are in random order, so that any first part of them shows the whole
+    where it is darker. Only those within the bounds. They are in random order, so that any first part of them shows the whole
     picture. (n, 2) float32 world positions. wanted: asked again and again; once it says no, there are none.
     """
     if placement.lattice:
         return places_of(image, placement)
-    (columns, rows), pixel, world = placement.size, 1.0 / placement.zoom, placement.world
+    (columns, rows), pixel = placement.size, 1.0 / placement.zoom
+    low, high = placement.bounds[:2], placement.bounds[2:]
     left, top = placement.centre[0] - columns / 2 * pixel, placement.centre[1] + rows / 2 * pixel
     x, y = left + (np.arange(columns) + 0.5) * pixel, top - (np.arange(rows) + 0.5) * pixel
-    on_mesh, most = (x >= 0.0) & (x < world[0]), np.subtract(world, 0.001, dtype=np.float32)
+    within, most = (x >= low[0]) & (x < high[0]), np.subtract(high, 0.001, dtype=np.float32)
     random, parts = np.random.default_rng(placement.seed), [np.empty((0, 2), np.float32)]
     whole = image.brightness.shape[::-1]
     for first, brightness in _bands(lambda y0, y1: Image.fromarray(image.brightness[y0:y1]), *whole, columns, rows):
@@ -202,9 +204,9 @@ def points_of(image: SourceImage, placement: Placement, wanted: Callable[[], boo
             return parts[0]
         # The resampling overshoots at sharp edges
         amount = np.clip(brightness, 0.0, 1.0) * np.float32(placement.density)
-        amount *= on_mesh
+        amount *= within
         below = y[first:first + BAND]
-        amount[(below < 0.0) | (below >= world[1])] = 0.0
+        amount[(below < low[1]) | (below >= high[1])] = 0.0
         # 2.3 particles per pixel are 2, and in three out of ten pixels a third one
         amount += random.random(amount.shape, np.float32)
         counts = amount.astype(np.int32).ravel()
@@ -213,7 +215,7 @@ def points_of(image: SourceImage, placement: Placement, wanted: Callable[[], boo
         points = np.empty((len(row), 2), np.float32)
         points[:, 0] = left + (column + random.random(len(row))) * pixel
         points[:, 1] = top - (first + row + random.random(len(row))) * pixel
-        parts.append(np.clip(points, 0.0, most, out=points))
+        parts.append(np.clip(points, np.float32(low), most, out=points))
     points = np.concatenate(parts)
     # NumPy sorts numbers of 16 bits by counting them, which is much quicker than shuffling the points
     order = np.argsort(random.integers(0, 1 << 16, len(points), np.uint16), kind="stable")

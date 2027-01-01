@@ -106,7 +106,7 @@ class Lattice:
 def lattice_places(lattice: Lattice, sites: np.ndarray, particles: ParticleStore, kernels: ParticleKernels,
                    jitter: float = LATTICE_JITTER) -> tuple[torch.Tensor, torch.Tensor]:
     """The (n, 2) positions of the sites that Lattice.take returned, slightly displaced at random, and a bool mask of
-    those where there is room. One pass over the particles, and no wait."""
+    those where there is room, and which are within the walls. One pass over the particles, and no wait."""
     device = particles.device
     host = host_buffer(sites.shape, torch.int64)
     host.copy_(torch.from_numpy(sites))
@@ -115,7 +115,8 @@ def lattice_places(lattice: Lattice, sites: np.ndarray, particles: ParticleStore
     pos = (pos + (torch.rand((sites.shape[1], 2), device=device) * 2.0 - 1.0) * jitter) * lattice.spacing
     occupied = torch.zeros((lattice.rows, lattice.columns), dtype=torch.int32, device=device)
     kernels.mark_occupied(particles.pos, particles.num_active, lattice.spacing, OCCUPIED_REACH * lattice.spacing, occupied)
-    return pos, occupied[row, column] == 0
+    free = occupied[row, column] == 0
+    return pos, free if particles.box is None else free & particles.inside(pos)
 
 
 def thermal_velocities(count: int, rms_speed: float, device: torch.device) -> torch.Tensor:

@@ -7,7 +7,7 @@ from particle_mesh.physics import spawner
 from particle_mesh.physics.emitters import SHAPES, Shape, Stream
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.orbits import StrokeOrbits
-from particle_mesh.physics.outcome import OUTSIDE, Outcome, full
+from particle_mesh.physics.outcome import Outcome, full, outside
 
 # A click adds one disk. Only when the button has been held for this many seconds, or the brush has moved by this part of
 # its radius, does it begin to spray
@@ -29,7 +29,7 @@ def pour(engine: SimulationEngine, stream: Stream, mouth: tuple[float, float], s
         return Outcome(0, 0)
     reach = stream.radius + 1.5 * stream.speed * seconds
     if not engine.particles.reaches_inside(*mouth, reach):
-        return Outcome(len(pos), 0, OUTSIDE)
+        return Outcome(len(pos), 0, outside(engine.particles.box))
     asked = len(pos)
     room = engine.editor.free_slots(asked)
     if room == 0:
@@ -98,7 +98,7 @@ class Stroke:
         """`count` particles, or the crystal's places, along the way to (x, y)."""
         engine, reaches = self.engine, self.engine.particles.reaches_inside
         if not (reaches(x, y, self.radius) or reaches(*self._at, self.radius)):
-            return Outcome(count, 0, OUTSIDE if count else "")
+            return Outcome(count, 0, outside(engine.particles.box) if count else "")
         if engine.potential.lattice:
             return self._add_places(x, y)
         if count == 0:
@@ -108,7 +108,7 @@ class Stroke:
             return Outcome(count, 0, full(engine.num_active, engine.capacity()))
         centres = spawner.along(self._at, (x, y), room, engine.device)
         pos = centres + self._stamp(room)
-        # What would lie outside the mesh is not wanted. Only looked for if the brush reaches over an edge
+        # What would lie outside the mesh or the walls is not wanted. Only looked for if the brush reaches over an edge
         contains = engine.particles.contains_disk
         wanted = None
         if not (contains(x, y, self.radius) and contains(*self._at, self.radius)):

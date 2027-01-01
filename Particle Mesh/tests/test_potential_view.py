@@ -7,7 +7,7 @@ from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.render.potential import CONTOURS, LINE_LIGHT, PotentialPicture, _signed_ends
-from particle_mesh.render.viewport import cells_on_mesh
+from particle_mesh.render.viewport import cells_within
 from particle_mesh.view_state import ViewState, ViewWindow
 from support import DEVICE, TEST_SETTINGS
 from test_exposure import Clock
@@ -89,9 +89,9 @@ def test_without_a_potential_it_is_black():
 
 
 def test_which_cells_are_on_the_mesh():
-    assert cells_on_mesh(ViewWindow(10.0, 10.0, 1.0, 50, 40), 100.0, 100.0) == (slice(0, 50), slice(0, 40))
-    assert cells_on_mesh(ViewWindow(-10.0, 80.0, 0.5, 50, 40), 60.0, 100.0) == (slice(5, 35), slice(0, 10))
-    assert cells_on_mesh(ViewWindow(200.0, 0.0, 1.0, 50, 40), 100.0, 100.0) == (slice(0, 0), slice(0, 0))
+    assert cells_within(ViewWindow(10.0, 10.0, 1.0, 50, 40), 0.0, 0.0, 100.0, 100.0) == (slice(0, 50), slice(0, 40))
+    assert cells_within(ViewWindow(-10.0, 80.0, 0.5, 50, 40), 0.0, 0.0, 60.0, 100.0) == (slice(5, 35), slice(0, 10))
+    assert cells_within(ViewWindow(200.0, 0.0, 1.0, 50, 40), 0.0, 0.0, 100.0, 100.0) == (slice(0, 0), slice(0, 0))
 
 
 def _renderer(engine):
@@ -109,7 +109,7 @@ def test_the_colours_fit_every_potential(make_engine, potential):
     renderer, camera = _renderer(engine)
     renderer._potential = PotentialPicture(clock := Clock())
     window = camera.window(TEST_SETTINGS.width // 4, TEST_SETTINGS.height // 4, 4)
-    x, y = cells_on_mesh(window, engine.universe_w, engine.universe_h)
+    x, y = cells_within(window, 0.0, 0.0, engine.universe_w, engine.universe_h)
     corner = round(camera.cam_x / 4.0), round(camera.cam_y / 4.0)           # the mesh has cells of 4 units
     for steps in (1, 60):
         for _ in range(steps):
