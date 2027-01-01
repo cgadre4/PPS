@@ -102,9 +102,15 @@ def springs_extent(count: int, spacing: float) -> tuple[float, float]:
     return VIEW_MARGIN * 3.6 * side, VIEW_MARGIN * 3.2 * side
 
 
+def most_springs(spacing: float, world_w: float, world_h: float) -> int:
+    """How many particles of springs() fit into the world with this spacing."""
+    return int(0.05 * world_w * world_h / spacing ** 2)
+
+
 def springs(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: SceneArea) -> list[Disk]:
     count, spacing = len(pos), area.params.springs.spacing
-    spacing = min(spacing, math.sqrt(0.05 * area.world_w * area.world_h / max(count, 1)))      # nothing may begin outside
+    if not area.potential.near:         # with springs there are no more than most_springs: closer together they would burst
+        spacing = min(spacing, math.sqrt(0.05 * area.world_w * area.world_h / max(count, 1)))
     side, sound = _side(count, spacing), 2.0 * area.speed
     first, second = int(ROUND * count), count - int(BALL * count)
     for start, end, place, speed, square in zip((0, first, second), (first, second, count), BLOBS_AT, BLOBS_GO,

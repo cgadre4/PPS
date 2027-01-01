@@ -289,9 +289,10 @@ class Session:
         self.pictures.drop()
         self.record("restart")
         with self.edits.together():
-            self.engine.restart()
+            outcome = self.engine.restart()
             self.store.file = SceneFile()
         self.made_a_scene("Started again")
+        self.tell(outcome)
 
     def scene_count(self, key: str) -> int:
         """How many particles load_scene() gives this scene now."""

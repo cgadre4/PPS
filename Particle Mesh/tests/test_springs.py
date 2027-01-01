@@ -199,6 +199,24 @@ def test_a_restart_makes_a_blob_too(make_engine):
     engine.step(DT)
 
 
+def test_a_restart_with_another_spacing_bursts_nothing(make_engine):
+    """The blobs are laid at the distance at which they rest, and if they do not fit then, there are fewer of them."""
+    engine = make_engine(0)
+    session = make_session(engine)
+    load_scene(engine, SceneChoice("springs", 12_000))
+    for spacing in (50.0, 20.0, 12.0):
+        session.clear()
+        session.set_param("spacing", spacing)
+        session.restart()
+        before = measure(engine, 0.0)
+        for _ in range(60):
+            engine.step(DT)
+        after, n = measure(engine, 0.0), engine.num_active
+        assert after.particles == before.particles == n and after.kinetic < 1.01 * before.kinetic
+        said = " ".join(notice.text for notice in session.notices.showing)
+        assert engine.spacing == spacing and (n == 12_000) == (spacing == 12.0) == (f"spacing of {spacing:g}" not in said)
+
+
 def test_undo_brings_back_what_it_was(make_engine):
     engine = make_engine(20_000)
     engine.set_pressure_model("isothermal")

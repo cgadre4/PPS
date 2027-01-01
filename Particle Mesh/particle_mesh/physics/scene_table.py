@@ -206,7 +206,14 @@ def fill_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
     spec = _spec(choice)
     if reason := refusal(engine.solver, spec):
         return Outcome(choice.count, 0, reason)
-    n = _fitting_count(engine, spec, choice.count, engine.potential_type)
+    near = POTENTIALS[spec.potential].near
+    laid = engine.potential.near and not near
+    # What becomes one body may have more particles before: each is only asked for the place that it is at
+    n = _fitting_count(engine, spec, choice.count, spec.potential if laid else engine.potential_type)
+    wide = near and engine.potential.near and n > (most := bound_scenes.most_springs(
+        engine.spacing, engine.universe_w, engine.universe_h))
+    if wide:
+        n = most
     engine.clear()
     engine.scene = choice
     potential, params, ties = engine.potential, engine.force_params, engine.particles.ties
@@ -214,11 +221,10 @@ def fill_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
                      min(engine.settings.width * spec.span, engine.universe_w),
                      min(engine.settings.height * spec.span, engine.universe_h), engine.universe_w, engine.universe_h,
                      potential, params, potential.strength(params, n), potential.speed_scale(params, n), n,
-                     torch.Generator(engine.device).manual_seed(choice.seed), None if ties is None else ties[:n],
+                     torch.Generator(engine.device).manual_seed(choice.seed), None if ties is None or laid else ties[:n],
                      engine.editor.new_body if ties is not None else lambda: 1)
     disks = spec.build(engine.pos[:n], engine.vel[:n], engine.masses[:n], area)
     engine.num_active = n
-    laid = potential.near and not POTENTIALS[spec.potential].near
     if laid:
         lay(engine, engine.pos[:n])
         disks = []
@@ -233,6 +239,8 @@ def fill_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
     engine.box.enclose(engine)
     if laid:
         return Outcome(engine.num_active, engine.num_active)
+    if wide:
+        return Outcome(choice.count, n, f"With a spacing of {engine.spacing:g} there is only room for {n:,} particles")
     if n < choice.count:
         most = f"{spec.label} has {n:,} particles at most" if n == spec.counts[1] else full(n, engine.capacity())
         return Outcome(choice.count, n, most)
