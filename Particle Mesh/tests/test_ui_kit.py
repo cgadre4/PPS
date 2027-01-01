@@ -10,6 +10,7 @@ import itertools
 import math
 import os
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -19,6 +20,7 @@ sys.path.insert(0, PM_DIR)
 
 from particle_mesh.number_text import format_number, parse_number
 from particle_mesh.ui.kit import fonts, icons, painter, popovers
+from particle_mesh.ui.kit import surface as surface_module
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.layout import Column, Rect, Row
 from particle_mesh.ui.kit.model import SimpleAction, SimpleValue
@@ -513,6 +515,27 @@ def test_something_is_painted_in_every_frame_of_a_slow_computer():
     assert not any(surface.settle(0.0) for _ in range(20))
     calls = next(i for i in range(20) if surface.settle(1e-12))
     assert calls >= 4 and surface.take()
+
+
+def test_the_hand_over_waits_for_the_frame_after_the_last_piece(monkeypatch):
+    """It takes time as well. So does giving the widgets their places, which counts from the start."""
+    surface, now = Surface("cards", 260, 170, 1.0), [0.0]
+    surface.panels = [Panel("new", Rect(20, 20, 180, 100), [Text("t", Rect(8, 8, 80, 20), "Words")])]
+    surface.settle()
+    surface.take()
+    compose, lay_out, placed = surface._compose, surface.lay_out, []
+
+    def taking(seconds, work):
+        return lambda *args: (work(*args), now.__setitem__(0, now[0] + seconds))[0]
+    monkeypatch.setattr(surface_module, "time", SimpleNamespace(perf_counter=lambda: now[0]))
+    monkeypatch.setattr(surface, "_compose", taking(2.0, compose))
+    surface.panels[0].stale = True
+    assert not surface.settle(1.0) and not surface._unlaid and not surface.take() and not surface.told
+    assert surface.settle(1.0) and surface.take()[0].together and surface.told
+    monkeypatch.setattr(surface, "lay_out", taking(2.0, lay_out))
+    monkeypatch.setattr(surface.panels[0], "paint_some", lambda deadline, least: placed.append(deadline - now[0]))
+    surface.settle(1.0)
+    assert placed == [-1.0]
 
 
 def crossing_cards():

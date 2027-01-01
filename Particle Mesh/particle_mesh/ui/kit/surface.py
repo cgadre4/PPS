@@ -20,7 +20,9 @@ from particle_mesh.ui.kit.painter import Box, Painter, intersect, round_rect_mas
 from particle_mesh.ui.kit.panel import Panel, within
 
 BAND = 8                    # rows: a large change is cut at multiples of this, as high as a tile of render/ui_tiles.py
-SLICE = 150_000             # pixels that are laid at a time: 0.6 ms at most
+# Pixels that are laid at a time: 0.2 to 0.4 ms at 4K, but up to 2 ms where the edges and the shadows of several cards
+# are. Fewer pixels would not make that one shorter
+SLICE = 150_000
 
 
 def slices(box: Box) -> list[Box]:
@@ -41,6 +43,7 @@ class Surface:
         self._shown: dict[int, tuple[Panel, Box]] = {}      # what the image shows, from the lowest up, and where
         self._above: dict[Box, list[Box]] = {}              # place of a card: those of the cards that lie over it
         self._unlaid: list[Box] = []                        # where the image is not up to date yet
+        self._late = False                                  # the last call of settle() had no time left for more
         self._handover = Handover(self.pixels)
 
     @property
@@ -80,11 +83,12 @@ class Surface:
 
     def settle(self, budget: float = math.inf) -> bool:
         """Brings the image up to date with the list of panels: which there are, where, in what order, which are hidden.
-        False: this call has used up its budget, in seconds, and there is more to do. With any budget at all something
-        gets done, however slow the computer is."""
+        False: this call has used up its budget, in seconds, and there is more to do, if only to hand on a new layout.
+        With any budget at all something gets done, however slow the computer is."""
+        deadline = time.perf_counter() + budget
+        self._late = False
         self.lay_out()
         wanted = {id(p): p for p in self.panels if p.visible}
-        deadline = time.perf_counter() + budget
         for panel in wanted.values():
             if panel.paint_some(deadline, least=int(budget > 0.0)):
                 return False
@@ -97,7 +101,8 @@ class Surface:
             region = self._unlaid.pop(0)
             self._compose(region)
             self._handover.add(region, laid=True)
-            if self._unlaid and time.perf_counter() > deadline:
+            self._late = time.perf_counter() > deadline
+            if self._late:
                 return False
         return True
 
@@ -167,4 +172,4 @@ class Surface:
                 self._handover.add(box)
         of = self.x, self.y, self.x + self.area[2], self.y + self.area[3]
         return [Dirty(self.name, self.x + box[0], self.y + box[1], pixels, of, *group)
-                for box, pixels, *group in self._handover.take(room, ready=not self._unlaid)]
+                for box, pixels, *group in self._handover.take(room, ready=not (self._unlaid or self._late))]

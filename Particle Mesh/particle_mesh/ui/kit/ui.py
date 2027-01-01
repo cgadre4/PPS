@@ -7,6 +7,7 @@ own business.
 """
 import math
 from collections.abc import Sequence
+from time import perf_counter
 
 from particle_mesh.ui.kit import tokens as T
 from particle_mesh.ui.kit.cards import Cards
@@ -145,9 +146,10 @@ class Ui:
         card that needs more shows what it did until all of it is painted. The first call takes as long as it needs.
         resting: the user does nothing, so the cards take turns: each is asked in one of TURNS frames."""
         budget = budget if self._started else math.inf
-        self._started = True
+        self._started, began = True, perf_counter()
         self.complete = settled = self.cards.refresh(time, budget, resting)
-        self.floating.refresh(time, self._owner is not None, budget if settled else 0.0)
+        left = max(budget - (perf_counter() - began), budget / 4)       # something, however slow the computer is
+        self.floating.refresh(time, self._owner is not None, left if settled else 0.0)
 
     def take_dirty(self, room: float = math.inf) -> list[Dirty]:
         """The rectangles that changed since the last call, from the lowest layer to the topmost. The first one
