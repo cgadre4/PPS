@@ -65,6 +65,7 @@ class Potential:
     deconvolve: bool = True         # undo the smoothing of deposit and gather (PotentialsManager.deconvolve)
     inner_mass_only: bool = False   # of a round body only the mass nearer to its middle acts, and all of it as from there
     orbits: bool = False            # painted disks turn at the circular speed, times the spawn velocity
+    grain: Callable[[ForceParams], float] = lambda params: 0.0      # how large a particle looks, in world units. 0: a point
 
     def shape(self, params: ForceParams) -> ForceParams:
         """What the Fourier kernel is built from: params with all strengths, and sigma if the law has none, set to 1. A
@@ -129,6 +130,7 @@ POTENTIALS: Mapping[str, Potential] = _table(
         # a 2048^2 mesh with cells of 4 the attractive tail turned repulsive, and the force at 2 sigma was ~10x too strong
         taichi_kind=3, params=("epsilon", "sigma"), crowded=True, lattice=True, signed=True,
         deconvolve=False,
+        grain=lambda p: p.sigma,
         thermal_speed=lambda p, n: 0.3 * math.sqrt(p.epsilon),
         speed_scale=lambda p, n: math.sqrt(p.epsilon)),
     Potential(

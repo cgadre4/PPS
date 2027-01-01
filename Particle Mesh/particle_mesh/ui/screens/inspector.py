@@ -166,7 +166,10 @@ class _Sections:
                           columns=COLOR_COLUMNS),
                 Swatches("look.palette", self.place.take(28, gap=11), self.parts.options(palettes),
                          self.session.sight.samples, columns=len(PALETTES))]
-            self._sliders(("exposure", "contrast"))
+            self._sliders(("exposure",))
+            # Side by side: for a row of its own there is no room in a window of 1600 x 900
+            left, right = self.place.take(T.ROW, gap=2).split_left((INSPECTOR - 2 * PAD - PAD) / 2, PAD)
+            self.widgets += [self.parts.slider("contrast", left), self.parts.slider("dot_size", right)]
             self._switch("auto_exposure")
             if self.session.engine.shows_field:
                 self._switch("arrows")

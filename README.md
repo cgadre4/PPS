@@ -187,13 +187,12 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 | `display.UI_COMPOSITOR` | `"auto"` lets the window draw the buttons over the picture; `"torch"` puts them together before, which takes about 1 ms longer at 4K |
 | `display.GLASS` | whether the picture shows through the cards, blurred. `"auto"`: on NVIDIA cards with the particle mesh |
 | `display.HOLD_UPLOAD_HEAP` | `"auto"` fills about 200 MB of GPU memory that slow down the picture's upload otherwise, which about halves the frame time at 4K with a few million particles. Only on NVIDIA cards under Windows without Resizable BAR. Other programs cannot use that memory meanwhile; `false` turns it off |
-| `display.POINT_SIZE` | radius of the smallest dot for a particle, in screen pixels. `"auto"`: 2 with up to 224,000 particles, less with more, single pixels from about 1.6 million on. Lennard-Jones atoms are larger |
 | `simulation.initial_particles`, `MAX_PARTICLES` | particles at the start, and at most |
 | `simulation.START_SCENE` | what the program begins with: `"two_disks"` (two galaxies that fall past each other), `"rectangle"` (evenly filled), `"spiral"`, `"collapse"`, `"ring"`, `"star_cloud"`, `"charges"`, `"plasma"`, `"crystal"`, `"melt"`, `"springs"` or, only with the particle mesh, `"rain"` |
 | `simulation.SOLVER` | what the program starts with: `"pm"` (particle mesh) or `"nbody"` (exact, at most `NBODY_MAX_PARTICLES`; starts with `NBODY_INITIAL_PARTICLES`) |
 | `simulation.UNDO_MEMORY_MB` | GPU memory that undo may use; 100 million particles need 1700 per level. `0`: no undo |
 | `simulation.PHYSICS_CELL_MULTIPLIER`, `RENDER_CELL_MULTIPLIER` | the resolution at the start, see above |
-| `sliders` | `[lowest, highest, start value]` of every slider |
+| `sliders` | `[lowest, highest, start value]` of every slider. At the lowest value of `dot_size` the program chooses how wide the dot of a particle is: 4.8 pixels in a scene of few, less with more particles, single pixels from about 1.6 million on. Lennard-Jones atoms are then as large as they are |
 | `nbody_sliders` | other start values with the exact solver: its few particles need stronger forces to move as fast |
 
 ### More

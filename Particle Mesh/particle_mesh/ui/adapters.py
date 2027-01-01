@@ -53,7 +53,7 @@ def _without_particles(session):
 
 # Why a parameter does nothing at present. "": it does something. Its slider is grey then and says so
 IDLE: Mapping[str, Callable[[Session], str]] = MappingProxyType({
-    "exposure": _without_particles, "contrast": _without_particles,
+    "exposure": _without_particles, "contrast": _without_particles, "dot_size": _without_particles,
     "spawn_density": _crystal, "spawn_rate": _no_spray, "spawn_velocity": _no_turn,
     "sound_speed": lambda session: "Only with gas pressure" if session.engine.pressure_model == "none" else "",
 })
