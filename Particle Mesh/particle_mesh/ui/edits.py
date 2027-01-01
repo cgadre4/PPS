@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from particle_mesh.physics.history import Value
 from particle_mesh.physics.registry import COMMON_PARAMS, GAS_MODELS
+from particle_mesh.physics.scene_table import SCENES, SceneChoice
 from particle_mesh.render import color_modes
 from particle_mesh.ui.state import Controls
 from particle_mesh.view_state import ViewState
@@ -155,6 +156,50 @@ class Edits:
         changed = [key for key in self.keys if before[key] != after[key]]
         self._session.history.amend({key: before[key] for key in changed}, {key: after[key] for key in changed})
 
+    # ------------------------------------------------------------------ files
+
+    def view(self) -> dict[str, float | str | bool]:
+        """How the scene is shown, and which one it was: what belongs in its file besides the particles and their force."""
+        x, y, zoom = self._session.camera.target()
+        scene, engine, view = self._session.engine.scene, self._session.engine, self._session.view
+        return {**{key: self.read(key) for key in _SHOWN}, "x": x - engine.universe_w / 2.0, "y": y - engine.universe_h / 2.0,
+                "zoom": zoom, **{key: getattr(view, key) for key in _LOOKS}, "scene": scene.key, "scene_count": scene.count,
+                "scene_seed": scene.seed}
+
+    def apply_view(self, view: Mapping[str, object]) -> list[str]:
+        """Set what is in there and makes sense. It may come from anywhere. The rest stays as it is: returns what it is called.
+        What is missing or unknown is no mistake."""
+        session, engine, wrong = self._session, self._session.engine, []
+        for key in _SHOWN:
+            if key in view and not self.apply_if_valid(key, view[key]):
+                wrong.append(self.name(key))
+        for key in _LOOKS:
+            if isinstance(view.get(key, False), bool):
+                setattr(session.view, key, view.get(key, False) and engine.solver.has_field)
+            else:
+                wrong.append("What the picture shows")
+        place = [view.get(key) for key in ("x", "y", "zoom")]
+        if place != [None] * 3:
+            if all(map(_is_number, place)) and place[2] > 0.0 and abs(place[0]) <= engine.universe_w / 2.0 \
+                    and abs(place[1]) <= engine.universe_h / 2.0:
+                session.sight.go_to(place[0] + engine.universe_w / 2.0, place[1] + engine.universe_h / 2.0, place[2])
+            else:
+                wrong.append(self.name("camera"))
+        key, count, seed = (view.get(name) for name in ("scene", "scene_count", "scene_seed"))
+        if isinstance(key, str) and key in SCENES and all(type(n) is int and 0 <= n < 2 ** 31 for n in (count, seed)):
+            engine.scene = SceneChoice(key, min(max(count, 1), engine.capacity()), seed)
+        return wrong
+
+    def apply_if_valid(self, key: str, value: object) -> bool:
+        """Set a setting to what a file says, clamped to its range. False: it makes no sense there, and nothing has changed."""
+        if key in self._session.settings.params:
+            valid = _is_number(value)
+        else:
+            valid = key in _VALID and _VALID[key](self._session, value)
+        if valid:
+            self.apply(key, value)
+        return valid
+
     # ------------------------------------------------------------------ back to config.json
 
     def usual(self) -> Mapping[str, Value]:
@@ -195,6 +240,21 @@ _ATTRIBUTES: Mapping[str, tuple[str, str]] = {
     **{key: ("controls", key) for key in ("shape", "paint", "throw", "whirl", "grab", "start_turning")},
     "color_by": ("view", "color_by"), "auto_exposure": ("view", "auto_exposure"), "fps_cap": ("controls", "fps_cap"),
     "ui_scale": ("controls", "ui_scale"), "scene_count": ("controls", "scene_count")}
+
+# What the file of a scene keeps of the settings, by key, and of the view_state.ViewState
+_SHOWN = "time_scale", "exposure", "contrast", "auto_exposure", "color_by", "palette"
+_LOOKS = "show_potential", "show_field"
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+# Whether a value from a file makes sense for a setting that is no parameter
+_VALID: Mapping[str, Callable[["Session", object], bool]] = {
+    "color_by": lambda session, value: isinstance(value, str) and (value == color_modes.AUTO or value in color_modes.MODES),
+    "palette": lambda session, value: isinstance(value, str) and value in session.palettes.names,
+    "auto_exposure": lambda session, value: isinstance(value, bool)}
 
 # The settings in each section of the inspector
 SECTIONS: Mapping[str, Callable[["Session"], Iterable[str]]] = {

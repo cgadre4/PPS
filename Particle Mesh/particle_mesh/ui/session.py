@@ -30,6 +30,7 @@ from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.playback import Playback, next_speed
 from particle_mesh.ui.sight import Sight
 from particle_mesh.ui.state import Controls
+from particle_mesh.ui.store import Store
 from particle_mesh.view_state import ViewState
 
 # A second Esc within this many seconds quits
@@ -46,10 +47,12 @@ FPS_CAPS = (240.0,)
 class Session:
     def __init__(self, engine: SimulationEngine, camera: SimulationCamera, controls: Controls, view: ViewState,
                  palettes: Palettes, renderer: MeshRenderer, pictures: Pictures | None = None,
-                 clock: Callable[[], float] = time.perf_counter, dialogs: Dialogs = NO_DIALOGS):
+                 clock: Callable[[], float] = time.perf_counter, dialogs: Dialogs = NO_DIALOGS,
+                 pictures_folder: str | None = None):
         """renderer: the mesh renderer, whose resolution can be changed. pictures: those that can be turned
         into particles; default: any, and those in the working folder are on offer. clock: seconds, for messages and the
-        second Esc. dialogs: what asks the user for a file; default: nothing does."""
+        second Esc. dialogs: what asks the user for a file; default: nothing does. pictures_folder: where pictures of the
+        window go; default: there are none."""
         self.engine = engine
         self.camera = camera
         self.controls = controls
@@ -58,6 +61,7 @@ class Session:
         self.renderer = renderer
         settings = engine.settings
         self.pictures = pictures or Pictures(ImageLoader(dialogs))
+        self.store = Store(dialogs, pictures_folder)        # files of scenes, and pictures of the window
         self.notices = Notices(clock)
         # Ends the mouse drag in the scene, and says whether there was one. ui.canvas_layer puts its own here
         self.cancel_drag: Callable[[], bool] = lambda: False
@@ -143,8 +147,8 @@ class Session:
         self._arriving = outcome.arriving
 
     def look_for_answers(self, busy: bool = False) -> None:
-        """Call once per frame, for watch(), another force, the pictures and changes of settings that are over. busy: a tool is
-        at work."""
+        """Call once per frame, for watch(), another force, files, the pictures and changes of settings that are over. busy: a
+        tool is at work."""
         self.edits.update()
         free = self._arriving.poll() if self._arriving is not None else None
         if free is not None:
@@ -152,6 +156,7 @@ class Session:
             if free == 0:
                 self.notices.say(NO_FREE_PLACE, "warning")
         self.pending.look()
+        self.store.poll(self)
         self.pictures.follow(self.engine, self.record, self.notices, hold=busy)
 
     def record(self, edit: str) -> None:
@@ -273,7 +278,7 @@ class Session:
         self.record("restart")
         with self.edits.together():
             self.engine.restart()
-        self._made_a_scene("Started again")
+        self.made_a_scene("Started again")
 
     def scene_count(self, key: str) -> int:
         """How many particles load_scene() gives this scene now."""
@@ -296,10 +301,11 @@ class Session:
             self.view.color_by = spec.color_by
             self.edits.apply("palette", spec.palette or self._own_palette or self.edits.usual()["palette"])
             self.sight.reset()
-        self._made_a_scene(spec.label)
+        self.made_a_scene(spec.label)
         self.tell(outcome)
 
-    def _made_a_scene(self, text):
+    def made_a_scene(self, text: str) -> None:
+        """There is another scene now, of which the user has made nothing yet. text: what to say."""
         self.edited = False
         self.controls.page = ""                 # the gallery that it was chosen from
         self.notices.withdraw(CLEARED)
@@ -376,7 +382,7 @@ class Session:
 
     def cancel(self) -> None:
         """End the drag that is going on, or close what is open. If there is neither, ask whether to quit, and quit if that
-        has just been asked: nothing is saved, so one Esc too many must not close the app."""
+        has just been asked: nothing is saved by itself, so one Esc too many must not close the app."""
         cancelled = self.pictures.cancel()
         if self.end_drag() or cancelled:
             self.notices.say(CANCELLED if cancelled else "Cancelled")
@@ -387,7 +393,7 @@ class Session:
             return
         else:
             self._quit_asked = self.clock()
-            unsaved = "This scene is not saved. " * self._would_be_lost
+            unsaved = "This scene is not saved: Ctrl+S saves it. " * self._would_be_lost
             self.notices.say(f"{unsaved}Press Esc again to quit", "warning", QUIT_SECONDS)
             return
         self._quit_asked = -math.inf
@@ -401,6 +407,6 @@ class Session:
         """End the app. If that would lose something that the user has made, only when asked for a second time."""
         if self._would_be_lost and self.clock() - self._loss_asked > LOSS_SECONDS:
             self._loss_asked = self.clock()
-            self.notices.say("This scene is not saved. Quit again to close it", "warning", LOSS_SECONDS)
+            self.notices.say("This scene is not saved: Ctrl+S saves it. Quit again to close it", "warning", LOSS_SECONDS)
         else:
             self.quit = True

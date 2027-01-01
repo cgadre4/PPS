@@ -10,6 +10,7 @@ import collections
 import functools
 import gc
 import itertools
+import os
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -143,8 +144,10 @@ class App:
         if request.render is not None:
             self.mesh_renderer.set_render_multiplier(request.render)
         if request.solver is not None:
-            self.warming = iter(())         # it would keep the old one, with its particles
+            warming, self.warming = self.warming, iter(())          # it would keep the old one, with its particles
             request.solver()
+            if self.engine.solver.key == self._solver:
+                self.warming = warming                              # it was a file for the same one
             self._follow_solver()
 
     def _follow_solver(self):
@@ -248,6 +251,7 @@ class App:
             while self.window.running:
                 self.frame()
                 limiter.wait(self.controls.fps_cap)
+            self.session.store.finish(self.session)         # a save that goes on
         finally:
             self.close()
 
@@ -297,14 +301,14 @@ def has_glass(choice: bool | str, engine: SimulationEngine) -> bool:
 
 def build_app(settings: Settings, window_factory: WindowFactory | None = None,
               engine_factory: Callable[[Settings], SimulationEngine] = SimulationEngine, warm_up: bool = True,
-              dialogs: Dialogs = NO_DIALOGS) -> App:
+              dialogs: Dialogs = NO_DIALOGS, pictures_folder: str | None = None) -> App:
     """
     Wires the app together: everything it makes gets its sizes and start values from `settings`. Requires
     bootstrap.init_taichi() first (the engine reads the active arch).
     window_factory: by default a window with our shader (ggui_window). engine_factory(settings) makes the
     engine. warm_up: prepare what the first frames need, and the rest while they run (App.warming), so that no first use of
-    anything stalls; False: nothing, for tests. dialogs: what asks the user for a file. Only main() passes the real ones:
-    nothing else may open a window.
+    anything stalls; False: nothing, for tests. dialogs: what asks the user for a file. pictures_folder: where pictures of the
+    window go. Only main() passes the real ones: nothing else may open a window, or write among the user's files.
     """
     # Before the window, whose first uploads would otherwise go into that heap. Released by App.close, or at exit
     upload_heap = hold_upload_heap(settings.hold_upload_heap, get_torch_device())
@@ -338,12 +342,13 @@ def build_app(settings: Settings, window_factory: WindowFactory | None = None,
                                  glass=has_glass(settings.glass, engine))
     if warm_up:
         warming = itertools.chain(warming, mesh_renderer.warm_up(engine, camera, palettes.get(view.palette), view))
-    session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, dialogs=dialogs)
+    session = Session(engine, camera, Controls.from_settings(settings), view, palettes, mesh_renderer, dialogs=dialogs,
+                      pictures_folder=pictures_folder)
     app = App(window, session, InputReader(window, settings.width, settings.height, hook))
     session.sight.reset(seconds=0.0)         # only the app knows what its cards leave free
     session.notices.say(FIRST_STEPS, seconds=12.0)
     app.hook, app.warming = hook, warming
-    session.pictures.loader.owner = hook.hwnd if hook is not None else None
+    session.pictures.loader.owner = session.store.owner = hook.hwnd if hook is not None else None
     app.upload_heap = upload_heap
     return app
 
@@ -357,6 +362,7 @@ def main(settings: Settings | None = None, window_factory: WindowFactory | None 
         sys.exit(str(error))                # to stderr, with exit code 1
     bootstrap.configure_torch_env()
     bootstrap.init_taichi(settings.taichi_backend)
-    app = build_app(settings, window_factory, warm_up=warm_up, dialogs=win32.DIALOGS)
+    app = build_app(settings, window_factory, warm_up=warm_up, dialogs=win32.DIALOGS,
+                    pictures_folder=os.path.join(win32.pictures_folder(), "Particle Mesh"))
     app.run()
     return app

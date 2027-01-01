@@ -195,7 +195,8 @@ def test_the_app_releases_it_however_it_ends(hold_with, crash):
     app = App.__new__(App)
     app.upload_heap = hold_with(vulkan)
     app.controls = SimpleNamespace(fps_cap=0.0)
-    app.window = SimpleNamespace(running=True)
+    app.window, finished = SimpleNamespace(running=True), []
+    app.session = SimpleNamespace(store=SimpleNamespace(finish=finished.append))
 
     def frame():
         app.window.running = False
@@ -205,6 +206,7 @@ def test_the_app_releases_it_however_it_ends(hold_with, crash):
     with pytest.raises(RuntimeError) if crash else contextlib.nullcontext():
         app.run()
     assert vulkan.created == [] and app.upload_heap is None
+    assert finished == ([] if crash else [app.session])             # a save that goes on
 
 
 @pytest.mark.skipif(get_torch_device().type != "cuda", reason="needs CUDA")

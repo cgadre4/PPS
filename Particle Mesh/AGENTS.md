@@ -142,6 +142,7 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `physics/solver.py` | `Solver` and `FieldSolver`: what `engine.solver` can do, and what the views read from `engine.field`; `make_solver`, the only place that knows which solver a setting means. The others ask it: `has_field`, `has_gas`, `parks` (`test_layering.py`) |
 | `physics/solver_switch.py` | `switch`: another solver for the scene that goes on, with its particles, and a strength that lets them move as before. `engine.use_solver` only exchanges the machinery and leaves an empty world; undo uses it, too. Do not keep `engine.solver`, `engine.particles` or `engine.settings`: all three are others afterwards. The app's side is `App._follow_solver` |
 | `physics/pm_solver.py`, `gas_law.py`, `kernel_build.py`, `potentials.py`, `nbody_solver.py`, `registry.py` | the two solvers, field kernels made in stages, crowding, the tables |
+| `physics/state_io.py` | a scene as a `.npz` file: `describe` and `collect`, `write`, `read`, `refusal`, `restore`. Whatever a file holds is checked or cut to its range, and wrong particles never reach the device |
 | `physics/pins.py` | `Pins` (`engine.pins`): heavy bodies that never move. Both solvers ask it: the mesh adds them to the density for the time of the solve |
 | `physics/conservation.py` | `Conservation` (`session.conservation`): energy, momentum and spin, compared with what they were after the last change made on purpose. Only while somebody calls `update`; a part of the work per frame. `measure` waits: for tests and tools |
 | `physics/step_guard.py` | `StepGuard` (`session.step_guard`): warns when the time step is too long for the speeds and forces of the scene. A look every 60 steps |
@@ -150,11 +151,13 @@ Layers, lowest first; a module imports only from its own or lower ones, and in `
 | `render/density.py`, `tone.py`, `footprint.py`, `color_modes.py`, `exposure.py`, `follow.py`, `palettes.py`, `colormap.py` | from counts to colours: the curve, dots, hues, exposure |
 | `render/ggui_window.py`, `window_shader.py`, `spirv.py` | the window with our shader, only for Taichi 1.7.4: it looks up pictures of numbers and draws the user interface; how the image that it reads is laid out; the assembler |
 | `render/ui_tiles.py`, `glass.py`, `compose.py` | the cards for the shader, as tiles, and the blurred picture behind them; the same with torch, for other windows and as the reference of the tests |
+| `render/screenshot.py` | the next frame as a PNG file, with or without the cards. Needs `MeshRenderer.take_shot` |
 | `render/potential.py`, `arrows.py`, `pins.py`, `legend.py`, `viewport.py`, `camera.py` | potential view, force arrows, marks of the pins, legend, sampling the mesh, camera |
 | `render/frame_presenter.py`, `ggui_present.py` | from device image to window; the only use of Taichi's private canvas API |
 | `ui/session.py`, `sight.py`, `commands.py`, `keymap.py`, `state.py`, `playback.py`, `notices.py`, `readouts.py`, `menus.py` | everything the user can see, set and ask for, without a window |
 | `ui/edits.py` | `Edits` (`session.edits`): reads and sets every setting by a key, records its changes for undo, compares it with `config.json`, sets it back |
 | `ui/pending.py` | what takes longer than a frame: another force, another solver. Any edit makes what still waits happen first |
+| `ui/store.py` | saving and opening scenes, and pictures of the window, without a frame that waits: a copy on the device, pieces of 16 MB, a thread. The numbers below it: `physics/state_io.py`, `render/screenshot.py` |
 | `ui/scale.py` | how large the cards are in a window |
 | `ui/dialogs.py` | what asks the user for a file. `NO_DIALOGS` unless one is told otherwise, and only `app.main()` passes the real ones (`win32.DIALOGS`) |
 | `ui/input.py`, `win32.py`, `router.py`, `canvas_layer.py` | what keys and mouse report, the window hook, which layer gets it, what the mouse does in the scene |

@@ -50,7 +50,7 @@ def transport_card(parts: Parts, places: Places, scene: Panel) -> Panel:
 def view_card(parts: Parts, places: Places) -> Panel:
     """What the picture shows, and what belongs to the program."""
     menu = MORE_MENU if places.roomy else (*EDIT_MENU, *MORE_MENU)
-    more = OpenMenu(parts, "more", "More", "Frame rate, size of the buttons, and the end of the program", menu, "more")
+    more = OpenMenu(parts, "more", "More", "Files, pictures, frame rate, size of the buttons, and the end", menu, "more")
 
     def build(panel: Panel) -> list[Widget]:
         icons = 3 * BUTTON + 2

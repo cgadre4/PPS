@@ -55,11 +55,13 @@ def pictures(session: Session) -> list[str | MenuRow]:
 
 
 # Of the tool that places one of them
-PICTURE_MENU: tuple[MenuGroup, ...] = (MenuGroup("Pictures", pictures),)
+PICTURE_MENU: tuple[MenuGroup, ...] = (MenuGroup("Pictures", pictures),
+                                       MenuGroup("Of this scene", lambda session: ["picture.scene"]))
 # Comes before the next one in a window that is too small for these buttons
 EDIT_MENU: tuple[MenuGroup, ...] = (MenuGroup("", lambda session: ["clear", "restart"]),)
 # What has no place of its own
 MORE_MENU: tuple[MenuGroup, ...] = (
+    MenuGroup("File", lambda session: ["save", "save_as", "open", "picture.scene", "picture.window"]),
     MenuGroup("Frame rate", frame_rates),
     MenuGroup("Size of the interface", lambda session: ["ui_scale.larger", "ui_scale.smaller", "ui_scale.reset"]),
     MenuGroup("", lambda session: ["settings.reset", "reset_view", "quit"]),

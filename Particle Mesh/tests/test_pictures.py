@@ -15,7 +15,7 @@ from particle_mesh.physics import editor
 from particle_mesh.physics.spawner import Lattice
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.ui import commands, image_loader
-from particle_mesh.ui.dialogs import NO_DIALOGS, Dialogs
+from particle_mesh.ui.dialogs import NO_DIALOGS
 from particle_mesh.ui.image_loader import Failed, ImageError, ImageLoader, Placement, Points, SourceImage, points_of, read_image
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.readouts import picture_count, picture_size
@@ -237,7 +237,7 @@ def test_a_failure_is_an_answer():
 
 def test_the_dialog():
     answers, owners = [None, "C:/x/c.png"], []
-    slow = SlowLoader(Dialogs(open=lambda owner, *_: (owners.append(owner), answers.pop(0))[1]))
+    slow = SlowLoader(NO_DIALOGS._replace(open=lambda owner, *_: (owners.append(owner), answers.pop(0))[1]))
     loader = slow.loader
     loader.owner = 77
     loader.open(None)
@@ -506,7 +506,7 @@ def test_from_a_click_to_a_picture(place, tmp_path):
     Image.fromarray(np.full((20, 20, 3), 200, np.uint8)).save(tmp_path / "grey.png")
     answers = [str(tmp_path / "grey.png"), None]
     p = place(brightness=None)
-    p.pictures.loader = ImageLoader(Dialogs(open=lambda *_: answers.pop(0)))
+    p.pictures.loader = ImageLoader(NO_DIALOGS._replace(open=lambda *_: answers.pop(0)))
     assert p.hands.canvas.ring is None and p.pictures.title == "No picture" and "click" in p.pictures.status
     p.frame({LMB})
     assert p.pictures.loader.opening is None                                # the button is still down

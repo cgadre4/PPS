@@ -21,7 +21,7 @@ from particle_mesh.render.window_shader import TILE
 # Slots for what comes and goes over the cards, per unit of scale, besides those that the cards need at the start: the largest
 # card twice, or every message, a menu and both cards of a tool. A larger atlas is a new texture, which would come just when the
 # user does something. But every frame takes all of it to the window, so the overlay, the largest of all, does make it grow
-RESERVE = 2400                  # the most is 2,220, at 4K and 1.7 times the usual size: all but the overlay, some cards twice
+RESERVE = 2600                  # the most is 2,450, at 4K and 1.7 times the usual size: all but the overlay, some cards twice
 SLOT_STEP = 512                 # the number of slots is a multiple of this
 GROWTH = 1.25                   # if they run out after all
 # Tiles in the maps of all layers together, per unit of scale squared: the overlay takes 9,900, what stands there instead of
@@ -42,6 +42,22 @@ class Dirty(Protocol):
     y: int
     pixels: np.ndarray          # (h, w, 4) premultiplied RGBA8, contiguous
     of: tuple[int, int, int, int] | None        # x0, y0, x1, y1 of all of the layer it belongs to
+
+
+class _Part(NamedTuple):
+    """A Dirty."""
+    x: int
+    y: int
+    pixels: np.ndarray
+    of: tuple[int, int, int, int]
+
+
+class Interface(Protocol):
+    """What the cards are handed to: UiTiles, or compose.UiPlane."""
+    def put(self, dirty: Dirty) -> None: ...
+    def show(self, layer: str, dirty: Dirty) -> None: ...
+    def place(self, layer: str, opacity: float) -> None: ...
+    def dim(self, amount: float) -> None: ...
 
 
 class Change(NamedTuple):
@@ -231,6 +247,17 @@ class UiTiles:
             return self._decoded(self._map(0, self.across, self.down))
         shown = self._layers[layer]
         return self._decoded(self._map(shown.at, shown.across, shown.down))
+
+    def copy_to(self, other: "Interface") -> None:
+        """Has another one show the same as this does now, but for the ring."""
+        for name, (_, x, y, *_, box) in {"cards": (0, 0, 0, (0, 0, self.width, self.height)), **self._layers}.items():
+            if name != W.BEFORE:
+                left, top, right, bottom = box
+                pixels = self.image(name)[top - y * TILE:bottom - y * TILE, left - x * TILE:right - x * TILE]
+                part = _Part(left, top, np.ascontiguousarray(pixels).view(np.uint8).reshape(*pixels.shape, 4), box)
+                other.put(part) if name == "cards" else other.show(name, part)
+                other.place(name, self._opacity[name])
+        other.dim(self._dim)
 
     # ---- tiles and slots
 

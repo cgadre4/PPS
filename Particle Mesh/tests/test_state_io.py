@@ -278,9 +278,9 @@ def test_a_failing_write_leaves_the_old_file_alone(path, monkeypatch):
     write(state(5), path)
 
     def full(*args, **kwargs):
-        args[0].write(b"half of it")
+        args[0].open("half of it", "w").write(b"half of it")
         raise OSError(28, "No space left on device")
-    monkeypatch.setattr(state_io.np, "savez", full)
+    monkeypatch.setattr(state_io, "_write_array", full)
     with pytest.raises(StateError, match="No space left on device"):
         write(state(7), path)
     monkeypatch.undo()

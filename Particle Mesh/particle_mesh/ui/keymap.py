@@ -1,7 +1,8 @@
 """
 Which key runs which command (ui.commands), and what the help shows of keys and mouse.
 Every command that has keys has one that GGUI reports by itself (ui.input.GGUI_KEYS): without the window hook of ui.win32
-the others do nothing. Only the tools and the size of the interface have none: GGUI knows neither digits nor plus and minus.
+the others do nothing. Only the tools, the size of the interface and the pictures have none: GGUI knows neither digits nor plus,
+minus and F12.
 """
 from typing import NamedTuple
 
@@ -28,6 +29,10 @@ _KEYS: tuple[tuple[Chord, str], ...] = (
     (Chord("c"), "clear"),
     (Chord("t"), "restart"),
     (Chord("n", ctrl=True), "scene.gallery"),
+    (Chord("s", ctrl=True), "save"),
+    (Chord("s", ctrl=True, shift=True), "save_as"),
+    (Chord("o", ctrl=True), "open"),
+    (Chord("f12"), "picture.scene"), (Chord("f12", shift=True), "picture.window"),
     (Chord("p"), "view_potential"),
     (Chord("f"), "arrows"),
     (Chord("v"), "color_by_next"),

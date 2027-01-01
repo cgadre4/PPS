@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from particle_mesh.number_text import format_number
 from particle_mesh.physics.solver import LABELS
 from particle_mesh.physics.solver_switch import switch
+from particle_mesh.physics.state_io import SavedState, restore
 
 if TYPE_CHECKING:
     from particle_mesh.ui.session import Session
@@ -61,10 +62,16 @@ class Pending:
 
     def with_solver(self, kind: str, change: Callable[[], None]) -> None:
         """Run `change`, which leads to this solver, after a frame that says so."""
-        first = "" if kind in self._used else ". The first time on a computer this can take 20 s"
-        self._used.add(kind)
-        self._announced = f"Getting ready: {LABELS[kind].lower()}{first}"
-        self._session.notices.say(self._announced)
+        self.later(kind, change, f"Getting ready: {LABELS[kind].lower()}")
+
+    def later(self, kind: str, change: Callable[[], None], text: str) -> None:
+        """The same with another message. kind: the solver that it leads to, if that is another one."""
+        if kind not in self._used:
+            self._used.add(kind)
+            self._session.notices.withdraw(text)
+            text = f"{text.rstrip('.')}. The first time on a computer this can take 20 s"
+        self._announced = text
+        self._session.notices.say(text)
         self._session.controls.resolution.solver = change
 
     def finish(self) -> None:
@@ -82,6 +89,28 @@ class Pending:
         """Call once per frame."""
         if self._change is not None and self._session.engine.prepare_potential(self._change[0]):
             self.finish()
+
+
+def take_state(session: "Session", state: SavedState, name: str) -> bool:
+    """Put a saved scene in the place of the present one, as one edit, with the solver that it was made for. name: of its file.
+    Returns whether that has worked. Ask state_io.refusal() before."""
+    engine = session.engine
+    session.end_drag()
+    session.pictures.drop()
+    session.record("opening a file")
+    wrong: list[str] = []
+    with session.edits.together():
+        if not (problem := engine.use_solver(state.solver)):
+            outcome = restore(engine, state)
+            wrong = session.edits.apply_view(state.view)
+        session.sight.check()
+    if problem:
+        session.notices.say(f"{name} is not opened. {problem}. Ctrl+Z brings the other particles back", "error", seconds=8.0)
+        return False
+    session.made_a_scene(f"{name}: {format_number(outcome.done)} particles" + f". {outcome.reason}" * bool(outcome.reason))
+    if wrong:
+        session.notices.say(f"In the file these make no sense, and stay as they were: {', '.join(wrong)}", "warning", seconds=8.0)
+    return True
 
 
 def take_solver(session: "Session", kind: str) -> None:

@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import torch
 
+from particle_mesh.render import screenshot
 from particle_mesh.render import window_shader as W
 from particle_mesh.render.colormap import ALPHA, MAX_COLORS, SHORT_COLORS, SHORT_MARK, Indexed, compact
 from particle_mesh.render.compose import UiPlane, blend
@@ -224,6 +225,26 @@ def test_the_interface_is_always_the_newest(screen):
         screen.presenter.present(screen.canvas, screen.tiles)
         expected = blend(colors_of(pictures[max(k - 1, 0)]), screen.plane)
         assert np.abs(screen.read() - bytes_of(expected)).max() <= 1.0
+
+
+@pytest.mark.parametrize("kind", [1, 2, "three numbers"])
+def test_a_picture_of_the_window_shows_what_it_does(screen, kind):
+    """All but the ring, or nothing of the interface at all. Both kinds of interface give the same."""
+    w, h = screen.width, screen.height
+    picture = numbers(w, h, 3) if kind == "three numbers" else colors(w // kind, h // kind, contrast=256 if kind == 1 else 64)
+    glass = colors(*W.glass_size(w, h), seed=2)
+    for k, (name, place) in enumerate(PLACES.items()):
+        screen.tell("show", name, drawing(*place, seed=k + 1))
+        screen.tell("place", name, 0.3 + 0.2 * k)
+    screen.tell("place", "cards", 0.9)
+    screen.tell("dim", 0.2)
+    shown = blend(colors_of(picture), screen.plane, glass)
+    screen.tell("ring", RINGS[0])
+    for interface in screen.tiles, screen.plane:
+        assert torch.equal(screenshot.screen(picture, glass, interface, True, (w, h)), shown)
+        assert screen.apart(picture, glass) <= 1.0, "the ring is still there"
+        alone = screenshot.screen(picture, glass, interface, False, (w, h))
+        assert torch.equal(alone, blend(colors_of(picture), UiPlane(w, h, DEVICE)))
 
 
 def test_without_an_interface(screen):

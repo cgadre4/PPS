@@ -27,8 +27,10 @@ from particle_mesh.render.legend import LegendRamp
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.render.ring import Ring
 from particle_mesh.render.ui_tiles import UiTiles
+from particle_mesh.runtime.device import host_buffer
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.ui.kit.events import PointerState
+from particle_mesh.ui.store import PIECE, ROW
 from particle_mesh.view_state import ViewState
 from support import DEVICE, add_disk, make_session
 
@@ -167,6 +169,16 @@ class Scene:
         self.interface.dim(0.5)
         self.interface.ring(Ring((500.0, 600.0), 200.0, (122, 184, 255)))
         self.draw()
+
+    def save_the_scene(self):
+        """The frame in which a save begins: the copy on the device, and the first piece to the host."""
+        if not hasattr(self, "session"):
+            self.session = make_session(self.eng, camera=self.camera, renderer=self.renderer, palettes=self.palettes)
+            self.session.store._buffers = [host_buffer((PIECE * ROW,), torch.uint8) for _ in range(2)]      # by the thread
+            self.eng.settle()
+        self.session.store._begin(self.session, "never written.npz", 1e12)
+        self.session.store._next(self.session)
+        self.step()
 
     def zoom(self):
         self.zoom_in = not self.zoom_in
@@ -430,7 +442,8 @@ class Scene:
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",
                                     "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge",
-                                    "stir", "throw", "pour", "look_at_pins", "drag_a_mass", "follow_what_is_conserved"])
+                                    "stir", "throw", "pour", "save_the_scene",
+                                    "look_at_pins", "drag_a_mass", "follow_what_is_conserved"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 

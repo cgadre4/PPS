@@ -12,7 +12,7 @@ from particle_mesh.physics.scene_table import scene_for
 from particle_mesh.physics.solver import LABELS, settings_for
 
 
-def _some(count: int, wanted: int, device: torch.device) -> torch.Tensor:
+def some(count: int, wanted: int, device: torch.device) -> torch.Tensor:
     """Different rows of `count`, by chance: one from each of `wanted` equal parts. Sorted particles are thinned evenly that
     way, and there is no list of all of them, which would take a gigabyte."""
     first = torch.arange(wanted + 1, device=device) * count // wanted
@@ -42,14 +42,14 @@ def switch(engine: SimulationEngine, kind: str) -> Outcome:
     fewer = target.capacity < engine.capacity()
     most = (target.start_count or target.capacity) if fewer else target.capacity
     kept = min(count, target.capacity if engine.potential.crowded else most)
-    rows = slice(count) if kept == count else _some(count, kept, engine.device)
+    rows = slice(count) if kept == count else some(count, kept, engine.device)
     old = tuple(tensor[rows].clone() for tensor in (engine.pos, engine.vel, engine.masses))
     sim_time, crowding = engine.sim_time, engine.crowding.save()
 
     problem = engine.use_solver(kind)
     reasons = []
     if not problem and kept < count:
-        reasons += _hold_together(engine, count, kept, old[1])
+        reasons += hold_together(engine, count, kept, old[1])
         engine.pins.scale(kept / count)
     if not engine.solver.has_gas and engine.pressure_model != "none":
         engine.set_pressure_model("none")
@@ -65,8 +65,11 @@ def switch(engine: SimulationEngine, kind: str) -> Outcome:
     return Outcome(count, kept, ". ".join(reasons))
 
 
-def _hold_together(engine, count, kept, vel):
-    """The strength for fewer particles that pull as much together. Where its range ends, they get slower instead."""
+def hold_together(engine: SimulationEngine, count: int, kept: int, vel: torch.Tensor) -> list[str]:
+    """
+    Set the strength with which `kept` of `count` particles pull as much together as all of them did. Where its range ends, they
+    get slower instead: vel, their velocities, is written to, and what comes back says so.
+    """
     potential, params = engine.potential, engine.force_params
     key = potential.params[0]           # what is in front of the law, which is linear in it
     more = potential.strength(params, count) * count / (potential.strength(params, kept) * kept)

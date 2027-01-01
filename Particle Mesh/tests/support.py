@@ -40,7 +40,7 @@ def forbid_dialogs():
     Returns the real functions by name."""
     def forbidden(*_):
         raise AssertionError("a test reached a real dialog")
-    real = {name: getattr(win32, name) for name in ("ask_for_file",)}
+    real = {name: getattr(win32, name) for name in ("ask_for_file", "ask_to_save")}
     for name in real:
         setattr(win32, name, forbidden)
     return real

@@ -35,7 +35,8 @@ BOTH = pytest.mark.parametrize("session", ["pm", "nbody"], indirect=True)
 # ---- the tables
 
 # Commands whose keys GGUI does not know. Without the window hook they have their widgets
-HOOK_ONLY = {*(f"tool.{key}" for key in tools.TOOLS), "ui_scale.larger", "ui_scale.smaller", "ui_scale.reset"}
+HOOK_ONLY = {*(f"tool.{key}" for key in tools.TOOLS), "ui_scale.larger", "ui_scale.smaller", "ui_scale.reset",
+             "picture.scene", "picture.window"}
 
 
 def test_every_command_is_complete():
@@ -68,7 +69,7 @@ def test_keys_that_are_held_run_a_command_once():
 
 def test_the_help_lists_everything_once():
     groups = keymap.help_groups()
-    assert list(groups) == ["Mouse", "Time", "Tools", "Edit", "View", "Program"] and groups["Mouse"] == list(GESTURES)
+    assert list(groups) == ["Mouse", "Time", "Tools", "Edit", "File", "View", "Program"] and groups["Mouse"] == list(GESTURES)
     assert ("Esc", "Cancel or close") in groups["Program"] and ("Ctrl+Q", "Quit") in groups["Program"]
     assert ("F1, H, ?", "Keys and mouse") in groups["Program"] and ("1", "Paint") in groups["Tools"]
     lines = [line for rows in groups.values() for line in rows]

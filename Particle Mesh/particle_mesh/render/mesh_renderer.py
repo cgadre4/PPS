@@ -3,7 +3,7 @@ The picture of the world, for both solvers: the particle density or the potentia
 for the forces.
 """
 import dataclasses
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 
 import taichi as ti
 import torch
@@ -22,6 +22,7 @@ from particle_mesh.render.glass import Glass
 from particle_mesh.render.legend import ColorScale, Legend
 from particle_mesh.render.pins import PinMarks
 from particle_mesh.render.potential import BLACK, PotentialPicture
+from particle_mesh.render.screenshot import Shot, Wanted, screen
 from particle_mesh.render.ui_tiles import UiTiles
 from particle_mesh.render.viewport import EDGE, build_view_grid, cells_on_mesh, draw_mesh_edge, sample_view
 from particle_mesh.runtime.device import const_tensor
@@ -51,6 +52,7 @@ class MeshRenderer:
         self.scale: ColorScale | None = None    # what the colours of the last picture stand for, if that is known
         self.changing: str | None = None        # the parameter whose slider is held: ui.session.Session.changing
         self._covered: Sequence[tuple[float, float, float, float]] = ()
+        self._shots: list[Wanted] = []          # pictures of the next frame that somebody wants to have
         self._use_picture(settings.view)
 
     def _use_picture(self, picture):
@@ -155,11 +157,13 @@ class MeshRenderer:
         counted here. ui: the user interface over it: UiTiles for our shader, UiPlane without.
         """
         image, window = self._image(engine, camera, color_map, view, counts), self.window(camera)
-        lines = self._arrows.vertices(engine, window, view.auto_exposure) if view.show_field else None
+        self._show(canvas, image, lambda: self._lines(engine, window, view), ui, window, self._look(engine, color_map, view))
+
+    def _lines(self, engine, window, view=None):
+        """The arrows and the marks of the pins, where nothing covers them. None: there are none."""
+        lines = self._arrows.vertices(engine, window, view.auto_exposure) if view and view.show_field else None
         marks = self._pins.vertices(engine.pins.items, window, self._covered, engine.device)
-        if lines is not None and marks is not None:
-            lines = torch.cat((lines, marks))
-        self._show(canvas, image, marks if lines is None else lines, ui, window, self._look(engine, color_map, view))
+        return marks if lines is None else lines if marks is None else torch.cat((lines, marks))
 
     def _look(self, engine, color_map, view):
         """For Glass.picture. While the light is being changed the glass follows in its usual rhythm, not in every frame."""
@@ -177,10 +181,22 @@ class MeshRenderer:
             image = Indexed(torch.zeros(size, dtype=torch.int32, device=device), black, compact=compact(black))
         else:
             image = torch.full(size, ALPHA, dtype=torch.int32, device=device)
-        self._show(canvas, image, self._pins.vertices(engine.pins.items, self.window(camera), self._covered, device), ui)
+        self._show(canvas, image, lambda: self._lines(engine, self.window(camera)), ui)
+
+    def take_shot(self, panels: bool, then: Callable[[Shot], None]) -> None:
+        """Call then() with a picture of the next frame, on the device. panels: with the user interface."""
+        self._shots.append(Wanted(panels, then))
 
     def _show(self, canvas, image, lines, ui, window=None, look=None):
-        self._submit(image, lines, ui, window, look)
+        """lines(): the vertices of the lines over the picture."""
+        for panels, then in self._shots:
+            glass = None if self._glass is None or not panels else self._glass.picture(image, window, look)
+            shown, size = self._covered, (self.picture.screen_w, self.picture.screen_h)
+            self.set_covered(shown if panels else ())
+            then(Shot(screen(image, glass, ui, panels, size), lines(), self._presenter.strokes))
+            self.set_covered(shown)
+        self._shots = []
+        self._submit(image, lines(), ui, window, look)
         self._presenter.present(canvas, ui if self.shader else None)
 
     def _submit(self, image, lines, ui, window=None, look=None):

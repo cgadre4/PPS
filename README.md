@@ -68,6 +68,11 @@ pairwise forces for up to 25,000. One can change between them while a scene runs
 | C | **Clear**. Remove all particles |
 | T | **Restart**. The scene again as it began. The force and all settings stay |
 | Ctrl+N | **Scenes**. The gallery: twelve scenes, each with its force and colours, and with how many particles they begin |
+| Ctrl+S | **Save**. The scene with its force, its settings and the view, to the file that it is from |
+| Ctrl+Shift+S | **Save as...**. The same, to another file |
+| Ctrl+O | **Open...**. A scene that has been saved. An undo brings the one before back |
+| F12 | **Picture of the scene**. A PNG file of the whole window without the panels, in the folder `Particle Mesh` among your pictures |
+| Shift+F12 | **Picture with the panels**. The same with everything that the window shows |
 | P | **Potential**. The potential of the field as a landscape with contour lines (particle mesh only) |
 | F | **Force arrows**. Where the particles are being pulled, and how hard (particle mesh only) |
 | V | **Next colour mode**. What the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the density with the particle mesh, the speed with the exact solver |
@@ -92,8 +97,12 @@ Around the scene are:
 - at the bottom the numbers of the simulation, the settings of the tool, and what the colours stand for. A click on the
   numbers shows all of them.
 
-The frame rate cap and the size of buttons and texts are behind the three dots. In a small window, clear and restart are
-there, too.
+Saving, opening, pictures, the frame rate cap and the size of buttons and texts are behind the three dots. In a small window,
+clear and restart are there, too.
+
+A saved scene is one file with every particle, 17 bytes each: a million make 17 MB, a hundred million 1.7 GB. It keeps the
+force and its settings, the pinned masses, the colours and the view, and brings its solver with it. The simulation goes on
+while it is written. A file that comes from elsewhere can do no harm: what makes no sense in it is not used.
 
 Rest the pointer on anything to read what it does. What does nothing at the moment is grey, and says why.
 

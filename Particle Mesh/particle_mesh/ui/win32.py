@@ -6,12 +6,13 @@ letters, arrows, Esc, Tab, Return, Backspace, Space and the modifiers, as keys t
 The window procedure of the GGUI (GLFW) window is subclassed (comctl32 SetWindowSubclass), and every message is still
 passed on to GLFW. The hook runs on the thread that pumps the window's messages (the main thread, inside
 GGUI's event polling), so it only takes notes; ui.input reads them once per frame. Elsewhere, or if the window cannot be
-found, attach() returns None, and ui.input makes do with what GGUI reports. The file dialog is here, too.
+found, attach() returns None, and ui.input makes do with what GGUI reports. The file dialogs are here, too.
 """
 import atexit
 import ctypes
 import os
 import sys
+import uuid
 from collections.abc import Sequence
 
 from particle_mesh.ui.dialogs import Dialogs
@@ -162,8 +163,9 @@ def find_window(title: str) -> int | None:
     return found[0] if found else None
 
 
-OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_FILEMUSTEXIST = 0x4, 0x8, 0x1000
+OFN_OVERWRITEPROMPT, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OFN_FILEMUSTEXIST = 0x2, 0x4, 0x8, 0x800, 0x1000
 _COINIT_APARTMENTTHREADED = 0x2
+_PICTURES = uuid.UUID("33E28130-4E1E-4676-835A-98395C3BC3BB").bytes_le          # FOLDERID_Pictures of KnownFolders.h
 _MAX_PATH = 32_768              # characters
 
 
@@ -189,19 +191,31 @@ def ask_for_file(owner: int | None, title: str, kind: str, patterns: Sequence[st
     is closed, so call it in a thread of its own: our window goes on with its frames, which also answers the messages that
     the dialog sends to its owner.
     """
+    return _ask("GetOpenFileNameW", owner, title, kind, patterns, "", OFN_FILEMUSTEXIST)
+
+
+def ask_to_save(owner: int | None, title: str, kind: str, patterns: Sequence[str], name: str) -> str | None:
+    """The same for a file to be written. name: what stands there at first. Before one that is there is given back, Windows asks
+    whether it may be replaced. A name without an ending gets that of the first pattern."""
+    return _ask("GetSaveFileNameW", owner, title, kind, patterns, name, OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST)
+
+
+def _ask(function, owner, title, kind, patterns, name, flags):
     if sys.platform != "win32":
         raise OSError("only on Windows")
     dialogs, com = ctypes.WinDLL("comdlg32"), ctypes.WinDLL("ole32")
-    structure, path = _open_file_name(), ctypes.create_unicode_buffer(_MAX_PATH)
+    structure, path = _open_file_name(), ctypes.create_unicode_buffer(name, _MAX_PATH)
     filters = ctypes.create_unicode_buffer("\0".join((kind, ";".join(patterns), "All files", "*.*")) + "\0")
     request = structure(lStructSize=ctypes.sizeof(structure), hwndOwner=owner, nFilterIndex=1, nMaxFile=_MAX_PATH,
                         lpstrFilter=ctypes.cast(filters, ctypes.c_wchar_p), lpstrFile=ctypes.cast(path, ctypes.c_wchar_p),
-                        lpstrTitle=title, Flags=OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST)
-    dialogs.GetOpenFileNameW.argtypes = [ctypes.POINTER(structure)]
+                        lpstrTitle=title, Flags=OFN_HIDEREADONLY | OFN_NOCHANGEDIR | flags,
+                        lpstrDefExt=patterns[0].rpartition(".")[2])
+    ask = getattr(dialogs, function)
+    ask.argtypes = [ctypes.POINTER(structure)]
     folder = os.getcwd()                        # OFN_NOCHANGEDIR does nothing for this dialog, says its documentation
     started = com.CoInitializeEx(None, _COINIT_APARTMENTTHREADED) >= 0      # for the shell's extensions, which use COM
     try:
-        if dialogs.GetOpenFileNameW(ctypes.byref(request)):
+        if ask(ctypes.byref(request)):
             return path.value
         if error := dialogs.CommDlgExtendedError():
             raise OSError(f"Windows says 0x{error:04X}")
@@ -212,8 +226,22 @@ def ask_for_file(owner: int | None, title: str, kind: str, patterns: Sequence[st
         os.chdir(folder)
 
 
-# The real ones, for app.main() alone. The function is looked up when it is called, so that the tests can forbid it
-DIALOGS = Dialogs(open=lambda *request: ask_for_file(*request))
+# The real ones, for app.main() alone. The functions are looked up when they are called, so that the tests can forbid them
+DIALOGS = Dialogs(open=lambda *request: ask_for_file(*request), save=lambda *request: ask_to_save(*request))
+
+
+def pictures_folder() -> str:
+    """Where the user keeps pictures. Only app.main() asks."""
+    if sys.platform == "win32":
+        path, text = ctypes.c_wchar_p(), ctypes.c_wchar_p
+        shell, com = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
+        shell.SHGetKnownFolderPath.argtypes = [ctypes.c_char_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(text)]
+        com.CoTaskMemFree.argtypes = [text]
+        found = shell.SHGetKnownFolderPath(_PICTURES, 0, None, ctypes.byref(path)) == 0 and path.value
+        com.CoTaskMemFree(path)
+        if found:
+            return found
+    return os.path.join(os.path.expanduser("~"), "Pictures")
 
 
 def attach(title: str) -> WindowHook | None:

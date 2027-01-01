@@ -12,6 +12,9 @@ class Dialogs(NamedTuple):
     # of the window that takes no input meanwhile. kind, patterns: "Pictures", ("*.png", "*.jpg"). It may take as long as the
     # user does, so call it in a thread. OSError: there is no such window
     open: Callable[[int | None, str, str, Sequence[str]], str | None]
+    # The same and a name to begin with -> where to save something. It has asked about a file that is there
+    save: Callable[[int | None, str, str, Sequence[str], str], str | None]
 
 
-NO_DIALOGS = Dialogs(open=lambda owner, title, kind, patterns: None)        # as if the user had closed them
+# As if the user had closed them
+NO_DIALOGS = Dialogs(open=lambda owner, title, kind, patterns: None, save=lambda owner, title, kind, patterns, name: None)

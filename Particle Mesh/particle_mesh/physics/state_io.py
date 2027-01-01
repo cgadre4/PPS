@@ -3,9 +3,9 @@ Saving the simulation to a file and bringing it back: the particles, the force w
 and whatever else the caller wants to find again (camera, colours).
 
 The file is an .npz without compression, which any NumPy can open: "pos", "vel" and "masses" with 17 bytes per particle in
-all, and "meta", the rest as JSON text. collect() and restore() work on an engine. write() and read() know neither the engine
-nor the GPU, so they may run in a thread. A file may come from anywhere, so read() trusts nothing in it: no pickles, and no
-memory is taken before the file has been found to be as large as it says.
+all, and "meta", the rest as JSON text. describe(), collect() and restore() work on an engine. write() and read() know neither
+the engine nor the GPU, so they may run in a thread. A file may come from anywhere, so read() trusts nothing in it: no pickles,
+and no memory is taken before the file has been found to be as large as it says.
 """
 import json
 import math
@@ -23,8 +23,10 @@ from particle_mesh.params import PARAMS
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.orbits import CHUNK
 from particle_mesh.physics.outcome import OUTSIDE, Outcome
+from particle_mesh.physics.pins import Pin, Pins
 from particle_mesh.physics.registry import GAS_MODELS, POTENTIALS
 from particle_mesh.physics.scene_table import set_force
+from particle_mesh.physics.solver_switch import hold_together, some
 from particle_mesh.settings import SOLVERS
 
 VERSION = 1
@@ -32,6 +34,8 @@ SUFFIX = ".npz"
 MAX_META = 1 << 20              # bytes of the JSON text
 LARGEST = 1e12                  # number in it: anything beyond makes no sense, and would overflow float32 further on
 MOST_CROWDED = 2 ** 31 - 1      # potentials.Crowding rounds to int32
+PIN_SHARE = 0.1                 # of the particles that the solver has room for: no pin is heavier
+BLOCK = 1 << 22                 # bytes that are written in one go
 _ARRAYS = {"pos": (np.dtype("<f4"), 2), "vel": (np.dtype("<f4"), 2), "masses": (np.dtype("int8"), 1)}     # (dtype, axes)
 
 
@@ -44,7 +48,7 @@ class SavedState(NamedTuple):
     potential: str                      # a key of registry.POTENTIALS
     gas: str                            # a key of registry.GAS_MODELS
     params: Mapping[str, float]         # by ParamSpec.key, those that belong to the engine
-    solver: str                         # "pm" or "nbody": for information, both can restore either
+    solver: str                         # "pm" or "nbody". restore() takes the one that the engine has
     world: tuple[float, float]          # its width and height
     sim_time: float
     crowding: tuple[float, float] | None        # potentials.Crowding: the side of its tiles and what it held
@@ -52,29 +56,53 @@ class SavedState(NamedTuple):
     vel: np.ndarray
     masses: np.ndarray                  # (n,) int8, +1 or -1
     view: Mapping[str, float | str]     # the caller's, only stored. True and False are fine, too
+    pins: tuple[tuple[float, float, float], ...] = ()       # x, y, mass: physics.pins.Pin. Files from before have none
 
 
 # ---------------------------------------------------------------------- the engine's side
 
+def describe(engine: SimulationEngine, view: Mapping[str, float | str]) -> SavedState:
+    """Everything but the particles and how crowded they are, which only the GPU knows exactly. Waits for nothing."""
+    params = {key: float(getattr(engine, spec.attribute)) for key, spec in engine.settings.params.items()
+              if spec.owner == "engine"}
+    nothing = (np.zeros((0, 2)[:axes], dtype) for dtype, axes in _ARRAYS.values())
+    return SavedState(VERSION, engine.potential_type, engine.pressure_model, params, engine.solver.key,
+                      (float(engine.universe_w), float(engine.universe_h)), float(engine.sim_time), None, *nothing, dict(view),
+                      tuple(tuple(map(float, pin)) for pin in engine.pins.items))
+
+
+def crowded(tile: float | None, held: float) -> tuple[float, float] | None:
+    """SavedState.crowding, from what potentials.Crowding.save() gives."""
+    return None if tile is None else (float(tile), float(held))
+
+
 def collect(engine: SimulationEngine, view: Mapping[str, float | str]) -> SavedState:
-    """A copy of everything, on the host. Waits for the GPU, and drops the particles that have left the mesh."""
+    """A copy of everything, on the host. Waits for the GPU, and drops the particles that have left the mesh. ui.store does it
+    without either."""
     engine.settle()
     n = engine.num_active
     pos, vel, masses = (t[:n].to("cpu", copy=True).numpy() for t in (engine.pos, engine.vel, engine.masses))
     tile, held, _ = engine.crowding.save()
-    params = {key: float(getattr(engine, spec.attribute)) for key, spec in engine.settings.params.items()
-              if spec.owner == "engine"}
-    return SavedState(VERSION, engine.potential_type, engine.pressure_model, params, engine.solver.key,
-                      (float(engine.universe_w), float(engine.universe_h)), float(engine.sim_time),
-                      None if tile is None else (float(tile), float(held)), pos, vel, masses, dict(view))
+    return describe(engine, view)._replace(crowding=crowded(tile, held), pos=pos, vel=vel, masses=masses)
+
+
+def refusal(state: SavedState, capacity: int) -> str:
+    """Why a solver with room for so many particles cannot go on with this. "": it can."""
+    count = len(state.pos)
+    if count <= capacity or not POTENTIALS[state.potential].crowded:
+        return ""
+    return f"It has {format_number(count)} atoms, and there is room for {format_number(capacity)}. A part of a crystal is none"
 
 
 def restore(engine: SimulationEngine, state: SavedState) -> Outcome:
     """
     Replace everything by a saved state. One edit: the caller records it for undo. In a world of another size the middle
-    stays the middle, and what lies outside is left out. If the rest do not all fit, a random choice of them is taken. The
-    outcome's reason says so, and which parameters are beyond the configured range.
+    stays the middle, and what lies outside is left out. If the rest do not all fit, a random choice of them is taken, and the
+    force is made stronger so that they move as all of them would. The outcome's reason says so, and which parameters are beyond
+    the configured range. Nothing changes if refusal() has something to say.
     """
+    if reason := refusal(state, engine.capacity()):
+        return Outcome(len(state.pos), 0, reason)
     pos, keep = torch.from_numpy(state.pos), None
     shift = [(now - then) / 2.0 for now, then in zip((engine.universe_w, engine.universe_h), state.world, strict=True)]
     if any(shift):
@@ -87,7 +115,7 @@ def restore(engine: SimulationEngine, state: SavedState) -> Outcome:
                        f"{format_number(wanted - there)} of {format_number(wanted)} particles are outside this world")
     room = min(there, engine.capacity())
     if room < there:
-        chosen = torch.randperm(there, generator=torch.Generator().manual_seed(0))[:room].sort().values
+        chosen = some(there, room, pos.device)
         keep = chosen if keep is None else keep[chosen]
         reasons.append(f"{format_number(room)} of {format_number(there)} particles, thinned out to fit")
     rows = (pos, torch.from_numpy(state.vel), torch.from_numpy(state.masses))
@@ -97,7 +125,14 @@ def restore(engine: SimulationEngine, state: SavedState) -> Outcome:
     engine.clear()
     specs = engine.settings.params
     reasons += [f"{specs[key].label} {specs[key].text(state.params[key])} is beyond the range here"
-                for key in set_force(engine, state.potential, state.gas, state.params)]
+                for key in set_force(engine, state.potential, state.gas if engine.solver.has_gas else "none", state.params)]
+    if state.gas != engine.pressure_model:
+        reasons.append("Gas pressure is off: only the mesh has it")
+    engine.pins.items = _pins(engine, state.pins, shift)
+    if room < there:
+        reasons += hold_together(engine, there, room, rows[1])
+        engine.pins.scale(room / there)
+        engine.precompute_kernel()
     for piece in zip(*(t.split(CHUNK) for t in rows), strict=True):     # at once, they would be on the device twice
         engine.particles.append(*(t.to(engine.device) for t in piece))
     engine.sim_time = state.sim_time
@@ -105,6 +140,16 @@ def restore(engine: SimulationEngine, state: SavedState) -> Outcome:
         tile, held = state.crowding
         engine.crowding.restore((tile, torch.tensor(held, device=engine.device), round(held)))
     return Outcome(wanted, room, ". ".join(reasons))
+
+
+def _pins(engine, saved, shift):
+    """Those that are in this world and can act under this force."""
+    if engine.potential.crowded:
+        return ()
+    most, charged = PIN_SHARE * engine.capacity(), engine.potential.uses_charge
+    there = [Pin(x + shift[0], y + shift[1], min(max(mass, -most), most) if charged else min(abs(mass), most))
+             for x, y, mass in saved]
+    return tuple(pin for pin in there if 0.0 <= pin.x < engine.universe_w and 0.0 <= pin.y < engine.universe_h and pin.mass)
 
 
 # ---------------------------------------------------------------------- the file
@@ -121,8 +166,10 @@ def write(state: SavedState, path: str) -> None:
     part = path + ".part"
     try:
         with open(part, "wb") as file:
-            np.savez(file, meta=np.frombuffer(text.encode(), dtype=np.uint8),
-                     **{name: np.asarray(getattr(state, name), dtype) for name, (dtype, _) in _ARRAYS.items()})
+            with zipfile.ZipFile(file, "w", zipfile.ZIP_STORED) as archive:
+                _write_array(archive, "meta", np.frombuffer(text.encode(), dtype=np.uint8))
+                for name, (dtype, _) in _ARRAYS.items():
+                    _write_array(archive, name, np.ascontiguousarray(getattr(state, name), dtype))
             file.flush()
             os.fsync(file.fileno())             # on the disk before it takes the place of the older one
         os.replace(part, path)
@@ -131,6 +178,16 @@ def write(state: SavedState, path: str) -> None:
     finally:
         if os.path.exists(part):
             _try_remove(part)
+
+
+def _write_array(archive, name, array):
+    """As np.savez does, but in small blocks and without a copy of each, for which Python would stand still: this runs beside the
+    frames."""
+    with archive.open(name + ".npy", "w", force_zip64=True) as stream:
+        np.lib.format.write_array_header_1_0(stream, np.lib.format.header_data_from_array_1_0(array))
+        data = memoryview(array).cast("B") if array.size else b""
+        for start in range(0, len(data), BLOCK):
+            stream.write(data[start:start + BLOCK])
 
 
 def _try_remove(path):
@@ -206,10 +263,14 @@ def _read_meta(text: bytes) -> dict[str, Any]:
         raise StateError("The file has no valid time")
     if crowding is not None and not (_is_pair(crowding) and crowding[0] > 0.0 and 1.0 <= crowding[1] <= MOST_CROWDED):
         raise StateError("The file has a crowding that makes no sense")
+    pins = meta.get("pins", [])
+    if not isinstance(pins, list) or len(pins) > Pins.MOST or not all(map(_is_pin, pins)):
+        raise StateError("The file has pinned masses that make no sense")
     known = {key: float(value) for key, value in params.items() if key in PARAMS and PARAMS[key].owner == "engine"}
     return {"version": VERSION, "potential": meta["potential"], "gas": meta["gas"], "params": known, "solver": meta["solver"],
             "world": tuple(map(float, world)), "sim_time": float(meta["sim_time"]),
-            "crowding": crowding and tuple(map(float, crowding)), "view": view}
+            "crowding": crowding and tuple(map(float, crowding)), "view": view,
+            "pins": tuple(tuple(map(float, pin)) for pin in pins)}
 
 
 def _is_number(value):
@@ -218,6 +279,10 @@ def _is_number(value):
 
 def _is_pair(value):
     return isinstance(value, list) and len(value) == 2 and all(map(_is_number, value))
+
+
+def _is_pin(value):
+    return isinstance(value, list) and len(value) == 3 and all(map(_is_number, value))
 
 
 def _check_particles(arrays, charged):

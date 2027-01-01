@@ -53,13 +53,30 @@ def test_they_are_made_anew_only_if_something_moved():
     assert marks.vertices((MIDDLE,), WINDOW._replace(cam_x=0.0), [(0, 0, 10, 10)], DEVICE) is not first
 
 
+def test_a_picture_without_the_panels_has_those_that_are_under_them(make_engine):
+    engine = make_engine(2000)
+    camera, view = make_session(engine).camera, ViewState.from_settings(TEST_SETTINGS)
+    renderer, shots, shown = MeshRenderer(engine.kernels, TEST_SETTINGS), [], []
+    renderer._submit = lambda image, lines, *_: shown.append(lines)
+    renderer._presenter.present = lambda *_: None
+    engine.pins.items = (Pin(engine.universe_w / 2, engine.universe_h / 2, 100.0),)
+    renderer.set_covered([(0, 0, TEST_SETTINGS.width, TEST_SETTINGS.height)])
+    for panels in False, True:
+        renderer.take_shot(panels, shots.append)
+    for _ in range(2):
+        renderer.render_particles(None, engine, camera, torch.zeros((256, 3), device=DEVICE), view)
+    (alone, with_panels), size = shots, (TEST_SETTINGS.width, TEST_SETTINGS.height)
+    assert shown == [None, None] and with_panels.lines is None and len(alone.lines) == 2 * (CORNERS + 2)
+    assert alone.picture.shape == size == with_panels.picture.shape and alone.strokes
+
+
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
 def test_the_picture_has_them_with_and_without_arrows_and_particles(make_engine, solver):
     engine = make_engine(2000, solver)
     camera, view = make_session(engine).camera, ViewState.from_settings(TEST_SETTINGS)
     renderer = MeshRenderer(engine.kernels, TEST_SETTINGS)
     handed = []
-    renderer._show = lambda canvas, image, lines, *rest: handed.append(lines)
+    renderer._show = lambda canvas, image, lines, *rest: handed.append(lines())
 
     def draw():
         if engine.num_active:

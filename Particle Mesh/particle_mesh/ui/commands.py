@@ -137,6 +137,10 @@ _PALETTE = {"enabled": lambda session: not _fixed_colors(session),
             "refusal": lambda session: f"These colours are fixed: {_fixed_colors(session)}"}
 
 
+# For the commands that write a picture
+_PNG = {"enabled": lambda session: session.store.pictures_folder is not None, "refusal": "There is no folder for pictures"}
+
+
 def _color_mode_of(session, key):
     """Whether the colours can stand for that now."""
     mode = color_modes.MODES.get(key)
@@ -317,6 +321,15 @@ def build() -> Mapping[str, Command]:
         Command("scene.surprise", "Surprise me", "Scene", "Any other scene, with its particles in new places", _surprise),
         Command("scene.again", "Load again", "Scene", "The same scene, with the number of particles that is chosen here",
                 _again, enabled=_another_count, refusal="The present scene has as many already"),
+        Command("save", "Save", "File", "The scene with its force, its settings and the view, to the file that it is from",
+                lambda s: s.store.save(s, s.store.path)),
+        Command("save_as", "Save as...", "File", "The same, to another file", lambda s: s.store.save(s)),
+        Command("open", "Open...", "File", "A scene that has been saved. An undo brings this one back",
+                lambda s: s.store.open(s)),
+        Command("picture.scene", "Picture of the scene", "File", "A PNG file of the whole window without the panels, in "
+                "Pictures/Particle Mesh", lambda s: s.store.picture(s, panels=False), **_PNG),
+        Command("picture.window", "Picture with the panels", "File", "The same with everything that the window shows",
+                lambda s: s.store.picture(s, panels=True), **_PNG),
         Command("settings.reset", "Reset all settings", "Edit", "Everything on the sliders, the gas, the colours and the size of "
                 "the panels as config.json says. The scene and its force stay", Session.reset_settings),
         Command("view_density", "Particles", "View", "Show the particles, in the colours chosen for them", _show_density,

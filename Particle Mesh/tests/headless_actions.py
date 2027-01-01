@@ -34,6 +34,7 @@ import math
 import os
 import random
 import sys
+import tempfile
 import time
 import traceback
 
@@ -62,6 +63,7 @@ bootstrap.init_taichi(load_settings().taichi_backend)
 import numpy as np
 import taichi as ti
 import torch
+from PIL import Image
 
 from _offscreen import SCENE, OffscreenWindow
 from fakes import FakeHook, place_of
@@ -73,7 +75,7 @@ from particle_mesh.physics.emitters import SHAPES
 from particle_mesh.physics.force_tools import FORCE_TOOLS
 from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.render.ui_tiles import TILE, UiTiles
-from particle_mesh.ui import commands, paint_schedule
+from particle_mesh.ui import commands, paint_schedule, store
 from particle_mesh.ui.adapters import ParamValue
 from particle_mesh.ui.app_ui import PAGES
 from particle_mesh.ui.canvas_layer import RING_COLORS
@@ -123,9 +125,18 @@ RNG = random.Random(ARGS.seed)
 
 # ====================================================================== the harness
 
-DIALOGS = Dialogs(open=lambda *_: None)         # nobody is there to answer them
+FOLDER = tempfile.TemporaryDirectory(prefix="pps_actions_", ignore_cleanup_errors=True)     # for the files of this run
+SAVED, PHOTOS = os.path.join(FOLDER.name, "scene.npz"), os.path.join(FOLDER.name, "pictures")
+
+
+def _file_for(owner, title, kind, patterns):
+    """What a user would choose: nobody is there. No picture, and the scene that has been saved."""
+    return SAVED if patterns == store.PATTERNS and os.path.exists(SAVED) else None
+
+
+DIALOGS = Dialogs(open=_file_for, save=lambda *_: SAVED)
 APP = build_app(SETTINGS, window_factory=functools.partial(OffscreenWindow, visible=ARGS.visible, read_back=False),
-                dialogs=DIALOGS)
+                dialogs=DIALOGS, pictures_folder=PHOTOS)
 ENG, CAM, WIN, SESSION, VIEW = APP.engine, APP.camera, APP.window, APP.session, APP.view
 assert SESSION.pictures.loader.dialogs is DIALOGS
 HOOK = FakeHook()
@@ -352,7 +363,7 @@ def _close_what_is_open():
 
 # Which button opens the menu that has rows with these beginnings, or the gallery
 MENUS = {"scene.": "scene", "count.": "scene", "image.": "options.menu", "fps_cap.": "more", "ui_scale.": "more",
-         "reset_view": "more", "quit": "more", "settings.reset": "more"}
+         "reset_view": "more", "quit": "more", "settings.reset": "more", "save": "more", "open": "more", "picture.": "more"}
 IN_THE_MENU_OF_A_SMALL_WINDOW = "clear", "restart"
 
 
@@ -1112,6 +1123,41 @@ def tour():
     look(f"{at}: after the tour")
 
 
+def files():
+    """Save, change everything, open it again, and back with one undo. Then the two pictures."""
+    def at_rest():
+        return not SESSION.store.busy and not SESSION.pending.waits
+    _until("files: what the keys have begun", at_rest, 60.0)
+    press("files: a scene", "scene.two_disks")
+    paint("files: paint")
+    slide("files: a setting", gravity="max")
+    press("files: pause", "play_pause")
+    step("files: at rest", 5)
+    count, view = ENG.live_count, SESSION.edits.view()
+    tap("files: save", KeyPress("s", ctrl=True, shift=True))
+    _until("files: save", at_rest, 60.0)
+    expect(SESSION.store.path == SAVED and os.path.exists(SAVED) and not SESSION.edited, "the scene was not saved")
+    press("files: another scene", "scene.ring", frames=FRAMES)
+    press("files: another solver", SOLVERS[1], frames=SWITCHING)
+    press("files: other colours", "palette.ice")
+    before = ENG.num_active, SESSION.edits.view()
+    tap("files: open", KeyPress("o", ctrl=True))
+    _until("files: open", at_rest, 60.0)
+    expect(ENG.num_active == count and COMMANDS[SOLVERS[0]].active(SESSION), f"{ENG.num_active} came back, not {count}")
+    expect(SESSION.edits.view() == view, f"the view is {SESSION.edits.view()}, not {view}")
+    expect(SESSION.param("gravity") == SESSION.settings.params["gravity"].high, "the setting did not come back")
+    press("files: undo", "undo", frames=SWITCHING)
+    expect((ENG.num_active, SESSION.edits.view()["scene"]) == (before[0], "ring"), "the undo of a file is not what was there")
+    for id_ in ("picture.scene", "picture.window"):
+        press("files: a picture", id_)
+    _until("files: pictures", lambda: len(os.listdir(PHOTOS)) >= 2 and not SESSION.store._waits, 60.0)
+    for name in os.listdir(PHOTOS):
+        with Image.open(os.path.join(PHOTOS, name)) as image:
+            expect(image.size == (SETTINGS.width, SETTINGS.height), f"the picture {name} has {image.size} pixels")
+    press("files: go on", "play_pause")
+    press("files: back", SOLVERS[0], "scene.two_disks", frames=SWITCHING)
+
+
 def gallery():
     """A scene with another number of particles, with the keys and by chance; and the one that is offered for a force."""
     usual, fewer, more = (option.id for option in count_choices(SESSION)[:3])
@@ -1293,7 +1339,9 @@ def full_and_empty():
 
 def leave():
     """A second Escape ends the loop, and so does the button."""
-    time.sleep(QUIT_SECONDS)            # the walk may have ended with an Escape
+    while UI.cancel():                  # the walk may have opened a card, which the first Escape would close
+        step("leave: close a card")
+    time.sleep(QUIT_SECONDS)            # or it has ended with an Escape
     tap("escape", ESCAPE)
     expect(WIN.running, "escape: the first one closed the window")
     tap("escape again", ESCAPE)
@@ -1428,8 +1476,8 @@ def random_walk():
 # ====================================================================== all of it
 
 EVERYTHING = (commands_by_key, commands_by_widget, sliders_at_their_ends, other_widgets, place_pictures, brush_and_zoom,
-              wheel_and_views, time_and_strokes, tools_in_hand, gallery, cards, interface_sizes, edits, resolutions, worst_case,
-              full_and_empty, random_walk, without_a_hook, solvers, leave)
+              wheel_and_views, time_and_strokes, tools_in_hand, files, gallery, cards, interface_sizes, edits, resolutions,
+              worst_case, full_and_empty, random_walk, without_a_hook, solvers, leave)
 step("the first frames", 3)
 for part in {"tour": (tour, leave), "walk": (random_walk,)}.get(ARGS.only, EVERYTHING):
     started = time.perf_counter()

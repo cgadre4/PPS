@@ -97,7 +97,8 @@ def test_escape_warns_if_the_scene_is_not_saved(rig):
     session = rig.session
     session.edited, session.engine.live_count = True, 10
     session.cancel()
-    assert not session.quit and session.notices.current.text == "This scene is not saved. Press Esc again to quit"
+    assert session.notices.current.text == "This scene is not saved: Ctrl+S saves it. Press Esc again to quit"
+    assert not session.quit
     session.cancel()
     assert session.quit
 
