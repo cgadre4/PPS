@@ -45,7 +45,8 @@ def test_two_disks_that_turn_and_fall_past_each_other(start, solver):
     assert n == 20000 and [disk.vel_mult for disk in engine.orbits.disks] == [1.0, 1.0]
     for (pos, _), centre in zip(_halves(engine), CENTRES, strict=True):
         r = (pos - centre).norm(dim=1)
-        assert float(r.max()) <= 0.324 * HEIGHT and float(r.median()) == pytest.approx(0.162 * HEIGHT, rel=0.03)
+        assert float(r.max()) <= 0.324 * HEIGHT and float(r.median()) == pytest.approx(0.150 * HEIGHT, rel=0.03)
+        assert float((r > 0.31 * HEIGHT).float().mean()) < 0.01         # the soft edge of the brush: 4 % with a hard one
         assert float((pos.mean(dim=0) - centre).norm()) < 15.0
     # The same start without the way past each other. (The mean velocity of a disk would not do: the pull of the other one
     # makes its particles turn faster on one side than on the other)
@@ -73,17 +74,17 @@ def test_the_start_holds_together(start, solver):
 
 def test_a_scene_can_be_larger_than_a_piece(start, monkeypatch):
     """Filled and turned in pieces, the scene is the same."""
-    whole = start(5001)
+    whole = start(20001)
     monkeypatch.setattr(scene_builders, "CHUNK", 700)
     monkeypatch.setattr(orbits, "CHUNK", 700)
-    pieces = start(5001)
+    pieces = start(20001)
     for engine in (whole, pieces):
         engine.step(1e-5)
-        assert engine.num_active == 5001
-        assert float(engine.vel[:5001].norm(dim=1).min()) > 0.0
+        assert engine.num_active == 20001
+        assert float(engine.vel[:20001].norm(dim=1).min()) > 0.0
     radii = [torch.cat([(pos - c).norm(dim=1) for (pos, _), c in zip(_halves(e), CENTRES, strict=True)]) for e in (whole, pieces)]
     assert float(radii[0].median()) == pytest.approx(float(radii[1].median()), rel=0.03)
-    speeds = [float(engine.vel[:5001].norm(dim=1).median()) for engine in (whole, pieces)]
+    speeds = [float(engine.vel[:20001].norm(dim=1).median()) for engine in (whole, pieces)]
     assert speeds[0] == pytest.approx(speeds[1], rel=0.03)
 
 

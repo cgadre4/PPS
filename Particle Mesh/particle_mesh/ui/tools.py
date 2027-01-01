@@ -86,13 +86,13 @@ def _pusher(key, label, digit, use, mark, choices=(), ring="accent", help=""):
 
 
 _SHAPES = tuple(f"shape.{key}" for key in SHAPES)
-_CHARGES = "charge.plus", "charge.minus", "charge.mixed"
+CHARGES = "charge.plus", "charge.minus", "charge.mixed"
 
 # In the order of their keys
 TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
     Tool("paint", "Paint", "A click adds a disk of particles, or another shape. Hold or drag to spray more", "spray", "1", 0,
          PaintUse, params=("brush_radius", "brush_angle", "spawn_velocity", "spawn_density", "spawn_rate"),
-         choices=(_SHAPES, ("paint.spray", "paint.stamp"), ("spawn_mode",), _CHARGES), leads=1, note=readouts.stamp,
+         choices=(_SHAPES, ("paint.spray", "paint.stamp"), ("spawn_mode",), CHARGES), leads=1, note=readouts.stamp,
          adds=readouts.brush_count, outline=_shape_outline),
     Tool("erase", "Erase", "Remove all particles under the brush. The right button does this with every tool", "erase", "2",
          0, EraseUse, params=("brush_radius",), ring="danger"),
@@ -113,10 +113,10 @@ TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
     Tool("throw", "Throw", "Drag and let go: a disk or another shape flies off that way, the faster the longer the drag. Or hold "
          "to pour a stream", "throw", "9", 2, ThrowUse,
          params=("brush_radius", "brush_angle", "spawn_velocity", "spawn_density", "spawn_rate"),
-         choices=(("throw.once", "throw.stream"), _SHAPES, _CHARGES), leads=2, note=_throw_note, adds=readouts.brush_count,
+         choices=(("throw.once", "throw.stream"), _SHAPES, CHARGES), leads=2, note=_throw_note, adds=readouts.brush_count,
          outline=_shape_outline),
     Tool("pin", "Pin", "A click pins a heavy mass there, which pulls and never moves. A click on a pin removes it", "pin", "0", 2,
-         PinUse, params=("pin_mass",), choices=(_CHARGES,), size="pin_mass", note=brush.pin_note,
+         PinUse, params=("pin_mass",), choices=(CHARGES,), size="pin_mass", note=brush.pin_note,
          mark=lambda session: "minus" if brush.pin_mass(session) < 0.0 else "plus",
          outline=lambda session: Outline(2.0 * mark_radius(session.camera.height), 0.0),
          enabled=lambda session: not session.engine.potential.crowded, refusal="Pins need a force with a long range"),

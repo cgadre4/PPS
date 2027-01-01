@@ -62,17 +62,17 @@ class DensityPicture:
         hue = self._hue_scale(mode, color_map)
         greys = hue and hue.greys           # then only the brightness is taken from the density
         share = min(scale, 1.0) ** 2        # of a world unit squared, per cell
-        least = tone.floor(share, typical, scale * cell)
         excess = 1.0                        # how much higher the numbers are that get coloured than the density
         if scale > 1.0 or point > 0.0:
             if hue and not crowd_cell:
-                sums, excess = footprint.spread(sums, scale, point, cell, least, size)
+                sums, excess = footprint.spread(sums, scale, point, cell, size)
             if counts is not None:
-                u, excess = footprint.spread(counts, scale, point, cell, least, size)
+                u, excess = footprint.spread(counts, scale, point, cell, size)
             else:
                 u = sums[-1].clone()
-            # Lit: not by the outskirts of a dot alone
-            top = self.exposure.follow(u, Measured(1.0, lit=tone.SMALLEST), view.auto_exposure)
+            # Lit: not by the outskirts of a dot alone. And where only single dots are in view, they are not what is dense
+            top = self.exposure.follow(u, Measured(1.0, lit=tone.SMALLEST, dot=footprint.brighter(scale, point, cell, size)),
+                                       view.auto_exposure)
             curve = tone.tone(top, view.exposure, view.contrast)
             table = self._table_for(tone.density_table, greys if hue else color_map, curve)
             image = tone.color_densities(u, table, curve.top, None if hue else self._few())
@@ -80,7 +80,8 @@ class DensityPicture:
             counts = counts if counts is not None else sums[-1].int()
             top = self.exposure.follow(counts, Measured(share, scatter=scatter(scale)), view.auto_exposure)
             curve = tone.within_table(tone.tone(top, view.exposure, view.contrast), share)
-            table = self._table_for(tone.count_table, greys if hue else color_map, curve, share, least)
+            table = self._table_for(tone.count_table, greys if hue else color_map, curve, share,
+                                    tone.floor(share, typical, scale * cell))
             image = tone.color_counts(counts, table, None if hue else self._few())
         if hue:
             image = hue.color(image.image(), sums, crowd_cell, view.auto_exposure, first, few and mode.even)
@@ -156,8 +157,11 @@ class _HueScale:
         not known, that is that of `unknown`. few: with few_shades."""
         mode, part = self.mode, thinned
         if crowd_cell:
-            sums, part = torch.nn.functional.avg_pool2d(sums[None], 3, stride=1, padding=1)[0], lambda means: means
-        means = sums[:-1].div_(sums[-1])                # NaN where there are no particles
+            means, part = _means(sums, 1), lambda means: means
+            if mode.wider:
+                means = torch.lerp(_means(sums, 1 + mode.wider), means, means.abs())
+        else:
+            means = sums[:-1].div_(sums[-1])            # NaN where there are no particles
         top = 1.0
         if mode.amount is not None:
             def measure():
@@ -183,6 +187,12 @@ class _HueScale:
             table = color_modes.few_shades(self._shades)
             self._few = table, numbered(table)
         return Indexed(color_modes.few_numbers(rows, image & 0xFF), self._few[0], compact=self._few[1])
+
+
+def _means(sums, reach):
+    """Those of every cell and its neighbours up to `reach` cells away. NaN where there are no particles."""
+    sums = torch.nn.functional.avg_pool2d(sums[None], 2 * reach + 1, stride=1, padding=reach)[0]
+    return sums[:-1].div_(sums[-1])
 
 
 def _enlarged(picture, size, width, height):

@@ -9,7 +9,7 @@ from particle_mesh.kernels.torch_impl import splat_view
 from particle_mesh.render import footprint
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.density import DensityPicture, Picture
-from particle_mesh.render.footprint import FEW, MAX_POINT, MAX_SIGMA, SPREAD, STEP, dot, point_size, spread
+from particle_mesh.render.footprint import FEW, GROWTH, MAX_GROWN, MAX_POINT, MAX_SIGMA, SPREAD, STEP, dot, point_size, spread
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState
@@ -72,14 +72,43 @@ def test_zooming_does_not_darken_the_scene(count, density):
             assert after == pytest.approx(start, rel=0.15), f"at {zoom:.2f}"
 
 
+@pytest.mark.parametrize("multiplier", [1, 2, 4])
+@pytest.mark.parametrize("count, density", [(200_000, 0.024), (400_000, 0.048), (1_000_000, 0.12)])
+def test_an_exposure_of_its_own_does_not_darken_a_thin_scene(count, density, multiplier):
+    """Where only single dots are in view, their bright middles are not what is dense: the exposure fell with every notch, until
+    200,000 particles had a quarter of their light left at zoom 32."""
+    torch.manual_seed(1)
+    side = 4 * SIZE // multiplier
+
+    def light(zoom):
+        counts = torch.poisson(torch.full((side, side), density * (multiplier / zoom) ** 2, device=DEVICE)).int()
+        return float(colored(counts, zoom / multiplier, None, point_size(count), cell=multiplier).mean())
+    start = light(1.0)
+    for zoom in (2.0, 4.0, 8.0, 16.0, 32.0):
+        assert 1.0 / 1.5 <= light(zoom) / start <= 1.5, zoom
+
+
+@pytest.mark.parametrize("zoom", [0.5, 1.0, 2.0, 4.0, 9.0, 32.0])
+@pytest.mark.parametrize("count", [200_000, 400_000, 1_000_000])
+def test_a_dot_gives_as_much_light_in_a_coarse_picture(count, zoom):
+    def light(multiplier):
+        counts = torch.zeros((960 // multiplier, 960 // multiplier), dtype=torch.int32, device=DEVICE)
+        counts[480 // multiplier, 480 // multiplier] = 1
+        return float(colored(counts, zoom / multiplier, 30.0, point_size(count), cell=multiplier).sum()) * multiplier ** 2
+    fine = light(1)
+    assert [light(2), light(4)] == pytest.approx([fine] * 2, rel=0.10)
+
+
 def test_the_size_of_a_dot():
     assert dot(1.0, 0.0) == (pytest.approx(SPREAD), 1.0)                    # that shows the density and nothing else
     assert dot(4.0, 0.0) == (pytest.approx(4.0 * SPREAD), 16.0)
     sizes = [dot(zoom, 0.7)[0] for zoom in (0.5, 1.0, 2.0, 4.0, 10.0, 100.0)]
-    assert sizes == pytest.approx([0.7, 0.7, 0.7 * 2.0 ** 0.6, 0.7 * 4.0 ** 0.6, 3.5, MAX_SIGMA], abs=STEP / 2 + 1e-9)
+    assert sizes == pytest.approx([0.7, 0.7, 0.7 * 2.0 ** GROWTH, 0.7 * 4.0 ** GROWTH, 0.7 * 10.0 ** GROWTH, MAX_SIGMA],
+                                  abs=STEP / 2 + 1e-9)
+    assert dot(32.5, 2.0)[0] == dot(1000.0, 2.0)[0] == MAX_GROWN            # few particles grow longer
     assert dot(3.0, 2.0, 6.0)[0] == MAX_SIGMA and dot(0.5, 2.0, 6.0)[0] == pytest.approx(3.0)       # an atom
     # Few sizes while the zoom glides: their weights are kept
-    assert len({dot(1.0 + step / 1000.0, 2.0)[0] for step in range(1000)}) <= 1.1 / STEP
+    assert len({dot(1.0 + step / 1000.0, 2.0)[0] for step in range(1000)}) <= 2.0 * (2.0 ** GROWTH - 1.0) / STEP + 2
 
 
 @pytest.mark.parametrize("zoom", [1.0, 2.0, 9.0, 32.0])
@@ -102,16 +131,17 @@ def test_dots_shrink_with_the_number_of_particles():
 def test_a_dot_stays_as_it_is_once_it_does_not_grow(point):
     """It got brighter and brighter, until all of it was white: a square of 128 pixels at zoom 1000."""
     def dot_at(zoom):
-        counts = torch.zeros((201, 201), dtype=torch.int32, device=DEVICE)
-        counts[100, 100] = 1
+        counts = torch.zeros((221, 221), dtype=torch.int32, device=DEVICE)
+        counts[110, 110] = 1
         return spread(counts, zoom, point)
-    largest = next(zoom for zoom in range(1, 1000) if dot(float(zoom), point)[0] == MAX_SIGMA)
+    widest = MAX_GROWN if point == MAX_POINT else MAX_SIGMA
+    largest = next(zoom for zoom in range(1, 1000) if dot(float(zoom), point)[0] == widest)
     near, far = dot_at(1.02 * largest), dot_at(1000.0)
     assert torch.allclose(near[0], far[0], rtol=0.05, atol=0.0)
-    density = 1000.0 ** 2 / (2.0 * math.pi * MAX_SIGMA ** 2)                # what the legend says of its middle
+    density = 1000.0 ** 2 / (2.0 * math.pi * widest ** 2)                   # what the legend says of its middle
     assert float(far[0].amax()) / far[1] == pytest.approx(density, rel=0.01)
     # It is round: nothing at the edge of the square that the weights cover
-    edge = 100 + math.ceil(4.0 * MAX_SIGMA)
+    edge = 110 + math.ceil(4.0 * widest)
     assert 0.0 <= float(far[0][edge].amax()) < 1e-4 * float(far[0].amax())
 
 
@@ -197,7 +227,7 @@ def test_atoms_fill_their_place(make_engine, monkeypatch, zoom):
     camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, eng.universe_w, eng.universe_h)
     camera.zoom_around_mouse(100.0, 100.0, zoom)
     dots = []
-    monkeypatch.setattr(footprint, "spread", lambda counts, scale, point, cell, least, size:
+    monkeypatch.setattr(footprint, "spread", lambda counts, scale, point, cell, size:
                         dots.append((point, size)) or (counts.float(), 1.0))
     for many in (False, True):
         if many:

@@ -44,7 +44,7 @@ pairwise forces for up to 25,000. One can change between them while a scene runs
 | Right button | **Erase**. All particles under the brush, whatever the tool is |
 | Middle drag, Space + left drag | **Pan** |
 | Wheel | **Zoom to the pointer**. Out until the whole world is in view |
-| Ctrl + left drag, Up/Down | **Zoom evenly**. The drag about where it began, the keys about the pointer |
+| Ctrl + left drag, Up/Down | **Smooth zoom**. The drag about where it began, the keys about the pointer |
 | Ctrl + right drag | **Size of the brush**, or of the picture |
 | Shift + drag a slider | **Fine steps** |
 | Double click a slider | **Back to its default** |

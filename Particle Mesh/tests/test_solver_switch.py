@@ -105,7 +105,7 @@ def test_one_undo_for_all_of_it(make_engine):
     before = state(engine)
     session.set_solver("nbody")
     said = granted(session)
-    assert said.startswith("Exact forces, with 8 k of 50 k particles") and "Gas pressure is off" in said
+    assert said.startswith("Exact forces, with 8000 of 50 k particles") and "Gas pressure is off" in said
     assert not view.show_potential and not view.show_field and depths(session.history) == (1, 0)
     after = state(engine)
     assert after[0] == "nbody" and after[3] > before[3] and after[4] == "none"
@@ -119,7 +119,7 @@ def test_one_undo_for_all_of_it(make_engine):
     engine.step(DT)
     assert bool(torch.isfinite(engine.pos[:engine.num_active]).all())
     session.set_solver("pm")
-    assert granted(session) == "Particle mesh, with the 8 k particles of this scene"
+    assert granted(session) == "Particle mesh, with the 8000 particles of this scene"
     engine.step(DT)
     assert engine.num_active == 8000 and engine.solver.has_field
 
@@ -131,7 +131,7 @@ def test_the_commands(make_engine):
     commands.run(session, "solver.nbody")
     assert session.notices.current.text.startswith("Getting ready") and mesh.active(session)
     session.finish_change()
-    assert exact.active(session) and [n.text for n in session.notices.showing] == ["Exact forces, with 8 k of 20 k particles"]
+    assert exact.active(session) and [n.text for n in session.notices.showing] == ["Exact forces, with 8000 of 20 k particles"]
     commands.run(session, "solver.pm")
     session.finish_change()
     session.load_scene("crystal")

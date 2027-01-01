@@ -64,7 +64,7 @@ GESTURES: tuple[tuple[str, str], ...] = (
     ("Right button", "Erase"),
     ("Middle drag, Space + left drag", "Pan"),
     ("Wheel", "Zoom to the pointer"),
-    ("Ctrl + left drag, Up/Down", "Zoom evenly"),
+    ("Ctrl + left drag, Up/Down", "Smooth zoom"),
     ("Ctrl + right drag", "Size of the brush"),
     ("Shift + drag a slider", "Fine steps"),
     ("Double click a slider", "Back to its default"),

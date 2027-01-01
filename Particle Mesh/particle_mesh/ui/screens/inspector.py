@@ -157,7 +157,7 @@ class _Sections:
                 Segmented("look.color", self.place.take(rows * 28 + 4, gap=13), self.parts.options(COLORS),
                           columns=COLOR_COLUMNS),
                 Swatches("look.palette", self.place.take(28, gap=11), self.parts.options(palettes),
-                         [palette.ramp for palette in PALETTES], columns=len(PALETTES))]
+                         self.session.sight.samples, columns=len(PALETTES))]
             self._sliders(("exposure", "contrast"))
             self._switch("auto_exposure")
             if self.session.engine.solver.has_field:

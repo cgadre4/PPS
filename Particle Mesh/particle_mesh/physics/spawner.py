@@ -26,11 +26,7 @@ def disk(count: int, world_x: float, world_y: float, world_radius: float, unifor
     if uniform:
         r = torch.sqrt(torch.rand(count, device=device)) * world_radius
     elif soft:
-        # As many at every radius up to the edge zone, and evenly fewer from there to none: the inverse of how many of
-        # them are further in. beyond: how many are further out
-        beyond = torch.rand(count, device=device) * (1.0 - 0.5 * SOFT_EDGE)
-        r = torch.where(beyond < 0.5 * SOFT_EDGE, 1.0 - torch.sqrt(2.0 * SOFT_EDGE * beyond),
-                        1.0 - 0.5 * SOFT_EDGE - beyond) * world_radius
+        r = soft_radii(torch.rand(count, device=device)) * world_radius
     else:
         r = torch.rand(count, device=device) * world_radius
     theta = torch.rand(count, device=device) * 2 * math.pi
@@ -38,6 +34,13 @@ def disk(count: int, world_x: float, world_y: float, world_radius: float, unifor
     pos[:, 0] = world_x + r * torch.cos(theta)
     pos[:, 1] = world_y + r * torch.sin(theta)
     return pos
+
+
+def soft_radii(u: torch.Tensor) -> torch.Tensor:
+    """Distances from the middle of a disk of radius 1, for random numbers from 0 to 1. As many at every one up to the edge zone,
+    and evenly fewer from there to none: the inverse of how many are further in."""
+    beyond = u * (1.0 - 0.5 * SOFT_EDGE)        # how many are further out
+    return torch.where(beyond < 0.5 * SOFT_EDGE, 1.0 - torch.sqrt(2.0 * SOFT_EDGE * beyond), 1.0 - 0.5 * SOFT_EDGE - beyond)
 
 
 def along(start: tuple[float, float], end: tuple[float, float], count: int, device: torch.device) -> torch.Tensor:

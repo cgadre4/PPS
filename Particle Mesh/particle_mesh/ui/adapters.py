@@ -143,7 +143,7 @@ ICONS: Mapping[str, str] = MappingProxyType({
 
 # The icon and the name of a switch whose button shows what the next press does, while it is on
 WHILE_ACTIVE: Mapping[str, tuple[str, str]] = MappingProxyType({
-    "play_pause": ("play", "Go on"), "toggle_panel": ("panel", "Hide the panels"),
+    "play_pause": ("play", "Resume"), "toggle_panel": ("panel", "Hide the panels"),
     "toggle_settings": ("panel", "Hide the settings")})
 
 

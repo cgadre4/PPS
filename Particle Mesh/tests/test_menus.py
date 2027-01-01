@@ -105,7 +105,7 @@ CASES = [
     ("energy", {}, "+0.12 %", {"live_count": 0}),
     ("momentum", {}, "friction changes it", {"live_count": 0}),
     ("left", {"left": 12345}, "12,345", {"measured": None}),
-    ("crowding", {"crowded": True, "value": 190}, "Dense scene: force divided by 190", {"crowded": True}),
+    ("crowding", {"crowded": True, "value": 190}, "Too crowded: force divided by 190. Erase some", {"crowded": True}),
     ("crowding", {"crowded": True, "value": 190}, None, {"crowded": True, "value": 190, "live_count": 0}),
     ("sound_speed", {"active": True, "sound_speed": (30.0, 80.0)}, "Limited by the time step: 30 of 80 units/s",
      {"sound_speed": (30.0, 80.0)}),

@@ -1,6 +1,6 @@
 """One of several: a row of texts, of tiles with icons, or of colour ramps. Every option is an Action; the one that is
 active() is marked."""
-from collections.abc import Hashable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 
 import numpy as np
 
@@ -176,11 +176,17 @@ class Swatches(Choice):
     """Colour ramps in rows of `columns`, the active one ringed."""
     spill = 4
 
-    def __init__(self, key: str, rect: Rect, options: Sequence[Action], ramps: Sequence[np.ndarray], *,
-                 columns: int = 3, gap: float = 10):
-        """ramps: one (n, 3) uint8 array per option."""
+    def __init__(self, key: str, rect: Rect, options: Sequence[Action],
+                 ramps: Sequence[np.ndarray] | Callable[[], Sequence[np.ndarray]],
+                 *, columns: int = 3, gap: float = 10):
+        """ramps: one (n, 3) uint8 array per option, or what returns them now: the same objects as long as they look the
+        same."""
         super().__init__(key, rect, options)
-        self.ramps, self.columns, self.gap = ramps, columns, gap
+        self.ramps = ramps if callable(ramps) else lambda: ramps
+        self.columns, self.gap = columns, gap
+
+    def state(self) -> Hashable:
+        return tuple(zip(super().state(), map(id, self.ramps()), strict=True))
 
     @staticmethod
     def height(count: int, columns: int = 3, chip: float = 28, gap: float = 10) -> float:
@@ -202,7 +208,7 @@ class Swatches(Choice):
         return self.rect.inset(-6), T.R_CTRL + 3
 
     def draw(self, c: Ctx) -> None:
-        for i, ramp in enumerate(self.ramps):
+        for i, ramp in enumerate(self.ramps()):
             box = self.option_rect(i)
             active, lit, on, _ = self._look_of(i)
             if active or lit:

@@ -29,7 +29,7 @@ from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.scale import fitting_scale
 from particle_mesh.ui.screens.layout import Places
 from particle_mesh.ui.session import FIRST_STEPS
-from particle_mesh.ui.tools import TOOLS
+from particle_mesh.ui.tools import CHARGES, TOOLS
 from support import NO_WIDGET, TEST_SETTINGS, add_disk, choose_force, make_engine, make_session
 
 # Of the window, and the user's own factor. What decides is the size in logical pixels
@@ -755,7 +755,7 @@ def test_a_note_lies_in_the_section_that_it_concerns(interface, monkeypatch):
     draw(ui, 2, seconds=1.0)
     keys = [widget.key for widget in ui.inspector.widgets]
     assert keys.index("friction") < keys.index("force.crowding") < keys.index("force.atoms") < keys.index("gas")
-    assert ui.ui.find("force.crowding").text() == "Dense scene: force divided by 8"
+    assert ui.ui.find("force.crowding").text() == "Too crowded: force divided by 8. Erase some"
 
 
 def test_the_curve_shows_the_last_frames(interface):
@@ -822,6 +822,24 @@ def test_a_message_moves_up_when_a_card_opens_where_it_is(interface):
     press(ui, "options.more")
     draw(ui, 20)
     assert ui.ui.floating.toasts.panels[0].rect.bottom > ui.options.card.rect.y
+
+
+def test_the_settings_of_a_tool_that_count_come_first(interface):
+    """The charge, where there is one. What does nothing now is left for the card."""
+    ui = interface()
+    session = ui.session
+    session.controls.tool = "paint"
+    follow(ui)
+    gravity = ui.options._settings()
+    assert CHARGES not in gravity and gravity[1] == "brush_radius" and gravity[0][0].startswith("shape.")
+    choose_force(session, "coulomb")
+    assert ui.options._settings() == [CHARGES, *gravity]
+    choose_force(session, "lennard_jones")
+    atoms = ui.options._settings()
+    assert set(atoms[-2:]) == {"spawn_density", "spawn_rate"} and ("spawn_mode",) in atoms[:-2]
+    choose_force(session, "gravity")
+    session.controls.paint = "stamp"
+    assert ui.options._settings()[-1] == "spawn_rate" and "spawn_density" in ui.options._settings()[:5]
 
 
 def test_a_message_goes_when_it_is_no_longer_true(interface):

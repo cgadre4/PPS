@@ -140,7 +140,7 @@ def test_more_than_fit(make_engine):
     engine = make_engine(0, "nbody", nbody_max_particles=1000)
     saved = state(3000)
     outcome = restore(engine, saved)
-    assert outcome[:3] == (3000, 1000, "1 k of 3 k particles, thinned out to fit") and engine.num_active == 1000
+    assert outcome[:3] == (3000, 1000, "1000 of 3000 particles, thinned out to fit") and engine.num_active == 1000
     rows = [np.flatnonzero((saved.pos == row).all(axis=1))[0] for row in engine.pos[:1000].cpu().numpy()]
     assert rows == sorted(rows) and 1300 < np.mean(rows) < 1700
     assert np.array_equal(engine.vel[:1000].cpu().numpy(), saved.vel[rows])

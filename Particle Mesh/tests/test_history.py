@@ -248,7 +248,7 @@ def test_undo_is_off_is_said_once(make_engine):
     session = make_session(make_engine(1000))
     session.history.budget = 10
     session.record("erase")
-    assert session.notices.current.text == "Undo is off: 1 k particles need 17 kB"
+    assert session.notices.current.text == "Undo is off: 1000 particles need 17 kB"
     session.notices.say("something else")
     session.record("erase")
     assert session.notices.current.text == "something else"

@@ -2,7 +2,10 @@
 Where the camera looks, and what the colours stand for, as commands and edits ask for it. Part of the ui.session.Session.
 """
 import math
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
+
+import numpy as np
 
 from particle_mesh.physics.scene_table import SCENES
 from particle_mesh.render import color_modes
@@ -76,10 +79,19 @@ class Sight:
         if not self._session.controls.ui_open:       # the legend says it, and the row of the modes
             self._say_colors()
 
+    @property
+    def mode(self) -> color_modes.ColorMode:
+        """What the colours of the particles stand for now."""
+        engine = self._session.engine
+        return color_modes.in_use(self._session.view.color_by, engine.potential, engine.solver.has_field)
+
+    def samples(self) -> Sequence[np.ndarray]:
+        """What the palettes look like in the picture that is shown: color_modes.samples."""
+        return color_modes.samples(color_modes.MODES["density"] if self._session.view.show_potential else self.mode)
+
     def _say_colors(self):
-        key, engine = self._session.view.color_by, self._session.engine
-        mode = color_modes.in_use(key, engine.potential, engine.solver.has_field)
-        self._session.notices.say(f"Colours show the {mode.label.lower()}{' (automatic)' if key == color_modes.AUTO else ''}")
+        automatic = " (automatic)" if self._session.view.color_by == color_modes.AUTO else ""
+        self._session.notices.say(f"Colours show the {self.mode.label.lower()}{automatic}")
 
     def check(self) -> None:
         """Call when the force law or the solver may be another one: it may not have what the picture shows."""

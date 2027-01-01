@@ -23,11 +23,11 @@ if TYPE_CHECKING:
 ONE_CHANGE = 0.5
 
 # What is no parameter of params.PARAMS, and what it is called
-OTHERS = {"gas": "Gas pressure", "even_disks": "Even disks", "brush_charge": "Charge of the brush",
+OTHERS = {"gas": "Gas pressure", "even_disks": "Uniform disks", "brush_charge": "Charge of the brush",
           "shape": "Shape of the brush", "paint": "Held brush", "throw": "Throw", "whirl": "Turn of the swirl",
           "grab": "Grab", "start_turning": "Start turning", "color_by": "Colour by", "palette": "Colours",
           "auto_exposure": "Automatic exposure", "fps_cap": "Frame rate cap",
-          "ui_scale": "Size of the interface", "scene_count": "Particles of a scene", "camera": "View", "pins": "Pinned masses"}
+          "ui_scale": "Interface size", "scene_count": "Particles of a scene", "camera": "View", "pins": "Pinned masses"}
 # Those of them that belong to the scene: config.json knows nothing of them
 _OF_THE_SCENE = "camera", "pins"
 # Some parameters have a name that only says enough below the title of their section

@@ -63,6 +63,6 @@ EDIT_MENU: tuple[MenuGroup, ...] = (MenuGroup("", lambda session: ["clear", "res
 MORE_MENU: tuple[MenuGroup, ...] = (
     MenuGroup("File", lambda session: ["save", "save_as", "open", "picture.scene", "picture.window"]),
     MenuGroup("Frame rate", frame_rates),
-    MenuGroup("Size of the interface", lambda session: ["ui_scale.larger", "ui_scale.smaller", "ui_scale.reset", "toggle_panel"]),
+    MenuGroup("Interface size", lambda session: ["ui_scale.larger", "ui_scale.smaller", "ui_scale.reset", "toggle_panel"]),
     MenuGroup("", lambda session: ["settings.reset", "reset_view", "quit"]),
 )

@@ -129,7 +129,7 @@ def _fixed_colors(session):
     engine, view = session.engine, session.view
     if view.show_potential:
         return color_modes.SIGNS if engine.potential.signed else ""
-    return color_modes.in_use(view.color_by, engine.potential, engine.solver.has_field).fixed
+    return session.sight.mode.fixed
 
 
 # For the commands that choose a palette
@@ -188,7 +188,7 @@ def _scale_ui(step):
             return
         controls.ui_scale = wanted
         keep = "" if wanted == usual else f". To keep it, set display.UI_SCALE to {wanted:g} in config.json"
-        session.notices.say(f"Size of the interface: {wanted:.0%}{keep}", seconds=6.0 if keep else 3.0)
+        session.notices.say(f"Interface size: {wanted:.0%}{keep}", seconds=6.0 if keep else 3.0)
     return scale
 
 
@@ -350,7 +350,7 @@ def build() -> Mapping[str, Command]:
         Command("zoom_in", "Zoom in", "View", "Closer to the middle of the picture",
                 lambda s: s.sight.zoom_by(ZOOM_STEP, EASE_SECONDS)),
         Command("zoom_out", "Zoom out", "View", "Further away", lambda s: s.sight.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),
-        Command("spawn_mode", "Even disks", "Brush", "Paint disks that are as dense at the edge as in the middle",
+        Command("spawn_mode", "Uniform disks", "Brush", "Paint disks that are as dense at the edge as in the middle",
                 **_flip("engine", "uniform_spawn"), enabled=lambda s: brush.shape(s).key == "disk", refusal="Only for disks"),
         Command("start_turning", "Start turning", "Picture", "The picture turns about its middle, as fast as its own weight asks "
                 "for", **_flip("controls", "start_turning"), enabled=lambda s: s.engine.potential.orbits,

@@ -20,7 +20,6 @@ from particle_mesh.physics.step_guard import StepGuard
 from particle_mesh.physics.strokes import Stroke, pour
 from particle_mesh.render import mesh_renderer as MR
 from particle_mesh.render.camera import SimulationCamera
-from particle_mesh.render.color_modes import MODES
 from particle_mesh.render.compose import UiPlane
 from particle_mesh.render.follow import EVERY
 from particle_mesh.render.legend import LegendRamp
@@ -226,13 +225,19 @@ class Scene:
             self.camera.zoom_around_mouse(100.0, 100.0, 0.7)
         self.drag_the_exposure()
 
-    def measure_every_color_mode(self):
-        """In dots and without: each mode begins a scale of its own, follows it and keeps it."""
+    def measure_density_and_speed(self):
+        self._measure_modes("density", "speed")
+
+    def measure_direction_and_spread(self):
+        self._measure_modes("direction", "spread")
+
+    def _measure_modes(self, *keys):
+        """In dots and without: each mode begins a scale of its own, follows it and keeps it. Not more of them at once: a CPU that
+        is 1,000 calls ahead of the GPU waits for it, whatever they are."""
         self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0 if self.zoom_in else 2)
         self.zoom_in = not self.zoom_in
-        for mode in MODES.values():
-            if not mode.uses_charge:
-                self.measure(mode.key)
+        for key in keys:
+            self.measure(key)
 
     def measure(self, mode):
         self.view.color_by = mode
@@ -437,7 +442,8 @@ class Scene:
                                     "zoom_the_potential", "measure_the_potential",
                                     "measure_the_exposure", "draw_a_new_scene",
                                     "drag_the_exposure", "drag_the_exposure_zoomed_out",
-                                    "measure_every_color_mode", "draw_charges", "draw_a_crowd_of_charges",
+                                    "measure_density_and_speed",
+                                    "measure_direction_and_spread", "draw_charges", "draw_a_crowd_of_charges",
                                     "paint", "paint_charges", "erase",
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",
                                     "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",

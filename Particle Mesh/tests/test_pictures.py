@@ -487,7 +487,7 @@ def test_what_does_not_fit_is_left_out(place):
     p = place(solver="nbody", nbody_max_particles=2600)
     p.click()
     p.arrive()
-    assert p.engine.num_active == 2600 and p.said().startswith("white.png: 2.5 k of ") and "thinned out" in p.said()
+    assert p.engine.num_active == 2600 and p.said().startswith("white.png: 2500 of ") and "thinned out" in p.said()
     y = p.engine.pos[100:2600, 1]
     assert float(y.max() - y.min()) > 0.09 * p.camera.height                # all of it, not its first rows
     p.click()

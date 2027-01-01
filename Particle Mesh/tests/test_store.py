@@ -92,7 +92,7 @@ def test_a_scene_comes_back_as_it_was(session, tmp_path):
     other = session(50)
     other.store.open(other, path)
     frames(other, steps=False)
-    assert other.store.path == path and not other.edited and "scene.npz: 3.5 k particles" in said(other), said(other)
+    assert other.store.path == path and not other.edited and "scene.npz: 3500 particles" in said(other), said(other)
     for mine, theirs in zip(particles(engine), particles(other.engine), strict=True):
         assert np.array_equal(mine, theirs)
     assert other.engine.force_params == engine.force_params and other.engine.pressure == engine.pressure

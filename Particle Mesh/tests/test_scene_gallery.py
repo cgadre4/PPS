@@ -78,7 +78,7 @@ def chosen(session):
 
 def test_what_suits_a_scene_comes_first(session):
     choices = count_choices(session)
-    assert [choice.label for choice in choices] == ["Suggested", "2 k", "4 k", "8 k", "16 k", "25 k"]
+    assert [choice.label for choice in choices] == ["Suggested", "2000", "4000", "8000", "16 k", "25 k"]
     assert chosen(session) == ["count.0"]
     session.load_scene("spiral")
     assert session.engine.num_active == SCENES["spiral"].nbody_count
@@ -101,7 +101,7 @@ def test_atoms_have_a_number_of_their_own(session):
     count_choices(session)[1].run()
     session.load_scene("crystal")
     assert session.engine.num_active == 4000 and len(session.notices.showing) == 1
-    assert note(session, SCENES["crystal"]) == "4,000 atoms" and note(session, SCENES["spiral"]) == "2 k"
+    assert note(session, SCENES["crystal"]) == "4,000 atoms" and note(session, SCENES["spiral"]) == "2000"
     assert note(session, SCENES["rain"]) == ""                  # which needs the mesh, and its tile says so
 
 
@@ -116,7 +116,7 @@ def test_what_a_number_means(mesh):
     capacity, budget = mesh.engine.capacity(), mesh.history.budget
     assert "suit" in memory(mesh)
     mesh.controls.scene_count = 5_000
-    assert memory(mesh).startswith("5 k: ") and memory(mesh).endswith("per undo step, 20 steps")
+    assert memory(mesh).startswith("5000: ") and memory(mesh).endswith("per undo step, 20 steps")
     assert note(mesh, SCENES["rain"]) == "better from 4 M" and note(mesh, SCENES["crystal"]).endswith("atoms")
     mesh.history.budget = mesh.engine.particles.bytes_of(5_000)
     assert memory(mesh).endswith(", 1 step")

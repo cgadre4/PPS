@@ -15,7 +15,7 @@ import torch
 from particle_mesh.kernels.interface import ROW_HEIGHT
 from particle_mesh.physics.orbits import CHUNK, Disk
 from particle_mesh.physics.registry import ForceParams, Potential
-from particle_mesh.physics.spawner import LJ_DISTANCE
+from particle_mesh.physics.spawner import LJ_DISTANCE, soft_radii
 
 TURN = 2.0 * math.pi
 
@@ -148,8 +148,8 @@ def two_disks(pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, area: 
     for start, end, side in ((0, half, -1.0), (half, len(pos), 1.0)):       # the lower left one, the upper right one
         centre = area.centre_x + side * offset_x, area.centre_y + side * offset_y
         for piece, in _pieces(pos[start:end]):
-            piece.uniform_(generator=area.generator)            # denser towards the centre, like spawner.disk
-            _place(piece, piece[:, 0] * (DISK_RADIUS * area.height), piece[:, 1] * TURN, centre)
+            piece.uniform_(generator=area.generator)            # denser towards the centre, like a disk of the brush
+            _place(piece, soft_radii(piece[:, 0]) * (DISK_RADIUS * area.height), piece[:, 1] * TURN, centre)
         disks.append(Disk(start, end, centre, 1.0, (-side * speed * DISK_HEADING[0], -side * speed * DISK_HEADING[1])))
     _new_masses(masses, area)
     return disks if area.potential.orbits else []

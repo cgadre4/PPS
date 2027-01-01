@@ -598,7 +598,8 @@ def test_numbers_as_typed_and_as_shown():
         assert parse_number(text, "px") == number, text
     for text, unit, number in (("5 km", "km", 5), ("5kkm", "km", 5000), ("3 M", "km", 3e6), ("0.5 1/s", "1/s", .5)):
         assert parse_number(text, unit) == number, text         # units that begin like a suffix, or with a digit
-    for number, text in {.64: "0.64", 8192: "8.19 k", 1.5e6: "1.5 M", 0: "0", -3000: "-3 k", 999.6: "1 k",
+    for number, text in {.64: "0.64", 8192: "8192", 81920: "81.9 k", 1.5e6: "1.5 M", 0: "0", -3000: "-3000",
+                         999.6: "1000",
                          12: "12", 100e6: "100 M", 1.5e9: "1.5 G", .012345: "0.0123", 99.96: "100"}.items():
         assert format_number(number) == text
 

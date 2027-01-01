@@ -9,7 +9,13 @@ _NUMBER = re.compile(r"\s*([+-]?(?:\d+[.,]?\d*|[.,]\d+)(?:[eE][+-]?\d+)?)\s*([kK
 
 
 def format_number(value: float, digits: int = 3) -> str:
-    """0.64, 12, 8.19 k, 1.5 M, 2 G: `digits` significant digits, thousands and more written short."""
+    """0.64, 12, 8192, 81.9 k, 1.5 M, 2 G: `digits` significant digits, ten thousand and more written short. Below that, whole
+    numbers are written in full, without a separator: in a field for numbers, a comma is a decimal point."""
+    rounded = float(f"{value:.{digits}g}")
+    if digits > 2 and 1000.0 <= abs(rounded) <= 10_000.0:
+        rounded = round(value)
+    if abs(rounded) < 10_000.0:
+        return f"{rounded:.{max(digits, 4)}g}"
     for suffix, size in (("G", 1e9), ("M", 1e6), ("k", 1e3)):
         if abs(value) >= size * (1 - .5 * 10 ** -digits):       # which is rounded up to it: 999.9 is 1 k
             return f"{float(f'{value / size:.{digits}g}'):g} {suffix}"

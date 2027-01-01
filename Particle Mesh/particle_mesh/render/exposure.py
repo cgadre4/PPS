@@ -21,6 +21,7 @@ class Measured(NamedTuple):
     unit: float             # the density that a 1 in the picture stands for
     lit: float = 0.0        # densities up to this count as empty
     scatter: float = 0.0    # this many square roots of the density are added: see density.scatter
+    dot: float = 0.0        # so much of the density is only the dot of a single particle: see footprint.brighter
 
 
 class AutoExposure:
@@ -40,7 +41,7 @@ class AutoExposure:
         def goal(density):
             if density <= measured.lit:
                 return None             # nothing in the picture: that says nothing about the exposure
-            return [math.log2(max(MIN_TOP, density + measured.scatter * math.sqrt(density)))]
+            return [math.log2(max(MIN_TOP, density + measured.scatter * math.sqrt(density) - measured.dot))]
         level = self._level.follow(lambda: (_bright(picture, measured), goal), active, wait=True)
         if level is not None and (self._level.jumped or abs(level[0] - math.log2(self.top)) >= MIN_CHANGE):
             self.top = 2.0 ** level[0]

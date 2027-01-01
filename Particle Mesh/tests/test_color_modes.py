@@ -2,6 +2,7 @@
 import dataclasses
 import math
 
+import numpy as np
 import pytest
 import torch
 
@@ -12,7 +13,7 @@ from particle_mesh.render import color_modes
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.color_modes import MODES
 from particle_mesh.render.colormap import MOST, to_linear
-from particle_mesh.render.density import DensityPicture, Picture, _enlarged
+from particle_mesh.render.density import DensityPicture, Picture, _enlarged, _means
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import PALETTES, Palettes
 from particle_mesh.ui import commands
@@ -168,16 +169,61 @@ def test_calm_and_agitated_places_stay_where_they_are_at_any_zoom(zoom):
 @pytest.mark.parametrize("mode", HUES, ids=lambda mode: mode.key)
 @pytest.mark.parametrize("palette", range(len(PALETTES)), ids=[palette.name for palette in PALETTES])
 def test_the_brightness_is_that_of_the_density(mode, palette):
-    """Every hue, at every brightness, times the emphasis of the mode, as far as it goes without white; and black stays
-    black. Beyond that more is still brighter, but never more than WHITEST of the way to white."""
+    """Every hue while it is dark, times the emphasis of the mode; and black stays black. More is always brighter, up to what the
+    hue can have with WHITEST of white in it. Grey does not get as much as it could: it would outshine the others."""
     y = to_linear(unpack(color_modes.shades(mode, COLORS.get(palette)).view(-1, color_modes.LEVELS))) @ LUMINANCE
     gain = torch.linspace(1.0, 1.0 + mode.emphasis, len(y), device=DEVICE)[:, None]
     wanted = 1.0 - (1.0 - to_linear(torch.arange(256, device=DEVICE) / 255.0)) ** gain
-    hue = mode.hues(COLORS.get(palette))
-    own = ((hue / hue.amax(dim=1, keepdim=True)) @ LUMINANCE)[:, None]
-    assert float(torch.where(wanted <= own, (y - wanted).abs(), 0.0).max()) < 0.01 and float(y[:, 0].max()) == 0.0
+    hue = color_modes.pure_hues(mode, COLORS.get(palette))
+    own = (hue @ LUMINANCE)[:, None]
+    assert float(torch.where(wanted <= 0.02, (y - wanted).abs(), 0.0).max()) < 0.005 and float(y[:, 0].max()) == 0.0
     assert float(y.diff(dim=1).min()) > -0.006                          # as far as 8 bits can tell
-    torch.testing.assert_close(y[:, -1:], own + color_modes.WHITEST * (1.0 - own), atol=0.01, rtol=0.0)
+    most, pure = own + color_modes.WHITEST * (1.0 - own), hue.amin(dim=1) < 0.005
+    assert int(pure.sum()) > 20
+    torch.testing.assert_close(y[pure, -1:], most[pure], atol=0.02, rtol=0.0)
+    grey = hue.amin(dim=1) > 0.5
+    assert not grey.any() or float(y[grey].max()) < float(y[pure].max())
+
+
+@pytest.mark.parametrize("palette", range(len(PALETTES)), ids=[palette.name for palette in PALETTES])
+@pytest.mark.parametrize("mode", [mode for mode in HUES if not mode.fixed], ids=lambda mode: mode.key)
+def test_the_samples_of_the_palettes_are_what_the_mode_shows(mode, palette):
+    sample, legend = color_modes.samples(mode)[palette], color_modes.shades(mode, COLORS.get(palette))
+    rows = mode.bar(torch.linspace(0.0, 1.0, 256, device=DEVICE)).round().long()
+    assert sample.shape == (256, 3) and sample.dtype == np.uint8 and color_modes.samples(mode)[palette] is sample
+    shown = unpack(legend[rows * color_modes.LEVELS + color_modes.BAR_LEVEL]) * 255.0
+    assert abs(torch.tensor(sample, device=DEVICE) - shown).max() <= 1.5                # one is made by the CPU
+    assert all(a is b.ramp for a, b in zip(color_modes.samples(MODES["density"]), PALETTES, strict=True))
+
+
+@pytest.mark.parametrize("key", ["speed", "direction", "spread", "charge"])
+def test_the_densest_places_keep_their_colour(key):
+    """The brightest hundredth of a disk whose core holds thousands per pixel. It turns about
+    a point beside the core, where the directions would not agree. It was pale pink, whatever the hue."""
+    torch.manual_seed(4)
+    n, middle = 2_000_000, torch.tensor([260.0, 140.0], device=DEVICE)
+    offset = torch.randn((n, 2), device=DEVICE) * (torch.rand((n, 1), device=DEVICE) * 60.0)
+    velocity = torch.stack((-offset[:, 1], offset[:, 0] + 40.0), dim=1) + torch.randn((n, 2), device=DEVICE)
+    charge = torch.where(offset[:, 0] > 0.0, 1.0, -1.0)
+    image = draw(MODES[key], particles(offset + middle, velocity, charge), ViewWindow(100.0, 50.0, 2.0, 640, 360)).view(-1, 3)
+    light = to_linear(image) @ LUMINANCE
+    bright = image[light >= light[light > 0.0].quantile(0.99)]
+    assert float((1.0 - bright.amin(dim=1) / bright.amax(dim=1)).mean()) >= 0.7
+
+
+def test_the_charge_of_a_mixture_is_a_mean_over_more():
+    """There is only chance to be seen in it. Where one sign is alone, nothing is blurred."""
+    torch.manual_seed(6)
+    size, corner = torch.tensor([[320.0, 180.0], [100.0, 50.0]], device=DEVICE)
+    pos = torch.rand((300_000, 2), device=DEVICE) * size + corner
+    mixed = torch.where(torch.rand(len(pos), device=DEVICE) < 0.5, 1.0, -1.0)
+    charge = torch.where(pos[:, 0] < 260.0, mixed, 1.0)
+    window = ViewWindow(100.0, 50.0, 2.0, 640, 360)
+    sums = KERNELS.splat_sums(particles(pos, torch.zeros_like(pos), charge), color_modes.crowd_window(window, 6), "charge")
+    near, wide = _means(sums, 1)[0], _means(sums, 1 + MODES["charge"].wider)[0]
+    assert float(wide[5:45, 5:-5].std()) < 0.5 * float(near[5:45, 5:-5].std())
+    shown = torch.lerp(wide, near, near.abs())
+    assert torch.equal(shown[60:-1, 1:-1], near[60:-1, 1:-1]) and float(shown[60:-1, 1:-1].min()) == 1.0
 
 
 def saturation(image, block=16):

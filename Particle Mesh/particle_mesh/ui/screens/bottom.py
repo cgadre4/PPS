@@ -23,7 +23,7 @@ from particle_mesh.ui.kit.widgets.readouts import ColorBar, Divider, Figure, Gly
 from particle_mesh.ui.kit.widgets.text import Text
 from particle_mesh.ui.screens.layout import DOCK, GAP, PAD, STATUS, Places
 from particle_mesh.ui.screens.parts import OpenMenu, Parts, icon_buttons, inline_slider, line
-from particle_mesh.ui.tools import Tool
+from particle_mesh.ui.tools import CHARGES, Tool
 
 FEWER = 3, 2, 1                 # so many settings of the tool stay in the bar, if it has no room for all: the first that fit
 TRACK, SHORT_TRACK = 96, 60     # of a slider in the bar
@@ -114,12 +114,16 @@ class ToolOptions:
         return bool(self._rest)
 
     def _settings(self) -> list[str | tuple[str, ...]]:
-        """The parameters, and the groups of commands of which at least one can be run now, in their order."""
+        """The parameters, and the groups of commands of which at least one can be run now, in their order. But what decides
+        most comes first, the charge, and last what does nothing now: that is what the card is for."""
         def usable(groups):
             return [group for group in groups if any(action.enabled() for action in self._parts.options(group))]
         tool, session = self.tool, self._parts.session
         params = [key for key in tool.params if not (key in HIDDEN and HIDDEN[key](session))]
-        return [*usable(tool.choices[:tool.leads]), *params, *usable(tool.choices[tool.leads:])]
+        idle = [key for key in params if not self._parts.value(key).enabled()]
+        groups = sorted(usable(tool.choices), key=lambda group: group != CHARGES)
+        leads = [group for group in groups if group == CHARGES or group in tool.choices[:tool.leads]]
+        return [*leads, *(key for key in params if key not in idle), *(group for group in groups if group not in leads), *idle]
 
     def _structure(self) -> Hashable:
         parts, tool = self._parts, self.tool

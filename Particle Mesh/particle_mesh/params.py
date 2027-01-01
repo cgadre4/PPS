@@ -47,7 +47,7 @@ class ParamSpec:
         return self.clamp(self.low + t * (self.high - self.low))
 
     def text(self, value: float) -> str:
-        """The value as the user reads it, with its unit: "0.64", "1.5 units", "8.19 k units"."""
+        """The value as the user reads it, with its unit: "0.64", "1.5 units", "8192 units"."""
         if self.top_text and value >= self.high:
             return self.top_text
         number = format_number(value, self.digits)
@@ -55,7 +55,7 @@ class ParamSpec:
 
     def parse(self, text: str) -> float | None:
         """The number that the user has typed, which may lie outside the range. None: it is not one."""
-        if self.top_text and text.strip().lower() == self.top_text:
+        if self.top_text and text.strip().lower() == self.top_text.lower():
             return self.high
         return parse_number(text, self.unit)
 
@@ -86,7 +86,7 @@ PARAMS: Mapping[str, ParamSpec] = _table(
     ParamSpec("coulomb", "engine", "coulomb", "Charge strength", 0.01, 1000.0, 0.5, scale="log",
               help="The Coulomb constant: strength of the forces between charges"),
     ParamSpec("gravity_range", "engine", "gravity_range", "Force range", 1.0, 8192.0, 8192.0, "units", "log",
-              top_text="off", help="Forces fade out over this distance. Off: they reach everywhere"),
+              top_text="Unlimited", help="Forces fade out over this distance. Unlimited: they reach everywhere"),
     ParamSpec("softening_length", "engine", "softening_length", "Softening", 0.1, 10.0, 1.5, "units",
               help="Closer than this, forces fade out instead of growing without limit"),
     # ---- what else acts on the particles
