@@ -35,6 +35,8 @@ pairwise forces for up to 25,000. One can change between them while a scene runs
 | 16 million particles: two galaxies have fallen past each other | A little later, coloured by the direction of motion |
 | ![The potential with contour lines and force arrows](docs/potential.jpg) | ![8,000 particles with exact forces](docs/exact.jpg) |
 | The potential with contour lines, and the forces | 8,000 particles with exact forces, coloured by speed |
+| ![The gallery over a spiral galaxy](docs/gallery.jpg) | ![A droplet of atoms has hit a crystal](docs/crystal.jpg) |
+| The gallery of twelve scenes | 4,000 atoms: a droplet has hit a crystal |
 
 ### Controls
 
@@ -121,14 +123,14 @@ What the brush paints depends on the force:
 - **Lennard-Jones:** a piece of crystal, about 40 particles with the default brush, wherever there is room. A held brush
   fills every place once.
 
-**Gas** pushes back when it is compressed. Its sound speed is relative to how fast things move in the scene, so 0.5 does
-something visible with a hundred thousand particles and with a hundred million. A sound that is too fast for the time step is
+**Gas** pushes back when it is compressed. Its sound speed is relative to how fast things move in the scene, so the usual
+0.25 does something visible with a hundred thousand particles and with a hundred million. A sound that is too fast for the time step is
 slowed down, and a line under it says so.
 
 ### Resolution
 
-Two multipliers trade detail for speed. The section Resolution changes them while the app runs; the particles
-stay where they are.
+Two multipliers trade detail for speed. The section Solver and resolution changes them while the app
+runs; the particles stay where they are.
 
 - **Physics x1, x2, x4, x8** makes the cells of the physics mesh that many times as large. On the desktop that is
   8192 x 8192 cells at x1, 4096 x 4096 at x2, and so on, over the same world. It costs accuracy at short range: between
@@ -137,19 +139,18 @@ stay where they are.
   size of about 20 cells. The default of 40 gives that up to x2 on the desktop, and only 10 cells at x1 on the laptop.
   With fewer the mesh heats the atoms, and a note under the force says so. The two scenes of atoms take larger ones there.
 - **Render x1, x2, x4** makes the cells of the picture that many screen pixels wide. It changes only what you see: the
-  picture gets coarser. It is about as bright, a little brighter where there are few particles, and single ones look
-  bigger. It works with the exact solver, too.
+  picture gets coarser. It stays as bright, within about 10 %, and single particles look bigger. It works with the exact solver, too.
 
 Milliseconds per frame on an RTX 5090 with a 3840 x 2160 picture, gravity, evenly filled start scene. They were measured
 without a visible window, so the real ones may differ. 8.3 ms are 120 frames per second.
 
 | Physics | Render | 1 million | 100 million |
 |---|---|---|---|
-| x1 | x1 | 8.9 | 12.7 |
-| x1 | x2 | 8.2 | 13.0 |
-| x2 | x1 | 4.9 | 8.1 |
-| x2 | x2 | 4.1 | 8.0 |
-| x4 | x1 | 4.5 | 6.6 |
+| x1 | x1 | 8.5 | 12.4 |
+| x1 | x2 | 8.0 | 13.6 |
+| x2 | x1 | 5.2 | 8.1 |
+| x2 | x2 | 4.6 | 8.1 |
+| x4 | x1 | 5.0 | 7.1 |
 
 ### Settings
 
@@ -179,11 +180,12 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 ### More
 
 `Particle Mesh/AGENTS.md` describes the architecture, the tests and the benchmark tools. `Particle Mesh/AUDIT.md` holds
-what was measured and tried, `docs/audit-early.md` the first audit of it.
+what was measured and tried in the last iteration, and how everything works in detail. What came before is in
+`docs/audit-iterations-1-4.md`, and the first audit in `docs/audit-early.md`.
 
 ```bash
 cd "Particle Mesh"
 uv run pytest              # about a minute on the desktop
-uv run pytest -m actions   # three minutes: everything a user can do, and 600 random actions with each solver
+uv run pytest -m actions   # three minutes: everything a user can do, every tool everywhere, 1,200 random actions
 uv run ruff check
 ```

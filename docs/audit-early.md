@@ -1,6 +1,6 @@
 # Particle Mesh: the first audit (October 2026)
 
-Sections 1 to 5 of `Particle Mesh/AUDIT.md`, which goes on with §6. Kept as they were.
+Sections 1 to 5 of `Particle Mesh/AUDIT.md`. §6 to §14 and §16 are in `audit-iterations-1-4.md`. Kept as they were.
 
 Audit date: 2026-10-15. Scope: every module (`main.py`, `engine.py`, `pm_solver.py`, `nbody_solver.py`, `potentials.py`, `mesh_renderer.py`, `circle_renderer.py`, `gui.py`, `camera.py`, `image_loader.py`, `colors.py`, `config.json`). I also benchmarked XPU options on the laptop (Intel Core Ultra X7 358H, **Arc B390 iGPU**, 16.7 GB shared, torch 2.13.0+xpu, Taichi 1.7.4).
 

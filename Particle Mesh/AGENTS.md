@@ -25,7 +25,7 @@ An interactive, GPU-accelerated 2D particle sandbox (gravity, Lennard-Jones, spr
 This folder lives inside the `PPS` repo (`../`), which also holds `Ep1/` (unrelated tutorial work). The uv project (`pyproject.toml`, `uv.lock`, `.venv`) is at the repo root. Which document has what:
 
 - `../README.md`: the user's side. Update it when controls, settings or the cost of the multipliers change.
-- `AUDIT.md`: what was measured, tried and rejected. §16 has the newest numbers and the user interface, §15 how the simulation and the picture work in detail, with the reasons. Read the part about a module before you change it. §1–5 are in `../docs/audit-early.md`.
+- `AUDIT.md`: what was measured, tried and rejected. §21 has the newest numbers, §15 how the simulation and the picture work in detail, with the reasons, §17 to §20 speed, physics, tools and files. Read the part about a module before you change it. §6–14 and §16 (the user interface) are in `../docs/audit-iterations-1-4.md`, §1–5 in `../docs/audit-early.md`.
 - `mono_code/`: old single-file versions, for reference. Don't edit them unless asked.
 
 ## Tables: where to add things
@@ -67,11 +67,11 @@ uv run python main.py              # from this folder; the same as python -m par
 
 ### Tests
 
-`uv run python tests/quick.py` runs the tests that need no GPU on the CPU, in less than 20 s: for between two edits. A test module whose name is in `QUICK` (`tests/conftest.py`) is one of them. `uv run pytest` from this folder runs everything, about a minute on the desktop, all headless. Three parts of it run in processes of their own meanwhile (`test_quick.py`): the quick tests on the CPU, and those of many steps (`STEPS_APART` in `tests/conftest.py`) in two processes on the GPU. No process but the first begins before `test_no_waits.py` is through. A module that measures a time or the memory, or needs the mesh of the machine, does not belong into `STEPS_APART`. A test that needs what the device answers within so many steps calls `support.let_it_arrive()`, or it fails when another program uses the GPU. Run it before and after any change, and `uv run ruff check`, which has to stay clean (don't run `ruff format`: it would rewrite every file). Public functions have type hints (`test_layering.py`); nothing checks that they are right.
+`uv run python tests/quick.py` runs the tests that need no GPU on the CPU, in about 25 s: for between two edits. A test module whose name is in `QUICK` (`tests/conftest.py`) is one of them. `uv run pytest` from this folder runs everything, about a minute on the desktop, all headless. Three parts of it run in processes of their own meanwhile (`test_quick.py`): the quick tests on the CPU, and those of many steps (`STEPS_APART` in `tests/conftest.py`) in two processes on the GPU. No process but the first begins before `test_no_waits.py` is through. A module that measures a time or the memory, or needs the mesh of the machine, does not belong into `STEPS_APART`. A test that needs what the device answers within so many steps calls `support.let_it_arrive()`, or it fails when another program uses the GPU. Run it before and after any change, and `uv run ruff check`, which has to stay clean (don't run `ruff format`: it would rewrite every file). Public functions have type hints (`test_layering.py`); nothing checks that they are right.
 
 - **Settings:** tests take settings, sizes and engines from `tests/support.py`: the **base** profile (2048² mesh) and the rectangle scene, whatever the machine. A window, a hook and a clock to script are in `tests/fakes.py`; the `rig` fixture is input and scene on them, with a plain rectangle for the cards, and `test_screens.py` has the real cards. Those marked `machine` use the machine's own. `PPS_PROFILE=xpu uv run pytest -m machine` (~14 s) repeats them with the laptop's settings.
 - **One subprocess per app:** GGUI allows one window at a time. The `headless_canvas` fixture and `test_compositor.py` make one per module and destroy it. `test_smoke.py` (via `headless_main.py`) runs the whole app in phases, because starting it takes most of the time: a new one is a line in `PHASES`. `test_tools.py` runs both tools in `headless_tools.py`. These processes run while the other tests do (`support.Beside`), and their own tests come last.
-- **`uv run pytest -m actions`** (~2 min, two processes at a time, not part of the default run; it fails above 170 s and names the slowest tables): `tests/headless_actions.py` is a hand on the mouse and the keys, with both solvers: every command by key and by widget, every menu row, slider and tool, a list of scenes, then 600 random actions. After every frame it checks particles, counts, camera, legend and cards, now and then the picture. It takes new rows of the tables by itself. Run it after changes to input, cards, camera, rendering or the step. `--seed N --walk 1500`: another or a longer walk; `--only walk` or `tour`; `--size 1280x720`; `--visible`: a real window; `--torch-kernels` with `PPS_PROFILE=xpu`: the laptop's path; `ACTIONS_TRACE=1` prints every step.
+- **`uv run pytest -m actions`** (about 3 min, three processes at a time, not part of the default run; it fails above 170 s and names the slowest tables): `tests/headless_actions.py` is a hand on the mouse and the keys, with both solvers: every command by key and by widget, every menu row, slider and tool, a list of situations, 600 random actions, and the grid (`--only grid`): every tool with each of its choices at three places and while paused, every scene with three numbers of particles. After every table all is undone to the bottom and done again. After every frame it checks particles, counts, camera, legend and cards, now and then the picture. It takes new rows of the tables by itself. Run it after changes to input, cards, camera, rendering or the step. `--seed N --walk 1500`: another or a longer walk; `--only walk`, `tour` or `grid`; `--size 1280x720`; `--visible`: a real window; `--torch-kernels` with `PPS_PROFILE=xpu`: the laptop's path; `ACTIONS_TRACE=1` prints every step.
 - **No test and no tool opens a window or a dialog.** `build_app` has no dialogs unless it is given some, and every harness calls `support.forbid_dialogs()` first, after which the real ones raise.
 - **Don't loosen a physics tolerance** to make a test pass.
 
@@ -79,10 +79,13 @@ uv run python main.py              # from this folder; the same as python -m par
 |---|---|
 | physics against exact results, both solvers, all edges | `test_physics*`, `test_boundaries`, `test_nbody`, `test_convolution`, `test_deconvolution`, `test_field_kernels`, `test_potential_stability`, `test_conservation`, `test_step_guard` |
 | kernels: torch against Taichi, sorting, parking | `test_kernels`, `test_particle_pass`, `test_particle_store`, `test_taichi_launch`, `test_step_paths` |
-| brush, crystals, scenes, gas, what is said when something fails | `test_strokes`, `test_crystal`, `test_scenes`, `test_gas`, `test_outcomes`, `test_scene_table`, `test_pictures` |
+| brush, crystals, scenes, gas, what is said when something fails | `test_strokes`, `test_crystal`, `test_scenes`, `test_gas`, `test_outcomes`, `test_scene_table`, `test_scene_gallery`, `test_pictures` |
 | picture: tone, dots, exposure, colours, legend, potential, arrows | `test_tone`, `test_footprint`, `test_exposure`, `test_color_modes`, `test_legend`, `test_palettes`, `test_potential_view`, `test_render*`, `test_pin_marks`, `test_presenter`, `test_indexed_image` |
-| the user interface in the picture | `test_ui_tiles`, `test_compositor` (the shader against torch), `test_glass`, `test_paint_schedule` (a change of the cards over several frames) |
-| input, camera, commands, cards, undo, pause | `test_screens`, `test_router`, `test_controls`, `test_tool_table`, `test_menus`, `test_adapters`, `test_camera`, `test_commands`, `test_resolution_controls`, `test_history`, `test_edits`, `test_tool_uses`, `test_solver_switch`, `test_pins`, `test_playback`, `test_win32`, `test_engine_commands`, `test_view_state` |
+| files: scenes, pictures of the window, what the app remembers | `test_state_io`, `test_store`, `test_user_file` |
+| the widgets | `test_ui_kit*` (`tools/ui_gallery.py` makes a picture of all of them) |
+| the user interface in the picture | `test_ui_tiles`, `test_start_screen`, `test_compositor` (the shader against torch), `test_glass`, `test_paint_schedule` (a change of the cards over several frames) |
+| input, camera, commands, cards, undo, pause | `test_screens`, `test_router`, `test_controls`, `test_tool_table`, `test_menus`, `test_adapters`, `test_camera`, `test_commands`, `test_resolution_controls`, `test_history`, `test_edits`, `test_tool_uses`, `test_solver_switch`, `test_pins`, `test_playback`, `test_win32`, `test_engine_commands`, `test_another_force`, `test_view_state` |
+| everything at once, as a user does it | `test_smoke`, `test_tools`, `test_actions` (`-m actions`) |
 | structure: layers, imports, settings, tables, meshes | `test_layering` (also: no file above 450 lines), `test_protocols`, `test_imports`, `test_injection`, `test_setup_env`, `test_settings`, `test_params`, `test_registry`, `test_geometry`, `test_multipliers` |
 | speed: nothing waits for the GPU or compiles late, the upload heap | `test_no_waits`, `test_warm_up`, `test_upload_heap`, `test_device` |
 
@@ -93,15 +96,15 @@ uv run python main.py              # from this folder; the same as python -m par
 - **Compare back to back**, alternating, against a copy of the other commit with that commit's own tools, never against numbers in a document: they vary by up to 1 ms from day to day, and more on the laptop when it is warm. At least 7 pairs for a difference below 3 %.
 - **Without a visible window** (`tools/_offscreen.py`): never call `window.show()`, it crashes. Read the image or the depth buffer every frame instead, or GGUI's work piles up until Level Zero runs out of resources. On a visible window don't read the image buffer outside `show()` (assertion abort).
 
-Milliseconds on the RTX 5090, 8192² mesh, 3840×2160, gravity, start rectangle, whole `App.frame` offscreen with all cards (`AUDIT.md` §16):
+Milliseconds on the RTX 5090, 8192² mesh, 3840×2160, gravity, start rectangle, whole `App.frame` offscreen with all cards, the median of 3 runs of one evening (`AUDIT.md` §21 compares with the version before):
 
 | Physics | Render | 1M | 100M |
 |---|---|---|---|
-| x1 | x1 | 8.9 | 12.7 |
-| x1 | x2 | 8.2 | 13.0 |
-| x2 | x1 | 4.9 | 8.1 |
-| x2 | x2 | 4.1 | 8.0 |
-| x4 | x1 | 4.5 | 6.6 |
+| x1 | x1 | 8.5 | 12.4 |
+| x1 | x2 | 8.0 | 13.6 |
+| x2 | x1 | 5.2 | 8.1 |
+| x2 | x2 | 4.6 | 8.1 |
+| x4 | x1 | 5.0 | 7.1 |
 
 At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1M and most of the rest at 100M. With coarser meshes the hand-over of the 4K picture to GGUI is the limit. The Arc's numbers (`AUDIT.md` §15) are older than the present picture.
 
@@ -121,7 +124,7 @@ At x1 the field solve is ~5.5 ms at any count; the particle pass is ~0.3 ms at 1
   - `HOLD_UPLOAD_HEAP`: without Resizable BAR, GGUI puts every image into a small CPU-visible GPU heap, which costs ~9 ms of a 4K frame. `build_app` fills that heap before the window exists, all but `LEAVE_FREE` (5 MiB; 3 and 7 are both worse, §13). Other programs cannot use it meanwhile.
   - `FFT_KERNEL`: `"auto"` takes the fused Taichi column kernel for 8192² on CUDA. It compiles for ~25 s on a machine's first start, then loads in ~1 s. 4096² has a kernel of its own, which `App` fetches when a scene has 8M particles or more (`solver.prepare_faster`, §17).
   - `SORT_INTERVAL`: steps between sorts by tile (12 with CUDA, 50 otherwise); `SORT_INTERVAL_GAS` (6): the same for an isothermal gas of 50 million particles and more. `FIELD_INTERVAL`: steps that share one field (1). `UNDO_MEMORY_MB`: for undo and redo together, 17 bytes per particle and level.
-  - `PHYSICS_CELL_MULTIPLIER` (1, 2, 4, 8) and `RENDER_CELL_MULTIPLIER` (1, 2, 4): start values; the section Resolution changes them. Lennard-Jones needs σ ≳ 20 cells.
+  - `PHYSICS_CELL_MULTIPLIER` (1, 2, 4, 8) and `RENDER_CELL_MULTIPLIER` (1, 2, 4): start values; the section "Solver and resolution" changes them. Lennard-Jones needs σ ≳ 20 cells.
   - `nbody_sliders`: start values of single sliders for `SOLVER: "nbody"`. The mass of a scene is its number of particles, so 8,000 need 100 times the G of a million to move as fast.
   - `SOLVER`: `"pm"` or `"nbody"`, at the start. The user can change it at any time (`solver.pm`, `solver.nbody`; `Session.set_solver`). N-body is O(N²): at most 25,000 particles; it starts with 8,000 so that there is room to paint. `NBODY_KERNEL: "torch"` is the reference, 30-100× slower.
 
@@ -261,9 +264,9 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 ## Known issues
 
 - Nothing of the present picture, brush and gas has run on the Intel Arc. Its path (torch kernels, serial frames) is tested on the desktop only. Frame times were never measured in a visible window.
-- With 8,000 bodies the cards take 0.4 ms more per frame than ImGui did, and 0.5 ms with 1M particles and physics x4: there the CPU is the limit (§16).
-- Scenes of a few 100,000 particles get darker beyond zoom 5 (to a quarter at zoom 32 for 200,000), because only single dots are left in view.
+- With 1M particles and physics x4 a frame takes 0.4 ms more than it did with ImGui (`33467cc`): there the CPU is the limit. Dragging a slider costs 0.5 to 1.4 ms per frame, and the first change of force makes one frame 8 ms longer (`AUDIT.md` §21).
+- Scenes of a few 100,000 particles get a little darker far inside (to about 0.7 at zoom 32 for 200,000), because only single dots are left in view.
 - At 16M particles and more with gravity the gas is weaker than asked, because of the time step.
 - Below about two cells the mesh's force is too weak and its direction a few percent off.
 - The window does not react while kernels are compiled: ~25 s on a machine's first start.
-- The ends of `AUDIT.md` §12, §13, §14 and §16 list what else is known, and ideas for more speed.
+- What misses its goal is in `AUDIT.md` §21. The ends of §12, §13, §14 and §16 (`../docs/audit-iterations-1-4.md`) list what else was known then, and ideas for more speed.
