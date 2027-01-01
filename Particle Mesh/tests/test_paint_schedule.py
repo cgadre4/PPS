@@ -168,7 +168,7 @@ def test_every_frame_of_a_change_is_one_mixture(interface, motion):  # noqa: F81
         ui.draw(canvas, ui.clock.now)
     def settled():
         cards = ui.ui.cards
-        return cards.told and cards.opacity == cards.is_open and not cards.before
+        return ui.ui.complete and cards.told and cards.opacity == cards.is_open and not cards.before
     def force():
         session.engine.set_potential("lennard_jones")
     for _ in range(40):
