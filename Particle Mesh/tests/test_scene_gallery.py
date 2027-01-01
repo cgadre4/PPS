@@ -65,6 +65,7 @@ def test_a_scene_without_colours_of_its_own_gets_those_of_the_user(session):
     session.load_scene("ring")
     assert now() == "Ice"
     session.undo()
+    session.finish_change()             # the springs are compiled first
     assert now() == SCENES["springs"].palette
     session.load_scene("collapse")
     assert now() == "Ice"

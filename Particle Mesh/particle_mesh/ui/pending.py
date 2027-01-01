@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from particle_mesh.number_text import format_number
-from particle_mesh.physics.registry import POTENTIALS
+from particle_mesh.physics import registry
 from particle_mesh.physics.scene_table import SCENES, scene_for
 from particle_mesh.physics.solver import LABELS
 from particle_mesh.physics.solver_switch import switch
@@ -46,7 +46,7 @@ class Pending:
     def with_force(self, kind: str | None, change: Callable[[], None]) -> None:
         """Run `change`, which leads to this force law. None: to the present one."""
         engine = self._session.engine
-        near = kind is not None and POTENTIALS[kind].near and not engine.near.compiled
+        near = kind is not None and registry.POTENTIALS[kind].near and not engine.near.compiled
         if kind is None or kind == engine.potential_type or not (engine.solver.has_field or near):
             change()
             return
@@ -157,7 +157,7 @@ def take_force(session: "Session", kind: str) -> None:
         session.notices.say(f"All of it is one blob now, at rest: {format_number(engine.live_count)} particles"
                             + f". {NO_GAS_WITH_SPRINGS}" * gas, seconds=8.0)
     session.notices.withdraw(session.offer)
-    force, made_for = engine.potential, POTENTIALS[SCENES[engine.scene.key].potential]
+    force, made_for = engine.potential, registry.POTENTIALS[SCENES[engine.scene.key].potential]
     if force.lattice > made_for.lattice or force.uses_charge > made_for.uses_charge:
         spec = scene_for(engine.potential_type, engine.solver)
         session.offer = f"{force.label} shows best in the scene {spec.label}"
