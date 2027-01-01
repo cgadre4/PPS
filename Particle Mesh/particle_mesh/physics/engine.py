@@ -384,8 +384,8 @@ class SimulationEngine:
         self.scene_version += 1
         self.sim_time, self.scene = snapshot.sim_time, snapshot.scene
         self.solver.changed()
-        if snapshot.potential != self.potential_type or not self.solver.ready:
-            self.potential_type = snapshot.potential
+        self.potential_type = snapshot.potential
+        if not self.solver.is_ready(self.law):      # not within the next steps: atoms of another size would fly apart
             self.precompute_kernel()
         self.sorting.soon(self.step_count)
 

@@ -39,7 +39,6 @@ class Solver(Protocol):
     has_gas: bool           # gas pressure
     parks: bool             # its steps park the particles that leave the mesh, so parked ones are allowed in the arrays
     capacity: int           # the most particles
-    ready: bool             # it has all that rebuild() makes: False for a new one
     faster_from: float      # from this many particles on, prepare_faster() pays; inf: there is nothing to prepare
 
     def warm_up(self, particles: ParticleStore, law: Law) -> Iterator[str]:
@@ -52,6 +51,9 @@ class Solver(Protocol):
 
     def rebuild(self, law: Law) -> None:
         """Get everything ready for this law now, in one go: for the start, another potential or another mesh."""
+
+    def is_ready(self, law: Law) -> bool:
+        """Whether it has what rebuild(law) makes. Not if it is new, or if the parameters are others now."""
 
     def follow(self, law: Law) -> None:
         """Follow the parameters, a stage of the work per call. Call it once per frame."""

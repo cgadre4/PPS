@@ -36,7 +36,6 @@ class DirectNBodySolver:
     key = "nbody"
     label = LABELS[key]
     has_field = has_gas = parks = False
-    ready = True
     faster_from = math.inf
 
     def __init__(self, device: torch.device, crowding: Crowding | None = None, tile_elements: int = TILE_ELEMENTS,
@@ -153,7 +152,8 @@ class DirectNBodySolver:
         self._solve_for(particles, law, orbits)
 
     def pull_on(self, particles: ParticleStore, some: slice) -> tuple[torch.Tensor, torch.Tensor]:
-        ax, ay = self._pull
+        new = max(particles.num_active - len(self._pull[0]), 0)         # nothing has pulled on those yet
+        ax, ay = (torch.nn.functional.pad(a, (0, new)) for a in self._pull)
         return ax[some], ay[some]
 
     def settle(self, particles: ParticleStore) -> None:
@@ -166,6 +166,9 @@ class DirectNBodySolver:
 
     def rebuild(self, law: Law) -> None:
         pass
+
+    def is_ready(self, law: Law) -> bool:
+        return True
 
     def follow(self, law: Law) -> None:
         pass

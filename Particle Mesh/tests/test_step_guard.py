@@ -102,3 +102,11 @@ def test_those_that_have_left_do_not_count(make_engine, solver):
         let_it_arrive()
     fast, pull = step_guard._look(engine).tolist()
     assert fast < 1e4 and pull < 1e6
+
+
+def test_those_that_came_during_a_pause_are_not_pulled_yet(make_engine):
+    engine = make_engine(100, "nbody")
+    engine.step(DT)
+    add_disk(engine, 0.5 * WORLD_W, 0.5 * WORLD_H, 100.0, 50)
+    assert len(list(step_guard.warm_up(engine))) == 1
+    assert not torch.stack(engine.solver.pull_on(engine.particles, slice(100, 150))).any()

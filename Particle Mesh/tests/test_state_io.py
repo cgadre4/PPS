@@ -247,6 +247,11 @@ def test_a_header_that_promises_too_much(path):
                 archive.writestr(name, data)
         with pytest.raises(StateError, match="pos"):
             read(path)
+    with zipfile.ZipFile(path, "w") as archive:                             # and one that never ends
+        for name, data in {**contents, "pos.npy": contents["pos.npy"].replace(b"}", b" ")}.items():
+            archive.writestr(name, data)
+    with pytest.raises(StateError, match="pos"):
+        read(path)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:       # the same in a compressed one
         for name, data in {**contents, **dict([_member("pos", (10 ** 6, 2), bytes(8 * 10 ** 6))])}.items():
             archive.writestr(name, data)

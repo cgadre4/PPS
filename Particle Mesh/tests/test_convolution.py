@@ -200,3 +200,20 @@ def test_choice():
 def test_the_torch_backend_never_gets_the_taichi_fft():
     """KERNEL_BACKEND "torch" (for machines where Taichi cannot see torch's memory) covers the FFT too."""
     assert make_engine(settings=machine_settings(), kernel_backend="torch").solver.convolution.name == 'torch'
+
+
+@pytest.mark.parametrize("built", [True, False])
+def test_the_present_way_stays_if_the_faster_one_finds_no_memory(monkeypatch, built):
+    """Its kernel is as large as the mesh, and another program may have the rest of the memory."""
+    def full(*args):
+        raise torch.OutOfMemoryError("no memory")
+    monkeypatch.setattr(taichi_launch, "_COMPILED", set())
+    monkeypatch.setattr("particle_mesh.kernels.convolution.compile_kernel", lambda *args: None)
+    monkeypatch.setattr("particle_mesh.kernels.taichi_fft.thread_kernel" if built else
+                        "particle_mesh.kernels.taichi_fft.twiddles", full)
+    conv, density = TaichiConvolution4096(SMALL, DEVICE), _density(64, 64, DEVICE)
+    conv.set_kernel(_kernel(64, 64, DEVICE, "gravity"))
+    before = conv.solve(density)
+    with pytest.raises(torch.OutOfMemoryError):
+        conv.prepare_faster()
+    assert conv.name == "torch" and torch.equal(conv.solve(density)[:, :64], before[:, :64])

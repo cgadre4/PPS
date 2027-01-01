@@ -123,9 +123,9 @@ class TaichiConvolution4096(TorchConvolution):
         self._from = math.inf           # not again, if it fails
         columns, twiddles = torch.zeros((1, 1), dtype=torch.int64, device=self._device), taichi_fft.twiddles(self._device)
         compile_kernel(taichi_fft.column_conv_4096, (columns, torch.zeros((1, 1, 1), device=self._device), columns, twiddles))
-        kernel, self._kernel, self._columns, self._twiddles = self._kernel, None, None, twiddles
-        if kernel is not None:
-            self.set_kernel(kernel.t())
+        self._columns = None            # either way makes its own, and this one may take the memory that is missing below
+        kernel = None if self._kernel is None else taichi_fft.thread_kernel(self._kernel.t())
+        self._kernel, self._twiddles = kernel, twiddles                 # both or none: see above
 
 
 class TaichiConvolution:

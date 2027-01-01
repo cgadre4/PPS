@@ -10,6 +10,7 @@ and no memory is taken before the file has been found to be as large as it says.
 import json
 import math
 import os
+import tokenize
 import zipfile
 import zlib
 from collections.abc import Mapping
@@ -234,7 +235,7 @@ def _read_array(archive, name, dtype, axes, file_size):
                 raise damaged
         with archive.open(info) as stream:
             return np.lib.format.read_array(stream, allow_pickle=False)
-    except (ValueError, KeyError, TypeError) as error:          # what the header or the array itself is made of
+    except (ValueError, KeyError, TypeError, SyntaxError, tokenize.TokenError) as error:        # of the header or the array
         raise damaged from error
 
 

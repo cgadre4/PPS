@@ -302,3 +302,22 @@ def test_undo_ends_the_stroke(brush):
     brush()
     brush(ti.ui.LMB)
     assert session.engine.num_active > n
+
+
+def test_the_field_is_that_of_the_atoms_that_come_back(make_engine):
+    """Two scenes of the same force with atoms of another size. With the field of the others for a few steps they fly apart."""
+    engine = make_engine(0)
+    session = make_session(engine)
+    session.load_scene("crystal", 2000)
+    session.load_scene("crystal", 1000)
+    small, large = session.history._undo[-1].before["sigma"], engine.sigma
+    assert small < large
+    for change, sigma in ((session.undo, small), (session.redo, large), (session.undo, small)):
+        builds = engine.solver.kernel_version
+        change()
+        session.finish_change()
+        assert engine.sigma == engine.solver.kernel_params.sigma == sigma and engine.solver.kernel_version == builds + 1
+    session.record("painting")
+    builds = engine.solver.kernel_version
+    session.undo()
+    assert engine.solver.kernel_version == builds, "the same force needs no other one"

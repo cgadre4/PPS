@@ -99,10 +99,6 @@ class ParticleMeshSolver:
         self.gas_grid = GasGrid(grid, device, kernels)      # the pressure
 
     @property
-    def ready(self) -> bool:
-        return self._kernel_key is not None
-
-    @property
     def gas(self) -> Gas | None:
         """While pressure is on."""
         return self.gas_grid.gas
@@ -185,6 +181,9 @@ class ParticleMeshSolver:
     def rebuild(self, law: Law) -> None:
         self._field_dirty = True
         self.update_kernel(law.potential, law.params)
+
+    def is_ready(self, law: Law) -> bool:
+        return self._kernel_is_current(law.potential) and self.kernel_params == law.potential.shape(law.params)
 
     def follow(self, law: Law) -> None:
         if self.advance_kernel(law.potential, law.params) or self.pins.items != self._pinned:
