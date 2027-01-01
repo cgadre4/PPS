@@ -1,6 +1,8 @@
 """Bodies of springs in the hand: what the brush, a throw and a picture lay, in both lattices, and what the program says about it.
 The law of the springs is in test_near, a scene that becomes a blob in test_springs."""
+import json
 import math
+import os
 
 import numpy as np
 import pytest
@@ -15,7 +17,7 @@ from particle_mesh.ui import brush, commands, readouts
 from particle_mesh.ui.adapters import ParamValue
 from particle_mesh.ui.image_loader import Placement, SourceImage, places_of
 from particle_mesh.ui.tools import TOOLS
-from support import DEVICE, WORLD_H, WORLD_W, add_disk, let_it_arrive, make_session
+from support import DEVICE, WORLD_H, WORLD_W, Beside, add_disk, let_it_arrive, make_session
 from test_tool_uses import ASIDE, SCENE, Hand, world
 
 DT = 1.0 / 120.0
@@ -380,3 +382,18 @@ def test_settings_of_the_spring_section(make_engine):
         assert not command.enabled(session) and command.why_not(session) == "Only with springs"
     engine.set_potential("springs")
     assert all(commands.COMMANDS[f"lattice.{key}"].enabled(session) for key in LATTICES)
+
+
+# ---- on the laptop
+
+@pytest.mark.skipif(DEVICE.type == "cpu", reason="there may be no Vulkan")
+def test_with_taichi_on_vulkan():
+    """What is held has to keep its own speed there, too: painted blobs burst when they were let go."""
+    run = Beside(os.path.join(os.path.dirname(os.path.abspath(__file__)), "headless_vulkan.py"), timeout=120).result()
+    assert run.returncode == 0, run.stderr[-2000:]
+    found = json.loads(run.stdout.splitlines()[-1])
+    if "vulkan" not in found["arch"]:
+        pytest.skip(f"Taichi started on {found['arch']}")
+    for blob in found["runs"]:
+        assert blob["rest"] < 5.0 and blob["way"] == pytest.approx([120.0, 0.0], abs=15.0)
+        assert blob["there"] > 1.9 * blob["painted"] and blob["fastest"] < 1500.0

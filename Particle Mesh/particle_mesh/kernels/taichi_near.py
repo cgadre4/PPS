@@ -229,9 +229,13 @@ def store_kernel(pos: ndarray(), vel: ndarray(), escaped: ndarray(), fastest: nd
                 held = False
             pos[p, 0] = v[0]
             pos[p, 1] = v[1]
+            # Of one that is held the old one, written again: on Vulkan, Taichi does not hand over an array that is only
+            # written, and brings back what was in its memory where nothing is
+            old_x = vel[p, 0]
+            old_y = vel[p, 1]
+            vel[p, 0] = ti.select(held, old_x, v[2])
+            vel[p, 1] = ti.select(held, old_y, v[3])
             if not held:
-                vel[p, 0] = v[2]
-                vel[p, 1] = v[3]
                 top = ti.max(top, ti.sqrt(v[2] * v[2] + v[3] * v[3]))
         ti.atomic_max(fastest[0], top)
         if left > 0:
