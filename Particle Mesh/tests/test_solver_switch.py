@@ -9,6 +9,8 @@ from particle_mesh.physics.scene_table import SceneChoice, load_scene
 from particle_mesh.physics.solver import LABELS, settings_for
 from particle_mesh.physics.solver_switch import switch
 from particle_mesh.settings import SOLVERS
+from particle_mesh.ui import commands
+from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.edits import SECTIONS
 from support import DEVICE, TEST_SETTINGS, depths, make_session
 
@@ -119,6 +121,22 @@ def test_one_undo_for_all_of_it(make_engine):
     assert granted(session) == "Particle mesh, with the 8 k particles of this scene"
     engine.step(DT)
     assert engine.num_active == 8000 and engine.solver.has_field
+
+
+def test_the_commands(make_engine):
+    session = make_session(make_engine(20_000, **FEW))
+    mesh, exact = COMMANDS["solver.pm"], COMMANDS["solver.nbody"]
+    assert mesh.active(session) and not exact.active(session) and exact.enabled(session)
+    commands.run(session, "solver.nbody")
+    assert session.notices.current.text.startswith("Getting ready") and mesh.active(session)
+    session.finish_change()
+    assert exact.active(session) and [n.text for n in session.notices.showing] == ["Exact forces, with 8 k of 20 k particles"]
+    commands.run(session, "solver.pm")
+    session.finish_change()
+    session.load_scene("crystal")
+    session.engine.particles.append(torch.rand((30_000, 2), device=DEVICE), torch.zeros((30_000, 2), device=DEVICE),
+                                    torch.ones(30_000, dtype=torch.int8, device=DEVICE))
+    assert not exact.enabled(session) and "at most 25,000 atoms" in exact.why_not(session)
 
 
 def test_another_edit_meanwhile_comes_second(make_engine):

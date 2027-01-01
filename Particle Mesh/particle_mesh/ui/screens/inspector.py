@@ -2,7 +2,9 @@
 from collections.abc import Callable, Hashable, Iterable
 
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS
+from particle_mesh.number_text import format_number
 from particle_mesh.physics import registry
+from particle_mesh.physics.scene_table import COUNTS
 from particle_mesh.render import color_modes
 from particle_mesh.render.palettes import PALETTES
 from particle_mesh.ui import readouts
@@ -136,16 +138,26 @@ class _Sections:
         engine = self.session.engine
         kinds = [("physics", "Physics mesh", "mesh", PHYSICS_MULTIPLIERS)] * engine.solver.has_field
         kinds.append(("render", "Picture", "picture", RENDER_MULTIPLIERS))
-        if self._header("resolution", "Resolution", self._chosen(f"{kinds[0][0]}.x{m}" for m in kinds[0][3])):
+        solvers = [f"solver.{key}" for key in COUNTS]
+        solver = self._chosen(solvers)
+        cells = self._chosen(f"{kinds[0][0]}.x{m}" for m in kinds[0][3])
+        if self._header("resolution", "Solver and resolution", lambda: f"{solver()}, {cells()}"):
+            name, most = self.place.take(20, gap=4).split_left(90)
+            self.widgets += [
+                Text("solver.name", name, "Forces", "label", T.TEXT_2),
+                Text("solver.most", most, self._unless_it_changes("solver", lambda: (
+                    f"up to {format_number(engine.capacity())} particles")), "caption", T.TEXT_3, "r"),
+                Segmented("solver.kind", self.place.take(T.CTRL_H, gap=10), self.parts.options(solvers))]
             for kind, title, readout, multipliers in kinds:
                 name, size = self.place.take(20, gap=4).split_left(90)
                 self.widgets += [
                     Text(f"{kind}.name", name, title, "label", T.TEXT_2),
-                    Text(f"{kind}.size", size, self._size(kind, readout), "caption", T.TEXT_3, "r"),
+                    Text(f"{kind}.size", size, self._unless_it_changes(kind, self.parts.reading(readout)), "caption",
+                         T.TEXT_3, "r"),
                     Segmented(f"{kind}.cells", self.place.take(T.CTRL_H, gap=10),
                               self.parts.options(f"{kind}.x{m}" for m in multipliers))]
 
-    def _size(self, kind: str, readout: str) -> Callable[[], str]:
-        """The size as it is, or that another one is on its way: that can take a while."""
-        controls, text = self.session.controls, self.parts.reading(readout)
+    def _unless_it_changes(self, kind: str, text: Callable[[], str]) -> Callable[[], str]:
+        """What there is, or that another one is on its way: that can take a while."""
+        controls = self.session.controls
         return lambda: text() if getattr(controls.resolution, kind) is None else "Preparing..."

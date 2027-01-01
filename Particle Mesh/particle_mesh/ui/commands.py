@@ -13,6 +13,8 @@ from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS
 from particle_mesh.physics import registry
 from particle_mesh.physics.emitters import SHAPES
 from particle_mesh.physics.scene_table import SCENES, refusal
+from particle_mesh.physics.solver import LABELS
+from particle_mesh.physics.solver_switch import no_room
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import EASE_SECONDS
 from particle_mesh.render.palettes import PALETTES
@@ -38,6 +40,12 @@ _WORDS = (
     ("grab", "Grab", "Tools", {"drag": ("Follow", "What is under the brush moves with your hand, and keeps that speed"),
                                "calm": ("Calm down", "What is under the brush comes to rest")}),
 )
+
+
+# What each solver is for, by its key
+_SOLVERS = {"pm": "For many particles, from about a hundred thousand: they pull on each other through a fine mesh. Gas needs it",
+            "nbody": "For a few thousand particles: each pair by itself, as exactly as can be. Of a larger scene only "
+                     "some come along"}
 
 
 # Those that are not what is set, but what comes of it
@@ -270,6 +278,11 @@ def _choices():
                           active=lambda s, now=now, word=word: now(s) == word, short=name,
                           enabled=lambda s, id=f"{attribute}.{word}": id != "throw.stream" or not s.engine.potential.crowded,
                           refusal="These atoms keep their distance and cannot be poured")
+    for key, help in _SOLVERS.items():
+        yield Command(f"solver.{key}", f"Solver: {LABELS[key].lower()}", "Resolution", help,
+                      run=lambda s, key=key: s.set_solver(key), active=lambda s, key=key: s.engine.solver.key == key,
+                      enabled=lambda s, key=key: not no_room(s.engine, key), refusal=lambda s, key=key: no_room(s.engine, key),
+                      short=LABELS[key])
     for multiplier in PHYSICS_MULTIPLIERS:
         yield Command(f"physics.x{multiplier}", f"Physics x{multiplier}", "Resolution",
                       "Cells of the physics mesh, compared with the finest one: larger ones are faster",

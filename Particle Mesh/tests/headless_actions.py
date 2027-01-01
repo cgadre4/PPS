@@ -678,7 +678,7 @@ def _rows_of_the_menus():
 def commands_by_widget():
     """Every command that has a widget, first without charges, then with them."""
     ON_MENUS.update(_rows_of_the_menus())
-    done = {"quit", *NO_WIDGET}
+    done = {"quit", *NO_WIDGET, *SOLVERS}           # solvers()
     for kind in ("gravity", "coulomb"):
         press(f"commands with {kind}", f"potential.{kind}")
         for id_, command in COMMANDS.items():
@@ -1315,6 +1315,7 @@ def leave():
 
 WALK_KEYS = [(keys, id_) for keys, id_ in GGUI_CHORDS if id_ not in ("quit", "cancel")]
 WALK_TAPS = [(keys, id_) for keys, id_ in CHORDS if id_ not in ("quit", "cancel")]
+SOLVERS = ("solver.pm", "solver.nbody")[::1 if PM else -1]        # the one of this run first
 WALK_MOST = 5_000_000 if PM else 12_000     # more particles than this are cleared away, or the walk would take an hour
 
 
@@ -1347,7 +1348,8 @@ def _some_slider():
 
 
 def _some_widget():
-    id_ = RNG.choice([id_ for id_, command in COMMANDS.items() if command.enabled(SESSION) and id_ not in ("quit", *NO_WIDGET)])
+    id_ = RNG.choice([id_ for id_, command in COMMANDS.items() if command.enabled(SESSION)
+                      and id_ not in ("quit", *NO_WIDGET, *SOLVERS)])
     press(f"press {id_}", id_, frames=RNG.randint(1, 3))
 
 
@@ -1427,7 +1429,7 @@ def random_walk():
 
 EVERYTHING = (commands_by_key, commands_by_widget, sliders_at_their_ends, other_widgets, place_pictures, brush_and_zoom,
               wheel_and_views, time_and_strokes, tools_in_hand, gallery, cards, interface_sizes, edits, resolutions, worst_case,
-              full_and_empty, random_walk, without_a_hook, leave)
+              full_and_empty, random_walk, without_a_hook, solvers, leave)
 step("the first frames", 3)
 for part in {"tour": (tour, leave), "walk": (random_walk,)}.get(ARGS.only, EVERYTHING):
     started = time.perf_counter()

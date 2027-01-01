@@ -27,7 +27,7 @@ With an NVIDIA card, the first start takes about 25 s longer, while the GPU kern
 
 Up to 100 million particles (on an RTX 5090) that attract or repel each other: gravity, Lennard-Jones, springs or
 Coulomb charges, with optional gas pressure. There are two solvers: a particle mesh for many particles, and exact
-pairwise forces for up to 25,000. The world has open edges: what leaves it is gone.
+pairwise forces for up to 25,000. One can change between them while a scene runs. The world has open edges: what leaves it is gone.
 
 | | |
 |---|---|
@@ -88,7 +88,7 @@ Around the scene are:
 
 - at the top the scene, with a gallery of twelve that each bring their own force and settings, undo, the time, and what is shown;
 - on the left the tools;
-- on the right the forces, gas, colours and resolution;
+- on the right the forces, gas, colours, the solver and the resolution;
 - at the bottom the numbers of the simulation, the settings of the tool, and what the colours stand for. A click on the
   numbers shows all of them.
 
@@ -154,7 +154,7 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 | `display.POINT_SIZE` | radius of the smallest dot for a particle, in screen pixels. `"auto"`: 2 with up to 224,000 particles, less with more, single pixels from about 1.6 million on. Lennard-Jones atoms are larger |
 | `simulation.initial_particles`, `MAX_PARTICLES` | particles at the start, and at most |
 | `simulation.START_SCENE` | what the program begins with: `"two_disks"` (two galaxies that fall past each other), `"rectangle"` (evenly filled), `"spiral"`, `"collapse"`, `"ring"`, `"star_cloud"`, `"charges"`, `"plasma"`, `"crystal"`, `"melt"`, `"springs"` or, only with the particle mesh, `"rain"` |
-| `simulation.SOLVER` | `"pm"` (particle mesh) or `"nbody"` (exact, at most `NBODY_MAX_PARTICLES`; starts with `NBODY_INITIAL_PARTICLES`) |
+| `simulation.SOLVER` | what the program starts with: `"pm"` (particle mesh) or `"nbody"` (exact, at most `NBODY_MAX_PARTICLES`; starts with `NBODY_INITIAL_PARTICLES`) |
 | `simulation.UNDO_MEMORY_MB` | GPU memory that undo may use; 100 million particles need 1700 per level. `0`: no undo |
 | `simulation.PHYSICS_CELL_MULTIPLIER`, `RENDER_CELL_MULTIPLIER` | the resolution at the start, see above |
 | `sliders` | `[lowest, highest, start value]` of every slider |
