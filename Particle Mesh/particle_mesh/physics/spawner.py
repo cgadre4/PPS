@@ -5,8 +5,6 @@ import math
 
 import torch
 
-from particle_mesh.kernels.interface import ROW_HEIGHT
-
 # Where the force between two Lennard-Jones particles is zero, in sigma
 LJ_DISTANCE = 2.0 ** (1.0 / 6.0)
 SOFT_EDGE = 0.15
@@ -41,11 +39,6 @@ def along(start: tuple[float, float], end: tuple[float, float], count: int, devi
     t = (torch.arange(count, device=device) + torch.rand(count, device=device)).div_(count)
     (x0, y0), (x, y) = start, end
     return torch.stack((t * (x - x0) + x0, t * (y - y0) + y0), dim=1)
-
-
-def crystal_count(radius: float, spacing: float) -> int:
-    """About how many places of a hexagonal lattice a disk covers."""
-    return max(1, round(math.pi * radius ** 2 / (ROW_HEIGHT * spacing ** 2)))
 
 
 def thermal_velocities(count: int, rms_speed: float, device: torch.device) -> torch.Tensor:

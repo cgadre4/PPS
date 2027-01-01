@@ -20,8 +20,10 @@ def has_nozzle(session: Session) -> bool:
     return session.controls.tool == "throw" and pours(session)
 
 
-def no_shape(session: Session) -> str:
-    """Why there is no choice of a shape. "": there is one."""
+def no_shape(session: Session, key: str = "") -> str:
+    """Why there is no choice of a shape, or why this one, a key of SHAPES, is none. "": there is one."""
+    if session.engine.potential.near:
+        return "A blob is as dense everywhere: a cloud would be a disk" if key == "cloud" else ""
     if session.engine.potential.lattice:
         return f"{session.engine.potential.label} atoms are laid as a round piece of crystal"
     return "A stream comes out of a nozzle" if has_nozzle(session) else ""
@@ -29,7 +31,8 @@ def no_shape(session: Session) -> str:
 
 def shape(session: Session) -> Shape:
     """Of a stamp."""
-    return SHAPES["disk" if no_shape(session) else session.controls.shape]
+    chosen = session.controls.shape
+    return SHAPES["disk" if no_shape(session, chosen) else chosen]
 
 
 def pin_mass(session: Session) -> float:

@@ -41,6 +41,7 @@ class NearForces:
         self._arriving: Readback | None = None
         self.speed: float | None = None             # of the fastest one. None: nobody knows, so the next step has to look
         self.way = 0.0, 0.0                         # of what a hand holds, in the next step (carry)
+        self.still = 0                              # the body that is being painted: it stays where it is. 0: none
 
     # ------------------------------------------------------------------ getting ready
 
@@ -106,7 +107,7 @@ class NearForces:
                 (self.speed,), self._arriving = found, None
             hand = x / push.dt, y / push.dt
             substeps = substeps_for(springs, push.dt, self._expected(push, hand))
-            top = self._kernels.advance(particles, springs, push, substeps, self._solver.parks, hand)
+            top = self._kernels.advance(particles, springs, push, substeps, self._solver.parks, hand, self.still)
             increment_version(particles.pos)            # ParticleStore.key() cannot see what a Taichi kernel writes
             if self._arriving is None:
                 self._arriving = Readback(top)

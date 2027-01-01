@@ -110,7 +110,7 @@ def add_disk(engine, x, y, radius, count=5000, vel_mult=0.0, charge="+") -> Outc
     if not engine.particles.reaches_inside(x, y, radius):
         return Outcome(count, 0, outside(engine.particles.box))
     if engine.potential.lattice:
-        lattice = editor.new_lattice()
+        lattice = editor.new_lattice((x, y))
         return editor.add_places(lattice, lattice.take(x, y, radius), vel_mult, charge)
     room = editor.free_slots(count)
     start = end = engine.num_active

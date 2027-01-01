@@ -7,10 +7,9 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import NamedTuple
 
-from particle_mesh.kernels.interface import ROW_HEIGHT
 from particle_mesh.number_text import format_number
+from particle_mesh.physics.lattice import place_area, place_count
 from particle_mesh.physics.registry import FINE_ATOMS
-from particle_mesh.physics.spawner import crystal_count
 from particle_mesh.physics.strokes import disk_limit
 from particle_mesh.ui import brush
 from particle_mesh.ui.session import Session
@@ -91,23 +90,33 @@ def _sound_speed(session):
     return f"Limited by the time step: {used:.0f} of {wanted:.0f} units/s" if limited else ""
 
 
+def _slower_time(session):
+    """Springs that cannot be followed in a whole step (engine.step_length)."""
+    wanted = session.param("time_scale")
+    got = session.step_dt * session.settings.fps_target
+    return f"Time runs at most {got:.2g}x with these springs" if got < 0.999 * wanted else ""
+
+
+def _places(session):
+    """Of a lattice that a stamp covers."""
+    engine = session.engine
+    return place_count(brush.shape(session), session.controls.radius / session.camera.zoom, engine.editor.crystal_spacing,
+                       engine.editor.lays_squares)
+
+
 def stamp(session: Session) -> str:
     """What the brush adds, if that is not what its density says."""
     engine = session.engine
     if not engine.potential.lattice:
         limit = disk_limit(engine)
         return f"N-body: a stamp has at most {limit:,} particles" if limit is not None else ""
-    places = crystal_count(session.controls.radius / session.camera.zoom, engine.editor.crystal_spacing)
-    return f"A stamp is a crystal of about {places}"
+    places = format_number(_places(session))
+    return f"A stamp is a {f'blob of about {places} particles' if engine.potential.near else f'crystal of about {places}'}"
 
 
 def brush_count(session: Session) -> str:
     """How many particles a click adds, if there is room for them."""
-    engine, controls = session.engine, session.controls
-    if engine.potential.lattice:
-        count = crystal_count(controls.radius / session.camera.zoom, engine.editor.crystal_spacing)
-    else:
-        count = brush.count(session)
+    count = _places(session) if session.engine.potential.lattice else brush.count(session)
     return f"{format_number(count)} particle{'s' * (count != 1)}"
 
 
@@ -120,8 +129,8 @@ def picture_size(session: Session) -> tuple[int, int] | None:
 def picture_count(session: Session) -> str:
     """About how many particles the picture stands for."""
     engine, size, density = session.engine, picture_size(session), session.param("spawn_density")
-    if engine.potential.lattice:            # a place of the crystal for each
-        density = 1.0 / (ROW_HEIGHT * (engine.editor.crystal_spacing * session.camera.zoom) ** 2)
+    if engine.potential.lattice:            # a place for each
+        density = 1.0 / place_area(engine.editor.crystal_spacing * session.camera.zoom, engine.editor.lays_squares)
     return f"about {format_number(session.pictures.count(size, density), 2)} particles" if size else ""
 
 
@@ -172,12 +181,15 @@ READOUTS: tuple[Readout, ...] = (
             "smaller cells", _coarse_atoms, _warning, "Limits"),
     Readout("step", "Time step", "The force changes the fastest velocities too much within one step, so the energy grows. A "
             "lower time scale helps, or a weaker force", lambda s: s.step_guard.too_large, _warning, "Limits"),
+    Readout("springs", "Time scale", "These springs need steps that are shorter than a frame. Softer, less damped or less "
+            "sticky ones let the time run faster", _slower_time, _warning, "Limits"),
     Readout("sound_speed", "Gas", "A stiffer gas would need smaller time steps", _sound_speed, _warning, "Limits"),
     Readout("stamp", "Brush", "What a click adds, if that is not what the density says", stamp, group="Limits"),
 )
 BY_KEY: Mapping[str, Readout] = MappingProxyType({readout.key: readout for readout in READOUTS})
 # Which of them are shown inside a section of the settings, as warnings
-NOTES: Mapping[str, tuple[str, ...]] = MappingProxyType({"force": ("crowding", "atoms", "step"), "gas": ("sound_speed",)})
+NOTES: Mapping[str, tuple[str, ...]] = MappingProxyType({
+    "force": ("crowding", "atoms", "step", "springs"), "gas": ("sound_speed",)})
 
 
 class Readings:

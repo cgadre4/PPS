@@ -44,8 +44,8 @@ class Stroke:
     """
     One press of the paint button: begin(), then spray() in every frame, then end(). Coordinates and radius are in world
     units; the radius may change on the way.
-    With a potential on a lattice (Lennard-Jones) there is nothing to spray: the brush adds the places of a crystal that it
-    covers for the first time, however many particles were asked for.
+    With a potential on a lattice there is nothing to spray: the brush adds the places of a crystal (Lennard-Jones) or of one new
+    body (springs) that it covers for the first time, however many particles were asked for. That body stands still until the end.
     """
 
     def __init__(self, engine: SimulationEngine, radius: float, count_per_disk: int, vel_mult: float = 0.0,
@@ -92,6 +92,7 @@ class Stroke:
 
     def end(self) -> None:
         """The button is up. The particles go their own way from now on."""
+        self.engine.near.still = 0
         self.engine.orbits.end_stroke(self._orbits)
 
     def _add(self, count, x, y):
@@ -130,6 +131,8 @@ class Stroke:
     def _add_places(self, x, y):
         engine = self.engine
         if self._lattice is None or self._lattice.spacing != engine.editor.crystal_spacing:
-            self._lattice = engine.editor.new_lattice()
+            self._lattice = engine.editor.new_lattice((x, y), self.shape, self.angle)
+            if engine.potential.near:
+                engine.near.still = self._lattice.body
         sites = self._lattice.take(x, y, self.radius, self._at)
         return engine.editor.add_places(self._lattice, sites, self.vel_mult, self.charge, self.drift)

@@ -10,7 +10,7 @@ from particle_mesh.number_text import format_number
 from particle_mesh.physics.conservation import Conservation
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.history import History
-from particle_mesh.physics.outcome import NO_FREE_PLACE, Outcome
+from particle_mesh.physics.outcome import NO_FREE_PLACE, NO_FREE_PLACE_FOR_A_BLOB, Outcome
 from particle_mesh.physics.pins import Pin
 from particle_mesh.physics.scene_table import SCENES, SceneChoice, count_for, load_scene, refusal
 from particle_mesh.physics.snapshots import snapshot_bytes
@@ -155,7 +155,7 @@ class Session:
         if free is not None:
             self._arriving = None
             if free == 0:
-                self.notices.say(NO_FREE_PLACE, "warning")
+                self.notices.say(NO_FREE_PLACE_FOR_A_BLOB if self.engine.potential.near else NO_FREE_PLACE, "warning")
         self.pending.look()
         self.store.poll(self)
         # While a file is on its way none begins: the file would take it along in the middle of that

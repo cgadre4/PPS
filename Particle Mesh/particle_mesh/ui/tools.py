@@ -70,6 +70,11 @@ def _shape_outline(session):
     return Outline(across * half_length(shape.half_width), across * shape.half_width, angle=math.radians(controls.brush_angle))
 
 
+def amount_of(session: Session, tool: Tool) -> str | None:
+    """Tool.amount under the present force: how dense a blob of springs is follows from its spacing."""
+    return "spacing" if tool.amount == "spawn_density" and session.engine.potential.near else tool.amount
+
+
 def _throw_note(session):
     return _needs_time(session) if brush.pours(session) else readouts.stamp(session)
 
@@ -77,6 +82,13 @@ def _throw_note(session):
 def _needs_time(session):
     """For a tool that acts on what moves."""
     return "Works while the simulation runs. N goes on by one step" if session.playback.paused else ""
+
+
+def _grab_note(session):
+    if session.controls.grab != "hold":
+        return _needs_time(session)
+    near = session.engine.potential.near
+    return "Pull slowly to take a whole blob along, quickly to tear a piece off" if near else ""
 
 
 def _grab(session):
@@ -117,7 +129,7 @@ TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
     _pusher("drag", "Grab", "8", _grab, lambda session: "",
             choices=(("grab.hold", "grab.drag", "grab.calm"), ("let_go.on", "let_go.rest")), ring="hold",
             help="Hold what is in the circle and carry it along, sweep it with your hand, or calm it down",
-            note=lambda session: "" if session.controls.grab == "hold" else _needs_time(session)),
+            note=_grab_note),
     Tool("throw", "Throw", "Drag and let go: a disk or another shape flies off that way, the faster the longer the drag. Or hold "
          "to pour a stream", "throw", "9", 2, ThrowUse,
          params=("brush_radius", "brush_angle", "spawn_velocity", "spawn_density", "spawn_rate"),

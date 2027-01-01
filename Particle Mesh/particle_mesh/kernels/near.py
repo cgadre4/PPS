@@ -98,7 +98,7 @@ class NearKernels:
             yield f"springs, {count} at a time"
         arrays, device = self._arrays(), self._top.device
         pair, one = torch.zeros((1, 2), device=device), torch.zeros(1, dtype=torch.int32, device=device)
-        compile_kernel(taichi_near.load_kernel, (pair, pair, one[:, None]), (arrays.a, arrays.t, 0.0, 0.0, 0.0))
+        compile_kernel(taichi_near.load_kernel, (pair, pair, one[:, None]), (arrays.a, arrays.t, 0.0, 0.0, 0.0, 0))
         compile_kernel(taichi_near.store_kernel, (pair, pair, one, self._top), (arrays.a, arrays.t, 1.0, 1.0, 0))
         yield "springs"
 
@@ -122,10 +122,11 @@ class NearKernels:
             fastest(law, push.dt), *push.uniform, *push.tool, *walls, *hand)))
 
     def advance(self, particles: Particles, law: SpringLaw, push: Push, substeps: int, parks: bool,
-                hand: tuple[float, float] = (0.0, 0.0)) -> torch.Tensor:
+                hand: tuple[float, float] = (0.0, 0.0), still: int = 0) -> torch.Tensor:
         """
         Move the particles by push.dt in so many substeps: substeps_for(). Those that are held go with the speed `hand` instead,
-        and act on the others. parks: who leaves the world is parked, and counted in particles.escaped; else he stays outside.
+        and act on the others. still: the number of a body that is held as well; 0: none. parks: who leaves the world is parked,
+        and counted in particles.escaped; else he stays outside.
         Returns the top speed, (1,) on the device of the kernels, which the next step overwrites. The caller says that the
         particles have moved.
         """
@@ -136,7 +137,7 @@ class NearKernels:
             escaped = self._escaped.zero_()
         self._top.zero_()
         hand = tuple(map(float, hand))
-        launch(taichi_near.load_kernel, (pos, vel, ties), n, (x.a, x.t, particles.held_from, *hand))
+        launch(taichi_near.load_kernel, (pos, vel, ties), n, (x.a, x.t, particles.held_from, *hand, int(still)))
         scalars = self._group_scalars(law, push, push.dt / substeps, hand)
         across, up = self._grid(_cell(law)[1])
         a, t, b, u = x.a, x.t, x.b, x.u

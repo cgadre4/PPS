@@ -158,6 +158,19 @@ _OF_A_FIELD = "gravity_range", "softening_length"
 CHARGES = ("+", "-", "mixed")
 
 
+class LatticeKind(NamedTuple):
+    key: str
+    label: str
+    help: str
+
+
+# How a body of springs can be laid: engine.lattice
+LATTICES: Mapping[str, LatticeKind] = _table(
+    LatticeKind("hexagonal", "Hexagonal", "The next blobs are laid so that each particle has six neighbours"),
+    LatticeKind("square", "Square", "The next blobs are laid in rows and columns. Springs across the corners keep them square"),
+)
+
+
 @dataclass(frozen=True)
 class GasModel:
     key: str

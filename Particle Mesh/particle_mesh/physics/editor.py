@@ -9,7 +9,8 @@ import numpy as np
 import torch
 
 from particle_mesh.physics import spawner
-from particle_mesh.physics.lattice import Lattice, lattice_places
+from particle_mesh.physics.emitters import SHAPES, Shape
+from particle_mesh.physics.lattice import BodyLattice, Lattice
 from particle_mesh.physics.outcome import NOTHING_THERE, OUTSIDE, Outcome, full
 from particle_mesh.physics.registry import CHARGES
 from particle_mesh.runtime.device import Readback, const_tensor, host_buffer, record_event
@@ -44,25 +45,26 @@ class ParticleEditor:
             self.engine.flush_orbits()      # dropping particles would invalidate their index ranges
         return self.engine.particles.free_slots(self.engine.capacity(), wanted)
 
-    def add_places(self, lattice: Lattice, sites: np.ndarray, vel_mult: float = 0.0, charge: str = "+",
+    def add_places(self, lattice: Lattice | BodyLattice, sites: np.ndarray, vel_mult: float = 0.0, charge: str = "+",
                    drift: tuple[float, float] = (0.0, 0.0)) -> Outcome:
-        """Add the particles of a crystal at the sites that Lattice.take returned, where there is room for them. How many
-        that are only the GPU knows: the outcome has them `arriving`."""
+        """Add the particles of a crystal or of a body at the sites that lattice.take returned, where there is room for them.
+        How many that are only the GPU knows: the outcome has them `arriving`."""
         wanted = sites.shape[1]
         room = self.free_slots(wanted) if wanted else 0
         if room == 0:
             return Outcome(wanted, 0, self._full() if wanted else "")
-        pos, free = lattice_places(lattice, sites[:, :room], self.engine.particles, self.engine.kernels)
-        self.spawn(pos, vel_mult, charge, free, drift)
+        pos, free, ties = lattice.places(sites[:, :room], self.engine.particles, self.engine.kernels)
+        self.spawn(pos, vel_mult, charge, free, drift, ties)
         return Outcome(wanted, -1, "" if room == wanted else self._full(), Readback(free.sum()))
 
     def spawn(self, pos: torch.Tensor, vel_mult: float = 0.0, charge: str = "+",
-              wanted: torch.Tensor | None = None, drift: tuple[float, float] = (0.0, 0.0)) -> tuple[int, int]:
+              wanted: torch.Tensor | None = None, drift: tuple[float, float] = (0.0, 0.0),
+              ties: torch.Tensor | None = None) -> tuple[int, int]:
         """
         Add particles at (n, 2) positions, no more than free_slots() allows, with vel_mult times the potential's thermal
         speed. drift: a velocity that all of them have besides. wanted: a bool mask of those to add, for example the ones on the
-        mesh. Returns their (start, end) range;
-        unwanted ones are in it, but parked, where the steps park particles.
+        mesh. ties: as for ParticleStore.append. Returns their (start, end) range; unwanted ones are in it, but parked, where the
+        steps park particles.
         """
         count, engine = len(pos), self.engine
         speed = engine.potential.thermal_speed(engine.force_params, engine.live_count + count) * vel_mult
@@ -70,17 +72,17 @@ class ParticleEditor:
         if drift != (0.0, 0.0):
             vel += const_tensor(drift, vel.device, vel.dtype)
         engine.near.hurry(math.hypot(*drift))
-        return self.add(pos, vel, self.new_masses(count, charge), wanted)
+        return self.add(pos, vel, self.new_masses(count, charge), wanted, ties)
 
-    def add(self, pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor,
-            wanted: torch.Tensor | None = None) -> tuple[int, int]:
+    def add(self, pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, wanted: torch.Tensor | None = None,
+            ties: torch.Tensor | None = None) -> tuple[int, int]:
         """Append new particles, or, if `wanted` (a bool mask) is given, those of them. Returns their (start, end)."""
         particles, solver = self.engine.particles, self.engine.solver
         current = solver.is_current(particles)
         if wanted is None:
-            start, end = particles.append(pos, vel, masses)
+            start, end = particles.append(pos, vel, masses, ties)
         else:
-            start, end = particles.append_some(pos, vel, masses, wanted, park=solver.parks)
+            start, end = particles.append_some(pos, vel, masses, wanted, park=solver.parks, ties=ties)
         if start < end:
             solver.added(particles, start, end, current)
         return start, end
@@ -90,15 +92,26 @@ class ParticleEditor:
         """Distance between neighbours in the crystals that potentials on a lattice are painted as."""
         return self.engine.spacing if self.engine.potential.near else spawner.LJ_DISTANCE * self.engine.sigma
 
+    @property
+    def lays_squares(self) -> bool:
+        """Whether the next lattice is a square one. That of atoms never is."""
+        return self.engine.potential.near and self.engine.lattice == "square"
+
     def new_body(self, known: int = 0) -> int:
         """A number for a body of springs that no other has had. It is never used again, also not after an undo: what comes back
         then may have it. known: there may be bodies with numbers up to this."""
         self._bodies = max(self._bodies, known) % (MOST_BODIES - 1) + 1
         return self._bodies
 
-    def new_lattice(self) -> Lattice:
-        """The places of the crystals, none of them taken."""
-        return Lattice(self.engine.universe_w, self.engine.universe_h, self.crystal_spacing)
+    def new_lattice(self, origin: tuple[float, float], shape: Shape = SHAPES["disk"],
+                    angle: float = 0.0) -> Lattice | BodyLattice:
+        """Places for a stroke that begins at origin, none of them taken: those of the one crystal of the world, or those of a new
+        body of springs, whose lattice is turned by the angle, in radians, like the shape that will take them."""
+        engine = self.engine
+        if not engine.potential.near:
+            return Lattice(engine.universe_w, engine.universe_h, self.crystal_spacing)
+        return BodyLattice((engine.universe_w, engine.universe_h), engine.spacing, origin, self.new_body(),
+                           self.lays_squares, shape, angle if shape.half_width else 0.0)
 
     def end_erasing(self) -> None:
         """Call when an erase stroke has ended. The scene may be less crowded now, so that is measured again."""

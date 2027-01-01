@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import NamedTuple
 
+import numpy as np
 import torch
 
 TURN = 2.0 * math.pi
@@ -34,6 +35,28 @@ class Shape(NamedTuple):
     def turns(self) -> bool:
         """Whether it gets orbit speeds: what is not round would fall apart."""
         return self.half_width == 0.0
+
+    def covers(self, x: np.ndarray, y: np.ndarray, dx: float = 0.0, dy: float = 0.0) -> np.ndarray:
+        """Which of these points the stamp passes over on its way from (0, 0) to (dx, dy), for what has a place for each particle.
+        All in radii, x along the axis of a shape that can be turned."""
+        if self.half_width:
+            (first, last), (first_y, last_y) = _meets(x, dx, half_length(self.half_width)), _meets(y, dy, self.half_width)
+            return np.maximum(first, first_y) <= np.minimum(last, last_y)
+        t = np.clip((x * dx + y * dy) / max(dx * dx + dy * dy, 1e-12), 0.0, 1.0)           # the nearest point of the way
+        covered = (x - t * dx) ** 2 + (y - t * dy) ** 2 <= 1.0
+        if self.hole:           # the farthest one is an end of the way
+            covered &= np.maximum(x ** 2 + y ** 2, (x - dx) ** 2 + (y - dy) ** 2) >= self.hole ** 2
+        return covered
+
+
+def _meets(at, way, half):
+    """(first, last): the part of a way, from 0 to 1, on which something that reaches `half` to each side is over these places.
+    If it never is, the first is behind the last."""
+    if abs(way) < 1e-9:
+        over = np.abs(at) <= half
+        return np.where(over, 0.0, 1.0), np.where(over, 1.0, 0.0)
+    ends = (at - half) / way, (at + half) / way
+    return np.maximum(np.minimum(*ends), 0.0), np.minimum(np.maximum(*ends), 1.0)
 
 
 def _random(columns, count, generator, device):

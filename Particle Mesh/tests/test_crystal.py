@@ -7,8 +7,8 @@ import torch
 
 from particle_mesh import kernels as K
 from particle_mesh.kernels.interface import ALIVE_MIN, PARKED
-from particle_mesh.physics import spawner
-from particle_mesh.physics.lattice import OCCUPIED_REACH, Lattice
+from particle_mesh.physics.emitters import SHAPES
+from particle_mesh.physics.lattice import OCCUPIED_REACH, Lattice, place_count
 from particle_mesh.physics.strokes import Stroke
 from support import DEVICE, WORLD_H, WORLD_W, add_disk, dense_disk
 
@@ -35,8 +35,8 @@ def test_a_stamp_is_a_piece_of_crystal(make_engine, solver):
     """About 40 particles with the default brush, whatever the density asks for, as far apart as the force wants them."""
     eng = _lj(make_engine, solver=solver)
     add_disk(eng, CX, CY, 150.0, count=70000, vel_mult=1.0)
-    assert eng.num_active == pytest.approx(spawner.crystal_count(150.0, eng.editor.crystal_spacing), abs=4)
-    assert spawner.crystal_count(150.0, eng.editor.crystal_spacing) == 40
+    assert eng.num_active == pytest.approx(place_count(SHAPES["disk"], 150.0, eng.editor.crystal_spacing), abs=4)
+    assert place_count(SHAPES["disk"], 150.0, eng.editor.crystal_spacing) == 40
     pos = eng.pos[:eng.num_active]
     assert float((pos - torch.tensor([CX, CY], device=DEVICE)).norm(dim=1).max()) < 150.0 + 0.05 * eng.editor.crystal_spacing
     near = _nearest(pos) / eng.editor.crystal_spacing

@@ -77,6 +77,7 @@ class SimulationEngine:
         self.walls = False              # whether there are any
         self.box = Box()                # where they are
         self.uniform_spawn = False
+        self.lattice = 'hexagonal'      # of the next body of springs: a key of registry.LATTICES
         self.tool_force = NO_FORCE      # what a tool of force_tools does under the cursor, in every step until it is let go
         self.hand = Hand()              # holds particles, and carries them along
 

@@ -67,6 +67,8 @@ class PaintUse:
         self._session.watch(outcome)
 
     def move(self, spot: Spot | None, seconds: float) -> None:
+        if self._session.engine.potential.near:
+            self._session.conservation.edited()         # the blob that is being laid stands still, whatever hits it
         if not self._sprays:
             return
         if spot is not None:
@@ -143,7 +145,8 @@ class PictureUse:
             pictures.place(Placement((spot.x, spot.y), readouts.picture_size(session), session.camera.zoom,
                                      session.param("spawn_density"), engine.particles.bounds,
                                      int(np.random.randint(1 << 31)), session.controls.start_turning,
-                                     engine.editor.new_lattice() if engine.potential.lattice else None), session.notices)
+                                     engine.editor.new_lattice((spot.x, spot.y)) if engine.potential.lattice else None),
+                           session.notices)
 
     def move(self, spot: Spot | None, seconds: float) -> None:
         pass

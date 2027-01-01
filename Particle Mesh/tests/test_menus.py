@@ -67,7 +67,7 @@ def _session(**state):
     values = {"live_count": 1234567, "sim_time": 12.345, "has_field": True, "sound_speed": (0.0, 0.0), "active": False,
               "crowded": False, "value": 1, "fps": 100.0, "speed": 1.0, "time_scale": 1.0, "fps_cap": 120.0,
               "label": "Particle mesh", "sigma": 40.0, "cell": TEST_SETTINGS.grid.cell_size, "too_large": "", "left": 0,
-              "measured": True, **state}
+              "measured": True, "step_dt": 1.0 / 120.0, **state}
     engine = SimpleNamespace(
         live_count=values["live_count"], capacity=lambda: 10 ** 8, sim_time=values["sim_time"], physics_multiplier=2,
         solver=SimpleNamespace(has_field=values["has_field"], has_gas=values["has_field"], label=values["label"],
@@ -75,14 +75,16 @@ def _session(**state):
         grid=dataclasses.replace(TEST_SETTINGS.grid, cell_size=values["cell"]), sigma=values["sigma"],
         pressure=SimpleNamespace(active=values["active"]),
         shows_field=values["has_field"], has_gas=values["has_field"],
-        potential=SimpleNamespace(crowded=values["crowded"], lattice=values["crowded"]),
+        potential=SimpleNamespace(crowded=values["crowded"], lattice=values["crowded"], near=False, label="Atoms"),
         crowding=SimpleNamespace(value=values["value"]),
-        editor=SimpleNamespace(crystal_spacing=45.0))
+        editor=SimpleNamespace(crystal_spacing=45.0, lays_squares=False))
     return SimpleNamespace(engine=engine, fps=values["fps"], speed=values["speed"], settings=TEST_SETTINGS,
+                           step_dt=values["step_dt"],
                            step_guard=SimpleNamespace(too_large=values["too_large"]),
                            conservation=SimpleNamespace(energy_text="+0.12 %", momentum_text="friction changes it",
                                                         left=values["left"], latest=values["measured"]),
-                           controls=SimpleNamespace(fps_cap=values["fps_cap"], radius=150.0), param=lambda key: values[key],
+                           controls=SimpleNamespace(fps_cap=values["fps_cap"], radius=150.0, shape="disk"),
+                           param=lambda key: values[key],
                            renderer=SimpleNamespace(picture=TEST_SETTINGS.view), camera=SimpleNamespace(zoom=1.0))
 
 
@@ -108,6 +110,8 @@ CASES = [
     ("momentum", {}, "friction changes it", {"live_count": 0}),
     ("left", {"left": 12345}, "12,345", {"measured": None}),
     ("crowding", {"crowded": True, "value": 190}, "Too crowded: force divided by 190. Erase some", {"crowded": True}),
+    ("springs", {"time_scale": 10.0, "step_dt": 5.7 / 120.0}, "Time runs at most 5.7x with these springs",
+     {"time_scale": 2.0, "step_dt": 2.0 / 120.0}),
     ("crowding", {"crowded": True, "value": 190}, None, {"crowded": True, "value": 190, "live_count": 0}),
     ("sound_speed", {"active": True, "sound_speed": (30.0, 80.0)}, "Limited by the time step: 30 of 80 units/s",
      {"sound_speed": (30.0, 80.0)}),

@@ -141,13 +141,13 @@ def _substep(a: ti.template(), b: ti.template(), ties: ti.template(), start: ti.
 
 @ti.kernel
 def load_kernel(pos: ndarray(), vel: ndarray(), ties: ndarray(), n: ti.i32, a: Motion, t: Tie, held_from: ti.f32, hand_x: ti.f32,
-                hand_y: ti.f32):
-    """Who is held has the speed of the hand, and his own waits in vel."""
+                hand_y: ti.f32, still: ti.i32):
+    """Who is held has the speed of the hand, and his own waits in vel. So does the body with this number, `still`; 0: none."""
     for p in range(n):
         place = ties[p, 1]
         slot = p
         v = ti.Vector([vel[p, 0], vel[p, 1]])
-        if is_held(vel[p, 0], held_from):
+        if is_held(vel[p, 0], held_from) or (still != 0 and ties[p, 0] >> 1 == still):
             slot |= HAND
             v = ti.Vector([hand_x, hand_y])
         a[p] = ti.Vector([pos[p, 0], pos[p, 1], v[0], v[1]])

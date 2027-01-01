@@ -41,8 +41,8 @@ QUICK = {"adapters", "camera", "commands", "controls", "emitters", "geometry", "
 # them measures a time or the memory, or has the mesh of this machine, which takes gigabytes
 STEPS_APART = (
     {"conservation", "exposure", "gas", "scene_table", "scenes", "tool_uses"},
-    {"color_modes", "footprint", "force_tools", "hand", "hold", "indexed_image", "kernels", "near", "particle_pass", "physics",
-     "physics_units", "pins", "potential_stability", "springs", "step_guard", "step_paths", "strokes", "walls"})
+    {"blobs", "color_modes", "footprint", "force_tools", "hand", "hold", "indexed_image", "kernels", "near", "particle_pass",
+     "physics", "physics_units", "pins", "potential_stability", "springs", "step_guard", "step_paths", "strokes", "walls"})
 STEPS = set.union(*STEPS_APART)
 # These measure whether the GPU is still busy. They come first, and no other process uses it before they are through
 UNDISTURBED = "no_waits"

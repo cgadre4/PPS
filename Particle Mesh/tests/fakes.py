@@ -188,7 +188,8 @@ class FakeEngine:
         self.solver = SimpleNamespace(key=solver, has_field=solver == "pm")
         self.num_active = self.live_count = 0
         self.editor = SimpleNamespace(is_full=False)
-        self.potential = SimpleNamespace(crowded=False, lattice=False, signed=False)
+        self.potential = SimpleNamespace(crowded=False, lattice=False, signed=False, near=False)
+        self.lattice = "hexagonal"
         self.scene = SceneChoice("rectangle", 0)
         self.pressure_model, self.uniform_spawn, self.walls = "none", False, False
         self.pins = Pins()

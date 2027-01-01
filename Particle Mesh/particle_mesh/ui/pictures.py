@@ -163,7 +163,8 @@ class Pictures:
             notices.say(f"{name}: {format_number(self._added)} of {format_number(len(points))} particles, thinned out to fit",
                         "warning")
         elif self._added == len(points):
-            notices.say(f"{name}: {format_number(len(points))} {'places of a crystal' if lattice else 'particles'}")
+            what = "particles, joined by springs" if engine.potential.near else "places of a crystal" if lattice else "particles"
+            notices.say(f"{name}: {format_number(len(points))} {what}")
         else:
             return
         self.drop()

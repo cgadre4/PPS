@@ -437,6 +437,14 @@ class Scene:
         self.erase()
         self.draw()
 
+    def paint_a_blob(self):
+        """A drag: one body that stands still meanwhile, beside another that is in the way."""
+        self.eng.set_potential("springs")
+        if not hasattr(self, "stroke"):
+            add_disk(self.eng, *self.centre, 100.0)
+        self.spray(60.0)
+        self.draw()
+
     def hold_springs(self):
         self.eng.set_potential("springs")
         self.hold()
@@ -498,7 +506,7 @@ class Scene:
                                     "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge",
                                     "stir", "throw", "pour", "save_the_scene",
                                     "look_at_pins", "drag_a_mass", "follow_what_is_conserved",
-                                    "hold", "sort_while_holding", "springs", "hold_springs",
+                                    "hold", "sort_while_holding", "springs", "paint_a_blob", "hold_springs",
                                     "draw_with_walls", "paint_with_walls_and_a_gas"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
