@@ -14,12 +14,13 @@ from particle_mesh.physics.scene_table import SceneChoice
 from particle_mesh.ui import keymap
 from particle_mesh.ui.canvas_layer import CanvasLayer
 from particle_mesh.ui.input import InputReader
+from particle_mesh.ui.kit.events import Wheel
 from particle_mesh.ui.router import Router
 from particle_mesh.ui.tools import TOOLS
 
 # The size of the rig's window, and two places in it
 W, H = 1000, 500
-LMB, RMB, MMB, CTRL, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SPACE
+LMB, RMB, MMB, CTRL, SHIFT, SPACE = ti.ui.LMB, ti.ui.RMB, ti.ui.MMB, ti.ui.CTRL, ti.ui.SHIFT, ti.ui.SPACE
 PANEL, SCENE = (0.1, 0.5), (0.5, 0.5)
 COVERED = 0.15                          # of the width, by the panel at the left edge
 
@@ -46,7 +47,7 @@ class FakeHook:
     """What a ui.win32.WindowHook has noted: a test fills it in."""
 
     def __init__(self):
-        self.keys, self.text, self.notches, self.ctrl, self.lost_focus = [], "", 0.0, False, False
+        self.keys, self.text, self.wheel, self.ctrl, self.lost_focus = [], "", Wheel(), False, False
 
     def _take(self, name, empty):
         value = getattr(self, name)
@@ -60,7 +61,7 @@ class FakeHook:
         return self._take("text", "")
 
     def take_wheel(self):
-        return self._take("notches", 0.0)
+        return self._take("wheel", Wheel())
 
     def take_focus_loss(self):
         return self._take("lost_focus", False)
@@ -187,13 +188,18 @@ class FakeEngine:
         self.solver = SimpleNamespace(key=solver, has_field=solver == "pm")
         self.num_active = self.live_count = 0
         self.editor = SimpleNamespace(is_full=False)
-        self.potential = SimpleNamespace(crowded=False, signed=False)
+        self.potential = SimpleNamespace(crowded=False, lattice=False, signed=False, near=False)
+        self.lattice = "hexagonal"
         self.scene = SceneChoice("rectangle", 0)
-        self.pressure_model, self.uniform_spawn = "none", False
+        self.pressure_model, self.uniform_spawn, self.walls = "none", False, False
         self.pins = Pins()
         for spec in PARAMS.values():
             if spec.owner == "engine":
                 setattr(self, spec.attribute, spec.default)
+
+    @property
+    def shows_field(self):
+        return self.solver.has_field
 
 
 class FakeClock:

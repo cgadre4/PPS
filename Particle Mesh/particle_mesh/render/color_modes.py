@@ -58,6 +58,9 @@ LUMINANCE = 0.2126, 0.7152, 0.0722      # of linear red, green and blue
 
 SIGNS = "orange and blue stand for the two signs"
 
+# In a scene of at most so many particles each keeps its own colour where a mode has ColorMode.near, however small its dot is
+LONE = 224_000
+
 
 @dataclass(frozen=True)
 class ColorMode:
@@ -204,11 +207,12 @@ def crowd_cell(mode: ColorMode, window: ViewWindow, count: int, area: float, dot
     """
     The side of the cells for the means of a mode, in cells of the window (`cell` screen pixels wide); 0: those of the
     window themselves. With mode.crowd about that many of `count` particles are in one, if they are strewn over `area` world
-    units squared; at most the whole window. With mode.near it is that many screen pixels, unless the dots of the particles
-    (dot: a standard deviation in screen pixels) are large enough to be neighbourhoods of their own.
+    units squared; at most the whole window. With mode.near it is that many screen pixels, unless there are so few particles
+    that each is to be seen by itself (LONE), or their dots (dot: a standard deviation in screen pixels) are large enough to be
+    neighbourhoods of their own.
     """
     if mode.near:
-        return max(1, round(mode.near / cell)) if 3.0 * dot < mode.near else 0
+        return max(1, round(mode.near / cell)) if count > LONE and 3.0 * dot < mode.near else 0
     if not mode.crowd:
         return 0
     size = round(math.sqrt(mode.crowd * area / max(count, 1)) * window.scale)

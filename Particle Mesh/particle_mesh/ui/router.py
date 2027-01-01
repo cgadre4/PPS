@@ -5,7 +5,7 @@ key is for one of them only. Pure logic: no window, no camera.
 from collections.abc import Callable, Sequence
 from typing import NamedTuple, Protocol
 
-from particle_mesh.ui.kit.events import KeyPress, PointerState
+from particle_mesh.ui.kit.events import KeyPress, PointerState, Wheel
 
 
 class Input(NamedTuple):
@@ -157,7 +157,7 @@ class Router:
         for layer in self._layers:
             active = layer is (self._owner if any(buttons) else self._under)
             seen = pointer if active else pointer._replace(left=False, right=False, middle=False)
-            layer.pointer(seen if active and layer is self._under else seen._replace(wheel=0.0), active)
+            layer.pointer(seen if active and layer is self._under else seen._replace(wheel=Wheel()), active)
 
     def _route_keys(self, frame):
         """(the presses that nobody has used, whether some layer wanted all of them)"""

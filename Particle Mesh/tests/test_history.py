@@ -5,6 +5,7 @@ import taichi as ti
 import torch
 
 from fakes import Hands
+from particle_mesh.physics import snapshots
 from particle_mesh.physics.history import MAX_SNAPSHOTS, History
 from particle_mesh.physics.scene_table import SceneChoice, fill_scene
 from particle_mesh.ui import commands
@@ -26,9 +27,9 @@ def same(a, b):
     return a[-1] == b[-1] and all(map(torch.equal, a[:-1], b[:-1]))
 
 
-def history(engine, snapshots=100.0):
+def history(engine, count=100.0):
     """With room for this many snapshots of the present."""
-    return History(engine, int(snapshots * engine.snapshot_bytes))
+    return History(engine, int(count * snapshots.snapshot_bytes(engine)))
 
 
 EDITS = {
@@ -204,13 +205,13 @@ def test_too_many_particles(make_engine, monkeypatch):
     assert not past.record("b") and depths(past) == (0, 0)
 
     # The device is full although the budget is not: earlier levels make room, once
-    past, snapshot, full = history(engine), engine.snapshot, [False, True, False]
+    past, snapshot, full = history(engine), snapshots.snapshot, [False, True, False]
 
-    def failing():
+    def failing(engine):
         if full.pop(0):
             raise torch.OutOfMemoryError("full")
-        return snapshot()
-    monkeypatch.setattr(engine, "snapshot", failing)
+        return snapshot(engine)
+    monkeypatch.setattr(snapshots, "snapshot", failing)
     assert past.record("a") and past.record("b") and depths(past) == (1, 0)
     full[:] = [True]
     assert past.undo() == ("b", 0.0, False, {}, "")

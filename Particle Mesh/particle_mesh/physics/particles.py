@@ -6,11 +6,12 @@ the mesh or were erased stay among them as parked slots (kernels.interface) unti
 are swapped with spare ones by every sort and compaction, so never keep a reference to them across a step.
 
 A sort can be split: begin_sort() queues the work that finds the new order, and finish_sort(), some steps later, applies it.
-In between the particles move on in the old order, some may be added and some parked. SortSchedule knows when it is time for one.
+In between the particles move on in the old order, some may be added and some parked. sorting.SortSchedule knows when it is time
+for one.
 """
 import math
 import weakref
-from typing import NamedTuple, Protocol
+from typing import NamedTuple
 
 import torch
 from torch.autograd.graph import increment_version
@@ -19,14 +20,10 @@ from particle_mesh.geometry import GridSpec
 from particle_mesh.kernels.interface import ALIVE_MIN, PARKED, PARKED_KEY, ParticleKernels
 from particle_mesh.runtime.device import AsyncCounter, Readback, const_tensor, host_buffer, record_event
 
-# Steps between clean-ups of particles that left the mesh, when no sort does it (SORT_INTERVAL 0)
-PARKED_CLEANUP_INTERVAL = 50
-# From this many particles on, SORT_INTERVAL_GAS pays: gas looks at a second grid, so the order counts for more
-SORT_GAS_FROM = 50_000_000
 MAX_TILES = 1 << 16         # sort keys are int16
 # finish_sort() waits for the GPU after having returned this often without success: the order gets worse with every step
 SORT_PATIENCE = 5
-# extent() looks at no more particles than this, and leaves out this share of them on each side
+# extent() looks at no more particles than this, and leaves out this share of them on each side if nobody says otherwise
 EXTENT_SAMPLE = 200_000
 EXTENT_SHARE = 0.01
 
@@ -55,33 +52,64 @@ class SavedParticles(NamedTuple):
     masses: torch.Tensor
     escaped: torch.Tensor
     escaped_seen: int           # what the host knew of `escaped`
+    ties: torch.Tensor | None = None
+
+    @property
+    def arrays(self) -> tuple[torch.Tensor, ...]:
+        """In the order of ParticleStore.arrays."""
+        return tuple(t for t in (self.pos, self.vel, self.masses, self.ties) if t is not None)
 
     @property
     def nbytes(self) -> int:
-        return self.pos.nbytes + self.vel.nbytes + self.masses.nbytes
+        return sum(t.nbytes for t in self.arrays)
+
+
+def _reaches(bounds, x, y, radius):
+    left, bottom, right, top = bounds
+    return math.hypot(x - min(max(x, left), right), y - min(max(y, bottom), top)) < radius
 
 
 class ParticleStore:
     def __init__(self, capacity: int, grid: GridSpec, device: torch.device, kernels: ParticleKernels,
-                 sorts: bool = False):
+                 sorts: bool = False, most_tied: int | None = None):
         """grid: the mesh (geometry.GridSpec). kernels: the particle backend (kernels.make_backend). sorts: it will be
-        sorted, so allocate the arrays for that now rather than in the middle of a step."""
+        sorted, so allocate the arrays for that now rather than in the middle of a step. most_tied: how many can have ties
+        (tie); None: all."""
         self.device = device
         self.kernels = kernels
         self._tracked = weakref.WeakSet()
         self._sort = None               # the _Sort that has begun, if any
         self._sort_checks = 0           # how often finish_sort() has looked at it
+        self.box: tuple[float, float, float, float] | None = None       # left, bottom, right, top of the walls: box.Box sets it
+        self.held_from = math.inf       # kernels.interface.HELD while a hand holds some of them (physics.hand)
         self.regrid(grid)
 
         self.pos = torch.zeros((capacity, 2), device=device)
         self.vel = torch.zeros((capacity, 2), device=device)
         self.masses = torch.zeros(capacity, dtype=torch.int8, device=device)    # doubles as the +/-1 charge
+        # Only while the force needs them (tie): which particles are neighbours, for kernels.near
+        self.ties: torch.Tensor | None = None
+        self._most_tied = capacity if most_tied is None else min(most_tied, capacity)
         self._spare = self._allocate_spare() if sorts else None     # swap arrays for sorting and compaction
         self.num_active = 0             # slots in use, parked ones included
         self.escaped = torch.zeros(1, dtype=torch.int32, device=device)     # particles parked since the last compaction
         self._escaped_seen = AsyncCounter(self.escaped)
         self._outside = None            # Readback of how many were outside the mesh: see drop_outside_soon
         self._id = object()
+
+    @property
+    def arrays(self) -> tuple[torch.Tensor, ...]:
+        """All that belongs to each particle: positions, velocities, masses and, if there are any, ties."""
+        return (self.pos, self.vel, self.masses) if self.ties is None else (self.pos, self.vel, self.masses, self.ties)
+
+    def tie(self, wanted: bool) -> None:
+        """Have ties from now on, or none. Those who are there get (0, 0): they are joined to nobody."""
+        if wanted == (self.ties is not None):
+            return
+        self.cancel_sort()
+        self.ties = torch.zeros((self._most_tied, 2), dtype=torch.int32, device=self.device) if wanted else None
+        if self._spare is not None:
+            self._spare = self._spare[:3] + ((torch.empty_like(self.ties),) if wanted else ())
 
     def regrid(self, grid: GridSpec) -> None:
         """Put the particles on another mesh of the same world. None of them moves; only the tiles they are sorted by
@@ -112,28 +140,43 @@ class ParticleStore:
         return (self._id, self.pos.data_ptr(), self.pos._version, self.masses.data_ptr(), self.masses._version,
                 self.num_active)
 
-    def inside(self, positions: torch.Tensor) -> torch.Tensor:
-        """Bool mask of the (M, 2) positions on the mesh, [0, size); false for NaN."""
+    def on_mesh(self, positions: torch.Tensor) -> torch.Tensor:
+        """Bool mask of the (M, 2) positions on the mesh, [0, size); false for NaN. The others are lost."""
         size = const_tensor(self.size, positions.device, positions.dtype)
         return ((positions >= 0) & (positions < size)).all(dim=1)
 
     def reaches_mesh(self, x: float, y: float, radius: float) -> bool:
         """Whether any point of a disk is on the mesh."""
-        return math.hypot(x - min(max(x, 0.0), self.size[0]), y - min(max(y, 0.0), self.size[1])) < radius
+        return _reaches((0.0, 0.0, *self.size), x, y, radius)
+
+    @property
+    def bounds(self) -> tuple[float, float, float, float]:
+        """Where particles may be added: left, bottom, right, top."""
+        return self.box or (0.0, 0.0, *self.size)
+
+    def inside(self, positions: torch.Tensor) -> torch.Tensor:
+        """The same for where particles may be added (bounds)."""
+        (x, y), (left, bottom, right, top) = positions.unbind(1), self.bounds
+        return (x >= left) & (x < right) & (y >= bottom) & (y < top)        # with numbers: bounds may change all the time
+
+    def reaches_inside(self, x: float, y: float, radius: float) -> bool:
+        """Whether any point of a disk is there."""
+        return _reaches(self.bounds, x, y, radius)
 
     def contains_disk(self, x: float, y: float, radius: float) -> bool:
-        """Whether every point of a disk is on the mesh, with a cell to spare for float32 rounding. Known without asking
-        the GPU, unlike inside()."""
-        margin = radius + self.grid.cell_size
-        return margin <= x <= self.size[0] - margin and margin <= y <= self.size[1] - margin
+        """Whether every point of a disk is there, with a cell to spare for float32 rounding. Known without asking the GPU,
+        unlike inside()."""
+        margin, (left, bottom, right, top) = radius + self.grid.cell_size, self.bounds
+        return left + margin <= x <= right - margin and bottom + margin <= y <= top - margin
 
-    def extent(self) -> Readback:
-        """Where the particles are, but for the outermost few: [left, right, bottom, top] in world units, infinite if all
-        slots are parked; at least one has to be in use. Does not wait for the GPU: it is there some frames later."""
+    def extent(self, share: float = EXTENT_SHARE) -> Readback:
+        """Where the particles are, but for this share of them on each side: [left, right, bottom, top] in world units,
+        infinite if all slots are parked; at least one has to be in use. Does not wait for the GPU: it is there some frames
+        later."""
         along = self.pos[:self.num_active:-(-self.num_active // EXTENT_SAMPLE) or 1].t()
         along = torch.where(along >= ALIVE_MIN, along, torch.inf)           # parked ones last
         last = torch.isfinite(along).sum(dim=1, keepdim=True) - 1
-        skipped = (last * EXTENT_SHARE).long()
+        skipped = (last * share).long()
         return Readback(along.sort(dim=1).values.gather(1, torch.cat((skipped, last - skipped), dim=1).clamp_(min=0)).view(4))
 
     def tick(self) -> None:
@@ -149,21 +192,22 @@ class ParticleStore:
 
     def bytes_of(self, count: int) -> int:
         """The same for another number of particles."""
-        return sum(t.element_size() * t[:1].numel() for t in (self.pos, self.vel, self.masses)) * count
+        return sum(t.element_size() * t[:1].numel() for t in self.arrays) * count
 
     def save(self) -> SavedParticles:
         """A copy of them on the device. Does not wait for it (2 ms for 100 million)."""
-        return SavedParticles(*(t[:self.num_active].clone() for t in (self.pos, self.vel, self.masses)),
-                              self.escaped.clone(), self._escaped_seen.value)
+        pos, vel, masses, *ties = (t[:self.num_active].clone() for t in self.arrays)
+        return SavedParticles(pos, vel, masses, self.escaped.clone(), self._escaped_seen.value, *ties)
 
     def restore(self, saved: SavedParticles) -> None:
         """Put exactly those back, in the same slots. All that is tracked is gone."""
         self._lose_tracked()
         self.cancel_sort()
+        self.tie(saved.ties is not None)
         n = len(saved.pos)
-        for tensor, copy in zip((self.pos, self.vel, self.masses), saved, strict=False):
+        for tensor, copy in zip(self.arrays, saved.arrays, strict=True):
             tensor[:n] = copy
-        self.num_active = n
+        self.num_active, self.held_from = n, math.inf
         self.escaped.copy_(saved.escaped)
         self._escaped_seen.reset(saved.escaped_seen)
 
@@ -171,7 +215,7 @@ class ParticleStore:
         """Delete all of them."""
         self._lose_tracked()
         self.cancel_sort()
-        self.num_active = 0
+        self.num_active, self.held_from = 0, math.inf
         self.escaped.zero_()
         self._escaped_seen.reset()
 
@@ -184,30 +228,34 @@ class ParticleStore:
             self.drop_parked()
         return max(0, min(wanted, capacity - self.num_active))
 
-    def append(self, pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor) -> tuple[int, int]:
-        """Add particles at the end; the caller has clipped them to free_slots(). Returns their (start, end) range."""
+    def append(self, pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor,
+               ties: torch.Tensor | None = None) -> tuple[int, int]:
+        """Add particles at the end; the caller has clipped them to free_slots(). ties: who belongs together, if the store has
+        any; None: nobody. Returns their (start, end) range."""
         start, end = self.num_active, self.num_active + len(pos)
         self.pos[start:end] = pos
         self.vel[start:end] = vel
         self.masses[start:end] = masses
+        if self.ties is not None:
+            self.ties[start:end] = 0 if ties is None else ties
         self.num_active = end
         return start, end
 
     def append_some(self, pos: torch.Tensor, vel: torch.Tensor, masses: torch.Tensor, wanted: torch.Tensor,
-                    park: bool) -> tuple[int, int]:
+                    park: bool, ties: torch.Tensor | None = None) -> tuple[int, int]:
         """append(), but only of those whose `wanted` (bool, (len(pos),)) is true. How many that are is known on the device
         only. park: add the others as parked particles, which waits for nothing; only for particles that a fused pass
         advances. Otherwise they are left out, at the price of one sync."""
         if not park:
-            return self.append(pos[wanted], vel[wanted], masses[wanted])
+            return self.append(pos[wanted], vel[wanted], masses[wanted], None if ties is None else ties[wanted])
         self.escaped.add_((~wanted).sum())
         wanted = wanted[:, None]
-        return self.append(torch.where(wanted, pos, PARKED), vel * wanted, masses)
+        return self.append(torch.where(wanted, pos, PARKED), vel * wanted, masses, ties)
 
     # ------------------------------------------------------------------ removing and reordering
 
     def _allocate_spare(self):
-        return tuple(torch.empty_like(t) for t in (self.pos, self.vel, self.masses))
+        return tuple(torch.empty_like(t) for t in self.arrays)
 
     def _take(self, order):
         """Make the slots listed in `order` the new particles 0..len(order), gathering straight into the spare arrays
@@ -218,10 +266,11 @@ class ParticleStore:
         n, kept = self.num_active, len(order)
         if self._spare is None:
             self._spare = self._allocate_spare()
-        current = (self.pos, self.vel, self.masses)
+        current = self.arrays
         for source, target in zip(current, self._spare, strict=True):
             torch.index_select(source[:n], 0, order, out=target[:kept])
-        self.pos, self.vel, self.masses = self._spare
+        self.pos, self.vel, self.masses, *ties = self._spare
+        self.ties = ties[0] if ties else None
         self._spare = current
         self.num_active = kept
 
@@ -285,7 +334,7 @@ class ParticleStore:
     def drop_outside(self) -> bool:
         """Delete the particles outside the mesh (one sync): for steps that do not park their escapes."""
         self._outside = None
-        return self._compact(self.inside(self.pos[:self.num_active]))
+        return self._compact(self.on_mesh(self.pos[:self.num_active]))
 
     def drop_outside_soon(self) -> bool:
         """drop_outside() for a solver that does not mind if they are there for a few steps more. Call it once per step: it
@@ -295,7 +344,7 @@ class ParticleStore:
             return False
         if count:
             return self.drop_outside()
-        self._outside = Readback((~self.inside(self.pos[:self.num_active])).sum())
+        self._outside = Readback((~self.on_mesh(self.pos[:self.num_active])).sum())
         return False
 
     def sort_new(self, start: int, end: int) -> None:
@@ -364,61 +413,3 @@ class ParticleStore:
         """Forget the sort that has begun, if any. For those who write to the arrays by hand, too: it would drop the rows
         that were parked when it began."""
         self._sort = None
-
-
-class DensityStamp(Protocol):
-    """What a sort needs of the solver that keeps a density of the particles."""
-    def density_is_current(self, particles: ParticleStore) -> bool: ...
-    def stamp_density(self, particles: ParticleStore) -> None: ...
-
-
-class SortSchedule:
-    """When the particles are sorted, so that the deposit and the gather hit the memory coherently."""
-
-    def __init__(self, interval: int, gas_interval: int = 0):
-        self.interval = interval        # steps from one sort to the next; 0: never
-        self.gas_interval = gas_interval        # the same for SORT_GAS_FROM particles and more that are a gas; 0: no other
-        self.last = 0                   # the step in which the last sort began; -inf: never were they, on this mesh
-
-    def interval_for(self, count: int, gas: bool) -> int:
-        """Steps from one sort to the next, for so many particles. gas: whether they are one that
-        Pressure.wants_order."""
-        return min(self.interval, self.gas_interval) if gas and self.gas_interval and count >= SORT_GAS_FROM else self.interval
-
-    def tidy(self, particles: ParticleStore, step: int, orbits_wait: bool, solver: DensityStamp, gas: bool = False) -> None:
-        """Sort when it is due, or at least drop the particles that have left the mesh. Never while new disks still wait for
-        their orbit speeds (orbits_wait), because those are stored as index ranges. Call it once per step. solver: whose
-        density stays valid, as the order does not matter to it. gas: see interval_for."""
-        if orbits_wait:
-            return
-        if self.interval > 0:
-            if particles.sorting:
-                self._finish(particles, solver)
-            elif step - self.last >= self.interval_for(particles.num_active, gas):
-                # The first sort on another mesh is worth waiting for: the order is of no use at all until then. Any
-                # other one is spread over two steps or more, half of its work in each, and never waits
-                first = self.last == -math.inf
-                self.last = step
-                particles.begin_sort()
-                if first or not particles.kernels.fused:
-                    self._finish(particles, solver, wait=True)
-        elif step % PARKED_CLEANUP_INTERVAL == 0 and particles.live_count < particles.num_active:
-            particles.drop_parked()
-
-    @staticmethod
-    def _finish(particles, solver, wait=False):
-        density_is_current = solver.density_is_current(particles)
-        if particles.finish_sort(wait) and density_is_current:
-            solver.stamp_density(particles)
-
-    def soon(self, step: int) -> None:
-        """The particles are not in the order of the last sort any more: begin another one in the next step."""
-        self.last = min(self.last, step - self.interval)
-
-    def restart(self, step: int) -> None:
-        """They are in order now."""
-        self.last = step
-
-    def forget_order(self) -> None:
-        """Their tiles are different ones now."""
-        self.last = -math.inf

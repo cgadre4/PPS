@@ -1,6 +1,6 @@
 # Particle Mesh: what was measured, tried and rejected
 
-§15 and §18 say how it works now, with the reasons; §17 to §21 are about iteration 5, and §21 has the newest numbers. What came before is in [`docs/audit-iterations-1-4.md`](../docs/audit-iterations-1-4.md) (§6 to §14 and §16) and [`docs/audit-early.md`](../docs/audit-early.md) (§1 to §5, the first audit of October 2026). The numbers of the sections stay, so "AUDIT 2.3" or "AUDIT §13" in the code is one of those.
+§15 and §18 say how it works now, with the reasons; §17 to §23 are about iteration 5, §24 to §26 about iteration 6. §21 has the numbers of iteration 5, §26 is the place for those of iteration 6. What came before is in [`docs/audit-iterations-1-4.md`](../docs/audit-iterations-1-4.md) (§6 to §14 and §16) and [`docs/audit-early.md`](../docs/audit-early.md) (§1 to §5, the first audit of October 2026). The numbers of the sections stay, so "AUDIT 2.3" or "AUDIT §13" in the code is one of those.
 
 ---
 
@@ -36,11 +36,11 @@ The passes of a step and what differs between devices: AGENTS.md. The CPU does w
 - **Nothing fails silently:** a `strokes.Stroke`, the engine's `editor.remove_particles`, `editor.add_places` and `editor.add_points` and `set_physics_multiplier` return an `outcome.Outcome`: requested, done, and a sentence for the user if they differ. `done` is -1 where only the GPU knows; for the places of a crystal the number arrives a few frames later (`Outcome.arriving`, a `Readback`). The caller in `ui/` passes the reason on to `Session.notices`. A picture that does not fit is thinned out at random. `image_loader.read_image` raises `ImageError` for a file that cannot be read.
 - **View state:** `App.view`, a `ViewState`: what is shown and how. Input and panel write it, the renderers get it as an argument, and the engine does not know it.
 - **UI state:** `App.session`, a `Session`, has all of it: the engine, the camera, the `ViewState`, `Controls` (brush radius, spawn velocity/density, time scale, FPS cap, whether the panels and the help are open, a requested resolution), the `Palettes` and the `Notices`. The keys, the cards and scripts work on it; `session.param(key)` and `set_param` reach every row of `params.PARAMS`, whatever holds it. A new thing to ask for is a row in `ui/commands.py`, with its key in `ui/keymap.py` and its place on a card or in a menu. Choices between the rows of another table (palettes, potentials, gas models, charges, cell sizes) make their own rows. A command that is not `enabled` says why instead of doing nothing.
-- **Boundary: open, the only one** (the user's choice, December 2026: nothing may wrap around to the opposite edge):
+- **Boundary: open, or reflecting walls by choice** (the user's choice, December 2026: nothing may wrap around to the opposite edge; January 2027: walls as an option, §24):
   - Particles that leave the physics mesh `[0, universe)` are gone: parked by the fused pass (above), or deleted at the end of the step (`ParticleStore.drop_outside`, one GPU→CPU sync) with the torch backend. In N-body they are counted without a wait and deleted a step or two later (`drop_outside_soon`). Spawns or image loads outside the mesh are dropped. How many of a painted disk are is known on the device only, so with the fused pass `ParticleStore.append_some` adds them as parked slots, which waits for nothing.
   - The PM field is an **isolated** solve (zero-padded square FFT), so there are no periodic images; the pressure smoothing is a real-space Gaussian with zeros around the mesh, so it doesn't leak across an edge either. N-body uses plain displacements.
   - CIC clamps at the edge (edge-replicated halo in torch; Taichi clamps to `[0, W-1]`), which only affects the outer half cell. The force differences are one-sided at the edges.
-  - The periodic torus (and before it, reflective walls) was removed: there is no `boundary_mode`, `toggle_boundary` or `kernels.wrap`. Don't reintroduce a wrapped FFT, wrapped CIC indices, minimum-image distances or an unpadded smoothing.
+  - The periodic torus was removed: there is no `boundary_mode`, `toggle_boundary` or `kernels.wrap`. Don't reintroduce a wrapped FFT, wrapped CIC indices, minimum-image distances or an unpadded smoothing.
   - Mirror symmetry in the default scene is the initial condition, not a bug: the startup particles are a uniform rectangle centred in the universe, which collapses symmetrically.
 - **Particle kernels (`particle_mesh.kernels`)** have one interface (`interface.ParticleKernels`: `deposit`, `smooth`, `advance`, `splat_view`, `splat_sums`, `sort_keys`, `mark_occupied`, and `park_disk` on the fused one) with two implementations. `backend.fused` says which contract `advance` follows.
   - `TaichiBackend` (`taichi_particles.py` and `taichi_grid.py`, shared memory only, `fused = True`): `advance` is one pass that gathers straight from phi and, with gas pressure, from the smoothed density (no force grids), kicks, drifts, parks escapes, deposits the moved particles for the next solve and splats the view. Escapes are counted in `particles.escaped`.
@@ -130,15 +130,15 @@ All image math runs in PyTorch on the simulation device; Taichi only receives fi
 - **Entry point:** `MeshRenderer.render_particles(canvas, engine, camera, color_map, view, counts=None)` draws the density or potential view and the force arrows, reading toggles from `view`. `set_render_multiplier(m)` changes the size of the render cells: it makes a new presenter (dropping the queued frame), arrows and caches. Call it before the frame's `engine.step`, whose counts have the size of the picture.
 - **Density view:** `counts` are the integer particle counts per render cell, x-major. `App.frame` passes the visible `ViewWindow` (`MeshRenderer.window(camera)`) to `engine.step`, whose fused pass returns them; without them (torch backend) `render_particles` calls `kernels.splat_view`. `DensityPicture` (`render/density.py`) colours them.
 - **What a colour means** (`render/tone.py`): everything is in u, particles per world unit squared, which is per screen pixel at zoom 1. So neither zoom nor render multiplier changes the brightness. A single particle sits at `Tone.first` on the palette (0.35 to 0.65: high while the scene is thin), `Tone.top` particles at its end, logarithmic between; below u = 1 the light fades in proportion. With a `top` above 30 (before the exposure slider) the middle of the ramp gets darker, by up to a power of 1.6 at 300: at 100M every place has many particles, and the picture was pale and flat. All averages are taken in linear light. Counts index a **table** of packed colours: one clamp and one gather. Where a cell covers more than a world unit squared (multiplier above 1, or zoomed out), an entry is the mean colour of that many particles strewn at random in it (binomial), but at least `floor()` of a single particle's light, or lone particles would vanish: half of it in thin scenes, less where nearly every cell has a few particles (by the mean density of the scene). With half everywhere, thin and empty areas became one flat red at render x4 and zoomed out. So where most pixels are empty, large cells are a little brighter (18 % at 0.5 particles per pixel, up to 21 % with dots in an automatic exposure); from 1 per pixel on the brightness of the count table stays within 10 %.
-- **Dots** (`render/footprint.py`): zoomed in, or with few particles, the counts are blurred with a Gaussian (0.3 to 0.9 ms at 4K, whatever the number of particles) and the resulting densities coloured through a table over log2(u). Its width is 0.35 world units, at most 16 screen pixels, and at zoom 1 at least `point_size(live_count)`: 2 screen pixels up to 224,000 particles, 0.7 at a million, shrinking to none at about 1.6 million, so that nothing switches while one paints (`display.POINT_SIZE` sets a fixed one). Zooming in makes that smallest dot grow with the power 0.75 of the zoom, up to 27 pixels (1.4 ms at 4K) for 224,000 particles or fewer. Up to 100,000 Lennard-Jones atoms have dots of 0.15 σ (`mesh_renderer.ATOM`), or a crystal looks like dust. A place is as bright at every zoom, or nearly: at zoom 1 a lone dot reaches 1 in its middle, and `dot` derives the gain at other zooms from that. Until zoom 8 an even patch of 200,000, 1 or 1.6 million particles stays within 15 % of its light at zoom 1, and a wheel notch changes it by 10 % at most, with the exposure held (before, it fell to 3 % and 29 % with the first two). Further in, a scene of few becomes single dots on black, and its mean light falls: to about 70 % at zoom 32 with 200,000, with an automatic exposure as well (§20). Zoomed out it gets up to 1.35 times brighter at zoom 0.48, or lone particles would vanish. Where the dots are wider than the world unit they stand for, u is too high by the same factor everywhere. `spread` returns it, and the legend divides its numbers by it. With render cells of more than a pixel a dot may have to be wider, but it gives as much light as in the fine picture (within 10 %), so x1, x2 and x4 look alike. At zoom 1 and below, scenes of many particles take the count table and pay nothing.
+- **Dots** (`render/footprint.py`): zoomed in, or with few particles, the counts are blurred with a Gaussian (0.3 to 0.9 ms at 4K, whatever the number of particles) and the resulting densities coloured through a table over log2(u). Its width is 0.35 world units, at most 16 screen pixels, and at zoom 1 at least `point_size(live_count)`: 1.6 screen pixels up to 41,000 particles, 1.15 at 200,000, 0.7 at a million, shrinking to none at about 1.6 million, so that nothing switches while one paints (the slider `dot_size` sets a fixed one). They end in a rim (§25). Zooming in makes that smallest dot grow with the power 0.75 of the zoom, up to 27 pixels (1.4 ms at 4K) for few particles. Up to 100,000 Lennard-Jones atoms have dots of 0.22 σ (`mesh_renderer.ATOM`), or a crystal looks like dust; with more they shrink. A place is as bright at every zoom, or nearly: at zoom 1 a lone dot reaches 1 in its middle, and `dot` derives the gain at other zooms from that. Until zoom 8 an even patch of 200,000, 1 or 1.6 million particles stays within 15 % of its light at zoom 1, and a wheel notch changes it by 10 % at most, with the exposure held (before, it fell to 3 % and 29 % with the first two). Further in, a scene of few becomes single dots on black, and its mean light falls: to about 70 % at zoom 32 with 200,000, with an automatic exposure as well (§20). Zoomed out it gets up to 1.35 times brighter at zoom 0.48, or lone particles would vanish. Where the dots are wider than the world unit they stand for, u is too high by the same factor everywhere. `spread` returns it, and the legend divides its numbers by it. With render cells of more than a pixel a dot may have to be wider, but it gives as much light as in the fine picture (within 10 %), so x1, x2 and x4 look alike. At zoom 1 and below, scenes of many particles take the count table and pay nothing.
 - **Colour modes** (`render/color_modes.MODES`, a table; a row gets its command and its button by itself): `view.color_by` names one, or `"auto"` (charge where `potential.uses_charge`, else density with PM and speed with N-body; `in_use()` decides, every frame). In all of them the brightness comes from the density picture, drawn with a grey map of the palette's luminances. The hue comes from a mean over the particles of each cell, whose sums `kernels.splat_sums` adds up after the step (above 25 M particles from every so many-th only). A grey palette (Silver) borrows the hues of Dusk, since it has none to tell speeds apart. `shades()` holds every hue at every luminance, so a new exposure does not touch it. Speed and spread make their upper end up to 2.5 times brighter, because dark yellow does not look like more than bright violet. No place turns white by more than 0.06 (`WHITEST`), so dense cores keep their hue, with less difference in brightness inside them (§20).
-  - The end of the scale is the 98 % quantile of the lit cells (95 % for the charge), followed like the exposure. The charge is a mean over about 18 screen pixels each way as long as dots are smaller than 2 pixels (`near`), on a scale of its own: with many particles every cell holds as many charges of both signs, and the picture was grey. In a random mixture the spots are what chance leaves over, and the legend says how little that is (0.24 per particle at 1M, 0.06 at 16M). Spread takes its means over about 12 particles, in larger cells: a single particle has no spread.
+  - The end of the scale is the 98 % quantile of the lit cells (95 % for the charge), followed like the exposure. The charge is a mean over about 18 screen pixels each way as long as dots are smaller than 2 pixels (`near`) and there are more than 224,000 particles (`LONE`), on a scale of its own: with many particles every cell holds as many charges of both signs, and the picture was grey. In a random mixture the spots are what chance leaves over, and the legend says how little that is (0.24 per particle at 1M, 0.06 at 16M). Spread takes its means over about 12 particles, in larger cells: a single particle has no spread.
   - Charge that the potential does not have cannot be picked; if the potential changes, `Session` goes back to `"auto"` and says so. The potential view stays open.
   - Costs over density at 4K: speed 1.6 ms at 100M (§14) and 1.0 ms at 1M. The sums are blurred like the counts, all of them in one call, and the last of them, the number of particles, serves as the counts, so that it is not blurred twice.
 - **Legend** (`render/legend.py`): every picture says what its colours stand for in its `scale` (`ColorScale`): a `Legend` (quantity, unit, low, high, linear or log) and a function that makes the colours from low to high, out of the same tables as the picture. `LegendRamp` brings 256 of them to the CPU without waiting, some frames late: at once for another palette, and while the exposure moves in every 12th frame at most. The legend's card in the lower right corner shows them (`ui/screens/bottom.py`), with numbers that change 4 times a second at most. Whoever changes a curve or a scale has to change its `scale` with it (`tests/test_legend.py` compares colours and picture).
 - **N-body** frames are the same picture, with `kernels.splat_view` for the counts. What they cost next to the circles that were drawn before: §14.
 - **Exposure** (`render/exposure.AutoExposure`): every 4th frame, the density that 99.7 % of the lit cells do not exceed is measured on the very numbers that are coloured, and copied to the host without waiting. `top` moves there with a time constant of 1.2 s, shorter in proportion the further it is off; the table is made again (0.3 ms, 0.85 ms with averages) when it moved by 1/32 octave. A shorter time constant follows every swing of a collapsing cluster and makes the picture pulse. It jumps instead when `engine.scene_version` or the multiplier changes (start, restart, clear, undo, another potential): whatever replaces all particles at once has to raise that number. The very first picture waits for its measurement. The slider `exposure` (in stops) comes on top; with `view.auto_exposure` off (key E) `top` stays where it is.
-- **Potential view** (`render/potential.PotentialPicture`): samples `phi_scaled` with `grid_sample`, rescales the viewport by `phi_unit · strength`, and colours it linearly between its 1 % and 99 % quantiles, wells bright. With charges and Lennard-Jones atoms (`Potential.signed`) the colours are `DIVERGING`, even around zero; if the whole picture lies on one side of zero, they begin at the value closest to it. The range is followed like the exposure, but with a time constant of 0.05 s, because the potential is smooth and wells deepen fast; key E stops it, too. 12 contour lines over the range, 1.5 screen pixels wide by the local slope, which fade where they would touch. Beyond the mesh it is black (`viewport.cells_on_mesh`). The view grid is cached while the camera is still.
+- **Potential view** (`render/potential.PotentialPicture`): samples `phi_scaled` with `grid_sample`, rescales the viewport by `phi_unit · strength`, and colours it linearly between its 1 % and 99 % quantiles, wells bright. With charges and Lennard-Jones atoms (`Potential.signed`) the colours are `DIVERGING`, even around zero; if the whole picture lies on one side of zero, they begin at the value closest to it. The range is followed like the exposure, but with a time constant of 0.05 s, because the potential is smooth and wells deepen fast; key E stops it, too. 12 contour lines over the range, 1.5 screen pixels wide by the local slope, which fade where they would touch. Beyond the mesh it is black (`viewport.cells_within`). The view grid is cached while the camera is still.
 - **Presentation (`FramePresenter`):** `submit(image, lines)` copies a frame to a pinned host slot, `present(canvas)` hands a slot to GGUI.
   - Overlapped (two slots): the copy is only queued, and `present` waits for and draws the *previous* frame, while the GPU computes the new one. One frame of latency; the window's shader draws the brush ring and the cards as they are now, so they lead the picture by one frame (blended with torch they come with it). Without particles a black picture takes the same way.
   - It only pays off while nothing in the frame waits for the GPU. Keep syncs out of the step and the renderers: `.item()`, `bool(tensor)`, boolean-mask indexing, indexing with a 0-dim tensor, and also creating a small tensor from Python values on the device (`torch.tensor(..., device=...)` waits for the upload; use scalars or `const_tensor`).
@@ -157,7 +157,7 @@ All image math runs in PyTorch on the simulation device; Taichi only receives fi
 - **Keys:** a key press runs a command (`ui/keymap.KEYMAP` → `ui/commands.COMMANDS`), and so does every button and choice on the cards. Presses come from the window hook if there is one, otherwise from `KeyEdges`, never from both. GGUI's `is_pressed` knows a-z, the arrows, Esc, Tab, Return, Backspace, Space and the left Shift and Ctrl only, so every command that has keys needs one of those. What is held down (Ctrl, Space, Up, Down, the buttons) comes from `is_pressed`; only the hook knows the right Ctrl key.
   - **Esc** closes a number field, a menu or the help, ends the drag in the scene that is going on, or closes a card that was opened: one of them each time. If there is none it says "Press Esc again to quit", and only a second one within 2 s quits: nothing is saved. Ctrl+Q and Quit in the menu close the app at once, unless the scene was edited since it was made: then the first one says that it is not saved, and a second one within 6 s closes it.
   - **Typing into a slider:** a click on its number, or Enter while it has the focus, opens a field. While that, a menu or the help is open, the router gives all keys to the cards, and the next press, too, wherever it is: it accepts the number or closes what is open, and paints nothing. The wheel still zooms. Any other press in the scene takes the keyboard from the cards.
-- **Camera** (`render/camera.py`): zoom-out stops where the mesh takes up half the view along the axis it fills first, or a little later on very wide screens, so that all of it is in view (`min_zoom`, 0.23 at 3840×2160 and an 8192 universe); zoom-in stops at `MAX_ZOOM` (1000: a world unit is then a quarter as wide as a 4K screen). The middle of the window stays on the world. Where the edge of the mesh is in view, `viewport.draw_mesh_edge` draws a faint line around it into the image.
+- **Camera** (`render/camera.py`): zoom-out stops where the mesh takes up half the view along the axis it fills first, or a little later on very wide screens, so that all of it is in view (`min_zoom`, 0.23 at 3840×2160 and an 8192 universe); zoom-in stops at `MAX_ZOOM` (1000: a world unit is then a quarter as wide as a 4K screen). The middle of the window stays on the world. Where the edge of the mesh is in view, `viewport.draw_outline` draws a faint line around it into the image, or a brighter one around the walls.
   - A glide goes evenly in log2(zoom), with the corner moving in proportion to 1/zoom, so the point under the cursor stays. `CanvasLayer` moves the camera last (`Session.move_camera`), before it says where the brush is: brush, ring and picture of a frame always agree.
   - `fit` reads the extent of at most 200,000 particles back without waiting (`ParticleStore.extent`), so the view moves a few frames after the key. `zoom_around_mouse` ignores non-finite or non-positive factors.
 
@@ -673,3 +673,178 @@ At 1920×1080 with 4M the 99th percentile of the brightness, in linear light, is
 ### Tests
 
 3,401 passed and 5 skipped on the default profile (56 to 76 s, and 101 s when the computer was busiest), 3,392 and 14 on the `xpu` profile. The action tests found nothing, but `test_they_end_in_time` failed in two of three runs: 172, 177 and 157 s, with a limit of 170. Two runs of `c4045a2` in between took 184 and 170 s, and the first of them failed, too. So it is the busy computer and not this change. The limit stays as it is.
+
+## 24. Reflecting walls (2027-01-01)
+
+The user wanted walls that reflect, above all for Lennard-Jones atoms, which fly apart in an open world. They are an option, off by default: a square box in the middle of the world. Nothing wraps around, and the field does not know of them.
+
+### In the particle pass
+
+- After the drift, a particle outside the box is folded back in closed form, however often it crosses the box in a step (`taichi_particles._thrown_back`; `interface.reflect` is the same with torch and for the exact solver). Each step takes the factor `bounce` once per axis.
+- Only particles slower than `TOO_FAST` (1e30) are folded. On CUDA `ti.max(NaN, low)` is `low`, so one with an infinite speed would stay at the wall for ever and spoil every sum. Now it is parked, as before.
+- Off means a box as large as the mesh and a bounce of -1. One pass over 1M particles is then the same as before to the last bit: 12 combinations of kernel, gas, tool and charge.
+- Five more kernel arguments, 45 of the 64 that Taichi 1.7.4 allows.
+
+### The box (`physics/box.py`)
+
+- The walls come in with 4,000 units per second each, or 300 where atoms need time to make room: a crystal that is cut at once gets 5 to 15 epsilon per atom. They begin around the matter and not at the edge of the world, from where they would need 7 seconds. `ParticleStore.extent` says where it is, some frames later and without a wait. The few outermost particles are folded in at once.
+- They go out at once, and an empty world has them at once. While the time stands still they do not move, but they may be put around the matter: until the next step a few particles can then be outside of them.
+- The side they have now is part of a snapshot and of a file (`SavedState.walls`; missing in older files: no walls).
+
+### Gas at a wall
+
+The smoothed density misses the half that would be behind the wall, so the pressure pushed gas against it: 1.49 times (isothermal) and 1.55 times (polytropic) the mean within 5 units of a wall, and 1.11 and 1.12 in the corners. Divided by the smoothed box, it is 1.00 at the wall and 1.02 or less in the corners (200,000 particles in a box of 1,000 units, mesh cells of 4 units, 2.5 s).
+
+### Speed
+
+Whole frames at 3840x2160, offscreen, cards open, RTX 5090, 7 alternating pairs of processes; medians in ms. Other programs ran, and disturbed runs were repeated.
+
+| | `9da05b7` | walls off | median of the pairs |
+|---|---|---|---|
+| 1M | 8.20 | 8.21 | +0.00 |
+| 100M | 12.40 | 12.47 | +0.11 |
+| 1M, physics x4 | 4.61 | 4.79 | -0.16 [-1.30, +1.29] |
+| exact forces, 8,000 | 5.18 | 5.14 | +0.09 [-9.27, +1.25] |
+| 1M, isothermal gas | 9.69 | 9.71 | -0.06 |
+| 4,000 atoms | 9.55 | 9.46 | -0.10 |
+| 1M coloured by speed | 9.83 | 9.95 | +0.06 |
+
+The rows with x4 and with exact forces scatter by more than the limit of 0.3 ms, so they only show that nothing large has changed.
+
+| Walls on against off | off | on | median of the pairs |
+|---|---|---|---|
+| 1M, box of 4,096 | 8.92 | 8.96 | +0.05 |
+| 100M, whole world | 12.50 | 12.55 | +0.03 |
+| 1M, isothermal gas, box of 4,096 | 9.83 | 10.11 | +0.18, 6 of 7 |
+
+The gas pays for the correction at the walls.
+
+### The settings
+
+The new section Boundary needs a header. They are 31 units high now, not 38, or the settings would scroll in a window of 900 lines. It is the first section to be folded where there is no room for all, which is so at 1440 lines and at 4K, too.
+
+## 25. Hold, wheel and dots (2027-01-01)
+
+The user wanted to grab particles and let them go, to change density and size with the wheel, and to know why some particles are large and fuzzy and others single pixels.
+
+### A hand that holds (`physics/hand.py`)
+
+- Grab had Follow and Calm down. Follow is called Sweep now, and Hold is new and the default: who is in the circle at the press stops, moves with the hand, and goes on after the release as it did before or from rest (`controls.let_go`).
+- Who is held is written into its own velocity, times 2^64. So it goes along through sorts and deletions, needs no list and no wait, and the old speed comes back. A particle counts as held from 2^40 up to 1e35, and only while a hand holds something: otherwise the limit that the kernels get is infinite, every pass gives the same bits as before, and a free particle may be as fast as it likes. An infinite speed is parked, not held.
+- The held skip force, friction and drift, but are part of the density. Whoever reads a speed (colours, conservation, the step guard, orbits) sees 0.
+- Ways are whole multiples of 2^-10 units, so that what is held keeps its shape however long it is carried. Atoms go half their size per step at most and catch up. Nobody is carried out of the world or through a wall.
+- Whatever ends a drag lets go: release, Esc, another scene, force or solver, undo, clear. So does saving. A hold is one level of undo.
+
+### The wheel
+
+- Ctrl changes the density of what a tool adds or the strength of one that pushes (x1.3 per notch), Shift the size (x1.2). The pointer says for 0.8 s what came of it, or why nothing did. Like the sliders of the brush this is no edit, so undo does not know it.
+- The keys are asked for with `GetKeyState`, on both sides of the keyboard; AltGr counts as none. Spreading two fingers on a touch pad has to go on zooming. That Windows leaves the key up then is an assumption: nobody has tried it on a touch pad.
+
+### Dots
+
+They looked fuzzy because a dot was a plain Gaussian, and different from scene to scene because its size followed the number of particles steeply.
+
+- **The rim:** the table of colours ends the light of a dot within about a pixel (`footprint.edge`, `tone._rim`). It lies where a dot gives nearly the same light as with the fading: within 10 %, at zoom 1 to 20 and render x1 to x4. The dots of a million are too small for it and look as before.
+- **The size:** the same stroke among 200,000 and among a million differs by 1.6 in the width of its dots; it was 2.9. It follows the number of particles with a time constant of 0.15 s, and jumps only with another scene or an undo.
+- **By hand:** `dot_size`, 1.3 to 12 screen pixels across (three standard deviations). `display.POINT_SIZE` is gone, and the error message says what to use. Large dots in a scene of many millions cover everything: the picture gets bright and smooth.
+- Atoms have dots of 0.22 sigma instead of 0.15. The renderer asks the force for the size of a particle (`Potential.grain`).
+
+A review of the dots found one mistake that mattered: with the smaller dots, up to 224,000 charges got the mean colour of their neighbourhood and turned grey where both signs are mixed. Now the number of particles decides that (`color_modes.LONE`). Two small ones are fixed as well: atoms changed their size all at once when their number passed 100,000, and zooming out from a million made a new table of colours with every notch.
+
+### Speed
+
+Measured once for the whole iteration, before the merge: see the end of §26.
+
+## 26. Springs between neighbours (2027-01-01)
+
+The user wanted blobs of particles on a square or hexagonal lattice, with springs only between adjacent ones, which let go beyond a maximum distance: two blobs that collide may stick, and may throw something out. The springs of before joined every particle to every other one. They are gone, because two forces called springs would confuse.
+
+### Who is joined to whom (`ParticleStore.ties`)
+
+- Each particle knows its body and its place on the lattice of that body. Two of one body whose places are adjacent are joined while they are close enough; any other two only push each other and cling a little. On a square lattice the diagonals count as adjacent, or it would have no resistance to shear and fold into a hexagonal one.
+- So there is no list of bonds, and nothing to repair after a sort, an erasure, an undo or a file. What follows from it: a spring that has let go holds again if the two come back.
+- Whether blobs stick depends on speed, place and stickiness, not on dice. What the user called a chance is that.
+- One press of the brush, one throw or one picture is one body. Its lattice begins where the button went down and is turned with the block or the line. Places closer than 0.8 spacings to a particle stay empty. While the button is down the body stands still, whatever hits it.
+
+### The law (`taichi_near.pair`)
+
+- With `x = r - rest`: `k x` while two are too close, `k x (1 - (x/w)^2)` beyond, 0 from `w` on. `w` is the maximum distance less one spacing; for two that are not joined at most 0.4 spacings, and their pull is multiplied by the stickiness. The damping acts along the line between the two, so momentum is conserved.
+- Closer than one spacing, `5 k (1 - r)^2` is added to the push, in spacings. The prototype also divided that by r. Then a heavy blob on a floor gained energy until it exploded, with a third of the substep, too. Walls that put a particle on the wall, instead of folding it back, did the same: in a corner many came to lie in one point.
+- Two in exactly one place have no direction. The one from the lower slot goes left.
+
+### Substeps (`kernels/near.py`)
+
+- A step is cut into as many substeps as stiffness, damping, stickiness above 1.5 and the fastest particle need, at most 32. Where 32 are not enough, the step gets shorter, so the time goes slower, and a note under the force says so. With the usual springs at rest that begins at a time scale of 5.7.
+- Nobody goes further than 0.15 spacings in a substep, or he would jump over others. That is 6,912 units per second in a whole step with the usual settings. The step is so short that somebody 1.15 times as fast as the fastest one could be followed: in the scene Spring blobs, as it begins, from a time scale of 3.6 on. At first the speeds were cut instead, without a word, and the scene lost momentum when the time ran faster. They still are for whoever is faster than 10,000 units per second and would hold up the time for all others, and for the one to three frames until a sudden jump is known.
+- The top speed comes from the steps before, without a wait. Whoever makes particles fast says so (`NearForces.hurry`, `changed`).
+- Every four substeps the particles are sorted into cells so large that whoever can touch a particle in the meantime is in its own cell or one of the eight around it. In a cell with more than 128 particles, eleven times as many as at rest, each looks only at every second, third ... of them, which bounds the work in a heap. Which ones is the same seen from either of two (their places in the run add up to a multiple of that number), so momentum is kept within 1e-5. The first version stopped after 256 in a row of three cells. Then everybody missed those on his right: a heap of 20,000 at rest flew off to one side by itself, at 1,480 units per second after three steps.
+- Walls press springs together to half of their area at most (`Box.least`), and a note under the box size says so. Without that limit 25,000 particles in a box of 500 units fell into clumps and never came to rest. At half their area only those right at a wall still bounce, in every substep.
+- The kernels work in `ti.ndarray`s of their own, the same on every device, about 75 MB for a million particles. Taichi does not give that memory back, so there is one set for the whole process, made when springs are first used.
+
+### Around it
+
+- The engine asks `engine.mover`, which is `NearForces` or the solver. So both solvers give the same motion, up to the rounding, which a collision amplifies: until shortly after the first hit they agree within 0.05 units.
+- Another scene, a restart of one, or a file with the former springs becomes one body at rest: a particle for each place of the lattice that has one near it (`lattice.lay`). If there are more places than room, the spacing grows. The scene Spring blobs has fewer particles if they do not fit with the chosen spacing: laid closer than they rest, they burst.
+- No gas, pins, force range or stream. The energy is not measured, momentum and spin are.
+- The spacing is only for an empty world. "Back to the usual settings" leaves it out as long as there are particles.
+- Compiled in the warm-up, the kernels made every start 1.1 s longer, with a warm cache, too. Now that happens when springs are chosen, a part per frame, or in the warm-up of a program that starts with them.
+- At rest the particles tremble by about 0.2 units per second, and that had all the colours of the speed. With springs the scale ends at 0.5 % of the speed of a throw over one radius, or above.
+
+### What blobs do
+
+Looked at in pictures: two blobs of 2,500 particles with the usual settings, which meet a little off the middle. By their speed towards each other, as a part of the speed of sound (1,697 units per second):
+
+| | 0.1 | 0.3 | 0.5 | 1 | 2 |
+|---|---|---|---|---|---|
+| hexagonal | bounce | stick | stick | pieces | pieces |
+| square | hang together | part, a few change sides | part, a few change sides | one lump | pieces |
+
+A throw over one radius has half the speed of sound. With a stickiness of 1 blobs stick clearly less often. What flies off is mostly clumps; single particles were 0 to 3 per collision, and not clearly more with less stickiness.
+
+### A fault of the laptop's path
+
+With Taichi on Vulkan, blobs burst when they were let go: whoever was held or being painted got a random speed. `store_kernel` left out the speed of those that are held. Taichi 1.7.4 copies an array of torch's to the device only if the kernel reads it, and all of it back if the kernel writes to it (`runtime/gfx/runtime.cpp`). The kernel now reads the old speed and writes it again. `tests/headless_vulkan.py` paints, holds and throws that way, twice, because the memory is only stale the second time.
+
+### What the tests hold
+
+The sum over all pairs with NumPy, particle by particle; momentum within 1e-5; a blob at rest keeps its shape, and a square comes back after a shear; without damping the energy of a collision stays within 2 % of the motion; at the ends of the ranges of stiffness, damping, reach and stickiness, in both lattices and at a time scale of 0.2, 1 and 10, a collision gains at most 5 %; a heap of up to 25,000 on a floor gains none; 40,000 on top of each other burst without moving as a whole.
+
+The long run of all actions had not been adapted to these springs until the end: it looked for a mesh, a range and a softening with them. Now it passes, with both lattices and the ends of the spacing, but for `test_they_end_in_time`: 177 and 199 s with a limit of 170. Master took 186 s right after, so that is the busy computer. Walks of 1,500 random actions found nothing with either solver.
+
+### Speed
+
+Measured once for the whole iteration, before the merge: `a422613` against `9da05b7` on the RTX 5090, whole `App.frame` at 3840×2160, offscreen with the cards open, 8192² mesh x1. Seven alternating pairs of separate processes, 100 frames each, no repeats. In brackets the range of the pairs. Another program of the user took the GPU now and then.
+
+| ms per frame | `9da05b7` | `a422613` | median of the paired differences | goal | met |
+|---|---|---|---|---|---|
+| 1M | 9.35 | 9.31 | +0.07 [-0.48, +0.50] | +0.3 at most | yes |
+| 100M | 12.82 | 12.63 | -0.18 [-0.33, 0.00] | +0.3 at most | yes |
+| 100M, slowest of 100 frames | 18.78 | 19.09 | +0.45 [-1.01, +1.10] | +1 at most | yes |
+| 1M, isothermal gas | 9.93 | 10.02 | +0.09 [0.00, +0.21], never faster | +0.3 at most | yes |
+| 4,000 atoms | 9.77 | 9.81 | 0.00 [-0.25, +0.27] | +0.3 at most | yes |
+| exact forces, 8,000 | 5.16 | 5.64 | +0.29 [-1.11, +1.33] | +0.3 at most | **not decided** |
+| 1M, walls on, against none | 8.71 | 8.62 | +0.02 [-0.59, +0.46] | +0.3 at most | yes |
+| 1M, a hand holds still, against none | 8.67 | 8.67 | +0.03 [-0.38, +0.33] | +0.3 at most | yes |
+| 1M, a hand carries, against none | 8.67 | 9.01 | +0.37 [-0.40, +0.58] | +0.3 at most | **no**, by 0.07 |
+| start until the first picture, 1M | 5.40 s | 5.37 s | -0.15 s [-0.67, +0.14] | not later | yes |
+
+Springs have nothing to be compared with. Two blobs with the usual settings, 5 runs of 200 frames each; 1M with a spacing of 7, or they would not fit. Fast: each goes at the other with the speed of sound. The goals were estimates.
+
+| ms per frame | median | slowest frame, median of the runs (of all) | goal | met |
+|---|---|---|---|---|
+| 12,000 at rest | 7.45 | 13.0 (35.4) | 6 | **no** |
+| 12,000 fast | 7.15 | 10.5 (23.9) | 6.5 | **no** |
+| 100,000 at rest | 6.43 | 9.3 (11.5) | 6 | **no** |
+| 100,000 fast | 6.95 | 10.9 (12.1) | 7 | yes |
+| 1M at rest | 6.80 | 10.0 (28.4) | 7.5, and 16.7 at most | yes |
+| 1M fast | 7.88 | 10.3 (11.3) | 10, and 16.7 at most | yes |
+
+- The first choice of springs, from 1M under gravity: 6 long frames, 1.15 s in all, the longest about 375 ms. Without Taichi's cache 4.1 s, the longest 1.6 s (one run). Later choices: one frame of 13 to 16 ms.
+- After these measurements the springs got the step for fast particles, the other rule for full cells and the limit for walls (`2449610`). That version against `a422613`, in alternating pairs: 12,000 at rest +0.59 ms in 4 pairs [+0.11, +1.23], and +0.06 in 9 more [-8.00, +1.39]; 1M at rest +0.15 in 4 [-0.76, +1.50]; 1M fast +0.17 in 4 [-17.62, +1.55]. So less than what other programs make of it. The step alone takes the same with 12,000, about 0.1 ms more with 1M at rest and 0.2 to 0.4 more in a fast collision. In these runs 12,000 at rest took 6.0 to 6.6 ms, still over the goal. The other rows were not timed again.
+- Not measured: physics x4, colours by speed, strokes and dot sizes, 1M loose springs on top of each other, springs in the hand, memory, and the time until all frames are short after a start.
+
+### Not tested
+
+- The Intel Arc. Only its path ran here, with Taichi on Vulkan on the RTX 5090, torch on the CPU or CUDA, and up to 100,000 particles.
+- A file with springs goes around "Getting ready: springs", by reading. If it has the first ones since the start, one frame may take about a second.
+- Painting over the edge of another blob gives a small jolt: nobody moved more than 4.5 units in the one case that was looked at.

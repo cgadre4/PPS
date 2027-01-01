@@ -56,7 +56,7 @@ def view_card(parts: Parts, places: Places) -> Panel:
         icons = 3 * BUTTON + 2
         row = Row(Rect(8, 0, INSPECTOR - 16, BAR))
         widgets: list[Widget] = []
-        if parts.session.engine.solver.has_field:
+        if parts.session.engine.shows_field:
             widgets.append(Segmented("view", row.take(row.rect.w - icons - 12, T.CTRL_H, gap=12),
                                      parts.options(("view_density", "view_potential"))))
         row.gap = 1
@@ -64,5 +64,5 @@ def view_card(parts: Parts, places: Places) -> Panel:
         panel.place(places.top_right(row.x + 7))
         return widgets
 
-    return Panel("view", places.top_right(BAR), build=build, structure=lambda: parts.session.engine.solver.key,
+    return Panel("view", places.top_right(BAR), build=build, structure=lambda: parts.session.engine.shows_field,
                  color=parts.color)

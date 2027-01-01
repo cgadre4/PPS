@@ -4,8 +4,16 @@ from typing import NamedTuple
 import numpy as np
 
 
+class Wheel(NamedTuple):
+    """How far the wheel was turned, in notches: up is positive, and fine wheels and touchpads have fractions. By the
+    key that was down with it; Ctrl goes before Shift."""
+    plain: float = 0.0
+    ctrl: float = 0.0
+    shift: float = 0.0
+
+
 class PointerState(NamedTuple):
-    """The mouse in one frame. x and y in screen pixels, y down; wheel in notches, up is positive; time in seconds."""
+    """The mouse in one frame. x and y in screen pixels, y down; time in seconds."""
     x: float
     y: float
     left: bool = False
@@ -13,7 +21,7 @@ class PointerState(NamedTuple):
     middle: bool = False
     ctrl: bool = False
     shift: bool = False
-    wheel: float = 0.0
+    wheel: Wheel = Wheel()
     time: float = 0.0
     space: bool = False         # the space bar is down: with a drag it moves the view
 

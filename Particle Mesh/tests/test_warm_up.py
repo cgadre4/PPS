@@ -1,5 +1,4 @@
 """No first use of anything stalls a frame: warm_up() has compiled every kernel that the app can launch."""
-import dataclasses
 import importlib
 import itertools
 import pkgutil
@@ -11,7 +10,8 @@ from torch.utils._python_dispatch import TorchDispatchMode
 from particle_mesh import kernels as K
 from particle_mesh.kernels import taichi_launch
 from particle_mesh.kernels.interface import SUMS
-from particle_mesh.physics.registry import POTENTIALS
+from particle_mesh.kernels.taichi_near import GROUP
+from particle_mesh.physics.snapshots import snapshot
 from particle_mesh.physics.strokes import Stroke
 from particle_mesh.physics.warm_up import steps
 from particle_mesh.render import footprint
@@ -20,7 +20,7 @@ from particle_mesh.render.ggui_window import join
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState
-from support import DEVICE, add_disk
+from support import DEVICE, FIELD_FORCES, add_disk, make_session
 
 pytestmark = [pytest.mark.machine,
               pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
@@ -28,10 +28,13 @@ pytestmark = [pytest.mark.machine,
 
 # Every Taichi kernel of the package, with the values its template arguments can take. A new kernel needs an entry here
 # and in a warm_up().
+# When springs are chosen: a start is a second shorter without them
+NEAR_KERNELS = {"load_kernel": [()], "group_kernel": [(count,) for count in range(1, GROUP + 1)], "store_kernel": [()]}
 PM_KERNELS = {
     "advance_local_kernel": list(itertools.product((True, False), (True, False))),
     "deposit_kernel": [()],
     "deposit_local_kernel": [()],
+    "hold_kernel": [()],
     "mark_occupied_kernel": [()],
     "measure_kernel": [()],
     "orbit_kernel": [(indexed, gas) for indexed in (True, False) for gas in (True, False)],
@@ -44,9 +47,9 @@ PM_KERNELS = {
     "column_conv": [()],                # these two on the 8192 mesh only
     "inverse_rows": [()],
 }
-NBODY_KERNELS = {"nbody_accel_kernel": [(row.taichi_kind, row.uses_charge, screened) for row in POTENTIALS.values()
+NBODY_KERNELS = {"nbody_accel_kernel": [(row.taichi_kind, row.uses_charge, screened) for row in FIELD_FORCES.values()
                                         for screened in (True, False)], "mark_occupied_kernel": [()],
-                 "splat_view_kernel": [()], "splat_sums_kernel": PM_KERNELS["splat_sums_kernel"]}
+                 "hold_kernel": [()], "splat_view_kernel": [()], "splat_sums_kernel": PM_KERNELS["splat_sums_kernel"]}
 NOT_ON_CUDA = {"advance_kernel"}
 ON_REQUEST = {"column_conv_4096"}        # solver.prepare_faster()
 
@@ -69,7 +72,7 @@ def compiled(monkeypatch):
 
 
 def test_every_kernel_is_known():
-    assert set(taichi_kernels()) == {*PM_KERNELS, *NBODY_KERNELS, *NOT_ON_CUDA, *ON_REQUEST}
+    assert set(taichi_kernels()) == {*PM_KERNELS, *NBODY_KERNELS, *NEAR_KERNELS, *NOT_ON_CUDA, *ON_REQUEST}
 
 
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
@@ -140,9 +143,11 @@ def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
     before = eng.pos[:2000].clone()
     list(renderer.warm_up(eng, camera, colors, ViewState()))
     assert eng.num_active == 2000 and torch.equal(eng.pos[:2000], before) and eng.step_count == 0
+    while not eng.prepare_potential("springs"):
+        pass
     done = set(compiled())
     eng.sorting.interval = 1
-    for potential, gas in (("gravity", "none"), ("coulomb", "isothermal"), ("lennard_jones", "polytropic")):
+    for potential, gas in (("gravity", "none"), ("coulomb", "isothermal"), ("lennard_jones", "polytropic"), ("springs", "none")):
         eng.set_potential(potential)
         eng.set_pressure_model(gas)
         for window in (renderer.window(camera), None):
@@ -153,6 +158,32 @@ def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
             for what in SUMS:
                 eng.kernels.splat_sums(eng.particles, renderer.window(camera), what)
     assert compiled() == done
+
+
+@pytest.mark.parametrize("scene", [False, True])
+@pytest.mark.parametrize("solver", ["pm", "nbody"])
+def test_springs_are_compiled_when_they_are_chosen(make_machine_engine, compiled, solver, scene):
+    """A part per frame, while the scene goes on and a message says so, also for the scene that has them. The start does it if it
+    is with springs."""
+    eng = make_machine_engine(2000, solver)
+    session, kernels = make_session(eng, palettes=Palettes(eng.device)), taichi_kernels()
+    expected = {(kernels[name], templates) for name, all_of_them in NEAR_KERNELS.items() for templates in all_of_them}
+    session.load_scene("springs") if scene else session.set_potential("springs")
+    texts = [notice.text for notice in session.notices.showing]
+    assert eng.potential_type == "gravity" and "Getting ready: springs" in texts
+    sizes = []
+    while eng.potential_type == "gravity":
+        sizes.append(len(compiled() & expected))
+        session.pending.look()
+        assert len(sizes) < 20
+    assert sizes[:5] == [0, 1, 2, 3, 4] and expected <= compiled()
+    assert "Getting ready: springs" not in [notice.text for notice in session.notices.showing]
+    assert eng.scene.key == ("springs" if scene else "rectangle")
+    taichi_launch._COMPILED.clear()
+    other = make_machine_engine(0, solver)
+    other.set_potential("springs")
+    other.warm_up()
+    assert expected <= compiled()
 
 
 class Operations(TorchDispatchMode):
@@ -177,7 +208,7 @@ def test_the_first_stroke_has_no_operations_of_its_own(make_machine_engine, solv
         eng.precompute_kernel()
         for _ in range(3):
             eng.step(1e-3)
-        eng.snapshot()                                  # before every edit
+        snapshot(eng)                                  # before every edit
     late = {}
     for potential in ("gravity", "coulomb"):
         for even in (False, True):
@@ -216,10 +247,9 @@ def test_no_view_has_operations_of_its_own(make_machine_engine):
         eng.set_potential(potential)
         eng.set_pressure_model(gas)
         eng.step(1e-3)
-        for view, zoom, point in ((ViewState(show_potential=True), 1.0, "auto"),
-                                  (ViewState(show_potential=True), camera.min_zoom, "auto"), (ViewState(), 1.0, "auto"),
-                                  (ViewState(), 1.0, 0), (ViewState(color_by="spread"), 1.0, 0)):
-            renderer.settings = dataclasses.replace(settings, point_size=point)         # 0: as with many particles
+        for view, zoom in ((ViewState(show_potential=True), 1.0), (ViewState(show_potential=True), camera.min_zoom),
+                           (ViewState(), 1.0),                              # the other two: as with many particles
+                           (ViewState(dot_size=0.0), 1.0), (ViewState(color_by="spread", dot_size=0.0), 1.0)):
             camera.zoom_around_mouse(settings.width / 2, settings.height / 2, zoom / camera.zoom)
             with Operations() as used:
                 for _ in range(6):                      # in one of them the ranges are measured again

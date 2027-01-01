@@ -73,6 +73,8 @@ def whole(value: object) -> object:
 SLIDER_DEFAULTS = {spec.key: (spec.low, spec.high, spec.default) for spec in PARAMS.values()}
 # Those with a logarithmic scale, and lengths that something is divided by
 _POSITIVE_SLIDERS = {spec.key for spec in PARAMS.values() if spec.scale == "log"} | {"softening_length", "sigma"}
+# A spring has to reach further than it is long: something is divided by the difference
+SHORTEST_REACH = 1.05
 
 
 # What the few particles of N-body start with instead: with the forces of a million they would hardly move
@@ -96,4 +98,6 @@ def parse_slider(name: str, value: object) -> tuple[float, float, float]:
         raise ValueError(f"the default must lie between min and max, not {json.dumps(value)}")
     if name in _POSITIVE_SLIDERS and low <= 0:
         raise ValueError(f"min must be above 0, not {json.dumps(value)}")
+    if name == "spring_reach" and low < SHORTEST_REACH:
+        raise ValueError(f"min must be at least {SHORTEST_REACH}, not {json.dumps(value)}")
     return tuple(value)

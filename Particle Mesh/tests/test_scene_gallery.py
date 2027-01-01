@@ -65,6 +65,7 @@ def test_a_scene_without_colours_of_its_own_gets_those_of_the_user(session):
     session.load_scene("ring")
     assert now() == "Ice"
     session.undo()
+    session.finish_change()             # the springs are compiled first
     assert now() == SCENES["springs"].palette
     session.load_scene("collapse")
     assert now() == "Ice"
@@ -132,6 +133,7 @@ def test_a_surprise_is_another_scene_each_time(session):
     for _ in range(20):
         before = session.engine.scene
         commands.run(session, "scene.surprise")
+        session.finish_change()                 # the first one with springs is not there at once
         assert session.engine.scene.key not in (before.key, "rain") and session.engine.scene.seed != before.seed
 
 
@@ -149,12 +151,13 @@ def test_a_scene_closes_the_gallery(session):
 def test_a_scene_is_offered_for_atoms_and_charges(session):
     def offers():
         return [notice for notice in session.notices.showing if notice.action]
-    session.load_scene("two_disks")
-    choose_force(session, "harmonic")
+    session.load_scene("charges")
+    choose_force(session, "gravity")
     assert offers() == []                                       # any scene will do
+    session.load_scene("two_disks")
     choose_force(session, "coulomb")
     assert [(offer.text, offer.action) for offer in offers()] == [
-        ("Coulomb shows best in the scene Charges mix", ("Load it", "scene.charges"))]
+        ("The scene Charges mix suits Coulomb best", ("Load it", "scene.charges"))]
     choose_force(session, "lennard_jones")
     offer, = offers()
     assert offer.action == ("Load it", "scene.crystal")

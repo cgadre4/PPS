@@ -7,7 +7,7 @@ import torch
 
 from particle_mesh.physics.scene_table import SCENES, SceneChoice, load_scene
 from particle_mesh.render.camera import CLOSEST_FIT, EASE_SECONDS, MARGIN, MAX_ZOOM, SimulationCamera
-from particle_mesh.render.viewport import EDGE, draw_mesh_edge
+from particle_mesh.render.viewport import EDGE, draw_outline
 from particle_mesh.view_state import ViewWindow
 from support import add_all
 
@@ -181,11 +181,16 @@ def test_the_extent_of_the_particles_leaves_out_the_outermost(make_engine, monke
 
 def test_the_outline_lies_around_the_mesh():
     image = torch.zeros((40, 30), dtype=torch.int32)
-    draw_mesh_edge(image, ViewWindow(-10.0, -5.0, 1.0, 40, 30), 20.0, 100.0, width=2)     # its top is out of view
+    draw_outline(image, ViewWindow(-10.0, -5.0, 1.0, 40, 30), (0.0, 0.0, 20.0, 100.0), width=2)       # its top is out of view
     expected = torch.zeros_like(image)
     expected[8:32, 3:30] = EDGE
     expected[10:30, 5:30] = 0
     assert torch.equal(image, expected)
     image.zero_()
-    draw_mesh_edge(image, ViewWindow(5.0, 5.0, 1.0, 40, 30), 100.0, 100.0, width=2)
+    draw_outline(image, ViewWindow(5.0, 5.0, 1.0, 40, 30), (0.0, 0.0, 100.0, 100.0), width=2)
     assert not image.any()
+    draw_outline(image, ViewWindow(0.0, 0.0, 1.0, 40, 30), (10.0, 5.0, 30.0, 25.0), width=1, color=7)        # a box in the middle
+    expected = torch.zeros_like(image)
+    expected[9:31, 4:26] = 7
+    expected[10:30, 5:25] = 0
+    assert torch.equal(image, expected)

@@ -22,9 +22,13 @@ def some(count: int, wanted: int, device: torch.device) -> torch.Tensor:
 
 def no_room(engine: SimulationEngine, kind: str) -> str:
     """Why this scene cannot go on with that solver. "": it can. A part of a crystal is none, so all atoms have to fit."""
-    if not engine.potential.crowded or engine.live_count <= (most := settings_for(engine.settings, kind).capacity):
+    if not engine.potential.lattice:
         return ""
-    return (f"{LABELS[kind]}: at most {most:,} atoms. The scene \"{scene_for(engine.potential.key, engine.solver).label}\" "
+    target = settings_for(engine.settings, kind)
+    most, what = (target.springs_capacity, "particles with springs") if engine.potential.near else (target.capacity, "atoms")
+    if engine.live_count <= most:
+        return ""
+    return (f"{LABELS[kind]}: at most {most:,} {what}. The scene \"{scene_for(engine.potential.key, engine.solver).label}\" "
             "has fewer")
 
 
@@ -41,9 +45,9 @@ def switch(engine: SimulationEngine, kind: str) -> Outcome:
         return Outcome(count, 0, reason)
     fewer = target.capacity < engine.capacity()
     most = (target.start_count or target.capacity) if fewer else target.capacity
-    kept = min(count, target.capacity if engine.potential.crowded else most)
+    kept = min(count, target.capacity if engine.potential.lattice else most)
     rows = slice(count) if kept == count else some(count, kept, engine.device)
-    old = tuple(tensor[rows].clone() for tensor in (engine.pos, engine.vel, engine.masses))
+    old = tuple(tensor[rows].clone() for tensor in engine.particles.arrays)
     sim_time, crowding = engine.sim_time, engine.crowding.save()
 
     problem = engine.use_solver(kind)
@@ -51,7 +55,7 @@ def switch(engine: SimulationEngine, kind: str) -> Outcome:
     if not problem and kept < count:
         reasons += hold_together(engine, count, kept, old[1])
         engine.pins.scale(kept / count)
-    if not engine.solver.has_gas and engine.pressure_model != "none":
+    if not engine.has_gas and engine.pressure_model != "none":
         engine.set_pressure_model("none")
         reasons.append("Gas pressure is off: only the mesh has it")
     engine.particles.append(*old)

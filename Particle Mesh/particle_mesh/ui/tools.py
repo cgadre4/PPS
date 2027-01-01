@@ -14,7 +14,7 @@ from particle_mesh.render.pins import mark_radius
 from particle_mesh.ui import brush, readouts
 from particle_mesh.ui.menus import PICTURE_MENU, MenuGroup
 from particle_mesh.ui.session import Session
-from particle_mesh.ui.tool_uses import EraseUse, ForceUse, PaintUse, PictureUse, PinUse, ThrowUse, ToolUse
+from particle_mesh.ui.tool_uses import EraseUse, ForceUse, HoldUse, PaintUse, PictureUse, PinUse, ThrowUse, ToolUse
 
 
 class Outline(NamedTuple):
@@ -38,7 +38,8 @@ class Tool:
     params: tuple[str, ...] = ()                    # rows of params.PARAMS that belong to it
     choices: tuple[tuple[str, ...], ...] = ()       # groups of commands that belong to it, each a choice or a switch
     leads: int = 0                                  # so many of the choices stand before the parameters
-    size: str | None = "brush_radius"               # the parameter that Ctrl + right drag changes. None: it has no size
+    size: str | None = "brush_radius"               # the parameter that Shift + wheel and Ctrl + right drag change, if any
+    amount: str | None = None                       # the one that Ctrl + wheel changes: its density or its strength
     note: Callable[[Session], str] = lambda session: ""     # what to know about it now, in a sentence
     adds: Callable[[Session], str] | None = None    # how many particles one use adds. None: it adds none
     ring: str | None = "accent"                     # the colour role of the ring around the pointer. None: there is none
@@ -69,6 +70,11 @@ def _shape_outline(session):
     return Outline(across * half_length(shape.half_width), across * shape.half_width, angle=math.radians(controls.brush_angle))
 
 
+def amount_of(session: Session, tool: Tool) -> str | None:
+    """Tool.amount under the present force: how dense a blob of springs is follows from its spacing."""
+    return "spacing" if tool.amount == "spawn_density" and session.engine.potential.near else tool.amount
+
+
 def _throw_note(session):
     return _needs_time(session) if brush.pours(session) else readouts.stamp(session)
 
@@ -78,11 +84,25 @@ def _needs_time(session):
     return "Works while the simulation runs. N goes on by one step" if session.playback.paused else ""
 
 
-def _pusher(key, label, digit, use, mark, choices=(), ring="accent", help=""):
+def _grab_note(session):
+    if session.controls.grab != "hold":
+        return _needs_time(session)
+    if not session.engine.potential.near:
+        return ""
+    return "Paused: what you hold follows your hand when the time goes on" if session.playback.paused else \
+        "Pull slowly to take a whole blob along, quickly to tear a piece off"
+
+
+def _grab(session):
+    return HoldUse(session) if session.controls.grab == "hold" else ForceUse(session, session.controls.grab)
+
+
+def _pusher(key, label, digit, use, mark, choices=(), ring="accent", help="",
+            note=_needs_time):
     """A tool that pushes particles around. key: also of FORCE_TOOLS."""
     row = FORCE_TOOLS[key]
     return Tool(key, label, help or row.help, row.icon, digit, 1, use, params=("brush_radius", "tool_strength"), choices=choices,
-                note=_needs_time, ring=ring, mark=mark)
+                note=note, ring=ring, mark=mark, amount="tool_strength")
 
 
 _SHAPES = tuple(f"shape.{key}" for key in SHAPES)
@@ -93,12 +113,13 @@ TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
     Tool("paint", "Paint", "A click adds a disk of particles, or another shape. Hold or drag to spray more", "spray", "1", 0,
          PaintUse, params=("brush_radius", "brush_angle", "spawn_velocity", "spawn_density", "spawn_rate"),
          choices=(_SHAPES, ("paint.spray", "paint.stamp"), ("spawn_mode",), CHARGES), leads=1, note=readouts.stamp,
-         adds=readouts.brush_count, outline=_shape_outline),
+         adds=readouts.brush_count, outline=_shape_outline, amount="spawn_density"),
     Tool("erase", "Erase", "Remove all particles under the brush. The right button does this with every tool", "erase", "2",
          0, EraseUse, params=("brush_radius",), ring="danger"),
     Tool("picture", "Picture", "A click puts a picture there, made of particles: more of them where it is brighter", "image",
          "3", 0, PictureUse, params=("picture_size", "spawn_density"), choices=(("image.browse",), ("start_turning",)),
-         size="picture_size", note=lambda session: session.pictures.status, adds=readouts.picture_count, outline=_picture_outline,
+         size="picture_size", amount="spawn_density", note=lambda session: session.pictures.status,
+         adds=readouts.picture_count, outline=_picture_outline,
          menu=PICTURE_MENU, title=lambda session: session.pictures.title,
          chosen=lambda session: session.engine.editor.expect_points()),
     Tool("move", "Move view", "Drag the picture. With every other tool: middle drag, or Space and left drag", "hand", "4",
@@ -107,19 +128,20 @@ TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
     _pusher("repel", "Repel", "6", lambda session: ForceUse(session, "repel"), lambda session: "out"),
     _pusher("stir", "Swirl", "7", lambda session: ForceUse(session, "stir", 1.0 if session.controls.whirl == "left" else -1.0),
             lambda session: session.controls.whirl, choices=(("whirl.left", "whirl.right"),)),
-    _pusher("drag", "Grab", "8", lambda session: ForceUse(session, session.controls.grab), lambda session: "",
-            choices=(("grab.drag", "grab.calm"),), ring="hold",
-            help="What is under the brush moves with your hand, or comes to rest there"),
+    _pusher("drag", "Grab", "8", _grab, lambda session: "",
+            choices=(("grab.hold", "grab.drag", "grab.calm"), ("let_go.on", "let_go.rest")), ring="hold",
+            help="Hold what is in the circle and carry it along, sweep it with your hand, or calm it down",
+            note=_grab_note),
     Tool("throw", "Throw", "Drag and let go: a disk or another shape flies off that way, the faster the longer the drag. Or hold "
          "to pour a stream", "throw", "9", 2, ThrowUse,
          params=("brush_radius", "brush_angle", "spawn_velocity", "spawn_density", "spawn_rate"),
          choices=(("throw.once", "throw.stream"), _SHAPES, CHARGES), leads=2, note=_throw_note, adds=readouts.brush_count,
-         outline=_shape_outline),
+         outline=_shape_outline, amount="spawn_density"),
     Tool("pin", "Pin", "A click pins a heavy mass there, which pulls and never moves. A click on a pin removes it", "pin", "0", 2,
          PinUse, params=("pin_mass",), choices=(CHARGES,), size="pin_mass", note=brush.pin_note,
          mark=lambda session: "minus" if brush.pin_mass(session) < 0.0 else "plus",
          outline=lambda session: Outline(2.0 * mark_radius(session.camera.height), 0.0),
-         enabled=lambda session: not session.engine.potential.crowded, refusal="Pins need a force with a long range"),
+         enabled=lambda session: not session.engine.potential.lattice, refusal="Pins need a force with a long range"),
 )})
 # What the right button does, whatever the tool is
 ERASER = "erase"

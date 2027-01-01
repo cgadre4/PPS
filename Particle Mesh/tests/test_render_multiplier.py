@@ -18,6 +18,7 @@ from support import DEVICE, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W, add_all
 from test_presenter import RecordingCanvas
 from test_tone import brightness
 
+PIXELS = ViewState(dot_size=0.0)        # no dots, whatever the number of particles
 EACH = pytest.mark.parametrize("multiplier", RENDER_MULTIPLIERS)
 
 
@@ -40,10 +41,10 @@ def _renderer(multiplier, overlap=False, **settings):
     return renderer
 
 
-def _image(renderer, eng, positions, camera):
+def _image(renderer, eng, positions, camera, view=PIXELS):
     """The brightness of the density picture of these positions, per render cell."""
     counts = renderer.kernels.splat_view(positions, len(positions), renderer.window(camera))
-    return brightness(renderer._density_image(counts, eng, camera, Palettes(DEVICE).get(0), ViewState()).image()).cpu()
+    return brightness(renderer._density_image(counts, eng, camera, Palettes(DEVICE).get(0), view).image()).cpu()
 
 
 def _fixed_exposure(renderer, top):
@@ -61,7 +62,7 @@ def _at_pixels(camera, pixels):
 def no_scene():
     """Stands for an engine whose scene is always the same."""
     return SimpleNamespace(scene_version=0, num_active=10 ** 6, live_count=10 ** 6, potential=POTENTIALS["gravity"],
-                           solver=SimpleNamespace(has_field=True))
+                           force_params=None, shows_field=True)
 
 
 @pytest.mark.parametrize("dots", [False, True])
@@ -78,10 +79,10 @@ def test_a_patch_keeps_its_brightness(no_scene, per_pixel, tolerance, automatic,
     positions = _at_pixels(camera, 1000.0 + torch.rand((int(per_pixel * size * size), 2), generator=generator) * size)
     means = []
     for multiplier in RENDER_MULTIPLIERS:
-        renderer = _renderer(multiplier, point_size="auto" if dots else 0)
+        renderer = _renderer(multiplier)
         if not automatic:
             _fixed_exposure(renderer, 50.0)
-        light = _image(renderer, no_scene, positions, camera)
+        light = _image(renderer, no_scene, positions, camera, ViewState() if dots else PIXELS)
         patch = slice(1000 // multiplier, (1000 + size) // multiplier)
         means.append(float(light[patch, patch].mean()))
     assert means == pytest.approx([means[0]] * 3, rel=tolerance)
@@ -92,7 +93,7 @@ def test_a_lone_particle_stays_visible(no_scene, multiplier):
     """In the darkest exposure that a picture gets by itself. In a scene of few particles: many of them fill the cells."""
     camera = _camera()
     no_scene.live_count = 10
-    renderer = _renderer(multiplier, point_size=0)
+    renderer = _renderer(multiplier)
     _fixed_exposure(renderer, 1000.0)
     light = _image(renderer, no_scene, _at_pixels(camera, torch.tensor([[1234.5, 777.5]])), camera)
     assert light.nonzero().tolist() == [[1234 // multiplier, 777 // multiplier]]
@@ -107,10 +108,10 @@ def test_things_are_drawn_where_the_cursor_put_them(make_engine, headless_canvas
     canvas.set_background_color((0.0, 0.0, 0.0))
     eng = make_engine(0)
     camera, pixel = _camera(3.0 if multiplier == 4 else 1.0), (1810, 605)       # not so near that they become dots
-    renderer = _renderer(multiplier, point_size=0)
+    renderer = _renderer(multiplier)
     eng.pos[:50] = torch.tensor(camera.screen_to_world(pixel[0] + 0.5, pixel[1] + 0.5))
     eng.num_active = 50
-    renderer.render_particles(canvas, eng, camera, ramp, ViewState())
+    renderer.render_particles(canvas, eng, camera, ramp, PIXELS)
     lit = np.argwhere(window.get_image_buffer_as_numpy()[..., 1] > 0.5)
     assert len(lit) >= multiplier ** 2 / 2                  # GGUI blends neighbouring cells, which rounds the corners
     cell = np.array(pixel) // multiplier * multiplier       # its lower left pixel

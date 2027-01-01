@@ -12,6 +12,7 @@ from particle_mesh.physics import particles as P
 from particle_mesh.physics import spawner
 from particle_mesh.physics.orbits import turn_with
 from particle_mesh.physics.outcome import Outcome
+from particle_mesh.physics.snapshots import restore, snapshot
 from particle_mesh.physics.strokes import NBODY_SHARE, Stroke
 from support import DEVICE, WORLD_H, WORLD_W, SlowEvent, add_disk, make_session
 
@@ -91,8 +92,8 @@ def test_what_came_of_it(make_engine):
         assert outcome.done == done < outcome.requested
         assert outcome.reason == f"Full: {capacity:,} of {capacity:,}. Erase or clear to add more"
     engine.clear()
-    assert add_disk(engine, -500.0, CY, 100.0, count=7) == Outcome(7, 0, "Outside the mesh")
-    assert Stroke(engine, 100.0, 7).begin(-500.0, CY).reason == "Outside the mesh"
+    assert add_disk(engine, -500.0, CY, 100.0, count=7) == Outcome(7, 0, "Outside the world")
+    assert Stroke(engine, 100.0, 7).begin(-500.0, CY).reason == "Outside the world"
     assert engine.num_active == 0
 
 
@@ -210,10 +211,10 @@ def test_what_is_not_followed_costs_nothing(make_engine):
 
 def test_nothing_is_left_of_a_stroke_after_undo(make_engine):
     engine = make_engine(100)
-    before = engine.snapshot()
+    before = snapshot(engine)
     stroke = Stroke(engine, RADIUS, 1000, vel_mult=1.0)
     stroke.begin(CX, CY)
-    engine.restore(before)
+    restore(engine, before)
     assert not engine.orbits and (stroke._orbits._slots.index == -1).all()
     stroke.spray(CX, CY, 1.0)                           # a script may go on with it
     engine.step(DT)
@@ -256,7 +257,7 @@ def _radii(engine, start, centre=(CX, CY)):
     return (engine.pos[start:engine.num_active] - torch.tensor(centre, device=DEVICE)).norm(dim=1)
 
 
-@pytest.mark.parametrize("solver,potential", [("pm", "gravity"), ("nbody", "gravity"), ("pm", "harmonic")])
+@pytest.mark.parametrize("solver,potential", [("pm", "gravity"), ("nbody", "gravity")])
 def test_a_stamp_keeps_its_size(make_engine, solver, potential):
     """2 s with the default brush."""
     engine = make_engine(0, solver)

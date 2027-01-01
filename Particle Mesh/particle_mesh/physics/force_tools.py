@@ -77,6 +77,6 @@ FORCE_TOOLS: Mapping[str, ForceTool] = MappingProxyType({tool.key: tool for tool
     ForceTool("attract", "Attract", "Pulls everything under the brush towards its middle", "attract", _attract),
     ForceTool("repel", "Repel", "Blows everything under the brush away", "repel", _repel),
     ForceTool("stir", "Swirl", "Turns everything under the brush into a whirl", "swirl", _stir),
-    ForceTool("drag", "Grab", "What is under the brush moves with your hand", "drag", _drag),
-    ForceTool("calm", "Calm down", "Brings everything under the brush to rest", "pause", _calm),
+    ForceTool("drag", "Sweep", "What is under the brush moves with your hand", "drag", _drag),
+    ForceTool("calm", "Calm", "Brings everything under the brush to rest", "pause", _calm),
 )})

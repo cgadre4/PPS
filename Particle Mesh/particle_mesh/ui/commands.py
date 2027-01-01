@@ -37,9 +37,19 @@ _WORDS = (
                                  "stream": ("Stream", "A nozzle pours for as long as you hold it, to where you drag")}),
     ("whirl", "Swirl", "Tools", {"left": ("Left", "Everything turns against the clock"),
                                  "right": ("Right", "Everything turns with the clock")}),
-    ("grab", "Grab", "Tools", {"drag": ("Follow", "What is under the brush moves with your hand, and keeps that speed"),
-                               "calm": ("Calm down", "What is under the brush comes to rest")}),
+    ("grab", "Grab", "Tools", {"hold": ("Hold", "What is in the circle stops and moves with your hand"),
+                               "drag": ("Sweep", "What is under the brush moves with your hand, and keeps that speed"),
+                               "calm": ("Calm", "What is under the brush comes to rest")}),
+    ("let_go", "After release", "Tools", {"on": ("Goes on", "What you held goes on with the speed that it had before"),
+                                          "rest": ("At rest", "What you held goes on from rest")}),
 )
+# When such a choice means something, and what is said otherwise. It always does for those that are not here
+_WORD_NEEDS = {
+    "throw.stream": (lambda session: not session.engine.potential.lattice,
+                     lambda session: "Springs are thrown one blob at a time" if session.engine.potential.near else
+                     "These atoms keep their distance and cannot be poured"),
+    **dict.fromkeys(("let_go.on", "let_go.rest"),
+                    (lambda session: session.controls.grab == "hold", "Only for a hand that holds"))}
 
 
 # What each solver is for, by its key
@@ -87,7 +97,12 @@ def run(session: Session, command_id: str) -> None:
 # ---------------------------------------------------------------------- what the rows do
 
 def _has_field(session):
-    return session.engine.solver.has_field
+    return session.engine.shows_field
+
+
+def _no_field(session):
+    """Why there is no potential to look at, and no gas."""
+    return "Not with springs" if session.engine.potential.near else MESH_ONLY
 
 
 def _flip(owner, attribute):
@@ -159,6 +174,11 @@ def _show_density(session):
 def _reset_view(session):
     session.sight.reset()
     session.notices.say("View reset")
+
+
+def _walls(session):
+    session.edits.change("walls", not session.engine.walls)
+    _say_without_panels(session, "Reflecting walls" if session.engine.walls else "No walls")
 
 
 def _no_history(usual):
@@ -254,7 +274,8 @@ def _choices():
     for key in (color_modes.AUTO, *color_modes.MODES):
         mode = color_modes.MODES.get(key)
         yield Command(f"color.{key}", f"Show: {mode.label.lower() if mode else 'automatic'}", "View",
-                      mode.help if mode else "Charges where there are any, the speed of a few particles, the density of many",
+                      mode.help if mode else
+                      "Charges where there are any, the speed with springs or exact forces, else the density",
                       run=lambda s, key=key: s.sight.color_by(key),       # which also leads back from the potential
                       active=lambda s, key=key: s.view.color_by == key and not s.view.show_potential,
                       enabled=lambda s, key=key: _color_mode_of(s, key), refusal=CHARGES_ONLY,
@@ -263,11 +284,15 @@ def _choices():
         yield Command(f"potential.{key}", f"Force: {potential.label}", "Force", potential.help,
                       run=lambda s, key=key: s.set_potential(key),
                       active=lambda s, key=key: s.force == key, short=potential.label)
+    for key, kind in registry.LATTICES.items():
+        yield Command(f"lattice.{key}", f"Lattice: {kind.label.lower()}", "Force", kind.help,
+                      run=lambda s, key=key: s.edits.change("lattice", key), active=lambda s, key=key: s.engine.lattice == key,
+                      enabled=lambda s: s.engine.potential.near, refusal="Only with springs", short=kind.label)
     for key, model in registry.GAS_MODELS.items():
         yield Command(f"gas.{key}", f"Gas: {model.label}", "Gas", model.help,
                       run=lambda s, key=key: s.edits.change("gas", key),
                       active=lambda s, key=key: s.engine.pressure_model == key,
-                      enabled=lambda s: s.engine.solver.has_gas, refusal=MESH_ONLY, short=model.label)
+                      enabled=lambda s: s.engine.has_gas, refusal=_no_field, short=model.label)
     for sign, name in zip(registry.CHARGES, ("plus", "minus", "mixed"), strict=True):
         yield Command(f"charge.{name}", f"Charge: {sign}", "Brush", "What the brush paints when particles have charges",
                       run=lambda s, sign=sign: setattr(s.controls, "brush_charge", sign),
@@ -278,17 +303,16 @@ def _choices():
         yield Command(f"shape.{key}", f"Shape: {shape.label.lower()}", "Brush", shape.help,
                       run=lambda s, key=key: setattr(s.controls, "shape", key),
                       active=lambda s, key=key: brush.shape(s).key == key,
-                      enabled=lambda s, key=key: not brush.has_nozzle(s) and (key == "disk" or not brush.no_shape(s)),
-                      refusal=brush.no_shape,
-                      short=shape.label)
+                      enabled=lambda s, key=key: not brush.has_nozzle(s) and (key == "disk" or not brush.no_shape(s, key)),
+                      refusal=lambda s, key=key: brush.no_shape(s, key), short=shape.label)
     for attribute, about, group, words in _WORDS:
         now = _IN_USE.get(attribute, lambda s, a=attribute: getattr(s.controls, a))
         for word, (name, help) in words.items():
+            needs, otherwise = _WORD_NEEDS.get(f"{attribute}.{word}", (always, Command.refusal))
             yield Command(f"{attribute}.{word}", f"{about}: {name.lower()}", group, help,
                           run=lambda s, a=attribute, word=word: setattr(s.controls, a, word),
-                          active=lambda s, now=now, word=word: now(s) == word, short=name,
-                          enabled=lambda s, id=f"{attribute}.{word}": id != "throw.stream" or not s.engine.potential.crowded,
-                          refusal="These atoms keep their distance and cannot be poured")
+                          active=lambda s, now=now, word=word: now(s) == word, short=name, enabled=needs,
+                          refusal=otherwise)
     for key, help in _SOLVERS.items():
         yield Command(f"solver.{key}", f"Solver: {LABELS[key].lower()}", "Resolution", help,
                       run=lambda s, key=key: s.set_solver(key), active=lambda s, key=key: s.engine.solver.key == key,
@@ -300,7 +324,7 @@ def _choices():
                       run=_ask_for("physics", multiplier),
                       active=lambda s, m=multiplier: s.engine.physics_multiplier == m,
                       enabled=lambda s, m=multiplier: _has_field(s) and m in s.engine.base_grid.multipliers(),
-                      refusal="Not with this mesh", short=f"x{multiplier}")
+                      refusal=lambda s: "Not with this mesh" if _has_field(s) else _no_field(s), short=f"x{multiplier}")
     for multiplier in RENDER_MULTIPLIERS:
         yield Command(f"render.x{multiplier}", f"Render x{multiplier}", "Resolution",
                       "Screen pixels per cell of the picture, along each side: larger ones are faster",
@@ -339,12 +363,14 @@ def build() -> Mapping[str, Command]:
                 lambda s: s.store.picture(s, panels=True), **_PNG),
         Command("settings.reset", "Reset all settings", "Edit", "Everything on the sliders, the gas, the colours and the size of "
                 "the panels back to the usual settings. The scene and its force stay", Session.reset_settings),
+        Command("walls", "Reflecting walls", "Edit", "A box that throws particles back. Without it, what leaves the world is "
+                "gone", _walls, active=lambda s: s.engine.walls),
         Command("view_density", "Particles", "View", "Show the particles, in the colours chosen for them", _show_density,
-                enabled=_has_field, active=lambda s: not s.view.show_potential, refusal=MESH_ONLY),
+                enabled=_has_field, active=lambda s: not s.view.show_potential, refusal=_no_field),
         Command("view_potential", "Potential", "View", "Show the potential of the field instead of the particles",
-                **_flip("view", "show_potential"), enabled=_has_field, refusal=MESH_ONLY),
+                **_flip("view", "show_potential"), enabled=_has_field, refusal=_no_field),
         Command("arrows", "Force arrows", "View", "Show where the particles are being pulled, and how hard",
-                **_flip("view", "show_field"), enabled=_has_field, refusal=MESH_ONLY),
+                **_flip("view", "show_field"), enabled=_has_field, refusal=_no_field),
         Command("auto_exposure", "Automatic exposure", "View",
                 "Keep the densest places just below white. Off: keep the exposure as it is",
                 lambda s: s.edits.change("auto_exposure", not s.view.auto_exposure), active=lambda s: s.view.auto_exposure),
@@ -358,7 +384,8 @@ def build() -> Mapping[str, Command]:
                 lambda s: s.sight.zoom_by(ZOOM_STEP, EASE_SECONDS)),
         Command("zoom_out", "Zoom out", "View", "Further away", lambda s: s.sight.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),
         Command("spawn_mode", "Uniform disks", "Brush", "Paint disks that are as dense at the edge as in the middle",
-                **_flip("engine", "uniform_spawn"), enabled=lambda s: brush.shape(s).key == "disk", refusal="Only for disks"),
+                **_flip("engine", "uniform_spawn"), refusal="Only for disks of single particles",
+                enabled=lambda s: brush.shape(s).key == "disk" and not s.engine.potential.near),
         Command("start_turning", "Start turning", "Picture", "The picture turns about its middle, as fast as its own weight asks "
                 "for", **_flip("controls", "start_turning"), enabled=lambda s: s.engine.potential.orbits,
                 refusal="Nothing turns under this force"),

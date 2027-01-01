@@ -6,12 +6,27 @@ import pytest
 import torch
 
 from particle_mesh.kernels.torch_impl import splat_view
-from particle_mesh.render import footprint
+from particle_mesh.render import footprint, tone
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.density import DensityPicture, Picture
-from particle_mesh.render.footprint import FEW, GROWTH, MAX_GROWN, MAX_POINT, MAX_SIGMA, SPREAD, STEP, dot, point_size, spread
+from particle_mesh.render.footprint import (
+    ACROSS,
+    FEW,
+    GROWTH,
+    MAX_GROWN,
+    MAX_POINT,
+    MAX_SIGMA,
+    SPREAD,
+    STEP,
+    SmallestDot,
+    dot,
+    edge,
+    point_size,
+    spread,
+)
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
+from particle_mesh.render.tone import SOFT
 from particle_mesh.view_state import ViewState
 from support import DEVICE, TEST_SETTINGS
 from test_tone import EACH_PALETTE, PALETTES, brightness
@@ -123,8 +138,8 @@ def test_a_lone_particle_can_be_seen(palette, multiplier, zoom):
 
 
 def test_dots_shrink_with_the_number_of_particles():
-    assert point_size(0) == point_size(1) == point_size(FEW) == MAX_POINT
-    assert [point_size(n) for n in (500_000, 10 ** 6, 1_550_000, 1_600_000, 10 ** 8)] == [1.3, 0.7, 0.3, 0.0, 0.0]
+    assert point_size(0) == point_size(1) == point_size(FEW) == MAX_POINT and point_size(200_000) == pytest.approx(1.15)
+    assert [point_size(n) for n in (500_000, 10 ** 6, 1_550_000, 1_600_000, 10 ** 8)] == pytest.approx([0.9, 0.7, 0.3, 0.0, 0.0])
 
 
 @pytest.mark.parametrize("point", [0.0, 0.7, MAX_POINT])
@@ -141,8 +156,8 @@ def test_a_dot_stays_as_it_is_once_it_does_not_grow(point):
     density = 1000.0 ** 2 / (2.0 * math.pi * widest ** 2)                   # what the legend says of its middle
     assert float(far[0].amax()) / far[1] == pytest.approx(density, rel=0.01)
     # It is round: nothing at the edge of the square that the weights cover
-    edge = 110 + math.ceil(4.0 * widest)
-    assert 0.0 <= float(far[0][edge].amax()) < 1e-4 * float(far[0].amax())
+    last = 110 + math.ceil(4.0 * widest)
+    assert 0.0 <= float(far[0][last].amax()) < 1e-4 * float(far[0].amax())
 
 
 @pytest.mark.parametrize("count", [50_000, 222_900, 400_000, 1_000_000, 1_580_000])
@@ -180,7 +195,8 @@ def test_a_scene_of_many_is_drawn_without_dots(make_engine, monkeypatch):
     camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, eng.universe_w, eng.universe_h)
     colors, view = Palettes(DEVICE).get(0), ViewState(auto_exposure=False)
     counts = eng.kernels.splat_view(eng.pos, 1000, renderer.window(camera))
-    many = SimpleNamespace(num_active=10 ** 7, live_count=10 ** 7, scene_version=0, potential=eng.potential, solver=eng.solver)
+    many = SimpleNamespace(num_active=10 ** 7, live_count=10 ** 7, scene_version=0, potential=eng.potential,
+                           force_params=eng.force_params, shows_field=True)
     calls = []
     monkeypatch.setattr(footprint, "spread", lambda counts, *_: calls.append(1) or (counts.float(), 1.0))
     renderer._density_image(counts.clone(), many, camera, colors, view)
@@ -229,8 +245,84 @@ def test_atoms_fill_their_place(make_engine, monkeypatch, zoom):
     dots = []
     monkeypatch.setattr(footprint, "spread", lambda counts, scale, point, cell, size:
                         dots.append((point, size)) or (counts.float(), 1.0))
-    for many in (False, True):
-        if many:
-            monkeypatch.setattr("particle_mesh.render.mesh_renderer.FEW_ATOMS", 50)
+    for few in (100, 50, 10):
+        monkeypatch.setattr("particle_mesh.render.mesh_renderer.FEW_ATOMS", few)
         renderer._density_image(None, eng, camera, PALETTES.get(0), ViewState(auto_exposure=False))
-    assert dots == [(MAX_POINT, pytest.approx(0.15 * 40.0)), (MAX_POINT, SPREAD)]
+    # Not from one to the other at once: a stroke would change them all
+    assert dots == [(MAX_POINT, pytest.approx(0.22 * 40.0)), (MAX_POINT, pytest.approx(0.22 * 40.0 / 4.0)), (MAX_POINT, SPREAD)]
+
+
+# ---------------------------------------------------------------------- the rim, and who says how large a dot is
+
+def alone(point, zoom=1.0, multiplier=1, soft=False, monkeypatch=None):
+    """The light of a single dot in the exposure of a scene with dense places, compared with that of a density of 1."""
+    counts = torch.zeros((241, 241), dtype=torch.int32, device=DEVICE)
+    counts[120, 120] = 1
+    with monkeypatch.context() as patch:
+        if soft:
+            patch.setattr(footprint, "edge", lambda *_: SOFT)
+        light = colored(counts, zoom / multiplier, 300.0, point, cell=multiplier)
+    return light / brightness(tone.bar(PALETTES.get(0), tone.tone(300.0), 2))[0]
+
+
+@pytest.mark.parametrize("multiplier", [1, 2, 4])
+@pytest.mark.parametrize("point", [0.7, 1.15, MAX_POINT, 4.0])
+@pytest.mark.parametrize("zoom", [1.0, 3.0, 20.0])
+def test_a_dot_has_a_rim_and_keeps_its_light(monkeypatch, point, zoom, multiplier):
+    """It no longer fades away over as many pixels as it is wide, and the picture is as bright as it was."""
+    rim, faded = (alone(point, zoom, multiplier, soft, monkeypatch) for soft in (False, True))
+    assert float(rim.sum()) == pytest.approx(float(faded.sum()), rel=0.10)
+    top = min(float(rim.max()), 1.0)                            # less where a dot has to be fainter
+    line = rim[120, 120:] / top
+    assert int(((line > 0.1) & (line < 0.9)).sum()) <= 2
+    if zoom == multiplier == 1 and point >= 1.0:                # as wide as the slider says
+        assert 2.0 * math.sqrt(float((rim > 0.5).sum()) / math.pi) == pytest.approx(ACROSS * point, rel=0.10)
+
+
+def test_the_picture_of_a_million_stays_as_it_was():
+    """Their dots are too small for a rim."""
+    assert edge(1.0, point_size(1_000_000)) == SOFT and edge(1.0, MAX_POINT).half < 0.25
+    assert all(edge(zoom, point_size(1_000_000)) == SOFT for zoom in (0.2, 0.3, 0.5))      # one table of colours for them all
+    assert edge(1.5, 0.0).half == 0.5 and edge(8.0, 0.0).half < 0.15        # seen from near by they are larger
+
+
+def test_a_stroke_looks_alike_in_a_world_with_others():
+    """Its dots were three times as wide among 200,000 particles as among a million, and it gave nearly ten times as much
+    light. Now it is 1.6 and 2.9 times."""
+    stroke = strewn(6000, SIZE)
+    few, many = (float(drawn(stroke, 1.0, 30.0, point_size(n)).mean()) for n in (200_000, 1_000_000))
+    assert few < 3.0 * many
+    empty, some = (float(drawn(stroke, 1.0, 30.0, point_size(n)).mean()) for n in (6000, 200_000))
+    assert empty < 2.1 * some
+
+
+def test_the_smallest_dot_glides_while_one_paints():
+    """A large stroke into an empty world: no frame shows all dots in another size than the one before."""
+    now = [0.0]
+    dots = SmallestDot(lambda: now[0])
+    assert dots.follow(10_000, 1) == MAX_POINT
+    sizes = []
+    for _ in range(120):
+        now[0] += 1.0 / 120.0
+        sizes.append(dots.follow(1_000_000, 1))
+    assert all(0.0 <= before - after <= STEP + 1e-9 for before, after in zip(sizes, sizes[1:], strict=False))
+    assert sizes[10] > 1.0 and sizes[-20] == sizes[-1] == pytest.approx(point_size(1_000_000))
+    assert dots.follow(10 ** 8, 2) == 0.0                       # another scene: at once
+    for _ in range(90):
+        now[0] += 1.0 / 120.0
+        size = dots.follow(10_000, 2)
+    assert size == pytest.approx(MAX_POINT, abs=STEP)
+
+
+@pytest.mark.parametrize("dot_size,point", [(0.0, 0.0), (1.29, MAX_POINT), (1.3, 1.3 / 3.0), (6.0, 2.0), (12.0, 4.0)])
+def test_the_slider_says_how_large_a_dot_is(make_engine, monkeypatch, dot_size, point):
+    """Whatever the force is. At its lower end that is left to the number of particles and to the size of an atom."""
+    eng = make_engine(100)
+    eng.set_potential("lennard_jones")
+    renderer, dots = MeshRenderer(eng.kernels, TEST_SETTINGS), []
+    camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, eng.universe_w, eng.universe_h)
+    camera.zoom_around_mouse(100.0, 100.0, 2.0)
+    monkeypatch.setattr(footprint, "spread", lambda counts, scale, point, cell, size:
+                        dots.append((point, size)) or (counts.float(), 1.0))
+    renderer._density_image(None, eng, camera, PALETTES.get(0), ViewState(dot_size=dot_size))
+    assert dots == [(pytest.approx(point), pytest.approx(0.22 * 40.0) if dot_size == 1.29 else SPREAD)]

@@ -14,10 +14,11 @@ from particle_mesh.kernels.convolution import make_convolution
 from particle_mesh.kernels.grid_ops import Corners
 from particle_mesh.kernels.interface import Gas, ParticleKernels, Push
 from particle_mesh.physics.orbits import Orbits
-from particle_mesh.physics.particles import ParticleStore, SortSchedule
+from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pins import Pins
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential, Pressure
+from particle_mesh.physics.sorting import SortSchedule
 from particle_mesh.settings import MESH_SCENES, SCENE_KEYS, Settings
 from particle_mesh.view_state import ViewWindow
 

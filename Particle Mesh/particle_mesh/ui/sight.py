@@ -83,7 +83,7 @@ class Sight:
     def mode(self) -> color_modes.ColorMode:
         """What the colours of the particles stand for now."""
         engine = self._session.engine
-        return color_modes.in_use(self._session.view.color_by, engine.potential, engine.solver.has_field)
+        return color_modes.in_use(self._session.view.color_by, engine.potential, engine.shows_field)
 
     def samples(self) -> Sequence[np.ndarray]:
         """What the palettes look like in the picture that is shown: color_modes.samples."""
@@ -95,7 +95,7 @@ class Sight:
 
     def check(self) -> None:
         """Call when the force law or the solver may be another one: it may not have what the picture shows."""
-        if not self._session.engine.solver.has_field:
+        if not self._session.engine.shows_field:
             self._session.view.show_potential = self._session.view.show_field = False
         mode = color_modes.MODES.get(self._session.view.color_by)
         if mode is not None and mode.uses_charge and not self._session.engine.potential.uses_charge:

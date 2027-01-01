@@ -10,7 +10,7 @@ import numpy as np
 from particle_mesh.kernels.interface import NO_FORCE
 from particle_mesh.physics.emitters import Stream, Throw
 from particle_mesh.physics.force_tools import FORCE_TOOLS
-from particle_mesh.physics.outcome import OUTSIDE, Outcome, full
+from particle_mesh.physics.outcome import OUTSIDE, OUTSIDE_THE_BOX, Outcome, full
 from particle_mesh.physics.strokes import Stroke, pour
 from particle_mesh.render.pins import mark_radius
 from particle_mesh.ui import brush, readouts
@@ -67,13 +67,15 @@ class PaintUse:
         self._session.watch(outcome)
 
     def move(self, spot: Spot | None, seconds: float) -> None:
+        if self._session.engine.potential.near:
+            self._session.conservation.edited()         # the blob that is being laid stands still, whatever hits it
         if not self._sprays:
             return
         if spot is not None:
             self._record(spot)
             if self._away:
                 self._stroke.lift(spot.x, spot.y)
-            self._stroke.radius = spot.radius
+            self._stroke.radius, self._stroke.count_per_disk = spot.radius, brush.count(self._session)
             self._session.tell(self._stroke.spray(spot.x, spot.y, seconds))
         self._away = spot is None
 
@@ -141,9 +143,10 @@ class PictureUse:
             session.notices.say(full(engine.num_active, engine.capacity()), "warning")
         else:
             pictures.place(Placement((spot.x, spot.y), readouts.picture_size(session), session.camera.zoom,
-                                     session.param("spawn_density"), (engine.universe_w, engine.universe_h),
+                                     session.param("spawn_density"), engine.particles.bounds,
                                      int(np.random.randint(1 << 31)), session.controls.start_turning,
-                                     engine.editor.new_lattice() if engine.potential.crowded else None), session.notices)
+                                     engine.editor.new_lattice((spot.x, spot.y)) if engine.potential.lattice else None),
+                           session.notices)
 
     def move(self, spot: Spot | None, seconds: float) -> None:
         pass
@@ -194,6 +197,41 @@ class ForceUse:
 
     def end(self) -> None:
         self._session.engine.tool_force = NO_FORCE
+
+    cancel = end
+
+
+class HoldUse:
+    """Takes what is under the brush at the press, and carries it along until the release (physics.hand). Also while the time
+    stands still. The brush may change its size meanwhile: what it holds stays what it was, and so does the ring around it."""
+
+    def __init__(self, session: Session):
+        self._session = session
+
+    @property
+    def circle(self) -> Spot | None:
+        """Where the ring has to be: around what is held, which may be behind the pointer."""
+        hand = self._session.engine.hand
+        return Spot(*hand.at, hand.radius) if hand.holds(self._session.engine) else None
+
+    def begin(self, spot: Spot) -> None:
+        session, engine = self._session, self._session.engine
+        if engine.num_active and _reaches(session, spot):
+            session.record("hold")
+            engine.hand.take(engine, *spot)
+
+    def move(self, spot: Spot | None, seconds: float) -> None:
+        session, engine = self._session, self._session.engine
+        if engine.hand.holds(engine):
+            if spot is not None:
+                engine.hand.carry(engine, spot.x, spot.y, steps=session.playback.steps_now)
+            session.conservation.edited()
+
+    def end(self) -> None:
+        session, engine = self._session, self._session.engine
+        if engine.hand.holds(engine):
+            engine.hand.let_go(engine, at_rest=session.controls.let_go == "rest")
+            session.conservation.edited()
 
     cancel = end
 
@@ -269,7 +307,7 @@ class ThrowUse:
         outcome = pour(session.engine, stream, self.aim, session.step_dt, controls.brush_charge)
         session.conservation.edited()
         session.tell(outcome)
-        self._dry = outcome.reason not in ("", OUTSIDE)         # the world is full: it begins again with another press
+        self._dry = outcome.reason not in ("", OUTSIDE, OUTSIDE_THE_BOX)         # full: it begins again with another press
 
 
 class PinUse:
@@ -304,9 +342,10 @@ def _stamp(session):
 
 
 def _has_room(session, spot):
-    """Beside the mesh and without any room nothing comes of it, and levels that change nothing would push the others out of the
-    history."""
-    return _reaches(session, spot) and session.engine.editor.free_slots(1) > 0
+    """Where nothing may be added and without any room nothing comes of it, and levels that change nothing would push the others
+    out of the history."""
+    engine = session.engine
+    return engine.particles.reaches_inside(spot.x, spot.y, spot.radius) and engine.editor.free_slots(1) > 0
 
 
 def _reaches(session, spot):

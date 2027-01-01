@@ -111,13 +111,13 @@ def test_nothing_can_be_saved_as_well(make_engine, path):
 
 
 def test_parameters_that_are_missing_or_out_of_range(make_engine, path):
-    write(state(params={"gravity": 1e9, "spring_k": 2.0, "of_the_future": 3.0, "exposure": 2.0}), path)
+    write(state(params={"gravity": 1e9, "coulomb": 2.0, "of_the_future": 3.0, "exposure": 2.0}), path)
     saved, engine = read(path), make_engine(10)
-    assert dict(saved.params) == {"gravity": 1e9, "spring_k": 2.0}
+    assert dict(saved.params) == {"gravity": 1e9, "coulomb": 2.0}
     engine.set_param("friction", 3.0)
     outcome = restore(engine, saved)
     params = TEST_SETTINGS.params
-    assert engine.G == params["gravity"].high and engine.spring_k == 2.0 and engine.friction == params["friction"].default
+    assert engine.G == params["gravity"].high and engine.coulomb == 2.0 and engine.friction == params["friction"].default
     assert outcome.done == 5 and outcome.reason == "Gravity 1 G is beyond the range here"
 
 
@@ -132,7 +132,7 @@ def test_another_world(make_engine, path):
     middle = small.grid.world_w / 2
     assert engine.pos[:2].tolist() == [[middle, middle], [middle + 100.0, middle - 50.0]]
     engine = make_engine(0, settings=small)
-    assert restore(engine, state(2, pos=pos[[2, 2]]))[1:3] == (0, "Outside the mesh")
+    assert restore(engine, state(2, pos=pos[[2, 2]]))[1:3] == (0, "Outside the world")
 
 
 def test_more_than_fit(make_engine):

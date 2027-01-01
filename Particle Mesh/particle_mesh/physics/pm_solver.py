@@ -6,8 +6,8 @@ A fused kernel backend leaves the density of the moved particles behind, so the 
 remembers which state of the particles its density belongs to (ParticleStore.key) and deposits again whenever anything
 else has written to them.
 
-The convolution works with the unit-strength force law (G = 1, spring_k = 1, epsilon = 1). Everything that merely scales
-the field (Potential.strength: G, the Coulomb constant, spring_k / N, epsilon) multiplies the gathered force instead, so
+The convolution works with the unit-strength force law (G = 1, epsilon = 1). Everything that merely scales
+the field (Potential.strength: G, the Coulomb constant, epsilon) multiplies the gathered force instead, so
 changing it takes effect on the next step without rebuilding a kernel.
 """
 import functools
@@ -29,11 +29,12 @@ from particle_mesh.kernels.interface import Gas, ParticleKernels, Push
 from particle_mesh.physics.gas_law import GasGrid
 from particle_mesh.physics.kernel_build import KernelBuild, reserve_memory
 from particle_mesh.physics.orbits import CHUNK, Orbits, Turn, turn_with
-from particle_mesh.physics.particles import ParticleStore, SortSchedule
+from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pins import Pins
 from particle_mesh.physics.potentials import Crowding, PotentialsManager
 from particle_mesh.physics.registry import ForceParams, Potential
 from particle_mesh.physics.solver import LABELS, Law
+from particle_mesh.physics.sorting import SortSchedule
 from particle_mesh.view_state import ViewWindow
 
 # CIC deconvolution gain cap. The full 1 / W(k)^2 reaches ~37 at the spectrum's corner; on a coarse mesh (4 world

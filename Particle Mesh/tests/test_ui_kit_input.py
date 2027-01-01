@@ -15,7 +15,7 @@ sys.path.insert(0, PM_DIR)
 
 from particle_mesh.ui.kit import panel as panel_module
 from particle_mesh.ui.kit import surface as surface_module
-from particle_mesh.ui.kit.events import KeyPress, PointerState
+from particle_mesh.ui.kit.events import KeyPress, PointerState, Wheel
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.model import DIVIDER, SimpleAction, SimpleValue
 from particle_mesh.ui.kit.panel import Panel
@@ -84,7 +84,7 @@ class Desk:
         self.time += dt
         x, y = self.at
         mine = self.ui.pointer(PointerState(x, y, "l" in self.held, "r" in self.held, "m" in self.held, ctrl,
-                                            self.shift, wheel, self.time))
+                                            self.shift, Wheel(wheel), self.time))
         self.ui.refresh(self.time)
         return mine
 

@@ -325,11 +325,13 @@ def test_load_settings_applies_the_profile(load):
     assert cuda.param("gravity").default == 0.5
 
 
-def test_the_point_size_is_a_number_or_auto(load):
-    assert load({"display": {"POINT_SIZE": "Auto"}}).point_size == "auto" == Settings().point_size
-    assert load({"display": {"POINT_SIZE": 1}}).point_size == 1.0
-    for wrong, message in (("big", 'a number or "auto", not "big"'), (-1, "at least 0, not -1"), (99, "at most 10, not 99")):
-        assert _problems({"display": {"POINT_SIZE": wrong}}) == [f"display.POINT_SIZE: must be {message}"]
+def test_the_size_of_a_dot_is_a_slider_now(load):
+    (problem,) = _problems({"display": {"POINT_SIZE": "auto"}})
+    assert problem.startswith("display.POINT_SIZE: removed; use the slider dot_size")
+    spec = load({"sliders": {"dot_size": [1.0, 12.0, 4.0]}}).param("dot_size")
+    assert spec.default == 4.0 and spec.text(4.0) == "4 px" and spec.text(spec.low) == "Automatic"
+    spec = Settings().param("dot_size")
+    assert spec.parse(" automatic") == spec.low and spec.parse("1.3") == 1.3 > spec.low and spec.text(1.3) == "1.3 px"
 
 
 def test_nbody_has_start_values_of_its_own(load):

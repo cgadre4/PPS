@@ -7,6 +7,7 @@ from collections.abc import Iterator
 
 import torch
 
+from particle_mesh.kernels.interface import moving
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.runtime.device import Readback
 
@@ -28,15 +29,16 @@ def _look(engine):
     """(2,): the speed of the fast ones, and the acceleration of those who are pulled the most."""
     n = engine.num_active
     some = slice(0, n, -(-n // SAMPLE))
-    speed, pull = engine.vel[some].norm(dim=1), torch.hypot(*engine.solver.pull_on(engine.particles, some))
-    pull = torch.where(speed > 0.0, pull, 0.0)              # those that have left the mesh stand still, where no field is
+    speed = moving(engine.vel[some], engine.particles.held_from).norm(dim=1)
+    pull = torch.hypot(*engine.solver.pull_on(engine.particles, some))
+    pull = torch.where(speed > 0.0, pull, 0.0)              # those that have left the mesh, where no field is, or are held
     last = int(SHARE * (len(speed) - 1))
     return torch.stack((speed.sort().values[last], pull.sort().values[last]))
 
 
 def warm_up(engine: SimulationEngine) -> Iterator[str]:
     """torch loads the code of an operation when it is first needed."""
-    if engine.num_active > 0 and engine.step_count > 0:
+    if engine.num_active > 0 and engine.step_count > 0 and not engine.potential.near:
         _look(engine)
         yield "the length of a step"
 
@@ -56,6 +58,9 @@ class StepGuard:
         """Call it in every frame, after the step."""
         steps, seconds = engine.step_count - self._steps, engine.sim_time - self._time
         self._steps, self._time = engine.step_count, engine.sim_time
+        if engine.potential.near:           # whose steps are cut as short as they have to be
+            self._scene, self._arriving, self.too_large = None, None, ""
+            return
         atoms = engine.potential.crowded
         if engine.scene_version != self._scene:
             self._scene, self._arriving, self.too_large = engine.scene_version, None, ""

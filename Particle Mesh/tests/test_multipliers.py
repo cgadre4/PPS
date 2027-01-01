@@ -9,7 +9,7 @@ import torch
 from particle_mesh.physics import solver as SO
 from particle_mesh.render.arrows import ForceArrows
 from particle_mesh.view_state import ViewWindow
-from support import DEVICE, GRID, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W, add_disk, dense_disk, machine_settings
+from support import DEVICE, FIELD_FORCES, GRID, TEST_SETTINGS, VIEW, WORLD_H, WORLD_W, add_disk, dense_disk, machine_settings
 
 MULTIPLIERS = GRID.multipliers()
 BACKENDS = pytest.mark.parametrize("backend", ["auto", "torch"])
@@ -103,14 +103,14 @@ def test_a_switch_does_not_forget_the_orbit_speeds(make_engine, backend):
 
 
 @BACKENDS
-@pytest.mark.parametrize("potential,charges", [("gravity", (1, 1)), ("coulomb", (1, -1)), ("harmonic", (1, 1))])
-def test_the_force_of_a_pair_on_every_mesh(make_engine, backend, potential, charges):
+@pytest.mark.parametrize("potential", [key for key in FIELD_FORCES if key != "lennard_jones"])
+def test_the_force_of_a_pair_on_every_mesh(make_engine, backend, potential):
     """Against N-body, 20 cells apart."""
     def attraction(eng, sep):
         x0, y = WORLD_W / 2 + GRID.cell_size / 2 - sep / 2, WORLD_H / 2 + GRID.cell_size / 2
         eng.pos[:2] = torch.tensor([[x0, y], [x0 + sep, y]])
         eng.vel[:2] = 0.0
-        eng.masses[:2] = torch.tensor(charges, dtype=torch.int8)
+        eng.masses[:2] = torch.tensor((1, -1 if potential == "coulomb" else 1), dtype=torch.int8)
         eng.friction = 0.0
         eng.step(1e-3)
         return float(eng.vel[0, 0]) / 1e-3

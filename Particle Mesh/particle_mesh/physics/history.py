@@ -1,13 +1,15 @@
 """
 Undo and redo of edits. An edit of the particles keeps a snapshot of them on the device, as many as a memory budget allows; the
-engine makes and restores it (SimulationEngine.snapshot). A changed setting keeps its two values. Here are only the two lists.
+module snapshots makes and restores it. A changed setting keeps its two values. Here are only the two lists.
 """
 from collections.abc import Callable, Mapping
 from typing import NamedTuple
 
 import torch
 
-from particle_mesh.physics.engine import SimulationEngine, Snapshot
+from particle_mesh.physics import snapshots
+from particle_mesh.physics.engine import SimulationEngine
+from particle_mesh.physics.snapshots import Snapshot
 from particle_mesh.runtime.device import empty_cache
 
 MAX_SNAPSHOTS = 20
@@ -64,7 +66,7 @@ class History:
         and neither can earlier ones."""
         self._redo.clear()
         snapshot = self._snapshot()
-        if snapshot is None and self._undo and self.engine.snapshot_bytes <= self.budget:
+        if snapshot is None and self._undo and snapshots.snapshot_bytes(self.engine) <= self.budget:
             self._undo.clear()              # the device is full, so make room and try again
             empty_cache(self.engine.device)
             snapshot = self._snapshot()
@@ -153,14 +155,14 @@ class History:
         if problem := self.engine.use_solver(level.snapshot.solver):
             source.append(level)
             if present is not None:         # else the world stays empty
-                self.engine.restore(present)
+                snapshots.restore(self.engine, present)
             return Restored(level.label, None, False, {}, problem)
         if present is None:
             back.clear()                    # what they lead to does not follow from the restored state any more
         else:
             back.append(level._replace(snapshot=present))
         self._set(values)                   # before the force, so that the field kernel is made once, for these
-        self.engine.restore(level.snapshot)
+        snapshots.restore(self.engine, level.snapshot)
         return Restored(level.label, level.snapshot.sim_time, present is not None, values)
 
     def _set(self, values):
@@ -170,12 +172,12 @@ class History:
     def _snapshot(self, in_use=0):
         """A snapshot of the present, or None if the budget, of which `in_use` bytes are taken, or the device has no room
         for it. Drops the farthest levels, but only if that is enough."""
-        needed = self.engine.snapshot_bytes + in_use
+        needed = snapshots.snapshot_bytes(self.engine) + in_use
         if needed > self.budget:
             return None
         while needed + sum(map(_bytes, self._undo + self._redo)) > self.budget:
             del (self._undo if any(map(_bytes, self._undo)) else self._redo)[0]
         try:
-            return self.engine.snapshot()
+            return snapshots.snapshot(self.engine)
         except torch.OutOfMemoryError:
             return None

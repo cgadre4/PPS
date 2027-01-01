@@ -32,6 +32,9 @@ REFERENCE_EVERY = 4
 # The pressure is divided by a density of at least this part of what a single particle is smoothed to, in its middle. So it
 # belongs to a particle and not to a cell, and a scene has the same gas on every mesh
 FLOOR = 0.5
+# Next to a wall, smoothing finds less gas than there is, because none is behind it, and the pressure would press the rest against
+# the wall. So the density is divided by what an even gas would get there, but along each axis by this at least
+LEAST_SHARE = 0.05
 
 
 class GasLaw(NamedTuple):
@@ -58,6 +61,14 @@ def gas_law(pressure: Pressure, wanted: float, smoothing: float, dt: float) -> t
     return GasLaw(used * used, pressure.exponent, max(1.0, (limit / used) ** 2) / pressure.exponent), used
 
 
+def within(count: int, cell: float, low: float, high: float, smoothing: float, device: torch.device) -> torch.Tensor:
+    """What is left of 1 between two walls and 0 elsewhere when it is smoothed like the density, in the middle of each of so many
+    cells. LEAST_SHARE at least. Computed on the device, which nothing waits for."""
+    x = (torch.arange(count, dtype=torch.float64, device=device) + 0.5) * cell
+    far = math.sqrt(2.0) * smoothing
+    return (0.5 * (torch.erf((x - low) / far) - torch.erf((x - high) / far))).clamp_(min=LEAST_SHARE).to(torch.float32)
+
+
 class GasGrid:
     """The gas on a particle mesh, one step's after the other's."""
 
@@ -72,6 +83,8 @@ class GasGrid:
         self._number = None                 # Coulomb: |charge| deposit, on first use (the solver's density holds the charge)
         self._count = None                  # what self.gas was smoothed from: _number or the solver's density
         self._weights: dict[tuple[float, int], torch.Tensor] = {}       # by (standard deviation in cells, stride)
+        self._box: tuple[float, float, float, float] | None = None      # ParticleStore.box
+        self._shares: dict[tuple, tuple[torch.Tensor, torch.Tensor]] = {}       # by (_box, standard deviation, stride)
         self._reference = None              # a 0-dim tensor, so nobody waits for it. None: take the first one as it is
         self._since, self._seconds = 0, 0.0             # solves and simulated time since it was measured
 
@@ -99,7 +112,23 @@ class GasGrid:
                 self._weights.clear()
             # Applied once per axis, so 1 / cell_size here turns counts per cell into a density per unit area
             self._weights[key] = gaussian_weights(sigma, self.device, stride).div_(grid.cell_size)
-        return self.kernels.smooth(self._count, grid.width, self._weights[key], stride), stride
+        density = self.kernels.smooth(self._count, grid.width, self._weights[key], stride)
+        if self._box is not None:
+            across, up = self._behind_walls(sigma, stride)
+            density.mul_(up).mul_(across)
+        return density, stride
+
+    def _behind_walls(self, sigma, stride):
+        """What the columns and the rows of the smoothed density have to be multiplied by, so that an even gas in the box is even
+        up to the walls. Beyond them it goes on for a while."""
+        key, grid = (self._box, sigma, stride), self.grid
+        if key not in self._shares:
+            if len(self._shares) >= 2:      # one for the gas and one for the orbits. Walls on their way leave many behind
+                self._shares.clear()
+            cell, smoothing, (left, bottom, right, top) = stride * grid.cell_size, sigma * grid.cell_size, self._box
+            self._shares[key] = (1.0 / within(grid.width // stride, cell, left, right, smoothing, self.device),
+                                 1.0 / within(grid.height // stride, cell, bottom, top, smoothing, self.device)[:, None])
+        return self._shares[key]
 
     def measure(self, particles: ParticleStore, potential: Potential, params: ForceParams, pressure: Pressure, dt: float,
                 density: torch.Tensor) -> None:
@@ -109,6 +138,7 @@ class GasGrid:
         length gets a coarser grid. density: their deposit, laid out as for ParticleKernels.deposit.
         """
         self.gas = self._count = None       # release the previous density before the next one is allocated
+        self._box = particles.box
         speed = self.speed_wanted(particles, potential, params, pressure)
         if speed <= 0.0:
             self._reference = None

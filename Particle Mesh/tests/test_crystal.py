@@ -7,7 +7,8 @@ import torch
 
 from particle_mesh import kernels as K
 from particle_mesh.kernels.interface import ALIVE_MIN, PARKED
-from particle_mesh.physics import spawner
+from particle_mesh.physics.emitters import SHAPES
+from particle_mesh.physics.lattice import OCCUPIED_REACH, Lattice, place_count
 from particle_mesh.physics.strokes import Stroke
 from support import DEVICE, WORLD_H, WORLD_W, add_disk, dense_disk
 
@@ -34,8 +35,8 @@ def test_a_stamp_is_a_piece_of_crystal(make_engine, solver):
     """About 40 particles with the default brush, whatever the density asks for, as far apart as the force wants them."""
     eng = _lj(make_engine, solver=solver)
     add_disk(eng, CX, CY, 150.0, count=70000, vel_mult=1.0)
-    assert eng.num_active == pytest.approx(spawner.crystal_count(150.0, eng.editor.crystal_spacing), abs=4)
-    assert spawner.crystal_count(150.0, eng.editor.crystal_spacing) == 40
+    assert eng.num_active == pytest.approx(place_count(SHAPES["disk"], 150.0, eng.editor.crystal_spacing), abs=4)
+    assert place_count(SHAPES["disk"], 150.0, eng.editor.crystal_spacing) == 40
     pos = eng.pos[:eng.num_active]
     assert float((pos - torch.tensor([CX, CY], device=DEVICE)).norm(dim=1).max()) < 150.0 + 0.05 * eng.editor.crystal_spacing
     near = _nearest(pos) / eng.editor.crystal_spacing
@@ -117,13 +118,13 @@ def test_nothing_fits_into_a_dense_scene(make_engine):
 
 
 def test_the_lattice_stays_on_the_mesh():
-    lattice = spawner.Lattice(1000.0, 700.0, 44.9)
+    lattice = Lattice(1000.0, 700.0, 44.9)
     rows, columns = sites = lattice.take(500.0, 350.0, 2000.0)
     assert sites.shape == (2, lattice.rows * lattice.columns) and lattice.take(500.0, 350.0, 2000.0).shape == (2, 0)
     x, y = (columns + 0.25 + rows % 2 / 2) * 44.9, (rows + 0.5) * 44.9 * math.sqrt(0.75)
     assert min(x.min(), 1000.0 - x.max(), y.min(), 700.0 - y.max()) > 0.2 * 44.9
     for corner in ((0.0, 0.0), (1000.0, 700.0), (-300.0, 350.0), (500.0, 1200.0)):
-        lattice = spawner.Lattice(1000.0, 700.0, 44.9)
+        lattice = Lattice(1000.0, 700.0, 44.9)
         found = lattice.take(*corner, 200.0)
         expected = np.hypot(x - corner[0], y - corner[1]) <= 200.0
         assert np.array_equal(np.sort(found[0] * 1000 + found[1]), np.sort((rows * 1000 + columns)[expected]))
@@ -132,7 +133,7 @@ def test_the_lattice_stays_on_the_mesh():
 @pytest.mark.parametrize("backend", ["torch", "taichi"])
 @pytest.mark.parametrize("spacing", [44.9, 7.3])
 def test_the_occupied_places_are_those_near_a_particle(backend, spacing):
-    lattice = spawner.Lattice(1000.0, 700.0, spacing)
+    lattice = Lattice(1000.0, 700.0, spacing)
     rows, columns = lattice.take(500.0, 350.0, 2000.0)
     g = torch.Generator().manual_seed(2)
     pos = torch.rand((800, 2), generator=g) * torch.tensor([1000.0, 700.0])
@@ -140,7 +141,7 @@ def test_the_occupied_places_are_those_near_a_particle(backend, spacing):
     if backend == "taichi":
         pos[4:20] = PARKED
     occupied = torch.zeros((lattice.rows, lattice.columns), dtype=torch.int32)
-    reach = spawner.OCCUPIED_REACH * spacing
+    reach = OCCUPIED_REACH * spacing
     kernels = K.TorchBackend() if backend == "torch" else K.TaichiBackend(block_local=False)
     kernels.mark_occupied(pos, len(pos), spacing, reach, occupied)
     places = torch.from_numpy(np.stack(((columns + 0.25 + rows % 2 / 2) * spacing,

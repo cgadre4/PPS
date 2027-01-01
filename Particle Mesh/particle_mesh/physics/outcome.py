@@ -13,9 +13,16 @@ class Outcome(NamedTuple):
     arriving: Readback | None = None        # `done`, a few frames later
 
 
-OUTSIDE = "Outside the mesh"
+OUTSIDE = "Outside the world"
+OUTSIDE_THE_BOX = "Outside the box"
 NOTHING_THERE = "There are no particles"
 NO_FREE_PLACE = "No free room here: particles are closer than one atom size. Clear first, or lower the atom size"
+NO_FREE_PLACE_FOR_A_BLOB = "No free room here: there are particles already. Lay the blob beside them, or clear first"
+
+
+def outside(box: tuple[float, float, float, float] | None) -> str:
+    """The reason where nothing may be added. box: ParticleStore.box."""
+    return OUTSIDE_THE_BOX if box else OUTSIDE
 
 
 def full(count: int, capacity: int) -> str:

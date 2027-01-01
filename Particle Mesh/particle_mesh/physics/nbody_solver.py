@@ -4,13 +4,14 @@ from collections.abc import Iterator
 import torch
 
 from particle_mesh.kernels import Push, nbody_accel
-from particle_mesh.kernels.interface import NO_FORCE, apply_tool
+from particle_mesh.kernels.interface import NO_FORCE, apply_tool, holding, reflect
 from particle_mesh.physics.orbits import Orbits, turn_with
-from particle_mesh.physics.particles import ParticleStore, SortSchedule
+from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pins import Pins
 from particle_mesh.physics.potentials import Crowding
 from particle_mesh.physics.registry import POTENTIALS, ForceParams, Potential
 from particle_mesh.physics.solver import LABELS, Law
+from particle_mesh.physics.sorting import SortSchedule
 from particle_mesh.view_state import ViewWindow
 
 # Elements per (tile_rows x N) pairwise tensor. Memory is O(N * tile) instead of O(N^2) (AUDIT 3.5).
@@ -57,7 +58,7 @@ class DirectNBodySolver:
         if self.use_taichi:
             pos, masses = torch.zeros((1, 2), device=self.device), torch.ones(1, dtype=torch.int8, device=self.device)
             for potential in POTENTIALS.values():
-                for inv_range in (0.0, 1.0):
+                for inv_range in (0.0, 1.0) * (not potential.near):
                     nbody_accel(pos, masses, potential.taichi_kind, potential.uses_charge, 1.0, 1.0, 1.0, inv_range)
             yield "the forces"
 
@@ -135,12 +136,15 @@ class DirectNBodySolver:
         """Those that have left the mesh may pull for a few steps more, because the wait would take a fifth of a frame."""
         n, dt = particles.num_active, push.dt
         ax, ay = self._pull = self._solve_for(particles, law, orbits, dt)
-        pos, vel = particles.pos, particles.vel
-        vel[:n, 0] = (vel[:n, 0] + (ax + push.uniform[0]) * dt) * push.damping
-        vel[:n, 1] = (vel[:n, 1] + (ay + push.uniform[1]) * dt) * push.damping
-        if push.tool is not NO_FORCE:
-            apply_tool(pos[:n], vel[:n], push.tool, dt)
-        pos[:n].add_(vel[:n], alpha=dt)
+        pos, vel = particles.pos[:n], particles.vel[:n]
+        with holding(pos, vel, particles.held_from):
+            vel[:, 0] = (vel[:, 0] + (ax + push.uniform[0]) * dt) * push.damping
+            vel[:, 1] = (vel[:, 1] + (ay + push.uniform[1]) * dt) * push.damping
+            if push.tool is not NO_FORCE:
+                apply_tool(pos, vel, push.tool, dt)
+            pos.add_(vel, alpha=dt)
+            if push.walls is not None:
+                reflect(pos, vel, push.walls)
         particles.drop_outside_soon()
         return None
 

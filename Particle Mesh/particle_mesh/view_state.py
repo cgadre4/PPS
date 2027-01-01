@@ -6,6 +6,7 @@ The app owns the one ViewState. Input and panel write it, the renderers read it,
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from particle_mesh.params import AUTOMATIC_DOT
 from particle_mesh.settings import Settings
 
 
@@ -25,6 +26,9 @@ class ViewState:
     show_field: bool = False
     exposure: float = 0.0           # stops: +1 shows the picture as if there were twice as many particles
     contrast: float = 1.0           # exponent of the curve from density to colour
+    # How wide the smallest dot of a particle is at zoom 1, in screen pixels. At the lower end of its slider it follows from how
+    # many there are. 0, which no slider can set: a single pixel
+    dot_size: float = AUTOMATIC_DOT
     auto_exposure: bool = True      # follow the picture; otherwise the exposure and the ends of the colours stay as they are
     palette: int = 0            # index of the palette (render.palettes.Palettes)
     color_by: str = "auto"      # what the colours of the particles stand for: a key of render.color_modes.MODES, or "auto"

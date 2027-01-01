@@ -52,7 +52,7 @@ def test_the_spin_is_heat_where_nothing_turns(session):
     assert (value.label, value.get()) == ("Spin", -1.0)
     choose_force(session, "coulomb")
     value.set(0.5)
-    choose_force(session, "harmonic")
+    choose_force(session, "gravity")
     assert (value.label, value.get()) == ("Spin", 0.5)
 
 
@@ -66,7 +66,7 @@ def test_a_parameter_that_does_nothing_says_why(session):
     assert idle() == {"sound_speed"}
     session.engine.set_pressure_model("isothermal")
     session.view.show_potential = True
-    assert idle() == {"exposure", "contrast"}
+    assert idle() == {"exposure", "contrast", "dot_size"}
     assert ParamValue(session, "exposure").help.startswith("Only for the picture of the particles. ")
     session.view.show_potential = False
     choose_force(session, "lennard_jones")

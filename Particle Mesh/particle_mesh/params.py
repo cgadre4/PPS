@@ -10,6 +10,10 @@ from types import MappingProxyType
 
 from particle_mesh.number_text import format_number, parse_number
 
+# The value of the slider for the size of a dot that leaves it to the program (render.footprint): its lower end, with the
+# smallest real size right above it
+AUTOMATIC_DOT = 1.29
+
 
 @dataclass(frozen=True)
 class ParamSpec:
@@ -25,6 +29,7 @@ class ParamSpec:
     digits: int = 3                 # significant digits of text()
     help: str = ""
     top_text: str = ""              # shown instead of the number at the top end
+    low_text: str = ""              # ...and at the lower one
 
     def clamp(self, value: float) -> float:
         return min(max(value, self.low), self.high)
@@ -50,6 +55,8 @@ class ParamSpec:
         """The value as the user reads it, with its unit: "0.64", "1.5 units", "8192 units"."""
         if self.top_text and value >= self.high:
             return self.top_text
+        if self.low_text and value <= self.low:
+            return self.low_text
         number = format_number(value, self.digits)
         return f"{number}{' ' * (self.unit != 'x')}{self.unit}" if self.unit else number
 
@@ -57,6 +64,8 @@ class ParamSpec:
         """The number that the user has typed, which may lie outside the range. None: it is not one."""
         if self.top_text and text.strip().lower() == self.top_text.lower():
             return self.high
+        if self.low_text and text.strip().lower() == self.low_text.lower():
+            return self.low
         return parse_number(text, self.unit)
 
     @property
@@ -77,8 +86,17 @@ PARAMS: Mapping[str, ParamSpec] = _table(
     # ---- the force laws
     ParamSpec("gravity", "engine", "G", "Gravity", 0.01, 100.0, 0.64, scale="log",
               help="Strength of the attraction between all particles"),
-    ParamSpec("spring_k", "engine", "spring_k", "Stiffness", 0.001, 10.0, 0.1, scale="log",
-              help="The spring constant: strength of the springs between all pairs of particles"),
+    ParamSpec("stiffness", "engine", "stiffness", "Stiffness (k)", 1000.0, 100000.0, 20000.0, "per s\u00b2", "log",
+              help="The spring constant. Stiff blobs wobble faster, and take harder hits before they break"),
+    ParamSpec("spring_damping", "engine", "spring_damping", "Damping", 0.0, 0.5, 0.1,
+              help="How fast a blob stops wobbling"),
+    ParamSpec("spring_reach", "engine", "spring_reach", "Max distance", 1.1, 2.0, 1.5, "x spacing",
+              help="Beyond this a spring lets go. It holds again if the two come back. The diagonals of a square lattice are "
+                   "longer, and let go that much later"),
+    ParamSpec("stickiness", "engine", "stickiness", "Stickiness", 0.0, 3.0, 1.5,
+              help="How strongly blobs cling when they touch. 0: they bounce"),
+    ParamSpec("spacing", "engine", "spacing", "Spacing", 5.0, 50.0, 12.0, "units", "log",
+              help="The distance between neighbours in a blob"),
     ParamSpec("epsilon", "engine", "epsilon", "Bond strength", 1.0, 5000.0, 1000.0, scale="log",
               help="Epsilon of Lennard-Jones: how strongly neighbours hold on to each other"),
     ParamSpec("sigma", "engine", "sigma", "Atom size", 5.0, 200.0, 40.0, "units",
@@ -99,6 +117,10 @@ PARAMS: Mapping[str, ParamSpec] = _table(
               help="The same acceleration everywhere"),
     ParamSpec("uniform_gravity_angle", "engine", "uniform_gravity_angle", "Field angle", 0.0, 360.0, 270.0, "deg",
               help="Where the uniform field points: 0 is right, 90 is up"),
+    ParamSpec("box_size", "engine", "box_size", "Box size", 500.0, 8192.0, 4096.0, "units", "log", top_text="Whole world",
+              help="The walls glide in and gather what is outside. Forces reach through them"),
+    ParamSpec("wall_bounce", "engine", "wall_bounce", "Bounce", 0.0, 1.0, 1.0,
+              help="1: particles keep their speed. 0: they stay at the wall"),
     ParamSpec("time_scale", "controls", "time_scale", "Time scale", 0.01, 10.0, 1.0, "x", "log",
               help="How fast the simulation runs. Larger steps are less exact"),
     # ---- the brush
@@ -123,4 +145,6 @@ PARAMS: Mapping[str, ParamSpec] = _table(
               help="Brighter or darker: at +1, half as many particles look the same"),
     ParamSpec("contrast", "view", "contrast", "Contrast", 0.4, 2.5, 1.0, scale="log",
               help="Above 1, only dense places are bright; below 1, thin ones are, too"),
+    ParamSpec("dot_size", "view", "dot_size", "Dot size", AUTOMATIC_DOT, 12.0, AUTOMATIC_DOT, "px", "log", low_text="Automatic",
+              help="How wide a particle is on the screen; it grows when you zoom in. Automatic: smaller with more particles"),
 )

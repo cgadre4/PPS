@@ -7,7 +7,7 @@ from particle_mesh.physics import spawner
 from particle_mesh.physics.emitters import SHAPES, Shape, Stream
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.orbits import StrokeOrbits
-from particle_mesh.physics.outcome import OUTSIDE, Outcome, full
+from particle_mesh.physics.outcome import Outcome, full, outside
 
 # A click adds one disk. Only when the button has been held for this many seconds, or the brush has moved by this part of
 # its radius, does it begin to spray
@@ -28,8 +28,8 @@ def pour(engine: SimulationEngine, stream: Stream, mouth: tuple[float, float], s
     if len(pos) == 0:
         return Outcome(0, 0)
     reach = stream.radius + 1.5 * stream.speed * seconds
-    if not engine.particles.reaches_mesh(*mouth, reach):
-        return Outcome(len(pos), 0, OUTSIDE)
+    if not engine.particles.reaches_inside(*mouth, reach):
+        return Outcome(len(pos), 0, outside(engine.particles.box))
     asked = len(pos)
     room = engine.editor.free_slots(asked)
     if room == 0:
@@ -44,8 +44,8 @@ class Stroke:
     """
     One press of the paint button: begin(), then spray() in every frame, then end(). Coordinates and radius are in world
     units; the radius may change on the way.
-    With a crowded potential (Lennard-Jones) there is nothing to spray: the brush adds the places of a crystal that it
-    covers for the first time, however many particles were asked for.
+    With a potential on a lattice there is nothing to spray: the brush adds the places of a crystal (Lennard-Jones) or of one new
+    body (springs) that it covers for the first time, however many particles were asked for. That body stands still until the end.
     """
 
     def __init__(self, engine: SimulationEngine, radius: float, count_per_disk: int, vel_mult: float = 0.0,
@@ -62,7 +62,7 @@ class Stroke:
         self.rate = rate
         self.shape, self.angle, self.drift = shape, angle, drift
         self._orbits = StrokeOrbits(engine.particles, vel_mult, drift)
-        self._lattice = None            # for a crowded potential: which places have been offered
+        self._lattice = None            # for a potential on a lattice: which places have been offered
         self._at = (0.0, 0.0)           # where the brush was last
         self._held = 0.0                # seconds since begin()
         self._moved = 0.0               # way since then
@@ -92,14 +92,15 @@ class Stroke:
 
     def end(self) -> None:
         """The button is up. The particles go their own way from now on."""
+        self.engine.near.still = 0
         self.engine.orbits.end_stroke(self._orbits)
 
     def _add(self, count, x, y):
         """`count` particles, or the crystal's places, along the way to (x, y)."""
-        engine, reaches = self.engine, self.engine.particles.reaches_mesh
+        engine, reaches = self.engine, self.engine.particles.reaches_inside
         if not (reaches(x, y, self.radius) or reaches(*self._at, self.radius)):
-            return Outcome(count, 0, OUTSIDE if count else "")
-        if engine.potential.crowded:
+            return Outcome(count, 0, outside(engine.particles.box) if count else "")
+        if engine.potential.lattice:
             return self._add_places(x, y)
         if count == 0:
             return Outcome(0, 0)
@@ -108,7 +109,7 @@ class Stroke:
             return Outcome(count, 0, full(engine.num_active, engine.capacity()))
         centres = spawner.along(self._at, (x, y), room, engine.device)
         pos = centres + self._stamp(room)
-        # What would lie outside the mesh is not wanted. Only looked for if the brush reaches over an edge
+        # What would lie outside the mesh or the walls is not wanted. Only looked for if the brush reaches over an edge
         contains = engine.particles.contains_disk
         wanted = None
         if not (contains(x, y, self.radius) and contains(*self._at, self.radius)):
@@ -130,6 +131,8 @@ class Stroke:
     def _add_places(self, x, y):
         engine = self.engine
         if self._lattice is None or self._lattice.spacing != engine.editor.crystal_spacing:
-            self._lattice = engine.editor.new_lattice()
+            self._lattice = engine.editor.new_lattice((x, y), self.shape, self.angle)
+            if engine.potential.near:
+                engine.near.still = self._lattice.body
         sites = self._lattice.take(x, y, self.radius, self._at)
         return engine.editor.add_places(self._lattice, sites, self.vel_mult, self.charge, self.drift)

@@ -10,8 +10,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 import torch
 
-from particle_mesh.kernels.interface import SUMS
+from particle_mesh.kernels.interface import CARRY, HELD, LET_GO, SUMS, TAKE, holding
 from particle_mesh.physics import spawner
+from particle_mesh.physics.lattice import Lattice
 from particle_mesh.physics.orbits import StrokeOrbits, turn_with
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.potentials import Crowding
@@ -38,8 +39,8 @@ def _steps(engine: "SimulationEngine") -> Generator[str, None, None]:
     yield from itertools.islice(solver, 2)
     scratch = ParticleStore(2, engine.grid, engine.device, engine.kernels)
     # The first stroke of the brush, and the first charges
-    lattice = spawner.Lattice(engine.grid.world_w, engine.grid.world_h, engine.grid.world_w)
-    places, free = spawner.lattice_places(lattice, np.zeros((2, 1), dtype=np.int64), scratch, engine.kernels)
+    lattice = Lattice(engine.grid.world_w, engine.grid.world_h, engine.grid.world_w)
+    places, free, _ = lattice.places(np.zeros((2, 1), dtype=np.int64), scratch, engine.kernels)
     scratch.append_some(places, spawner.thermal_velocities(1, 1.0, engine.device), engine.editor.new_masses(1), free,
                         engine.solver.parks)
     yield "a stroke of the brush"
@@ -52,6 +53,11 @@ def _steps(engine: "SimulationEngine") -> Generator[str, None, None]:
     stroke.add(0, 1, spawner.along((0.0, 0.0), (1.0, 1.0), 1, engine.device))
     stroke.apply(turn, 1.0)
     yield "the orbits of a stroke"
+    for what in (TAKE, CARRY, LET_GO):
+        engine.kernels.hold(scratch, what, 1.0, 1.0, 1.0)
+    with holding(scratch.pos, scratch.vel, HELD):       # the exact solver needs it
+        pass
+    yield "a hand that holds"
     yield from solver
     pixel = ViewWindow(0.0, 0.0, 1.0, 1, 1)
     engine.kernels.splat_view(scratch.pos, 1, pixel)          # N-body frames launch it, too
@@ -63,6 +69,8 @@ def _steps(engine: "SimulationEngine") -> Generator[str, None, None]:
     crowding.update(torch.zeros((), device=engine.device), 1.0)
     crowding.reset()
     yield "crowds"
+    if engine.potential.near:
+        yield from engine.near.warm_up()
     # Here, because both import the engine
     from particle_mesh.physics import measurement, step_guard
     yield from step_guard.warm_up(engine)

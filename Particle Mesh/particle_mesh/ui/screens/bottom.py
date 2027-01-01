@@ -27,6 +27,7 @@ from particle_mesh.ui.tools import CHARGES, Tool
 
 FEWER = 3, 2, 1                 # so many settings of the tool stay in the bar, if it has no room for all: the first that fit
 TRACK, SHORT_TRACK = 96, 60     # of a slider in the bar
+NAMED = "let_go.on",            # choices whose words say too little without what they are about, by the first of them
 OPTIONS = 300                   # width of the card with the others
 CHOSEN = 170                    # width of the button with what the tool is used with
 DETAILS, DETAIL = STATUS, 25       # width of the card with all numbers, height of a row
@@ -164,6 +165,9 @@ class ToolOptions:
             if isinstance(item, str):
                 widgets.append(inline_slider(parts, row, item, track))
             else:
+                if item[0] in NAMED:
+                    about = _about(parts, item)
+                    widgets.append(Text(f"{item[0]}.about", row.take(parts.width(about, "label") + 2), about, "label", T.TEXT_2))
                 widgets += _choice(parts, item, row)
         if not shown:
             widgets.append(line(row, "options.line", 28, 4))
@@ -191,13 +195,18 @@ class ToolOptions:
                 widgets.append(_single(item[0], column.take(34), parts.action(item[0])))
             else:
                 name, choice = column.take(T.CTRL_H + 4).split_left(92)
-                widgets += [Text(f"{item[0]}.name", name, parts.action(item[0]).label.split(":")[0], "label", T.TEXT_2),
+                widgets += [Text(f"{item[0]}.name", name, _about(parts, item), "label", T.TEXT_2),
                             _segments(item, choice.inset(0, 2), parts.options(item))]
         bar, height = self.bar.rect, column.y + 10
         # The card with all numbers may be open, too, where there is room for both
         beside = self._rail.rect.right + GAP + (DETAILS + GAP) * (not self._parts.one_at_a_time)
         panel.place(Rect(max(bar.right - OPTIONS, beside), bar.y - GAP - height, OPTIONS, height))
         return widgets
+
+
+def _about(parts, ids):
+    """What a choice is about: the part that the names of its commands share."""
+    return parts.action(ids[0]).label.split(":")[0]
 
 
 def _single(key, place, action):

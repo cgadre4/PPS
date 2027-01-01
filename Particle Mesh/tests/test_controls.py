@@ -5,14 +5,16 @@ import numpy as np
 import pytest
 import taichi as ti
 
-from fakes import CTRL, LMB, MMB, PANEL, RMB, SCENE, SPACE, FakeEngine, FakeHook, FakeWindow, H, Hands, ToolNotes, W
+from fakes import CTRL, LMB, MMB, PANEL, RMB, SCENE, SHIFT, SPACE, FakeEngine, FakeHook, FakeWindow, H, Hands, ToolNotes, W
 from particle_mesh.physics.outcome import Outcome
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.ui import commands
 from particle_mesh.ui.canvas_layer import KEY_ZOOM_RATE, RING_COLORS, WHEEL_ZOOM_STEP, Gesture
 from particle_mesh.ui.input import COMMAND_KEYS, HELD_KEYS, MAX_KEY_DT, InputReader, KeyEdges
-from particle_mesh.ui.kit.events import KeyPress
-from support import TEST_SETTINGS, WORLD_H, WORLD_W, make_session
+from particle_mesh.ui.kit.events import KeyPress, Wheel
+from particle_mesh.ui.readouts import brush_count
+from particle_mesh.ui.tools import TOOLS
+from support import TEST_SETTINGS, WORLD_H, WORLD_W, depths, make_session
 
 BRUSH = TEST_SETTINGS.param("brush_radius")
 LIMITS = BRUSH.low, BRUSH.high
@@ -111,7 +113,7 @@ def test_quitting_asks_once_if_something_would_be_lost(rig):
         session.quit = False
         commands.run(session, "quit")
         return session.quit
-    session.history.record, session.engine.restart = lambda edit: True, lambda: None
+    session.history.record, session.engine.restart = lambda edit: True, lambda: Outcome(0, 0)
     session.engine.num_active = session.engine.live_count = 10
     assert quits()
     session.record("paint")
@@ -183,14 +185,14 @@ def test_the_reader_counts_from_above():
     """And hands on what was typed, the wheel and that the window has lost the focus."""
     hook, window = FakeHook(), FakeWindow()
     window.cursor, window.held, window.events = (0.25, 0.9), {RMB, SPACE, ti.ui.UP}, ["something"]
-    hook.text, hook.notches, hook.lost_focus = "12", 2.0, True
+    hook.text, hook.wheel, hook.lost_focus = "12", Wheel(2.0, 1.0), True
     ticks = iter((5.0, 5.02, 9.0))
     reader = InputReader(window, W, H, hook, clock=lambda: next(ticks))
     frame = reader.read()
-    assert frame.pointer == (250.0, pytest.approx(50.0), False, True, False, False, False, 2.0, 5.0, True)
+    assert frame.pointer == (250.0, pytest.approx(50.0), False, True, False, False, False, (2.0, 1.0, 0.0), 5.0, True)
     assert frame[1:] == ((), "12", True, False, 1.0 / 120.0, True) and not window.events
     frame = reader.read()
-    assert (frame.text, frame.pointer.wheel, frame.lost_focus) == ("", 0.0, False) and frame.seconds == pytest.approx(0.02)
+    assert (frame.text, frame.pointer.wheel, frame.lost_focus) == ("", Wheel(), False) and frame.seconds == pytest.approx(0.02)
     assert reader.read().seconds == MAX_KEY_DT
 
 
@@ -307,6 +309,72 @@ def test_a_resize_says_how_large_the_brush_is(rig):
     rig.controls.tool = "erase"
     rig.frame(held={CTRL, RMB})
     assert canvas.tag[0] == "100 px"
+
+
+@pytest.mark.parametrize("tool,amount,size", [
+    ("paint", "spawn_density", "brush_radius"), ("throw", "spawn_density", "brush_radius"),
+    ("picture", "spawn_density", "picture_size"), ("attract", "tool_strength", "brush_radius"),
+    ("drag", "tool_strength", "brush_radius"), ("erase", None, "brush_radius"), ("pin", None, "pin_mass"), ("move", None, None)])
+def test_the_wheel_with_a_key_changes_the_tool(rig, tool, amount, size):
+    """By factors, so that a fine wheel goes as far as a coarse one; and the pointer says for a moment what came of it."""
+    session, canvas = rig.session, rig.hands.canvas
+    rig.controls.tool, rig.controls.grab = tool, "drag"
+    rig.frame(cursor=(0.4, 0.5))
+    zoom = rig.camera.zoom
+    for key, param, factor, what in ((CTRL, amount, 1.3, "density"), (SHIFT, size, 1.2, "size")):
+        if param is None:
+            rig.frame({key}, notches=1.0)
+            assert canvas.tag[0] == f"{TOOLS[tool].label} has no {what}"
+            continue
+        spec = session.settings.param(param)
+        before = session.param(param)
+        rig.frame({key}, notches=-1.0)
+        assert session.param(param) == pytest.approx(before / factor)
+        for _ in range(4):
+            rig.frame({key}, notches=0.25)
+        assert session.param(param) == pytest.approx(before)
+        assert canvas.tag[0].startswith(f"{spec.label} {spec.text(before)}")
+        assert canvas.tag[0].endswith(" particles") == (TOOLS[tool].adds is not None and tool != "picture")
+        for notches, end in ((99.0, spec.high), (-99.0, spec.low)):
+            rig.frame({key}, notches=notches)
+            assert session.param(param) == end
+    assert rig.camera.zoom == zoom and depths(session.history) == (0, 0)
+    rig.clock.t += 1.0
+    rig.frame()
+    assert canvas.tag is None
+
+
+def test_ctrl_goes_before_shift(rig):
+    rig.frame(cursor=(0.4, 0.5))
+    density, radius = rig.controls.spawn_density, rig.controls.radius
+    rig.frame({CTRL, SHIFT}, notches=-2.0)
+    assert rig.controls.spawn_density < density and rig.controls.radius == radius
+
+
+def test_the_wheel_says_why_nothing_changes(rig):
+    rig.frame(cursor=(0.4, 0.5))
+    rig.controls.tool = "drag"                      # which holds: how hard, nobody asks
+    strength = rig.controls.tool_strength
+    rig.frame({CTRL}, notches=1.0)
+    assert rig.controls.tool_strength == strength and rig.hands.canvas.tag[0] == "Grab has no strength now"
+
+
+def test_the_wheel_with_a_key_over_a_card_does_nothing(rig):
+    rig.frame(cursor=PANEL)
+    before = rig.controls.spawn_density, rig.controls.radius, rig.camera.zoom
+    for key in (CTRL, SHIFT):
+        rig.frame({key}, notches=3.0)
+    assert (rig.controls.spawn_density, rig.controls.radius, rig.camera.zoom) == before and rig.hands.canvas.tag is None
+
+
+def test_the_wheel_with_a_key_while_the_view_moves(rig):
+    rig.frame(cursor=(0.4, 0.5))
+    rig.frame({MMB})
+    corner, radius = rig.camera.cam_x, rig.controls.radius
+    rig.frame({MMB, SHIFT}, cursor=(0.5, 0.5), notches=1.0)
+    assert rig.camera.cam_x != corner and rig.controls.radius == pytest.approx(1.2 * radius)
+    assert rig.hands.canvas.ring is None and rig.hands.canvas.tag == (
+        f"Radius {1.2 * radius:g} px, {brush_count(rig.session)}", 0.5 * W, pytest.approx(0.52 * H))
 
 
 def test_z_no_longer_steers_the_view(rig):

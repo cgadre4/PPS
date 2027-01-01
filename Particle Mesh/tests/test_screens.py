@@ -190,6 +190,7 @@ def test_every_row_of_the_tables_can_be_reached(interface):
             ui.session.engine.set_potential(potential)
             ui.session.engine.pressure_model = model
             ui.session.controls.tool = tool
+            ui.session.engine.walls = True
             ui.session.controls.shape = "line" if model == "none" else "disk"      # which can be turned
             ui.inspector.folded.clear()
             for panel in follow(ui):
@@ -201,6 +202,7 @@ def test_every_row_of_the_tables_can_be_reached(interface):
                     values |= {value.key for value in numbers}
         ui.session.controls.tool = "picture"
         follow(ui)
+        ui.session.engine.walls = False
         press(ui, "scene")
         draw(ui)
         offered = [action for widget in ui.ui.floating.overlay.panel.widgets for action in _rows(widget)[0]]
@@ -225,6 +227,19 @@ def test_what_the_solver_can_never_do_is_not_there(interface):
     assert ids and not [id_ for id_ in ids if id_.startswith(("gas.", "physics.")) or id_ in ("arrows", "view_potential")]
     keys = {widget.key for panel in follow(ui) for widget in panel.widgets}
     assert "sound_speed" not in keys and "mesh" not in keys and "solver" in keys
+
+
+def test_the_potential_goes_and_comes_with_the_force(interface):
+    """Springs have none. The switch stayed on its card, or was missing after a start with springs."""
+    ui = interface()
+
+    def there():
+        return any(widget.key == "view" for panel in follow(ui) for widget in panel.widgets)
+    assert there()
+    ui.session.engine.set_potential("springs")
+    assert not there()
+    ui.session.engine.set_potential("gravity")
+    assert there()
 
 
 # ---- where the cards are
@@ -302,9 +317,9 @@ def test_the_settings_do_not_scroll_at_the_start(interface, solver, size):
     draw(ui)
     folded = ui.inspector.folded
     assert ui.inspector.scroll_limit == 0 or (size == (1280, 720) and folded >= {"resolution", "field"})
-    assert not folded or size[1] < 1440
+    assert folded <= {"boundary"} or size[1] < 1440
     if folded and size[1] > 720:                    # and no more of them than had to be
-        ui.inspector.toggle(next(section for section in ("gas", "field", "resolution") if section in folded))
+        ui.inspector.toggle(next(section for section in ("gas", "field", "resolution", "boundary") if section in folded))
         draw(ui)
         assert ui.inspector.scroll_limit > 0
 
@@ -349,7 +364,7 @@ def test_what_a_small_window_leaves_out(interface):
     def keys(ui):
         return {widget.key for panel in follow(ui) for widget in panel.widgets}
     roomy, small, least = (interface(size=size) for size in ((1600, 900), (1280, 720), (1100, 620)))
-    assert roomy.inspector.folded == small.inspector.folded == {"gas", "field", "resolution"}
+    assert roomy.inspector.folded == small.inspector.folded == {"gas", "field", "resolution", "boundary"}
     assert keys(roomy) >= {"clear", "restart", "frames", "speed", "ms"} and small.legend.rect.w < roomy.legend.rect.w
     for ui in small, least:
         assert not keys(ui) & {"clear", "restart", "frames"} and _menu(ui, "more")[:2] == ["clear", "restart"]

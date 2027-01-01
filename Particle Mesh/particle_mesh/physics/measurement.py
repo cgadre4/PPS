@@ -23,7 +23,7 @@ from typing import NamedTuple
 import torch
 
 from particle_mesh.geometry import GridSpec
-from particle_mesh.kernels.interface import ALIVE_MIN, Push
+from particle_mesh.kernels.interface import ALIVE_MIN, Push, held, moving
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.orbits import CHUNK
 from particle_mesh.physics.pm_solver import CIC_DECONV_MAX_GAIN
@@ -155,24 +155,32 @@ def with_torch(engine: SimulationEngine, push: Push, middle: tuple[float, float]
     solver, sums = engine.field, torch.zeros(SQUARES + 1, dtype=torch.float64, device=engine.device)
     for start in range(0, engine.num_active, CHUNK * stride):
         part = slice(start, min(start + CHUNK * stride, engine.num_active), stride)
-        pos, vel, charge = engine.pos[part], engine.vel[part], engine.masses[part].float()
+        pos, charge = engine.pos[part], engine.masses[part].float()
+        vel, free = _motion(engine, part)
         live = (pos[:, 0] >= ALIVE_MIN).float()
         pos = pos - vel * push.dt
         corners = solver.corners(pos)
         force = solver.sample_forces(corners)                   # without the gas, whose energy is not compared
         if push.use_charge:
             force = [a * charge for a in force]
-        kinetic = _add(sums, pos, vel, force, live, push, middle)
+        kinetic = _add(sums, pos, vel, force, live * free, push, middle)
         phi = _phi_at(solver, corners) * (0.5 * solver.phi_unit * solver.strength)
-        held = (phi * charge - own * charge * charge) * live
-        sums[POTENTIAL] += held.sum(dtype=torch.float64)
-        sums[SQUARES] += (kinetic + held).double().square_().sum()
+        potential = (phi * charge - own * charge * charge) * live
+        sums[POTENTIAL] += potential.sum(dtype=torch.float64)
+        sums[SQUARES] += (kinetic + potential).double().square_().sum()
     return sums[MOMENTUM:]
 
 
-def _add(sums, pos, vel, force, live, push, middle):
-    """The motion, with half of the last kick taken back. Returns the kinetic energy of each."""
-    vx, vy = ((vel[:, i] / push.damping - 0.5 * push.dt * (force[i] + push.uniform[i])) * live for i in range(2))
+def _motion(engine, part):
+    """The velocities of some of the particles, and for whom a kick counts: a hand that holds somebody lets none act."""
+    vel, held_from = engine.vel[part], engine.particles.held_from
+    return moving(vel, held_from), ~held(vel, held_from)
+
+
+def _add(sums, pos, vel, force, moves, push, middle):
+    """The motion, with half of the last kick taken back. moves: 0 for who has left the mesh or is held, else 1. Returns the
+    kinetic energy of each."""
+    vx, vy = ((vel[:, i] / push.damping - 0.5 * push.dt * (force[i] + push.uniform[i])) * moves for i in range(2))
     squared = vx * vx + vy * vy
     for i, values in enumerate((vx, vy, (pos[:, 0] - middle[0]) * vy - (pos[:, 1] - middle[1]) * vx, squared.sqrt(),
                                 squared.mul_(0.5))):
@@ -190,7 +198,7 @@ class Measurement:
     def __init__(self, engine: SimulationEngine, dt: float, stride: int):
         """All that has to see the particles as they are now happens here."""
         self.sums = torch.zeros(TYPICAL + 1, dtype=torch.float64, device=engine.device)
-        self.stride, self._motion_too = stride, engine.solver.has_field
+        self.stride, self._motion_too = stride, engine.shows_field
         n = engine.num_active
         self._rest: Iterator[None] = iter(())
         if n == 0:
@@ -199,9 +207,13 @@ class Measurement:
         if self._motion_too:
             self.sums[MOMENTUM:SQUARES + 1] = _mesh_sums(engine, push, stride)
             self._rest = self._after_the_mesh(engine, n - engine.particles.escaped[0])
+        elif engine.potential.near:
+            vel, free = _motion(engine, slice(n))
+            self._rest = self._motion_alone(engine, engine.pos[:n].clone(), vel.clone(), free)
         else:
-            pos, vel = engine.pos[:n] - engine.vel[:n] * dt, engine.vel[:n].clone()
-            self._rest = self._pairs(engine, push, engine.particles.inside(engine.pos[:n]), pos, vel, engine.masses[:n].clone())
+            vel, free = _motion(engine, slice(n))
+            self._rest = self._pairs(engine, push, engine.particles.on_mesh(engine.pos[:n]), free, engine.pos[:n] - vel * dt,
+                                     vel.clone(), engine.masses[:n].clone())
         if engine.potential.crowded:        # what the forces are divided by, exactly: its `value` is rounded and late
             _, held, _ = engine.crowding.save()
             self.sums[POTENTIAL].masked_fill_(held > 1.0, math.nan)         # which stays, whatever is added to it
@@ -213,21 +225,31 @@ class Measurement:
         if n == 0:                          # the scene has been cleared since
             return
         some = slice(0, n, -(-n // SPEED_SAMPLE))
-        self._speeds(engine.vel[some], engine.pos[some, 0] >= ALIVE_MIN)
+        self._speeds(_motion(engine, some)[0], engine.pos[some, 0] >= ALIVE_MIN)
 
-    def _pairs(self, engine, push, live, pos, vel, mass):
+    def _pairs(self, engine, push, live, free, pos, vel, mass):
         potential, params, grid = engine.potential, engine.force_params, engine.grid
         yield
         self.sums[COUNT] = live.sum()
         self._speeds(vel, live)
         yield
         force = engine.solver.solve(pos, mass, potential, params)
-        _add(self.sums, pos, vel, force, live.float(), push, (engine.universe_w / 2.0, engine.universe_h / 2.0))
+        _add(self.sums, pos, vel, force, (live & free).float(), push, (engine.universe_w / 2.0, engine.universe_h / 2.0))
         yield
         table = _pair_table(potential, params, grid.cell_size, _reach(grid), engine.device)
         charge = mass.float() * live * math.sqrt(potential.strength(params, len(pos)))
         yield
         yield from _pair_energy(pos, charge, table, self.stride, self.sums)
+
+    def _motion_alone(self, engine, pos, vel, free):
+        """What springs between neighbours store, and lose, is not added up: then there is no energy to compare."""
+        yield
+        live = engine.particles.on_mesh(pos)
+        self.sums[COUNT] = live.sum()
+        self._speeds(vel, live)
+        _add(self.sums, pos, vel, torch.zeros_like(vel).unbind(1), (live & free).float(), Push(0.0, 1.0),
+             (engine.universe_w / 2.0, engine.universe_h / 2.0))
+        self.sums[POTENTIAL] = math.nan
 
     def _speeds(self, vel, live):
         """The percentiles of the speeds, as they are: half a step does not matter to them."""
@@ -262,7 +284,9 @@ class Measurement:
 def stride_for(engine: SimulationEngine) -> int:
     """Every so many-th particle is enough, so that no frame takes noticeably longer."""
     n = engine.num_active
-    if not engine.solver.has_field:
+    if engine.potential.near:
+        return 1
+    if not engine.shows_field:
         return max(1, math.ceil(n * n / MOST_PAIRS))
     return max(1, math.ceil(n / (SAMPLED_FROM if engine.kernels.fused else SAMPLED_BY_TORCH)))
 
@@ -277,7 +301,7 @@ def measure(engine: SimulationEngine, dt: float, stride: int = 1) -> Totals:
 
 def warm_up(engine: SimulationEngine) -> Iterator[str]:
     """Use everything that a measurement uses, a part per item: torch loads the code of an operation when it is first needed."""
-    if engine.num_active > 0 and (not engine.solver.has_field or engine.field.phi_scaled is not None):
+    if engine.num_active > 0 and (not engine.shows_field or engine.field.phi_scaled is not None):
         measurement, parts = Measurement(engine, 0.0, max(stride_for(engine), engine.num_active)), 0
         yield "energy and momentum"
         while not measurement.advance():

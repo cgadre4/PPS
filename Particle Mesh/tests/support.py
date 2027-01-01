@@ -16,10 +16,11 @@ from types import SimpleNamespace
 
 import torch
 
+from particle_mesh.kernels.interface import SpringLaw
 from particle_mesh.physics import spawner
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.orbits import Disk
-from particle_mesh.physics.outcome import OUTSIDE, Outcome, full
+from particle_mesh.physics.outcome import Outcome, full, outside
 from particle_mesh.physics.registry import POTENTIALS, ForceParams
 from particle_mesh.runtime.device import get_torch_device
 from particle_mesh.settings import PROFILE_ENV, load_settings
@@ -32,6 +33,9 @@ GRID = TEST_SETTINGS.grid
 CS = GRID.cell_size
 WORLD_W, WORLD_H = int(GRID.world_w), int(GRID.world_h)
 VIEW = TEST_SETTINGS.view
+# The forces that every particle feels from every other, through a field or one by one. What tests a law or a field takes these;
+# a force between neighbours only (`near`) has neither.
+FIELD_FORCES = {key: potential for key, potential in POTENTIALS.items() if not potential.near}
 
 
 def forbid_dialogs():
@@ -99,14 +103,14 @@ def add_disk(engine, x, y, radius, count=5000, vel_mult=0.0, charge="+") -> Outc
     Add a disk of particles. vel_mult: for a potential with orbits a multiple of the circular orbit speed, which each
     particle gets in the next step (physics.orbits); for the others of Potential.thermal_speed. charge: one of
     registry.CHARGES, for a potential that uses them.
-    With a crowded potential the disk becomes a piece of crystal, which has as many particles as there is room for,
+    With a potential on a lattice the disk becomes a piece of crystal, which has as many particles as there is room for,
     whatever count is. The brush of the app is a physics.strokes.Stroke.
     """
     count, editor = int(count), engine.editor
-    if not engine.particles.reaches_mesh(x, y, radius):
-        return Outcome(count, 0, OUTSIDE)
-    if engine.potential.crowded:
-        lattice = spawner.Lattice(engine.universe_w, engine.universe_h, editor.crystal_spacing)
+    if not engine.particles.reaches_inside(x, y, radius):
+        return Outcome(count, 0, outside(engine.particles.box))
+    if engine.potential.lattice:
+        lattice = editor.new_lattice((x, y))
         return editor.add_places(lattice, lattice.take(x, y, radius), vel_mult, charge)
     room = editor.free_slots(count)
     start = end = engine.num_active
@@ -154,6 +158,15 @@ def make_session(engine, settings=TEST_SETTINGS, camera=None, renderer=None, pal
                    **{"pictures": Pictures(scan=lambda folder: []), **options})
 
 
+def fullest_row(pos, law):
+    """The most particles in three cells side by side, as kernels.taichi_near looks at them under this SpringLaw."""
+    from particle_mesh.kernels.near import _cell
+    x, y = (pos / _cell(law)[1]).long().unbind(1)
+    wide = int(x.max()) + 3
+    counts = torch.bincount(y * wide + x + 1, minlength=(int(y.max()) + 1) * wide).view(-1, wide)
+    return int((counts[:, :-2] + counts[:, 1:-1] + counts[:, 2:]).max())
+
+
 def choose_force(session, kind):
     """Another force law, without the few frames that building its field takes in the app."""
     session.set_potential(kind)
@@ -184,8 +197,9 @@ def dense_disk(eng, x, y, radius, count):
 
 def force_params(**values):
     """ForceParams with round numbers, all but `values`."""
-    return ForceParams(**{"gravity": 1.0, "coulomb": 1.0, "spring_k": 0.1, "epsilon": 1000.0, "sigma": 40.0,
-                          "softening_length": 1.5, "force_range": math.inf, **values})
+    return ForceParams(**{"gravity": 1.0, "coulomb": 1.0, "epsilon": 1000.0, "sigma": 40.0,
+                          "softening_length": 1.5, "force_range": math.inf,
+                          "springs": SpringLaw(20_000.0, 0.1, 1.5, 1.5, 12.0), **values})
 
 
 def force_law(potential, distance, params):

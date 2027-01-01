@@ -1,6 +1,5 @@
 """Nothing a frame does may wait for the GPU: with overlapped presentation (render.frame_presenter) a single wait costs
 the whole overlap. Work is queued on the GPU, then the call has to return while that work still runs."""
-import dataclasses
 import time
 from types import SimpleNamespace
 
@@ -16,6 +15,7 @@ from particle_mesh.physics.force_tools import FORCE_TOOLS
 from particle_mesh.physics.history import History
 from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.physics.pins import Pin
+from particle_mesh.physics.snapshots import snapshot
 from particle_mesh.physics.step_guard import StepGuard
 from particle_mesh.physics.strokes import Stroke, pour
 from particle_mesh.render import mesh_renderer as MR
@@ -194,7 +194,7 @@ class Scene:
         self.draw()
 
     def draw_without_dots(self):
-        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0)
+        self.view.dot_size = 0.0
         self.draw()
 
     def change_palette_and_draw(self):
@@ -220,7 +220,7 @@ class Scene:
 
     def drag_the_exposure_zoomed_out(self):
         """And one that averages. Without dots, as in a scene of many particles."""
-        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0)
+        self.view.dot_size = 0.0
         if self.camera.zoom == 1.0:
             self.camera.zoom_around_mouse(100.0, 100.0, 0.7)
         self.drag_the_exposure()
@@ -234,7 +234,7 @@ class Scene:
     def _measure_modes(self, *keys):
         """In dots and without: each mode begins a scale of its own, follows it and keeps it. Not more of them at once: a CPU that
         is 1,000 calls ahead of the GPU waits for it, whatever they are."""
-        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0 if self.zoom_in else 2)
+        self.view.dot_size = 0.0 if self.zoom_in else 6.0
         self.zoom_in = not self.zoom_in
         for key in keys:
             self.measure(key)
@@ -251,7 +251,7 @@ class Scene:
 
     def draw_a_crowd_of_charges(self):
         """With means over neighbourhoods, as in a scene of many. Also the frame in which their scale is measured."""
-        self.renderer.settings = dataclasses.replace(self.renderer.settings, point_size=0)
+        self.view.dot_size = 0.0
         if self.eng.potential_type != "coulomb":
             self.eng.set_potential("coulomb")
         self.measure("charge")
@@ -416,6 +416,61 @@ class Scene:
         self.eng.tool_force = FORCE_TOOLS["stir"].make(*self.centre, 300.0, (100.0, 0.0), 1.0, speed)
         self.step()
 
+    def hold(self, ways=(False, True)):
+        """The press, three frames of carrying and the release, first as they were and then at rest."""
+        hand = self.eng.hand
+        for at_rest in ways:
+            hand.take(self.eng, *self.centre, 300.0)
+            for i in range(3):
+                hand.carry(self.eng, self.centre[0] + 20.0 * (i + 1), self.centre[1])
+                self.step()
+            hand.let_go(self.eng, at_rest=at_rest)
+            self.step()
+        self.draw()
+
+    def springs(self):
+        """A blob under a tool, one more on it, and a part that is erased, while the order of all is being looked for."""
+        self.eng.set_potential("springs")
+        self.eng.sorting.interval = 1
+        add_disk(self.eng, self.centre[0] + 900.0 + self.eng.step_count % 50, self.centre[1], 60.0)
+        self.stir()
+        self.erase()
+        self.draw()
+
+    def paint_a_blob(self):
+        """A drag: one body that stands still meanwhile, beside another that is in the way."""
+        self.eng.set_potential("springs")
+        if not hasattr(self, "stroke"):
+            add_disk(self.eng, *self.centre, 100.0)
+        self.spray(60.0)
+        self.draw()
+
+    def hold_springs(self):
+        self.eng.set_potential("springs")
+        self.hold()
+
+    def sort_while_holding(self):
+        """The mark travels with the particles."""
+        self.eng.sorting.interval = 1
+        self.hold((False,))
+
+    def draw_with_walls(self):
+        """They come in, to another place in every frame, and the matter is looked for again and again."""
+        self.eng.walls = True
+        self.eng.set_param("box_size", 3000.0 - self.eng.step_count % 50)
+        for _ in range(3):
+            self.step()
+            self.eng.box._rests = True
+        self.draw()
+
+    def paint_with_walls_and_a_gas(self):
+        """Across a wall, while they move."""
+        self.eng.walls = True
+        self.eng.set_pressure_model("isothermal")
+        self.eng.set_param("box_size", 3000.0 - self.eng.step_count % 50)
+        add_disk(self.eng, *self.eng.particles.bounds[:2], 200.0, count=2000, vel_mult=1.0)
+        self.step()
+
     def paint_over_the_edge(self):
         add_disk(self.eng, 10.0, self.centre[1], 200.0, count=2000, vel_mult=1.0)
         self.step()
@@ -450,7 +505,9 @@ class Scene:
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",
                                     "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge",
                                     "stir", "throw", "pour", "save_the_scene",
-                                    "look_at_pins", "drag_a_mass", "follow_what_is_conserved"])
+                                    "look_at_pins", "drag_a_mass", "follow_what_is_conserved",
+                                    "hold", "sort_while_holding", "springs", "paint_a_blob", "hold_springs",
+                                    "draw_with_walls", "paint_with_walls_and_a_gas"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
 
@@ -480,7 +537,7 @@ def test_another_force_does_not_wait(make_machine_engine, queue_work):
 
     def change(kind):
         if eng.prepare_potential(kind):
-            eng.snapshot()
+            snapshot(eng)
             eng.set_potential(kind)
     for kind in ("coulomb", "gravity"):
         for _ in range(STAGES):

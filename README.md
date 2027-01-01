@@ -26,8 +26,12 @@ With an NVIDIA card, the first start takes about 25 s longer, while the GPU kern
 ## Particle Mesh
 
 Up to 100 million particles (on an RTX 5090) that attract or repel each other: gravity, Lennard-Jones, springs or
-Coulomb charges, with optional gas pressure. There are two solvers: a particle mesh for many particles, and exact
-pairwise forces for up to 25,000. One can change between them while a scene runs. The world has open edges: what leaves it is gone.
+Coulomb charges, with optional gas pressure. Springs join neighbours to soft blobs, which stick or break when they collide.
+There are two solvers: a particle mesh for many particles, and exact pairwise forces for up to 25,000. One can change between
+them while a scene runs. The world has open edges: what leaves it is gone. Or it has walls that throw everything back.
+
+Gravity and the electric force fall with 1/r here. That is their law in two dimensions, where a field spreads over a circle and
+not over a sphere. In space it is 1/r².
 
 | | |
 |---|---|
@@ -46,6 +50,8 @@ pairwise forces for up to 25,000. One can change between them while a scene runs
 | Right button | **Erase**. All particles under the brush, whatever the tool is |
 | Middle drag, Space + left drag | **Pan** |
 | Wheel | **Zoom to the pointer**. Out until the whole world is in view |
+| Ctrl + wheel | **Density, or strength of a tool**. Of what the tool adds, or how hard it pushes. With springs it is their spacing, as long as the world is empty: upwards makes them denser. The pointer says what came of it. It counts at once, also while you paint |
+| Shift + wheel | **Size**. That of the brush or of the picture, or the mass of a pin |
 | Ctrl + left drag, Up/Down | **Smooth zoom**. The drag about where it began, the keys about the pointer |
 | Ctrl + right drag | **Size, or mass of a pin**. The size is that of the brush, or of the picture |
 | Shift + drag a slider | **Fine steps** |
@@ -58,7 +64,7 @@ pairwise forces for up to 25,000. One can change between them while a scene runs
 | 5 | **Attract**. Pulls everything under the brush towards its middle |
 | 6 | **Repel**. Blows everything under the brush away |
 | 7 | **Swirl**. Turns everything under the brush into a whirl, to the left or to the right |
-| 8 | **Grab**. What is under the brush moves with your hand, and keeps that speed when you let go. Or it comes to rest there |
+| 8 | **Grab**. Hold: what is in the circle stops and moves with your hand, while it still pulls on everything else. Let go, and it goes on as it did before, or from rest. Sweep: what is under the brush moves along and keeps that speed. Calm: it comes to rest |
 | 9 | **Throw**. Drag and let go: what the brush adds flies off that way, the faster the longer the drag. Or hold to pour a stream |
 | 0 | **Pin**. Click: a heavy mass that pulls and never moves, up to 16 of them. A click on one removes it, and so does the eraser |
 | Space | **Pause**. Stop the time, or let it go on. You can paint and erase meanwhile |
@@ -69,15 +75,16 @@ pairwise forces for up to 25,000. One can change between them while a scene runs
 | Ctrl+Y, Ctrl+Shift+Z, Y | **Redo**. Bring back what was undone |
 | C | **Clear**. Remove all particles |
 | T | **Restart**. The scene again as it began. The force and all settings stay |
+| W | **Reflecting walls**. A box that throws particles back. Without it, what leaves the world is gone |
 | Ctrl+N | **Scenes**. The gallery: twelve scenes, each with its force and colours, and with how many particles they begin |
 | Ctrl+S | **Save**. The scene with its force, its settings and the view, to the file that it is from. A scene that has none yet asks for a name |
 | Ctrl+Shift+S | **Save as...**. The same, to another file |
 | Ctrl+O | **Open...**. A scene that has been saved. An undo brings the one before back |
 | F12 | **Picture of the scene**. A PNG file of the whole window without the panels, in the folder `Particle Mesh` among your pictures |
 | Shift+F12 | **Picture with the panels**. The same with everything that the window shows |
-| P | **Potential**. The potential of the field as a landscape with contour lines (particle mesh only) |
-| F | **Force arrows**. Where the particles are being pulled, and how hard (particle mesh only) |
-| V | **Next colour mode**. What the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the density with the particle mesh, the speed with the exact solver |
+| P | **Potential**. The potential of the field as a landscape with contour lines (particle mesh only, and not with springs) |
+| F | **Force arrows**. Where the particles are being pulled, and how hard (particle mesh only, and not with springs) |
+| V | **Next colour mode**. What the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the speed with springs and with the exact solver, else the density |
 | E | **Automatic exposure**. The densest places are just below white, and the colours of the potential cover what is on the screen. Off: both stay as they are |
 | Left | **Previous colours**. Another palette |
 | Right | **Next colours**. Another palette |
@@ -105,27 +112,97 @@ clear and restart are there, too.
 A section whose settings are not what `config.json` says has a round arrow after its name: it takes them back. The button with
 the two parts at the upper right edge hides the settings, and M hides everything but the scene.
 
-The size of the interface, the colours, the frame rate cap, the brush, the strength of the tools, the number of particles of a
-scene and the folded sections are the same again at the next start. "Reset all settings" goes back to `config.json`. So does
+The size of the interface, the colours, the frame rate cap, the brush, the strength of the tools, what Grab does, the number of
+particles of a scene and the folded sections are the same again at the next start. "Reset all settings" goes back to `config.json`. So does
 an entry of `config.json` that you edit, for itself. They are kept in `%APPDATA%\ParticleMesh\settings.json`.
 
-A saved scene is one file with every particle, 17 bytes each: a million make 17 MB, a hundred million 1.7 GB. It keeps the
-force and its settings, the pinned masses, the colours and the view, and brings its solver with it. The simulation goes on
-while it is written. A file that comes from elsewhere can do no harm: what makes no sense in it is not used.
+A saved scene is one file with every particle, 17 bytes each: a million make 17 MB, a hundred million 1.7 GB. With springs it is
+25 bytes each. The file keeps the force and its settings, the pinned masses, the colours and the view, and brings its solver with
+it. The simulation goes on while it is written. A file that comes from elsewhere can do no harm: what makes no sense in it is not
+used.
 
 Rest the pointer on anything to read what it does. What does nothing at the moment is grey, and says why.
 
 What the brush paints depends on the force:
 
-- **Gravity, springs:** a disk with a soft edge that turns and holds its size (Spin 1).
+- **Gravity:** a disk with a soft edge that turns and holds its size (Spin 1).
 - **Coulomb:** positive charges, which push each other apart. The bar of the tool switches to negative or
   mixed ones.
 - **Lennard-Jones:** a piece of crystal, about 40 particles with the default brush, wherever there is room. A held brush
   fills every place once.
+- **Springs:** a blob of joined particles at rest, see below.
 
 **Gas** pushes back when it is compressed. Its sound speed is relative to how fast things move in the scene, so the usual
 0.25 does something visible with a hundred thousand particles and with a hundred million. A sound that is too fast for the time step is
 slowed down, and a line under it says so.
+
+### Walls
+
+W, or the section Boundary, puts a square box in the middle of the world. What reaches a wall is thrown back. That suits atoms, which
+melt and fill their box instead of flying away: the scene Melting block begins with it.
+
+- **Box size:** the walls glide in and gather what is outside, slowly for atoms and springs, which need time to make room. A
+  finer line shows where they are going. They go out at once. At the upper end the box is the whole world. Springs are pressed
+  together to half of their area at most: if the box cannot get as small as you have set, a line under the slider says so.
+- **Bounce:** with 1 a particle keeps its speed, with 0 it stays at the wall.
+
+Only the particles meet the walls. Forces reach through them, and a pinned mass may stand outside. Nothing ever comes back in at the
+opposite side.
+
+### Holding particles
+
+Grab (key 8) has three ways, which the bar of the tool shows:
+
+- **Hold** takes the particles that are in the circle when you press, and nobody who comes there later. They stand still and move
+  with your hand, also while the time is paused; with springs they follow only when it goes on. Nothing acts on them meanwhile, but
+  they still pull on the others. Atoms follow slowly, or they would jump into others. Of a blob of springs you can take a part: pull
+  slowly and the rest comes along, pull quickly and the part tears off. **After release** says how they go on: with the speed that they had (Goes on), or from
+  rest (At rest).
+- **Sweep** drags along what is under the brush, and it keeps that speed.
+- **Calm** brings it to rest.
+
+### Springs
+
+With the force Springs, every press of the brush makes one blob: particles on a lattice, each joined to its neighbours by springs.
+It wobbles and bends, and breaks where it is pulled too far. Two blobs push each other away where they touch, and cling a little.
+
+To make two blobs collide:
+
+1. Choose Springs in the section Force, and clear the world (C). Switch on the walls (W) and make the box smaller if you want to
+   keep what flies off.
+2. Paint (key 1). A click lays a blob as large as the brush. Hold and drag for a longer one: it stands still until you let go.
+3. Throw (key 9). Press beside the first blob, drag towards it and let go. The longer the drag, the faster the second one flies.
+
+With the usual settings, blobs stuck together after a drag over a third of the brush's radius. A drag over one radius made one lump
+of two hexagonal blobs, and one over three radii broke them into pieces. The scene Spring blobs begins with such a collision.
+
+Disk, ring, block and line all make blobs, and so does a picture. Places that are already taken stay empty. The settings are in the
+section Force:
+
+- **Lattice:** Hexagonal gives each particle six neighbours. Square gives it four, and four more across the corners, which keep the
+  square in shape. It counts for the next blobs.
+- **Stiffness (k):** stiff blobs wobble faster, and take harder hits before they break.
+- **Damping:** how fast a blob stops wobbling.
+- **Max distance:** how long a spring can get before it lets go, in spacings. With less, blobs break sooner. It holds again if the
+  two particles come back. The diagonals of a square are longer from the start, and let go that much later.
+- **Stickiness:** how strongly blobs cling when they touch. With 0 they bounce.
+- **Spacing:** the distance between neighbours, and so how dense a blob is. It can only be changed while the world is empty.
+
+Stiff, damped or sticky springs need short time steps, and so do fast blobs. Then the time may not run as fast as you have set, and
+a line under the force says so.
+
+Springs are the same with both solvers. There can be up to 1,000,000 particles on the desktop, 100,000 on the laptop, and 25,000
+with exact forces. There is no gas with springs, no pinned mass and no potential to look at.
+
+If you choose Springs in another scene, all of it becomes one blob at rest. So does a scene that was saved with the former springs,
+which joined every particle to every other one: its particles are laid anew on a lattice. If there are too many for the springs,
+the spacing grows until they fit.
+
+### Dot size
+
+A particle is a dot with a sharp rim. In the section Appearance, **Dot size** says how wide it is, from 1.3 to 12 pixels of the
+screen. It grows when you zoom in. At the left end it is Automatic: smaller with more particles, and while you paint it changes
+little by little. Atoms and springs are drawn larger there, by their Atom size and their Spacing. The dot size is saved with a scene.
 
 ### Resolution
 
@@ -168,13 +245,13 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 | `display.UI_COMPOSITOR` | `"auto"` lets the window draw the buttons over the picture; `"torch"` puts them together before, which takes about 1 ms longer at 4K |
 | `display.GLASS` | whether the picture shows through the cards, blurred. `"auto"`: on NVIDIA cards with the particle mesh |
 | `display.HOLD_UPLOAD_HEAP` | `"auto"` fills about 200 MB of GPU memory that slow down the picture's upload otherwise, which about halves the frame time at 4K with a few million particles. Only on NVIDIA cards under Windows without Resizable BAR. Other programs cannot use that memory meanwhile; `false` turns it off |
-| `display.POINT_SIZE` | radius of the smallest dot for a particle, in screen pixels. `"auto"`: 2 with up to 224,000 particles, less with more, single pixels from about 1.6 million on. Lennard-Jones atoms are larger |
 | `simulation.initial_particles`, `MAX_PARTICLES` | particles at the start, and at most |
 | `simulation.START_SCENE` | what the program begins with: `"two_disks"` (two galaxies that fall past each other), `"rectangle"` (evenly filled), `"spiral"`, `"collapse"`, `"ring"`, `"star_cloud"`, `"charges"`, `"plasma"`, `"crystal"`, `"melt"`, `"springs"` or, only with the particle mesh, `"rain"` |
+| `simulation.SPRINGS_MAX_PARTICLES` | particles at most with springs |
 | `simulation.SOLVER` | what the program starts with: `"pm"` (particle mesh) or `"nbody"` (exact, at most `NBODY_MAX_PARTICLES`; starts with `NBODY_INITIAL_PARTICLES`) |
 | `simulation.UNDO_MEMORY_MB` | GPU memory that undo may use; 100 million particles need 1700 per level. `0`: no undo |
 | `simulation.PHYSICS_CELL_MULTIPLIER`, `RENDER_CELL_MULTIPLIER` | the resolution at the start, see above |
-| `sliders` | `[lowest, highest, start value]` of every slider |
+| `sliders` | `[lowest, highest, start value]` of every slider. At the lowest value of `dot_size` the program chooses how wide the dot of a particle is: 4.8 pixels in a scene of few, less with more particles, single pixels from about 1.6 million on. Atoms and springs are then drawn larger, by their size or spacing |
 | `nbody_sliders` | other start values with the exact solver: its few particles need stronger forces to move as fast |
 
 ### More

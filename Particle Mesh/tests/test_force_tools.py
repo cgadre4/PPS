@@ -11,6 +11,7 @@ from particle_mesh.kernels.interface import apply_tool as apply
 from particle_mesh.kernels.interface import tool_weight as weight
 from particle_mesh.physics import force_tools
 from particle_mesh.physics.force_tools import FORCE_TOOLS
+from particle_mesh.physics.snapshots import restore, snapshot
 from particle_mesh.ui.kit.icons import ICONS
 from support import DEVICE
 
@@ -173,11 +174,11 @@ def test_the_engine_holds_it_until_it_is_let_go(make_engine, solver, backend):
     engine.set_param("gravity", engine.settings.param("gravity").low)
     engine.step(DT)
     engine.settle()
-    n, start = engine.num_active, engine.snapshot()
+    n, start = engine.num_active, snapshot(engine)
     centre = engine.pos[:n].mean(dim=0).tolist()
 
     def after(force):
-        engine.restore(start)
+        restore(engine, start)
         engine.tool_force = force
         engine.step(DT)
         engine.tool_force = NO_FORCE

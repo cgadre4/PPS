@@ -118,8 +118,6 @@ class Settings:
     arrow_length_scale: float = option(1.0, "display", "arrow_length_scale", low=0)
     arrow_head_size: float = option(0.35, "display", "arrow_head_size", low=0)      # of the shaft
     arrow_head_angle: float = option(0.5, "display", "arrow_head_angle")            # radians
-    # The radius of the smallest dot that stands for a particle, in screen pixels (render.footprint). 0: a single pixel
-    point_size: float | str = option("auto", "display", "POINT_SIZE", low=0, high=10, cast=lower, words=("auto",))
     overlap_frames: bool | str = option("auto", "display", "OVERLAP_FRAMES", choices=("auto", True, False), cast=lower)
     indexed_image: bool | str = option("auto", "display", "INDEXED_IMAGE", choices=("auto", True, False), cast=lower)
     ui_compositor: str = option("auto", "display", "UI_COMPOSITOR", choices=("auto", "shader", "torch"), cast=lower)
@@ -129,6 +127,7 @@ class Settings:
     solver: str = option("pm", "simulation", "SOLVER", choices=SOLVERS, cast=lower)
     max_particles: int = option(4000000, "simulation", "MAX_PARTICLES", low=1)
     nbody_max_particles: int = option(25000, "simulation", "NBODY_MAX_PARTICLES", low=1)
+    springs_max_particles: int = option(100000, "simulation", "SPRINGS_MAX_PARTICLES", low=1)       # with either solver
     initial_particles: int = option(1000000, "simulation", "initial_particles", low=0)
     nbody_initial_particles: int = option(8000, "simulation", "NBODY_INITIAL_PARTICLES", low=0)     # at most as many as fit
     start_scene: str = option("two_disks", "simulation", "START_SCENE", choices=SCENE_KEYS, cast=lower)
@@ -145,7 +144,7 @@ class Settings:
     nbody_kernel: str = option("auto", "simulation", "NBODY_KERNEL", choices=("auto", "torch", "taichi"), cast=lower)
     fft_kernel: str = option("auto", "simulation", "FFT_KERNEL", choices=("auto", "torch", "taichi"), cast=lower)
     sort_interval: int = option(50, "simulation", "SORT_INTERVAL", low=0)           # steps; 0: never
-    # Of an isothermal gas of 50 million particles and more (particles.SORT_GAS_FROM), if that is less; 0: no other
+    # Of an isothermal gas of 50 million particles and more (sorting.SORT_GAS_FROM), if that is less; 0: no other
     sort_interval_gas: int = option(6, "simulation", "SORT_INTERVAL_GAS", low=0)
     field_interval: int = option(1, "simulation", "FIELD_INTERVAL", low=1)          # steps
     cic_deconvolve: bool = option(True, "simulation", "CIC_DECONVOLVE")
@@ -223,6 +222,11 @@ class Settings:
         return self.nbody_capacity if self.solver == "nbody" else self.max_particles
 
     @property
+    def springs_capacity(self) -> int:
+        """The most particles with springs, whatever the solver."""
+        return min(self.capacity, self.springs_max_particles)
+
+    @property
     def start_count(self) -> int:
         """How many particles there are at the start."""
         return min(self.nbody_initial_particles, self.nbody_capacity) if self.solver == "nbody" else self.initial_particles
@@ -254,6 +258,7 @@ _REMOVED = {("display", "FONT_SIZE"): "delete the line",
             ("simulation", "MIN_LOG_DENSITY"): "a single particle is always visible now",
             ("simulation", "MAX_LOG_DENSITY"): "the exposure is automatic now; the slider exposure adds to it",
             ("simulation", "ZOOM_INTENSITY_SCALE"): "zooming does not change the brightness any more",
+            ("display", "POINT_SIZE"): "use the slider dot_size, which is a diameter in screen pixels",
             ("display", "pixels_per_arrow"): "the distance of the arrows follows from the height of the window now",
             ("display", "arrow_width"): "the width of the arrows follows from the height of the window now",
             ("sliders", "field_min_log"): "the length of the arrows follows what is on the screen now",
@@ -261,6 +266,7 @@ _REMOVED = {("display", "FONT_SIZE"): "delete the line",
             ("sliders", "potential_min_log"): "the colours of the potential follow what is on the screen now",
             ("sliders", "potential_max_log"): "the colours of the potential follow what is on the screen now",
             ("sliders", "time_scale_log"): "use time_scale, which is the factor itself and not its logarithm",
+            ("sliders", "spring_k"): "springs are different now: see stiffness, spring_damping, spring_reach, stickiness",
             ("sliders", "pressure"): "use sound_speed, which is relative to the typical speed of the scene"}
 
 

@@ -57,14 +57,35 @@ def tone(top: float, exposure: float = 0.0, contrast: float = 1.0) -> Tone:
     return Tone(max(top, 1.5), contrast, max(1.0, 1.5 / top))
 
 
-def _light(ramp, curve, u):
+class Edge(NamedTuple):
+    """How the light of a place ends where there is less than one particle: see _rim. As it is here, it falls with the density."""
+    half: float = 0.5               # half of the range of densities in which it ends, in units of `lone`
+    lone: float = 1.0               # the density in the middle of a dot that stands alone
+
+
+SOFT = Edge()
+
+
+def _rim(u, edge):
+    """
+    The part of the light of a single particle that a place with less than that has. A dot is a Gaussian (render.footprint), and
+    with the density as its light it would fade away over several pixels. This ramp is the steeper the smaller edge.half is, and
+    it lies where a dot gives nearly as much light as with that fading. A lone one with a sudden end gives the same at 1/e; 0.4 is
+    a little less, because where rims overlap they gain.
+    """
+    middle = 0.4 + 0.1 * (2.0 * edge.half) ** 3
+    rim = (u / edge.lone - middle).div_(2.0 * edge.half).add_(0.5).clamp_(0.0, 1.0).mul_(edge.lone)
+    return torch.where(u < edge.lone, rim, u.clamp(max=1.0))
+
+
+def _light(ramp, curve, u, edge=SOFT):
     """(..., 3) linear light of densities u. ramp: linear."""
     place = torch.log(u.clamp(min=1.0)).div_(math.log(curve.top)).clamp_(max=1.0).pow_(curve.contrast)
     place = place.mul_(1.0 - curve.first).add_(curve.first).mul_(len(ramp) - 1)
     lower = place.long().clamp_(max=len(ramp) - 2)
     part = (place - lower)[..., None]
     light = ramp[lower] * (1.0 - part) + ramp[lower + 1] * part
-    return light.mul_(u.clamp(max=1.0)[..., None]).mul_(curve.gain)
+    return light.mul_(_rim(u, edge)[..., None]).mul_(curve.gain)
 
 
 def floor(share: float, typical: float, zoom: float = 1.0) -> float:
@@ -132,12 +153,12 @@ def _density_scale(top):
     return low, (DENSITY_ENTRIES - 1) / (math.log2(top + SMALLEST) - low)
 
 
-def density_table(color_map: torch.Tensor, curve: Tone) -> torch.Tensor:
+def density_table(color_map: torch.Tensor, curve: Tone, edge: Edge = SOFT) -> torch.Tensor:
     """The packed colours of densities, for color_densities."""
     low, factor = _density_scale(curve.top)
     u = torch.arange(DENSITY_ENTRIES, device=color_map.device, dtype=torch.float32)
     u = u.div_(factor).add_(low).exp2_().sub_(SMALLEST).clamp_(min=0.0)
-    return pack(to_srgb(_light(to_linear(color_map / 255.0), curve, u)) * 255.0)
+    return pack(to_srgb(_light(to_linear(color_map / 255.0), curve, u, edge)) * 255.0)
 
 
 def color_densities(u: torch.Tensor, table: torch.Tensor, top: float, few: Compact | None = None) -> Indexed:

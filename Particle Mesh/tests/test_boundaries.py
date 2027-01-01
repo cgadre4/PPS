@@ -1,4 +1,4 @@
-"""Open boundary (deletion + isolated, zero-padded square FFT), the only boundary, and the shared PM / N-body force
+"""Open boundary (deletion + isolated, zero-padded square FFT), which is the default, and the shared PM / N-body force
 law."""
 import math
 
@@ -23,7 +23,6 @@ def _pair_accel(make_engine, solver, potential, x0, x1, force_range=8192.0, **pa
     eng = make_engine(2, solver)
     eng.potential_type = potential
     eng.G = eng.coulomb = params.get('G', 1.0)
-    eng.spring_k = params.get('spring_k', 0.1)
     eng.epsilon = params.get('epsilon', 1000.0)
     eng.sigma = params.get('sigma', 40.0)
     eng.gravity_range = force_range
@@ -124,8 +123,6 @@ def test_pressure_smoothing_does_not_wrap(make_engine):
     ("gravity", 1500 * CS, 8192.0, 0.05),
     ("gravity", 200 * CS, 300.0, 0.05),       # screened: same exp(-r/range) form in both solvers
     ("coulomb", 20 * CS, 8192.0, 0.05),
-    ("harmonic", 300 * CS, 8192.0, 0.05),
-    ("harmonic", 300 * CS, 100.0, 0.05),      # beyond 2 x range: still attractive
     ("lennard_jones", 0.75 * LJ_SIGMA, 8192.0, 0.6),   # inside sigma: repulsive core (steep: CIC smooths it, ~1.4x)
     ("lennard_jones", 1.5 * LJ_SIGMA, 8192.0, 0.25),   # beyond the minimum: attractive tail
 ])
@@ -137,8 +134,6 @@ def test_open_pm_matches_nbody_force_law(make_engine, potential, sep, force_rang
     a_nb = _pair_accel(make_engine, "nbody", potential, x0, x1, force_range, **params)
     expected = force_law(potential, x1 - x0, force_params(
         force_range=force_range if force_range < 8192.0 else math.inf, **params))
-    if potential == 'harmonic':
-        expected *= 0.5                                            # mean-field 1/N with N = 2
     assert a_nb == pytest.approx(expected, rel=1e-3)
     assert math.copysign(1, a_pm) == math.copysign(1, expected)
     assert a_pm == pytest.approx(expected, rel=rel)
@@ -159,12 +154,6 @@ def test_lennard_jones_core_repels_in_nbody(make_engine):
     cx = WORLD_W / 2.0
     assert _pair_accel(make_engine, 'nbody', 'lennard_jones', cx - 15.0, cx + 15.0) < 0
     assert _pair_accel(make_engine, 'nbody', 'lennard_jones', cx - 30.0, cx + 30.0) > 0
-
-
-def test_harmonic_springs_stay_attractive(make_engine):
-    """The PM spring potential was screened instead of the force, so springs pushed apart beyond 2 x range."""
-    cx = WORLD_W / 2.0 + CS / 2
-    assert _pair_accel(make_engine, 'pm', 'harmonic', cx - 300.0, cx + 300.0, 100.0) > 0
 
 
 def test_isolated_kernel_is_square(make_engine):

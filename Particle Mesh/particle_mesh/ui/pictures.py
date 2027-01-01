@@ -131,7 +131,8 @@ class Pictures:
     def _begin(self, engine, record, notices):
         name = self._placed.name
         if len(self._points) == 0:
-            notices.say(f"{name}: no particles. It is too dark, or beside the mesh", "warning")
+            place = "outside the box" if engine.particles.box else "beside the mesh"
+            notices.say(f"{name}: no particles. It is too dark, or {place}", "warning")
         elif not engine.editor.free_slots(1):          # nothing comes of it, so there is nothing to undo
             notices.say(f"{name}: {full(engine.num_active, engine.capacity())}", "warning")
         else:
@@ -162,7 +163,8 @@ class Pictures:
             notices.say(f"{name}: {format_number(self._added)} of {format_number(len(points))} particles, thinned out to fit",
                         "warning")
         elif self._added == len(points):
-            notices.say(f"{name}: {format_number(len(points))} {'places of a crystal' if lattice else 'particles'}")
+            what = "particles, joined by springs" if engine.potential.near else "places of a crystal" if lattice else "particles"
+            notices.say(f"{name}: {format_number(len(points))} {what}")
         else:
             return
         self.drop()

@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 KIND, PATTERNS = "Scenes", ("*" + state_io.SUFFIX,)
 ROW = 17                        # bytes of a particle in a file
-PIECE = (16 << 20) // ROW       # particles that come to the host in one frame
+PIECE = (16 << 20) // ROW       # particles that come to the host in one frame. Fewer if they have ties as well
 SAY_SIZE = 20_000_000           # from so many particles on the user is told how large the file will be
 SPARE = 1.2                     # so much more than the file needs has to be free
 PATIENCE = 0.5                  # seconds after which the user is told what goes on
@@ -61,9 +61,10 @@ class _Save(NamedTuple):
 class _Gathered:
     """The particles of a save on the host. Only the thread writes to it."""
 
-    def __init__(self, count: int, world: tuple[float, float]):
+    def __init__(self, count: int, world: tuple[float, float], tied: bool = False):
+        pair = count, 2
         self.arrays = tuple(_mapped(shape, dtype) for shape, dtype in
-                            (((count, 2), np.float32), ((count, 2), np.float32), ((count,), np.int8)))
+                            ((pair, np.float32), (pair, np.float32), ((count,), np.int8), (pair, np.int32))[:3 + tied])
         self.count = self.seen = 0          # of the particles so far: those that are on the mesh, and all
         self._world = np.array(world, np.float32)
 
@@ -127,14 +128,15 @@ class _Pieces:
         return True
 
     def _begin(self, buffer):
-        rows, stream = min(PIECE, self.count - self.begun), copy_stream(self._device)
+        arrays, stream = self._save.copy.arrays, copy_stream(self._device)
+        rows = min(PIECE * ROW // sum(t[:1].nbytes for t in arrays), self.count - self.begun)
         part = slice(self.begun, self.begun + rows)
         self.begun += rows
         with torch.cuda.stream(stream) if stream is not None else contextlib.nullcontext():
             if stream is not None:
                 stream.wait_event(self._ready)
             start = 0
-            for tensor in self._save.copy[:3]:
+            for tensor in arrays:
                 data = tensor[part].contiguous().view(torch.uint8).view(-1)
                 buffer[start:start + len(data)].copy_(data, non_blocking=buffer.is_pinned())
                 start += len(data)
@@ -177,7 +179,7 @@ class Store:
         """Save the scene as it is in the first frame in which every particle has its speed. None: the user says where."""
         if self._is_free(session):
             name = os.path.basename(self.path or "") or "Scene" + state_io.SUFFIX
-            bytes_needed = ROW * session.engine.num_active
+            bytes_needed = session.engine.particles.nbytes
             self._begins(f"Saving {os.path.basename(path)}" if path else ASKS)
             self._start(lambda: self._prepare(path, name, bytes_needed), self._prepared)
 
@@ -303,6 +305,8 @@ class Store:
         engine = session.engine
         if engine.orbits.due:
             return
+        if engine.hand.holds(engine):
+            session.end_drag()                              # what it holds keeps its speed where no file looks for it
         self._next, count = None, engine.num_active
         if count >= SAY_SIZE:
             self._say(session, f"{self._what}: {format_number(ROW * count, 2)}B. {format_number(free, 2)}B are free there",
@@ -312,10 +316,10 @@ class Store:
             copy, wait = engine.particles.save(), False
         except torch.OutOfMemoryError:                      # no room for another: this frame lasts until it is on the host
             particles = engine.particles
-            copy, wait = SavedParticles(*(t[:count] for t in (particles.pos, particles.vel, particles.masses)),
-                                        particles.escaped, 0), True
+            pos, vel, masses, *ties = (t[:count] for t in particles.arrays)
+            copy, wait = SavedParticles(pos, vel, masses, particles.escaped, 0, *ties), True
         try:
-            save, gathered = _Save(path, self.file, state, copy, crowding), _Gathered(count, state.world)
+            save, gathered = _Save(path, self.file, state, copy, crowding), _Gathered(count, state.world, copy.ties is not None)
         except (MemoryError, OSError):
             self._fails(session, "Not saved: there is not enough memory for a copy of the scene")
             return
@@ -344,9 +348,10 @@ class Store:
         if gathered.seen != len(save.copy.pos):             # what has gone wrong with a piece has been said nowhere
             raise StateError("Not saved: the particles could not be copied")
         tile, held, _ = save.crowding
-        pos, vel, masses = (array[:gathered.count] for array in gathered.arrays)
+        pos, vel, masses, *ties = (array[:gathered.count] for array in gathered.arrays)
         crowding = state_io.crowded(tile, held)
-        state_io.write(save.state._replace(pos=pos, vel=vel, masses=masses, crowding=crowding), save.path)
+        state_io.write(save.state._replace(pos=pos, vel=vel, masses=masses, crowding=crowding, ties=ties[0] if ties else None),
+                       save.path)
         return save.path
 
     def _saved(self, session, file, result, was_edited):
@@ -383,7 +388,7 @@ class Store:
         else:
             path, state = result
             name = os.path.basename(path)
-            if reason := state_io.refusal(state, settings_for(session.settings, state.solver).capacity):
+            if reason := state_io.refusal(state, settings_for(session.settings, state.solver)):
                 self._over(session, f"{name} is not opened. {reason}", "warning", 8.0)
                 return
             self._over(session, f"{self._what}...")             # the next frame says so, and the one after does it

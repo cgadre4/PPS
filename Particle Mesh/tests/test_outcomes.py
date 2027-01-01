@@ -78,10 +78,10 @@ def test_what_does_not_fit_is_nothing_to_undo(app):
 def test_beside_the_mesh(app, solver):
     session, frame = app(solver=solver)
     session.camera.cam_x = 1e6
-    assert frame(LMB) == "Outside the mesh"
+    assert frame(LMB) == "Outside the world"
     session.notices.say("")
     frame()
-    assert frame(RMB) == "Outside the mesh" and depths(session.history) == (0, 0)
+    assert frame(RMB) == "Outside the world" and depths(session.history) == (0, 0)
 
 
 @BOTH

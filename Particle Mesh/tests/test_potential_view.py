@@ -2,14 +2,13 @@
 import pytest
 import torch
 
-from particle_mesh.physics.registry import POTENTIALS
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.render.potential import CONTOURS, LINE_LIGHT, PotentialPicture, _signed_ends
-from particle_mesh.render.viewport import cells_on_mesh
+from particle_mesh.render.viewport import cells_within
 from particle_mesh.view_state import ViewState, ViewWindow
-from support import DEVICE, TEST_SETTINGS
+from support import DEVICE, FIELD_FORCES, TEST_SETTINGS
 from test_exposure import Clock
 from test_tone import brightness, unpack
 
@@ -89,9 +88,9 @@ def test_without_a_potential_it_is_black():
 
 
 def test_which_cells_are_on_the_mesh():
-    assert cells_on_mesh(ViewWindow(10.0, 10.0, 1.0, 50, 40), 100.0, 100.0) == (slice(0, 50), slice(0, 40))
-    assert cells_on_mesh(ViewWindow(-10.0, 80.0, 0.5, 50, 40), 60.0, 100.0) == (slice(5, 35), slice(0, 10))
-    assert cells_on_mesh(ViewWindow(200.0, 0.0, 1.0, 50, 40), 100.0, 100.0) == (slice(0, 0), slice(0, 0))
+    assert cells_within(ViewWindow(10.0, 10.0, 1.0, 50, 40), 0.0, 0.0, 100.0, 100.0) == (slice(0, 50), slice(0, 40))
+    assert cells_within(ViewWindow(-10.0, 80.0, 0.5, 50, 40), 0.0, 0.0, 60.0, 100.0) == (slice(5, 35), slice(0, 10))
+    assert cells_within(ViewWindow(200.0, 0.0, 1.0, 50, 40), 0.0, 0.0, 100.0, 100.0) == (slice(0, 0), slice(0, 0))
 
 
 def _renderer(engine):
@@ -99,7 +98,7 @@ def _renderer(engine):
                                                                          engine.universe_w, engine.universe_h)
 
 
-@pytest.mark.parametrize("potential", POTENTIALS)
+@pytest.mark.parametrize("potential", FIELD_FORCES)
 def test_the_colours_fit_every_potential(make_engine, potential):
     """Less than 5 % is cut off, and at least half of the colours are used, at the start and later: just half of them for
     charges, if all of the picture is on one side of zero."""
@@ -109,7 +108,7 @@ def test_the_colours_fit_every_potential(make_engine, potential):
     renderer, camera = _renderer(engine)
     renderer._potential = PotentialPicture(clock := Clock())
     window = camera.window(TEST_SETTINGS.width // 4, TEST_SETTINGS.height // 4, 4)
-    x, y = cells_on_mesh(window, engine.universe_w, engine.universe_h)
+    x, y = cells_within(window, 0.0, 0.0, engine.universe_w, engine.universe_h)
     corner = round(camera.cam_x / 4.0), round(camera.cam_y / 4.0)           # the mesh has cells of 4 units
     for steps in (1, 60):
         for _ in range(steps):
@@ -135,9 +134,8 @@ def test_beyond_the_mesh_it_is_black(make_engine):
     assert int(image[:100].max()) == 0 and int(image[100:].min()) > 0
 
 
-@pytest.mark.parametrize("potential, signed", [("gravity", False), ("harmonic", False), ("coulomb", True),
-                                               ("lennard_jones", True)])
-def test_which_potentials_have_a_zero_that_means_something(make_engine, monkeypatch, potential, signed):
+@pytest.mark.parametrize("potential", FIELD_FORCES)
+def test_which_potentials_have_a_zero_that_means_something(make_engine, monkeypatch, potential):
     """That of atoms is a little below zero nearly everywhere and far above it where they are. In the colours of wells
     almost all of it was white."""
     engine = make_engine(2000)
@@ -148,6 +146,6 @@ def test_which_potentials_have_a_zero_that_means_something(make_engine, monkeypa
     draw = renderer._potential.draw
     monkeypatch.setattr(renderer._potential, "draw", lambda *args: seen.append(args[2]) or draw(*args))
     light = brightness(renderer._potential_image(engine, camera, COLORS, ViewState()).image())
-    assert seen == [signed]
+    assert seen == [potential in ("coulomb", "lennard_jones")]
     if potential == "lennard_jones":
         assert float((light > 0.8).float().mean()) < 0.2

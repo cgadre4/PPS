@@ -4,8 +4,9 @@ compares them with what they were after the last change that somebody made on pu
 without a wait for the GPU.
 
 Forces that are divided by the crowding, or that a gas, friction or a uniform field add to, have no energy that stays the
-same: then only what is still conserved is compared, and Conservation.text says why. A pinned mass takes up momentum and has
-half of the energy that it shares with the others, and a tool pushes from outside: with them nothing is compared.
+same: then only what is still conserved is compared, and Conservation.text says why. Nor is that of springs measured. A pinned
+mass takes up momentum and has half of the energy that it shares with the others, and a tool pushes from outside: with them
+nothing is compared. Walls take up momentum, and energy, too, if they do not throw everything back as fast as it came.
 """
 import math
 from typing import NamedTuple
@@ -72,7 +73,7 @@ class Conservation:
         self._collect()
         if steps == 1 and self._running is None and self._arriving is None and self._steps >= self._from \
                 and now - self._measured >= INTERVAL and engine.num_active > 0:
-            if not self._prepared and engine.solver.has_field:
+            if not self._prepared and engine.shows_field:
                 own_energy(engine)             # it is kept, and the next frame measures
                 self._prepared = True
                 return
@@ -149,20 +150,26 @@ def _scene_of(engine):
     """Everything that enters the energy but the particles. Not num_active, which a sort lowers when it drops those that
     have left, nor sim_time."""
     return (engine.scene_version, engine.potential_type, engine.force_params, engine.pressure, engine.uniform_acceleration,
-            engine.friction, engine.grid_version, engine.pins.items, engine.tool_force is NO_FORCE)
+            engine.friction, engine.grid_version, engine.pins.items, engine.tool_force is NO_FORCE,
+            engine.hand.holds(engine), engine.box.side, engine.wall_bounce)
 
 
 def _pushed_by(engine):
     """Why nothing is to be compared: "" if it is."""
-    return "pins change it" if engine.pins else "a tool changes it" if engine.tool_force is not NO_FORCE else ""
+    at_work = engine.tool_force is not NO_FORCE or engine.hand.holds(engine)
+    return "pins change it" if engine.pins else "a tool changes it" if at_work else ""
 
 
 def _reasons(engine):
     """Why the energy and why the momentum need not stay the same: "" if they should."""
     friction = ["friction"] * (engine.friction > 0.0)
     uniform = ["uniform field"] * any(engine.uniform_acceleration)
-    gas = ["gas"] * (engine.pressure.active and engine.solver.has_gas)
+    gas = ["gas"] * (engine.pressure.active and engine.has_gas)
+
+    walls = ["walls"] * (engine.box.side > 0.0)
 
     def sentence(those):
-        return f"{' and '.join(those)} change{'s' * (len(those) == 1)} it" if those else ""
-    return sentence(friction + gas + uniform), sentence(friction + uniform)
+        alone = len(those) == 1 and those != ["walls"]
+        return f"{' and '.join(those)} change{'s' * alone} it" if those else ""
+    energy = sentence(friction + gas + uniform + walls * (engine.wall_bounce < 1.0))
+    return "not measured with springs" if engine.potential.near else energy, sentence(friction + uniform + walls)

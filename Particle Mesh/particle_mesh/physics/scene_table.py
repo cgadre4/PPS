@@ -14,8 +14,9 @@ import torch
 from particle_mesh.kernels.interface import ROW_HEIGHT
 from particle_mesh.physics import bound_scenes
 from particle_mesh.physics import scene_builders as builders
+from particle_mesh.physics.lattice import lay
 from particle_mesh.physics.outcome import Outcome, full
-from particle_mesh.physics.registry import CALM_COUNT, FINE_ATOMS, calmer
+from particle_mesh.physics.registry import CALM_COUNT, FINE_ATOMS, POTENTIALS, calmer
 from particle_mesh.physics.scene_builders import Builder, SceneArea
 from particle_mesh.physics.spawner import LJ_DISTANCE
 
@@ -58,6 +59,7 @@ class SceneSpec:
     nbody_count: int | None = 8_000                 # None: not with the exact solver
     suits: Callable[[float], int] | None = None     # instead of counts[0], if that depends on the size of a cell of the mesh
     span: float = 1.0                               # where the particles may be, relative to the start window
+    walls: bool = False                             # whether it begins with walls around it: box.Box
     color_by: str = "auto"                          # a key of render.color_modes.MODES, or "auto"
     palette: str | None = None                      # a name of render.palettes.PALETTES. None: the user's
     # Whether velocities and masses have nothing to do with the positions, within each disk or, if there are none, in the
@@ -94,6 +96,10 @@ def _atoms_for(cell):
 CRYSTAL_AREA = CRYSTAL * (40.0 * LJ_DISTANCE) ** 2 * ROW_HEIGHT
 
 
+# The blobs of springs: particles, and what they are like
+BLOBS = 12_000
+BLOB_SPRINGS = {"stiffness": 20_000.0, "spacing": 12.0}
+
 SCENES: Mapping[str, SceneSpec] = MappingProxyType({spec.key: spec for spec in (
     SceneSpec("two_disks", "Two galaxies", "Two turning galaxies fall past each other and tear out long tails", "galaxies",
               builders.two_disks, shuffled=True, takes=builders.two_disks_extent),
@@ -118,11 +124,12 @@ SCENES: Mapping[str, SceneSpec] = MappingProxyType({spec.key: spec for spec in (
               takes=lambda width, height, world: bound_scenes.crystal_extent(CRYSTAL_AREA)),
     SceneSpec("melt", "Melting block", "One end of a crystal is hot and boils away. A coarse mesh heats all of it", "repel",
               bound_scenes.melt, potential="lennard_jones", params=_atoms, counts=(CRYSTAL, CRYSTAL),
-              nbody_count=CRYSTAL, suits=_atoms_for, span=2.0, color_by="speed",
+              nbody_count=CRYSTAL, suits=_atoms_for, span=2.0, walls=True, color_by="speed",
               takes=lambda width, height, world: bound_scenes.melt_extent(CRYSTAL_AREA)),
-    SceneSpec("springs", "Spring blobs", "Two turning blobs circle each other and fold themselves up", "spring",
-              bound_scenes.springs, potential="harmonic", params=_by_count({"spring_k": 3.0, "gravity_range": 1500.0}),
-              palette="Aurora"),
+    SceneSpec("springs", "Spring blobs", "Soft bodies run into each other: they stick, and pieces fly off", "spring",
+              bound_scenes.springs, potential="springs", params=lambda count, cell: BLOB_SPRINGS, counts=(BLOBS, BLOBS),
+              nbody_count=BLOBS, suits=lambda cell: BLOBS, span=2.0, color_by="speed", palette="Aurora",
+              takes=lambda width, height, world: bound_scenes.springs_extent(BLOBS, BLOB_SPRINGS["spacing"])),
     SceneSpec("rain", "Gas under gravity", "A jet of gas falls on a star and splashes", "throw", builders.rain,
               params=_balanced(builders.STAR_SOUND, 2.0 * GRAVITY, polytropic_gamma=2.0),
               gas="polytropic", counts=(4_000_000, 100_000_000), nbody_count=None, span=2.6,
@@ -149,9 +156,10 @@ def refusal(solver: "Solver", spec: SceneSpec) -> str:
 
 def suggested_count(engine: "SimulationEngine", spec: SceneSpec) -> int:
     """A sensible number of particles."""
+    room = engine.capacity(spec.potential)
     if not engine.solver.has_field:
-        return min(spec.nbody_count or 0, engine.capacity())
-    return min(spec.suits(engine.grid.cell_size) if spec.suits else spec.counts[0], engine.capacity())
+        return min(spec.nbody_count or 0, room)
+    return min(spec.suits(engine.grid.cell_size) if spec.suits else spec.counts[0], room)
 
 
 def count_for(engine: "SimulationEngine", spec: SceneSpec, chosen: int) -> int:
@@ -169,52 +177,70 @@ def scene_for(potential: str, solver: "Solver") -> SceneSpec:
     return next(spec for spec in SCENES.values() if spec.potential == potential and not refusal(solver, spec))
 
 
-def _fitting_count(engine, spec, wanted):
-    return max(0, min(wanted, engine.capacity(), spec.counts[1]))
+def _fitting_count(engine, spec, wanted, force):
+    """force: with which it is to be shown."""
+    return max(0, min(wanted, engine.capacity(force), spec.counts[1]))
 
 
 def set_force(engine: "SimulationEngine", potential: str, gas: str, params: Mapping[str, float]) -> list[str]:
-    """Give an empty engine another force and gas, and every parameter of its own: those of params, and defaults for the
-    others. Returns the keys of those that are beyond their configured range and were set to its end."""
+    """Give an empty engine another force and gas, if it has any then, and every parameter of its own: those of params, and
+    defaults for the others. Returns the keys of those that are beyond their configured range and were set to its end."""
     beyond = []
     for key, spec in engine.settings.params.items():
         if spec.owner == "engine":
             value = params.get(key, spec.default)
             if not math.isclose(engine.set_param(key, value), value, rel_tol=1e-6):
                 beyond.append(key)
-    engine.set_pressure_model(gas)
     if potential != engine.potential_type:
         engine.set_potential(potential)             # makes the kernel for these parameters
     else:
         engine.precompute_kernel()                  # whatever they were before: that kernel may still have been on its way
+    engine.set_pressure_model(gas if engine.has_gas else "none")
     return beyond
 
 
 def fill_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
-    """Replace the particles by those of a scene, and only them. Force, parameters and gas stay as they are: for a restart, for
-    the start of the program with the user's settings, and for the tests, whose base scene is "rectangle"."""
+    """Replace the particles by those of a scene, and only them. Force, parameters, gas and walls stay as they are: for a restart,
+    for the start of the program with the user's settings, and for the tests, whose base scene is "rectangle". With springs a
+    scene of another force becomes one body (lattice.lay)."""
     spec = _spec(choice)
     if reason := refusal(engine.solver, spec):
         return Outcome(choice.count, 0, reason)
-    n = _fitting_count(engine, spec, choice.count)
+    near = POTENTIALS[spec.potential].near
+    laid = engine.potential.near and not near
+    # What becomes one body may have more particles before: each is only asked for the place that it is at
+    n = _fitting_count(engine, spec, choice.count, spec.potential if laid else engine.potential_type)
+    wide = near and engine.potential.near and n > (most := bound_scenes.most_springs(
+        engine.spacing, engine.universe_w, engine.universe_h))
+    if wide:
+        n = most
     engine.clear()
     engine.scene = choice
-    potential, params = engine.potential, engine.force_params
+    potential, params, ties = engine.potential, engine.force_params, engine.particles.ties
     area = SceneArea(engine.universe_w / 2.0, engine.universe_h / 2.0,
                      min(engine.settings.width * spec.span, engine.universe_w),
                      min(engine.settings.height * spec.span, engine.universe_h), engine.universe_w, engine.universe_h,
                      potential, params, potential.strength(params, n), potential.speed_scale(params, n), n,
-                     torch.Generator(engine.device).manual_seed(choice.seed))
+                     torch.Generator(engine.device).manual_seed(choice.seed), None if ties is None or laid else ties[:n],
+                     engine.editor.new_body if ties is not None else lambda: 1)
     disks = spec.build(engine.pos[:n], engine.vel[:n], engine.masses[:n], area)
     engine.num_active = n
+    if laid:
+        lay(engine, engine.pos[:n])
+        disks = []
     if engine.solver.has_field:             # in order from the start, or the first steps would take longer
-        if spec.shuffled:
+        if spec.shuffled and not laid:
             for start, end in [(disk.start, disk.end) for disk in disks] or [(0, n)]:
                 engine.particles.sort_new(start, end)
         else:
             engine.particles.sort()
     engine.orbits.disks.extend(disks)
     engine.sorting.restart(engine.step_count)
+    engine.box.enclose(engine)
+    if laid:
+        return Outcome(engine.num_active, engine.num_active)
+    if wide:
+        return Outcome(choice.count, n, f"With a spacing of {engine.spacing:g} there is only room for {n:,} particles")
     if n < choice.count:
         most = f"{spec.label} has {n:,} particles at most" if n == spec.counts[1] else full(n, engine.capacity())
         return Outcome(choice.count, n, most)
@@ -222,21 +248,22 @@ def fill_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
 
 
 def load_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
-    """Replace everything by a scene: force, parameters, gas, particles; the time starts again. One edit: the caller records it
-    for undo."""
+    """Replace everything by a scene: force, parameters, gas, walls, particles; the time starts again. One edit: the caller
+    records it for undo."""
     spec = _spec(choice)
     if reason := refusal(engine.solver, spec):
         return Outcome(choice.count, 0, reason)
     engine.clear()
+    engine.walls = spec.walls
     set_force(engine, spec.potential, spec.gas, spec.params(
-        _fitting_count(engine, spec, choice.count), engine.grid.cell_size if engine.solver.has_field else None))
+        _fitting_count(engine, spec, choice.count, spec.potential), engine.grid.cell_size if engine.solver.has_field else None))
     return fill_scene(engine, choice)
 
 
 def start_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
-    """What the program begins with: with the configured parameters, unless the scene needs another force or a gas."""
+    """What the program begins with: with the configured parameters, unless the scene needs another force, a gas or walls."""
     spec = _spec(choice)
-    same = spec.potential == engine.potential_type and spec.gas == engine.pressure_model
+    same = (spec.potential, spec.gas, spec.walls) == (engine.potential_type, engine.pressure_model, engine.walls)
     if spec.suits and choice.count > spec.counts[1]:            # the configured number is not one for atoms
         choice = choice._replace(count=suggested_count(engine, spec))
     return (fill_scene if same else load_scene)(engine, choice)

@@ -22,10 +22,10 @@ from particle_mesh.ui.screens.layout import INSPECTOR, PAD, Places
 from particle_mesh.ui.screens.parts import Parts
 from particle_mesh.ui.session import Session
 
-HEAD, SWITCH, DIAL, SIGN = 38, 34, 52, 24        # heights
+HEAD, SWITCH, DIAL, SIGN = 31, 34, 52, 24        # heights
 COLORS = [f"color.{key}" for key in (color_modes.AUTO, *color_modes.MODES)]
 COLOR_COLUMNS = 3
-FOLDED_FIRST = "resolution", "field", "gas"      # in a window that has no room for all of them
+FOLDED_FIRST = "boundary", "resolution", "field", "gas"      # in a window that has no room for all of them
 
 
 def fold_what_does_not_fit(panel: Panel) -> None:
@@ -42,7 +42,7 @@ def inspector(parts: Parts, places: Places) -> Panel:
         """Which widgets there are depends on this."""
         engine = session.engine
         notes = tuple(key for keys in readouts.NOTES.values() for key in keys if parts.readings.text(key))
-        return engine.solver.key, engine.potential_type, engine.pressure_model, notes, frozenset(parts.folded)
+        return engine.solver.key, engine.potential_type, engine.pressure_model, engine.walls, notes, frozenset(parts.folded)
 
     return Panel("inspector", places.inspector, build=lambda panel: _Sections(parts, panel).all(), structure=structure,
                  fit=True, color=parts.color, folded=parts.folded)
@@ -80,9 +80,10 @@ class _Sections:
 
     def all(self) -> list[Widget]:
         self._force()
-        if self.session.engine.solver.has_gas:
+        if self.session.engine.has_gas:
             self._gas()
         self._field()
+        self._boundary()
         self._look()
         self._resolution()
         return self.widgets
@@ -129,7 +130,10 @@ class _Sections:
         kinds = [f"potential.{key}" for key in registry.POTENTIALS]
         if self._header("force", "Force", self._chosen(kinds)):
             self.widgets.append(IconTiles("force.kind", self.place.take(64, gap=9), self.parts.options(kinds)))
-            self._sliders((*self.session.engine.potential.params, *registry.COMMON_PARAMS))
+            if self.session.engine.potential.near:
+                lattices = self.parts.options(f"lattice.{key}" for key in registry.LATTICES)
+                self.widgets.append(Segmented("force.lattice", self.place.take(T.CTRL_H, gap=8), lattices))
+            self._sliders(self.session.engine.potential.all_params)
             self._notes("force")
 
     def _gas(self) -> None:
@@ -148,6 +152,14 @@ class _Sections:
             self.widgets += [Dial("uniform_gravity_angle", dial, self.parts.value("uniform_gravity_angle")),
                              self.parts.slider("uniform_gravity_mag", rest.split_top(T.ROW)[0])]
 
+    def _boundary(self) -> None:
+        engine, size = self.session.engine, self.parts.value("box_size")
+        if self._header("boundary", "Boundary", lambda: f"Reflecting, {size.text(size.get())}" if engine.walls else "Open"):
+            self._switch("walls")
+            if engine.walls:
+                self._sliders(("box_size", "wall_bounce"))
+                self._notes("boundary")
+
     def _look(self) -> None:
         palettes = [f"palette.{palette.name.lower()}" for palette in PALETTES]
         if self._header("look", "Appearance", self._chosen(palettes)):
@@ -158,14 +170,17 @@ class _Sections:
                           columns=COLOR_COLUMNS),
                 Swatches("look.palette", self.place.take(28, gap=11), self.parts.options(palettes),
                          self.session.sight.samples, columns=len(PALETTES))]
-            self._sliders(("exposure", "contrast"))
+            self._sliders(("exposure",))
+            # Side by side: for a row of its own there is no room in a window of 1600 x 900
+            left, right = self.place.take(T.ROW, gap=2).split_left((INSPECTOR - 2 * PAD - PAD) / 2, PAD)
+            self.widgets += [self.parts.slider("contrast", left), self.parts.slider("dot_size", right)]
             self._switch("auto_exposure")
-            if self.session.engine.solver.has_field:
+            if self.session.engine.shows_field:
                 self._switch("arrows")
 
     def _resolution(self) -> None:
         engine = self.session.engine
-        kinds = [("physics", "Physics mesh", "mesh", PHYSICS_MULTIPLIERS)] * engine.solver.has_field
+        kinds = [("physics", "Physics mesh", "mesh", PHYSICS_MULTIPLIERS)] * engine.shows_field
         kinds.append(("render", "Picture", "picture", RENDER_MULTIPLIERS))
         solvers = [f"solver.{key}" for key in COUNTS]
         solver = self._chosen(solvers)
@@ -177,6 +192,9 @@ class _Sections:
                 Text("solver.most", most, self._unless_it_changes("solver", lambda: (
                     f"up to {format_number(engine.capacity())} particles")), "caption", T.TEXT_3, "r"),
                 Segmented("solver.kind", self.place.take(T.CTRL_H, gap=10), self.parts.options(solvers))]
+            if engine.potential.near:
+                self.widgets.append(Text("solver.same", self.place.take(20, gap=6), "Springs are the same with both", "caption",
+                                         T.TEXT_3))
             for kind, title, readout, multipliers in kinds:
                 name, size = self.place.take(20, gap=4).split_left(90)
                 self.widgets += [

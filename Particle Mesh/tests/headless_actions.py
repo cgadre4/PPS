@@ -88,7 +88,7 @@ from particle_mesh.ui.commands import COMMANDS
 from particle_mesh.ui.dialogs import Dialogs
 from particle_mesh.ui.input import GGUI_KEYS, InputReader
 from particle_mesh.ui.keymap import KEYMAP
-from particle_mesh.ui.kit.events import KeyPress
+from particle_mesh.ui.kit.events import KeyPress, Wheel
 from particle_mesh.ui.kit.popovers import TOASTS
 from particle_mesh.ui.kit.tokens import Motion
 from particle_mesh.ui.kit.widgets.buttons import SectionHeader
@@ -97,7 +97,7 @@ from particle_mesh.ui.menus import EDIT_MENU, MORE_MENU, PICTURE_MENU
 from particle_mesh.ui.router import Tap
 from particle_mesh.ui.screens.gallery import count_choices
 from particle_mesh.ui.session import QUIT_SECONDS
-from particle_mesh.ui.tools import CHARGES, TOOLS
+from particle_mesh.ui.tools import CHARGES, TOOLS, amount_of
 from support import NO_WIDGET, forbid_dialogs, lit_fraction, machine_settings
 
 forbid_dialogs()
@@ -203,8 +203,8 @@ LEAVE_WITHIN = 6                    # steps
 COMPARE_EVERY = 50                  # frames between two comparisons of the tiles with the cards, each of which takes a while
 COMPARED = 0                        # the frame of the last one
 BUTTONS = {LMB, RMB, MMB}
-STATS = {"steps": 0, "frames": 0, "presses": 0, "slow_taps": 0, "slides": 0, "compared": 0, "ways_back": 0, "max_active": 0,
-         "min_zoom": CAM.zoom, "max_zoom": CAM.zoom, "seconds_of": {}}
+STATS = {"steps": 0, "step": 0, "frames": 0, "presses": 0, "slow_taps": 0, "slides": 0, "compared": 0, "ways_back": 0,
+         "max_active": 0, "min_zoom": CAM.zoom, "max_zoom": CAM.zoom, "seconds_of": {}}
 T0 = time.perf_counter()
 
 
@@ -280,9 +280,10 @@ def check(label):
         problems.append(f"num_active {n} outside [0, {ENG.capacity()}]")
     if n:
         p = ENG.pos[:n]
-        # Every row is on the mesh, or parked at exactly PARKED until the next sort and counted as such
+        # Every row is on the mesh, or parked at exactly PARKED until the next sort and counted as such. After a step it is within
+        # the walls, if there are any; while the time stands still they may have begun further in than the outermost ones
         parked = (p == PARKED).all(dim=1)
-        inside = ENG.particles.inside(p)
+        inside = (ENG.particles.on_mesh if ENG.step_count == STATS["step"] else ENG.particles.inside)(p)
         finite_pos, finite_vel, at_home, dead, counted = torch.stack([       # one wait for all of them
             torch.isfinite(p).all(), torch.isfinite(ENG.vel[:n]).all(), (inside | parked).all(),
             parked.sum(), ENG.particles.escaped.reshape(())]).tolist()
@@ -291,11 +292,12 @@ def check(label):
         if not finite_vel:
             problems.append("non-finite velocities")
         if not (_all_leave(inside) if not ENG.solver.has_field else at_home):
-            problems.append("particle outside the mesh (open boundary)")
+            problems.append("particle outside the mesh or the walls")
         if dead != counted:
             problems.append(f"{dead} parked particles, but {counted} counted")
         if not n - dead <= ENG.live_count <= n:
             problems.append(f"live_count {ENG.live_count} outside [{n - dead}, {n}]")
+    STATS["step"] = ENG.step_count
     if not all(math.isfinite(v) for v in (CAM.cam_x, CAM.cam_y, CAM.zoom)):
         problems.append("non-finite camera")
     if CAM.zoom < CAM.min_zoom * (1 - 1e-9):
@@ -324,7 +326,7 @@ def step(label, frames=1, held=(), cursor=None, to=None, wheel=0.0, keys=(), tex
     down = [key for key in held if key in GGUI_KEYS and key not in WIN.held]
     HOOK.keys += [*keys, *(KeyPress(GGUI_KEYS[key], CTRL in held, SHIFT in held) for key in down)]
     HOOK.text += text
-    HOOK.notches += wheel
+    HOOK.wheel = Wheel(**{"ctrl" if CTRL in held else "shift" if SHIFT in held else "plain": wheel})
     start = cursor or WIN.cursor
     end = to or start
     for i in range(frames):
@@ -455,7 +457,7 @@ def _reach(name):
         _open(f"unfold {section}", section)
     if tool := _tool_for(name):
         if name == "brush_angle":                       # only for what is not round, which a crystal and a nozzle always are
-            if ENG.potential.crowded:
+            if ENG.potential.lattice and not ENG.potential.near:
                 return None
             press("a shape with an angle", "tool.paint", "shape.line")
             tool = TOOLS["paint"]
@@ -509,6 +511,9 @@ def press(label, *command_ids, frames=1):
         if id_.startswith(("potential.", "color.")):    # the legend follows two frames later, and it moves other things
             _until_the_force_acts(label)
             step(label, 3)
+        elif id_.startswith("scene.") and SESSION.pending.waits:        # that of springs comes some frames later
+            _until_the_force_acts(label)
+            step(label)
     if frames > 1:
         step(label, frames - 1)
 
@@ -649,7 +654,7 @@ def wait_rebuild(label):
     """Frames until the kernel follows the parameters: enough for the one that is being built and the one after it
     (physics.kernel_build)."""
     def current():
-        return not ENG.solver.has_field or ENG.field.kernel_params == ENG.potential.shape(ENG.force_params)
+        return not ENG.shows_field or ENG.field.kernel_params == ENG.potential.shape(ENG.force_params)
     for _ in range(2 * STAGES):
         if current():
             return
@@ -698,7 +703,7 @@ def without_a_hook():
     drag("no hook: pan", {SPACE, LMB}, (0.3, 0.3), (0.7, 0.7))
     press("no hook: a menu", "reset_view")
     HOOK.keys.clear()
-    HOOK.text, HOOK.notches, APP.reader = "", 0.0, reader
+    HOOK.text, HOOK.wheel, APP.reader = "", Wheel(), reader
 
 
 def _rows_of_the_menus():
@@ -738,7 +743,7 @@ def commands_by_widget():
                 expect(command.active(SESSION) == before, f"{id_} did not go back")
             if id_.startswith(("color.", "palette.", "render.")):
                 look(f"with {id_}")
-    first = ["potential.coulomb", "charge.plus", "whirl.left", "grab.drag", "shape.disk", "paint.spray", "throw.once",
+    first = ["potential.coulomb", "charge.plus", "whirl.left", "grab.hold", "shape.disk", "paint.spray", "throw.once",
              "tool.paint", "potential.gravity", "color.auto", "palette.ember", "render.x1",
              *["view_density", "physics.x1", "gas.none"] * PM, "scene.two_disks"]
     press("back to the start", *first, frames=SWITCHING)
@@ -757,16 +762,17 @@ def _type_a_number(label, key):
 def sliders_at_their_ends():
     """Every slider, those of the forces with each potential and each gas model, painting at both ends."""
     own = {key for potential in registry.POTENTIALS.values() for key in potential.params} | GAS_PARAMS
-    pictures = ["exposure", "contrast"]
-    # brush_and_zoom, time_and_strokes, place_pictures, tools_in_hand
-    elsewhere = {"brush_radius", "spawn_rate", "picture_size", "tool_strength", "brush_angle", *pictures}
+    pictures = ["exposure", "contrast", "dot_size"]
+    # brush_and_zoom, time_and_strokes, place_pictures, tools_in_hand, and the walls below
+    elsewhere = {"brush_radius", "spawn_rate", "picture_size", "tool_strength", "brush_angle", "box_size", "wall_bounce",
+                 *pictures}
     shared = [key for key in SETTINGS.params if key not in own | elsewhere]
     typed = {"uniform_gravity_angle"}               # a dial has no number to type into
     for kind, potential in registry.POTENTIALS.items():
         press(f"potential {kind}", f"potential.{kind}", frames=FRAMES)
         paint(f"{kind}: spawn")
         erase(f"{kind}: erase", 1)
-        if PM:                      # with the range that follows the picture, and with one that stays
+        if ENG.shows_field:         # with the range that follows the picture, and with one that stays
             both_views(f"{kind}: views", FRAMES)
             look(f"{kind}: views")
             press(f"{kind}: views, their ranges stay", "auto_exposure", frames=FRAMES)
@@ -778,7 +784,9 @@ def sliders_at_their_ends():
                 paint(f"{kind}: paint {charge}")
             press(f"{kind}: show the charge", "color.charge", frames=FRAMES)
             look(f"{kind}: show the charge")
-        here = [key for key in (*potential.params, *shared) if key != "pin_mass" or TOOLS["pin"].enabled(SESSION)]
+        not_here = {*registry.COMMON_PARAMS} - {*potential.all_params}      # springs have no range and no softening
+        here = [key for key in (*potential.params, *shared)
+                if key not in not_here and (key != "pin_mass" or TOOLS["pin"].enabled(SESSION))]
         for key in here:
             if not ParamValue(SESSION, key).enabled():      # it is grey, and stays where it is
                 before = SESSION.param(key)
@@ -802,11 +810,30 @@ def sliders_at_their_ends():
             value = ParamValue(SESSION, key)
             expect(math.isclose(value.get(), value.default), f"{kind}: {key} is {value.get()} and not its default")
         wait_rebuild(f"{kind}: defaults (rebuilt)")
+        for lattice, end in (("square", "min"), ("hexagonal", "max"), ("hexagonal", "default")) if potential.near else ():
+            press(f"{kind}: {lattice}", "clear", f"lattice.{lattice}")      # the spacing can be changed in an empty world
+            expect(slide(f"{kind}: spacing {end}", spacing=end), f"{kind}: there is no slider for the spacing")
+            spec = ParamValue(SESSION, "spacing").spec
+            expect(ENG.spacing == {"min": spec.low, "max": spec.high}.get(end, ParamValue(SESSION, "spacing").default),
+                   f"{kind}: the spacing is {ENG.spacing} at its {end}")
+            paint(f"{kind}: spacing {end} + spawn", FRAMES)
     # The last one has charges. Without them the colours cannot stand for them
     press("colours of the charge", "color.charge")
     expect(VIEW.color_by == "charge", "the colours do not stand for the charge")
     press("no charges any more", "potential.gravity", frames=FRAMES)
     expect(VIEW.color_by == "auto", "the colours stand for charges that are not there")
+
+    press("walls", "walls", frames=FRAMES)
+    for kind in "lennard_jones", "gravity":
+        press(f"walls: potential {kind}", f"potential.{kind}", frames=FRAMES)
+        for key in "wall_bounce", "box_size":
+            for end in ("min", "max", "default"):
+                expect(slide(f"walls: {key} {end}", FRAMES, **{key: end}), f"there is no slider for {key}")
+                paint(f"walls: {key} {end} + spawn")
+            _type_a_number(f"walls with {kind}", key)
+            slide(f"walls: {key} back", **{key: "default"})
+    press("no walls any more", "walls", frames=FRAMES)
+    expect(not ENG.walls and ENG.box.side == 0.0, "the walls are still there")
 
     for model, row in registry.GAS_MODELS.items() if PM else ():
         press(f"gas {model}", f"gas.{model}", frames=FRAMES)
@@ -946,6 +973,27 @@ def wheel_and_views():
     reset_view()
 
 
+def the_wheel_with_a_key():
+    """Density and size of each tool, at the pointer; over a card neither of them, nor does it scroll."""
+    for key, tool in TOOLS.items():
+        press(f"wheel: {key}", f"tool.{key}")
+        for held, param in ((CTRL, amount_of(SESSION, tool)), (SHIFT, tool.size)):
+            before = param and SESSION.param(param)
+            for notches in (-1, 3):
+                step(f"wheel with {held}: {key}", 2, held={held}, cursor=SCENE, wheel=notches)
+                expect(APP.canvas_layer.tag is not None, f"wheel with {held}: {key}: it says nothing")
+            hidden = param == "tool_strength" and APP.controls.grab == "hold" and key == "drag"
+            hidden = hidden or param == "spacing" and ENG.live_count > 0
+            expect(param is None or hidden or SESSION.param(param) != before, f"wheel with {held}: {key}: {param} stayed")
+            if param is not None and not hidden:
+                SESSION.set_param(param, before)
+    zoom, scroll, density = CAM.zoom, UI.inspector.scroll, SESSION.param("spawn_density")
+    press("wheel: paint", "tool.paint")
+    step("wheel with Ctrl over the panel", 2, held={CTRL}, cursor=panel(), wheel=-3)
+    expect((CAM.zoom, UI.inspector.scroll, SESSION.param("spawn_density")) == (zoom, scroll, density),
+           "wheel with Ctrl over the panel did something")
+
+
 def time_and_strokes():
     """Pause, in which everything else goes on; and strokes, at both ends of the spray rate."""
     press("pause", "play_pause")
@@ -997,6 +1045,17 @@ def tools_in_hand():
     paint("tool: paint again", 1)
     expect(ENG.num_active > before, "the brush painted nothing")
     reset_view()
+    for let_go in ("rest", "on"):
+        paint("tool: something to hold", 1)
+        press("tool: hold", "tool.drag", "grab.hold", f"let_go.{let_go}")
+        before = ENG.live_count
+        step("tool: hold", 6, held={LMB}, cursor=SCENE, to=(0.6, 0.6))
+        expect(ENG.hand.holds(ENG), "tool: the hand holds nothing")
+        look("tool: hold")
+        release()
+        expect(not ENG.hand.holds(ENG) and ENG.live_count <= before, "tool: the hand did not let go")
+        press("tool: paint", "tool.paint")
+    press("tool: sweep", "tool.drag", "grab.drag")
     for key in PUSHERS:
         press(f"tool: {key}", f"tool.{key}")
         for end in ("min", "max", "default"):
@@ -1005,6 +1064,7 @@ def tools_in_hand():
             expect(ENG.tool_force == NO_FORCE, f"tool: {key} still pulls")
             press(f"tool: undo {key}", "undo")
     _type_a_number("tool", "tool_strength")
+    press("tool: hold again", "tool.drag", "grab.hold", "tool.attract")
     slide("tool: the usual strength", tool_strength="default")
     _shapes_and_streams()
     for key in TOOLS:
@@ -1145,7 +1205,8 @@ def tour():
         step(f"{at}: use {key}", 6)
         after = ENG.live_count
         done = {"erase": after < before, "move": CAM.cam_x != corner, "pin": len(ENG.pins) == 1, **{
-            pusher: SESSION.history._undo[-1].label == FORCE_TOOLS[pusher].label.lower() for pusher in PUSHERS}}.get(
+            pusher: SESSION.history._undo[-1].label == ("hold" if pusher == "drag" else FORCE_TOOLS[pusher].label.lower())
+            for pusher in PUSHERS}}.get(
                 key, after > before)
         expect(done, f"{at}: {key} did nothing")
     press(f"{at}: the first tool", "tool.paint")
@@ -1317,7 +1378,7 @@ def resolutions():
     step("another resolution while painting", 4, held={LMB}, cursor=SCENE, to=(0.8, 0.7))
     release()
     _expect_resolution(2, 2)
-    for kind in registry.POTENTIALS:
+    for kind in [kind for kind, potential in registry.POTENTIALS.items() if not potential.near]:
         press(f"{kind} with another mesh", f"potential.{kind}")
         for physics in reversed(sizes):
             resolution(physics, 1)
@@ -1555,7 +1616,8 @@ def _some_key():
 
 
 def _some_wheel():
-    step("wheel", RNG.randint(1, 3), cursor=_anywhere(), wheel=RNG.choice([-30, -5, -1, 1, 5, 30]))
+    step("wheel", RNG.randint(1, 3), held=RNG.choice([(), (), {CTRL}, {SHIFT}]), cursor=_anywhere(),
+         wheel=RNG.choice([-30, -5, -1, 1, 5, 30]))
 
 
 def _some_history():
@@ -1570,7 +1632,7 @@ def _some_history():
 def _some_resolution():
     """Another mesh and picture at once, now and then with a button down."""
     ids = [f"render.x{RNG.choice(RENDER_MULTIPLIERS)}"]
-    if PM:
+    if PM and ENG.shows_field:                      # springs have no mesh to choose
         ids.append(f"physics.x{RNG.choice(ENG.base_grid.multipliers())}")
     held = RNG.choice([(), (), {LMB}, {RMB}])
     if held:
@@ -1623,9 +1685,9 @@ def random_walk():
 # ====================================================================== all of it
 
 EVERYTHING = (commands_by_key, commands_by_widget, sliders_at_their_ends, other_widgets, place_pictures, brush_and_zoom,
-              wheel_and_views, time_and_strokes, tools_in_hand, files, gallery, cards, edits, resolutions, worst_case,
-              full_and_empty, every_tool_everywhere, every_scene_at_every_count, interface_sizes, random_walk, without_a_hook,
-              solvers, leave)
+              wheel_and_views, the_wheel_with_a_key, time_and_strokes, tools_in_hand, files, gallery, cards, edits, resolutions,
+              worst_case, full_and_empty, every_tool_everywhere, every_scene_at_every_count, interface_sizes, random_walk,
+              without_a_hook, solvers, leave)
 TABLES = commands_by_key, commands_by_widget, sliders_at_their_ends, other_widgets
 GRID = every_tool_everywhere, every_scene_at_every_count, interface_sizes
 LONG = commands_by_widget, sliders_at_their_ends, tools_in_hand, resolutions, *GRID

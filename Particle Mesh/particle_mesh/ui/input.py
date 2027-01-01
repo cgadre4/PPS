@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterable
 import taichi as ti
 
 from particle_mesh.ui import keymap
-from particle_mesh.ui.kit.events import KeyPress, PointerState
+from particle_mesh.ui.kit.events import KeyPress, PointerState, Wheel
 from particle_mesh.ui.router import Input
 from particle_mesh.ui.win32 import WindowHook
 
@@ -58,12 +58,12 @@ class InputReader:
                  wheel: Callable[[], float] | None = None, clock: Callable[[], float] = time.perf_counter):
         """width, height: of the window in pixels. hook: reports the wheel and every key; None: there is no wheel, and only
         the keys that GGUI knows. Where the key presses come from is decided here, once: a key must never count twice.
-        wheel: the notches since its last call, if not the hook has them. clock: seconds, for everything that is to go at
+        wheel: without a hook, the notches since its last call. clock: seconds, for everything that is to go at
         the same speed whatever the frame rate."""
         self.window = window
         self.width, self.height = width, height
         self.hook = hook
-        self.wheel = wheel or (hook.take_wheel if hook is not None else lambda: 0.0)
+        self.wheel = wheel or (lambda: 0.0)
         self.keys = KeyEdges(window, dict.fromkeys(HELD_KEYS + (COMMAND_KEYS if hook is None else ())))
         self.clock = clock
         self._last_time = None
@@ -81,9 +81,11 @@ class InputReader:
         presses = (*presses, *[KeyPress("?")] * ("?" in text))
         self.window.get_events()        # GGUI keeps them until somebody takes them
         x, y = self.window.get_cursor_pos()
-        # GGUI knows only the left Ctrl key
-        ctrl = keys.held(ti.ui.CTRL) or (hook is not None and hook.ctrl_held())
+        # GGUI knows only the left one of the Ctrl keys, and of the Shift keys
+        ctrl, shift = keys.held(ti.ui.CTRL) or (hook is not None and hook.ctrl_held()), keys.held(ti.ui.SHIFT)
+        wheel = hook.take_wheel() if hook is not None else Wheel(
+            **{"ctrl" if ctrl else "shift" if shift else "plain": self.wheel()})
         pointer = PointerState(x * self.width, (1.0 - y) * self.height, keys.held(ti.ui.LMB), keys.held(ti.ui.RMB),
-                               keys.held(ti.ui.MMB), ctrl, keys.held(ti.ui.SHIFT), self.wheel(), now, keys.held(ti.ui.SPACE))
+                               keys.held(ti.ui.MMB), ctrl, shift, wheel, now, keys.held(ti.ui.SPACE))
         return Input(pointer, presses, text, keys.held(ti.ui.UP), keys.held(ti.ui.DOWN), min(max(seconds, 0.0), MAX_KEY_DT),
                      hook is not None and hook.take_focus_loss())

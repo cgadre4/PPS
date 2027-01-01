@@ -11,8 +11,8 @@ from particle_mesh.physics import conservation, measurement
 from particle_mesh.physics.conservation import INTERVAL, SETTLING_STEPS, Conservation
 from particle_mesh.physics.measurement import measure, stride_for, with_torch
 from particle_mesh.physics.pins import Pin
-from particle_mesh.physics.registry import POTENTIALS
-from support import CS, DEVICE, WORLD_H, WORLD_W, add_disk, let_it_arrive
+from particle_mesh.physics.snapshots import restore, snapshot
+from support import CS, DEVICE, FIELD_FORCES, WORLD_H, WORLD_W, add_disk, let_it_arrive
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2, WORLD_H / 2
@@ -83,7 +83,7 @@ def test_two_charges(make_engine, solver):
         assert found.kinetic == pytest.approx((50.0 / 400.0 * DT / 2.0) ** 2, rel=0.01)
 
 
-@pytest.mark.parametrize("potential", ["gravity", "harmonic", "coulomb"])
+@pytest.mark.parametrize("potential", [key for key in FIELD_FORCES if key != "lennard_jones"])
 def test_a_lone_particle_has_no_energy(make_engine, potential):
     """Its pull on itself is taken off: exactly, on average over its places in a cell."""
     engine, found = average(make_engine, "pm", [[0.0, 0.0]], [[0.0, 0.0]], None, potential)
@@ -129,7 +129,7 @@ def test_a_collapse_keeps_momentum_and_energy(make_engine, solver):
     assert now.particles == engine.num_active and fastest > 100.0 * before.kinetic
 
 
-@pytest.mark.parametrize("potential", POTENTIALS)
+@pytest.mark.parametrize("potential", FIELD_FORCES)
 @pytest.mark.parametrize("stride", [1, 7])
 def test_the_kernel_adds_up_what_torch_does(make_engine, potential, stride):
     """With particles that have left, friction, a uniform field, and a corner of the mesh in the scene."""
@@ -266,8 +266,8 @@ CHANGES = {
     "painting": lambda e, w: add_disk(e, CX, CY, 100.0, 50),
     "erasing": lambda e, w: (e.editor.remove_particles(CX, CY, 100.0), w.edited()),
     "clear": lambda e, w: (e.clear(), add_disk(e, CX, CY, 500.0, 1000)),
-    "restore": lambda e, w: e.restore(e.snapshot()),
-    "another force": lambda e, w: e.set_potential("harmonic"),
+    "restore": lambda e, w: restore(e, snapshot(e)),
+    "another force": lambda e, w: e.set_potential("coulomb"),
     "gravity": lambda e, w: e.set_param("gravity", 50.0),
     "range": lambda e, w: e.set_param("gravity_range", 500.0),
     "softening": lambda e, w: e.set_param("softening_length", 5.0),
@@ -275,6 +275,7 @@ CHANGES = {
     "friction": lambda e, w: e.set_param("friction", 0.1),
     "uniform field": lambda e, w: e.set_param("uniform_gravity_mag", 10.0),
     "cells": lambda e, w: e.set_physics_multiplier(2),
+    "walls": lambda e, w: (e.set_param("box_size", 8192.0), setattr(e, "walls", True)),
 }
 
 
@@ -289,7 +290,13 @@ def test_changes_on_purpose_start_it_again(run, change):
     run(2 * round(INTERVAL / 0.1) + 2)
     assert run.watch._baseline not in (None, before)
     drift = run.watch.drift
-    if change in ("gas", "friction", "uniform field"):
+    if change == "walls":           # they throw everything back as fast as it came
+        assert abs(drift.energy) < 2.0 and drift.momentum is None and run.watch.momentum_text == "walls change it"
+        run.engine.set_param("wall_bounce", 0.5)
+        run.engine.set_param("friction", 0.1)
+        run.settle_down()
+        assert run.watch.energy_text == run.watch.momentum_text == "friction and walls change it"
+    elif change in ("gas", "friction", "uniform field"):
         assert drift.energy is None and run.watch.energy_text == f"{change} changes it"
         assert run.watch.momentum_text == (f"{drift.momentum:.2f} %" if change == "gas" else f"{change} changes it")
         assert (drift.momentum is None) == (change != "gas")

@@ -1,49 +1,37 @@
 import math
 from collections.abc import Callable, Generator
-from typing import NamedTuple
 
 import torch
 
 from particle_mesh.kernels import Push, make_backend
-from particle_mesh.kernels.interface import NO_FORCE
+from particle_mesh.kernels.interface import NO_FORCE, SpringLaw
 from particle_mesh.physics import registry
+from particle_mesh.physics.box import Box
 from particle_mesh.physics.editor import ParticleEditor
+from particle_mesh.physics.hand import Hand
+from particle_mesh.physics.lattice import lay
+from particle_mesh.physics.near import NearForces
 from particle_mesh.physics.orbits import Orbits
 from particle_mesh.physics.outcome import Outcome
-from particle_mesh.physics.particles import ParticleStore, SavedParticles, SortSchedule
+from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pins import Pins
 from particle_mesh.physics.potentials import Crowding
 from particle_mesh.physics.registry import ForceParams, Potential, Pressure
 from particle_mesh.physics.scene_table import SceneChoice, fill_scene, start_scene
 from particle_mesh.physics.solver import FieldSolver, Law, Solver, make_solver, settings_for
+from particle_mesh.physics.sorting import SortSchedule
 from particle_mesh.physics.warm_up import steps
 from particle_mesh.runtime.device import empty_cache, get_torch_device
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewWindow
 
 
-class Snapshot(NamedTuple):
-    """What an edit can change, as SimulationEngine.snapshot found it. Not the parameters."""
-    solver: str                 # a key of solver.LABELS
-    particles: SavedParticles
-    potential: str
-    crowding: tuple
-    disks: tuple                # those that still wait for their speeds: orbits.Disk
-    sim_time: float
-    scene: SceneChoice
-
-    @property
-    def nbytes(self) -> int:
-        """Of the device's memory."""
-        return self.particles.nbytes
-
-
 class SimulationEngine:
     """
     The simulation: its particles, its parameters and the solver that moves them.
 
-    The boundary is open, and that is the only mode: particles that leave the physics mesh are deleted (nothing wraps
-    around to the opposite edge), and forces come from an isolated (zero-padded) field solve with no periodic images.
+    The boundary is open: particles that leave the physics mesh are deleted. By choice there are walls that throw them back (box).
+    Nothing ever wraps around to the opposite edge, and forces come from an isolated (zero-padded) field solve without images.
     """
     # The parameters: those of params.PARAMS whose owner is the engine. They start with the settings' values
     G: float
@@ -52,12 +40,18 @@ class SimulationEngine:
     friction: float
     sound_speed: float              # of the gas, in units of the scene's typical speed (Potential.speed_scale)
     gamma: float
-    spring_k: float
+    stiffness: float                # of the springs: kernels.interface.SpringLaw
+    spring_damping: float
+    spring_reach: float
+    stickiness: float
+    spacing: float
     epsilon: float
     sigma: float
     softening_length: float
     uniform_gravity_mag: float
     uniform_gravity_angle: float
+    box_size: float                 # of the walls, while there are some
+    wall_bounce: float              # the part of the speed across a wall that a particle keeps
 
     def __init__(self, settings: Settings, device: torch.device | None = None):
         """
@@ -80,8 +74,12 @@ class SimulationEngine:
                 setattr(self, spec.attribute, spec.default)
         self.force_range_off = settings.param("gravity_range").high
 
+        self.walls = False              # whether there are any
+        self.box = Box()                # where they are
         self.uniform_spawn = False
+        self.lattice = 'hexagonal'      # of the next body of springs: a key of registry.LATTICES
         self.tool_force = NO_FORCE      # what a tool of force_tools does under the cursor, in every step until it is let go
+        self.hand = Hand()              # holds particles, and carries them along
 
         self.kernels = make_backend(self.device, settings.kernel_backend)
         # What potentials with `crowded` (Lennard-Jones) divide their force by. Survives kernel rebuilds and, unless its
@@ -89,6 +87,7 @@ class SimulationEngine:
         self.crowding = Crowding(self.device)
         self.pins = Pins()                      # heavy bodies that never move
         self.solver: Solver | None = None
+        self.near: NearForces | None = None     # what moves the particles under a force between neighbours: mover
         self.warming: Callable[[], Generator | None] = lambda: None     # warm_up.steps() of this solver, while somebody has it
         self.orbits = Orbits()                  # new particles that wait for the next field to get their orbit speeds
         self.step_count = 0
@@ -111,9 +110,10 @@ class SimulationEngine:
         old = self.settings
         if kind == old.solver:
             return ""
-        problem = self._try(self._take_solver, settings_for(old, kind))
+        problem = _problem_of(self._take_solver, settings_for(old, kind))
         if problem:         # not in an except block: see set_physics_multiplier
             self._take_solver(old)
+        self.box.place(self, self.box.side)
         self.grid_version += 1
         self.scene_version += 1
         return problem or ""
@@ -129,7 +129,9 @@ class SimulationEngine:
             empty_cache(self.device)
         self.settings = settings
         self._make_mesh()
-        self.particles = ParticleStore(self.capacity(), self.grid, self.device, self.kernels, sorts=self.solver.has_field)
+        self.particles = ParticleStore(settings.capacity, self.grid, self.device, self.kernels, sorts=self.solver.has_field,
+                                       most_tied=settings.springs_capacity)
+        self.particles.tie(self.potential.near)
         self.sorting = SortSchedule(settings.sort_interval, settings.sort_interval_gas)
         self.sorting.forget_order()
         self.sim_time = 0.0             # seconds simulated so far
@@ -138,6 +140,12 @@ class SimulationEngine:
         """Make everything that depends on self.grid, except the kernel (precompute_kernel)."""
         self.solver = make_solver(self.settings.solver, self.settings, self.grid, self.device, self.kernels,
                                   self.crowding, self.pins)
+        self.near = NearForces(self.settings, self.grid, self.device, self.solver)
+
+    @property
+    def mover(self) -> Solver | NearForces:
+        """What moves the particles under the present force."""
+        return self.near if self.potential.near else self.solver
 
     @property
     def field(self) -> FieldSolver:
@@ -145,6 +153,16 @@ class SimulationEngine:
         if not self.solver.has_field:
             raise RuntimeError(f"{self.solver.label}: there is no field on a mesh")
         return self.solver
+
+    @property
+    def shows_field(self) -> bool:
+        """Whether there is a potential to look at: the solver has a mesh, and the force acts through it."""
+        return self.solver.has_field and not self.potential.near
+
+    @property
+    def has_gas(self) -> bool:
+        """Whether gas pressure is possible."""
+        return self.solver.has_gas and not self.potential.near
 
     @property
     def uniform_acceleration(self) -> tuple[float, float]:
@@ -173,7 +191,7 @@ class SimulationEngine:
         if multiplier == old:
             return Outcome(multiplier, old)
         self.flush_orbits()            # while the mesh they were spawned on is still there
-        problem = self._try(self._use_mesh, multiplier)
+        problem = _problem_of(self._use_mesh, multiplier)
         if problem is None:
             return Outcome(multiplier, multiplier)
         # Not in an except block: the traceback would keep the tensors of the half-made solver alive meanwhile
@@ -183,20 +201,12 @@ class SimulationEngine:
         grid = self.base_grid.coarsened(multiplier)
         return Outcome(multiplier, old, f"No {grid.width} x {grid.height} mesh: {problem}")
 
-    @staticmethod
-    def _try(make, what):
-        """make(what), but returns what went wrong, or None. Of the exception only the message is kept."""
-        try:
-            make(what)
-        except Exception as error:      # whatever it is, the engine must not be left without a solver
-            return "not enough memory" if isinstance(error, torch.OutOfMemoryError) else f"{type(error).__name__}: {error}"
-
     def _release_mesh(self):
         if parts := self.warming():
             parts.close()               # it holds the solver and the particles
         if self.solver is not None:
             self.solver.release()
-        self.solver = None
+        self.solver = self.near = None
         self.kernels.release_buffers()
 
     def _use_mesh(self, multiplier):
@@ -251,6 +261,7 @@ class SimulationEngine:
             raise RuntimeError("some particles have left the mesh: call settle() before filling the arrays")
         self.particles.cancel_sort()
         self.particles.num_active = n
+        self.near.changed()
 
     @property
     def live_count(self) -> int:
@@ -272,7 +283,7 @@ class SimulationEngine:
     def precompute_kernel(self) -> None:
         """Build the field kernel for the present parameters now, in one go (N-body has none). For the start, another
         potential or another mesh; steps follow a parameter that changes by themselves."""
-        self.solver.rebuild(self.law)
+        self.mover.rebuild(self.law)
 
     # ------------------------------------------------------------------ commands (called by the GUI panel)
 
@@ -297,11 +308,13 @@ class SimulationEngine:
         """Call it once per frame, before set_potential() or a restore() that leads to another potential: it builds the field
         kernel, a stage per call, and returns whether that is done. Both work without it, but then they take 20 ms. For the
         active one: forget about any other."""
-        return self.solver.prepare_potential(registry.POTENTIALS[kind], self.force_params)
+        potential = registry.POTENTIALS[kind]
+        return (self.near if potential.near else self.solver).prepare_potential(potential, self.force_params)
 
     def set_potential(self, kind: str) -> None:
         """Switch to another interaction, a key of registry.POTENTIALS. Resets every particle's mass or charge (random
-        +/-1 charges for Coulomb, 1 otherwise) and replaces the kernel immediately. The active one again: nothing."""
+        +/-1 charges for Coulomb, 1 otherwise) and replaces the kernel immediately. Springs make one body of all that is there
+        (lattice.lay), and there is no gas with them. The active one again: nothing."""
         if kind not in registry.POTENTIALS:
             raise ValueError(f"Unknown potential: {kind}")
         if kind == self.potential_type:
@@ -311,7 +324,14 @@ class SimulationEngine:
         self.potential_type = kind
         self.pins.suit(self.potential)
         self.crowding.reset()
-        self.masses[:self.num_active] = self.editor.new_masses(self.num_active)
+        if self.potential.near:
+            lay(self, self.pos[:self.num_active])
+        else:
+            self.particles.tie(False)
+            self.masses[:self.num_active] = self.editor.new_masses(self.num_active)
+        if not self.has_gas:
+            self.pressure_model = 'none'
+        self.solver.changed()
         self.scene_version += 1
         self.precompute_kernel()
 
@@ -326,19 +346,22 @@ class SimulationEngine:
         """The gas as it is set now."""
         return Pressure(self.pressure_model, self.sound_speed, self.gamma)
 
-    def capacity(self) -> int:
+    def capacity(self, kind: str | None = None) -> int:
         """
-        Maximum number of active particles for the current solver.
+        Maximum number of active particles for the current solver and this potential. None: the present one.
         """
-        return self.solver.capacity
+        near = registry.POTENTIALS[kind or self.potential_type].near
+        return self.settings.springs_capacity if near else self.settings.capacity
 
     @property
     def force_params(self) -> ForceParams:
         """The parameters of the force laws as they are now."""
         off = self.gravity_range >= self.force_range_off
-        return ForceParams(gravity=self.G, coulomb=self.coulomb, spring_k=self.spring_k, epsilon=self.epsilon, sigma=self.sigma,
+        return ForceParams(gravity=self.G, coulomb=self.coulomb, epsilon=self.epsilon, sigma=self.sigma,
                            softening_length=self.softening_length,
-                           force_range=math.inf if off else self.gravity_range)
+                           force_range=math.inf if off else self.gravity_range,
+                           springs=SpringLaw(self.stiffness, self.spring_damping, self.spring_reach, self.stickiness,
+                                             self.spacing))
 
     @property
     def law(self) -> Law:
@@ -349,7 +372,7 @@ class SimulationEngine:
         """Give new disks their orbit speeds right now with a separate field evaluation. Only needed when particles are
         about to be reordered or erased before the next step (the normal path reuses the step's field)."""
         if self.orbits.disks:
-            self.solver.apply_orbits(self.particles, self.law, self.orbits)
+            self.mover.apply_orbits(self.particles, self.law, self.orbits)
 
     def clear(self) -> None:
         """Remove all particles and pins, and start the time again."""
@@ -360,55 +383,39 @@ class SimulationEngine:
         self.scene_version += 1
         self.sim_time = 0.0
         self.solver.changed()
+        self.near.changed()
 
     def restart(self) -> Outcome:
         """The scene that it began with again, or the one that has been loaded since: exactly the same particles, but the present
         force law and parameters."""
         return fill_scene(self, self.scene)
 
-    @property
-    def snapshot_bytes(self) -> int:
-        """How much of the device's memory a snapshot() takes now."""
-        return self.particles.nbytes
-
-    def snapshot(self) -> Snapshot:
-        """A copy of everything that an edit can change, on the device. It does not wait for it, and changes nothing."""
-        return Snapshot(self.settings.solver, self.particles.save(), self.potential_type, self.crowding.save(),
-                        tuple(self.orbits.disks), self.sim_time, self.scene)
-
-    def restore(self, snapshot: Snapshot) -> None:
-        """Go back to a snapshot, exactly. The parameters and the mesh stay as they are. It has to be one of this solver: call
-        use_solver() before."""
-        if snapshot.solver != self.settings.solver:
-            raise ValueError(f"this snapshot is one of {snapshot.solver!r}: call use_solver() first")
-        self.particles.restore(snapshot.particles)
-        self.orbits.forget()
-        self.orbits.disks.extend(snapshot.disks)
-        self.crowding.restore(snapshot.crowding)
-        self.scene_version += 1
-        self.sim_time, self.scene = snapshot.sim_time, snapshot.scene
-        self.solver.changed()
-        self.potential_type = snapshot.potential
-        if not self.solver.is_ready(self.law):      # not within the next steps: atoms of another size would fly apart
-            self.precompute_kernel()
-        self.sorting.soon(self.step_count)
+    def step_length(self, dt: float) -> float:
+        """How much time step(dt) takes: less than dt if springs are too stiff for it, or too fast."""
+        if not self.potential.near:
+            return dt
+        return self.near.step_length(self.force_params.springs, dt, self.uniform_acceleration, self.tool_force)
 
     def step(self, dt: float, window: ViewWindow | None = None) -> torch.Tensor | None:
         """
-        Advance the simulation by dt. window: the part of the world on screen (view_state.ViewWindow), if the caller
+        Advance the simulation by step_length(dt). window: the part of the world on screen (view_state.ViewWindow), if the caller
         wants to draw the particles. Returns their counts per render cell, (window.width, window.height), when the
         step's own particle pass could draw them (PM with fused kernels), else None: use kernels.splat_view then.
         """
-        self.sim_time += dt
         law = self.law
-        self.solver.follow(law)
+        if self.potential.near:
+            self.near.look(self.particles)
+        dt = self.step_length(dt)
+        self.sim_time += dt
+        walls = self.box.follow(self, dt)
+        self.mover.follow(law)
         if self.num_active == 0:
             self.crowding.reset()
             return None
         # Exponential friction decay: stays in (0, 1] for any friction * dt, so it never flips a velocity's sign. The uniform
         # field is folded into the kick of either solver
-        push = Push(dt, math.exp(-self.friction * dt), uniform=self.uniform_acceleration, tool=self.tool_force)
-        counts = self.solver.step(self.particles, law, push, self.orbits, window, self.step_count, self.sorting)
+        push = Push(dt, math.exp(-self.friction * dt), uniform=self.uniform_acceleration, tool=self.tool_force, walls=walls)
+        counts = self.mover.step(self.particles, law, push, self.orbits, window, self.step_count, self.sorting)
         self.step_count += 1
         if self.potential.crowded:
             self.crowding.poll()
@@ -421,11 +428,21 @@ class SimulationEngine:
         need_field, for the potential view and the force arrows, the field follows the particles and the parameters. dt:
         what step() would get; the gas depends on it.
         """
+        self.box.follow(self, 0.0)
         law = self.law
-        self.solver.follow(law)
+        self.mover.follow(law)
         if self.num_active == 0:
             self.crowding.reset()
             return
-        self.solver.refresh(self.particles, law, dt, self.orbits, need_field)
+        self.mover.refresh(self.particles, law, dt, self.orbits, need_field)
         if self.potential.crowded:
             self.crowding.poll()
+
+
+def _problem_of(make, what):
+    """What goes wrong in make(what), or None. Of the exception only the message is kept."""
+    try:
+        make(what)
+    except Exception as error:      # whatever it is, the engine must not be left without a solver
+        return "not enough memory" if isinstance(error, torch.OutOfMemoryError) else f"{type(error).__name__}: {error}"
+    return None

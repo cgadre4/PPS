@@ -33,6 +33,8 @@ class SceneArea(NamedTuple):
     speed: float                # Potential.speed_scale likewise
     count: int                  # of particles
     generator: torch.Generator
+    ties: torch.Tensor | None = None                # of these particles, to be filled in as well: only with springs
+    new_body: Callable[[], int] = lambda: 1         # a number for each body of them: ParticleEditor.new_body
 
     @property
     def centre(self) -> tuple[float, float]:

@@ -1,5 +1,4 @@
 """What the colours of the particles stand for: the sums over the cells, the hues, and which mode is shown when."""
-import dataclasses
 import math
 
 import numpy as np
@@ -14,6 +13,7 @@ from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.color_modes import MODES
 from particle_mesh.render.colormap import MOST, to_linear
 from particle_mesh.render.density import DensityPicture, Picture, _enlarged, _means
+from particle_mesh.render.footprint import point_size
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import PALETTES, Palettes
 from particle_mesh.ui import commands
@@ -49,11 +49,24 @@ def draw(mode, store, window=WINDOW, palette=0):
     picture, sums, cell = DensityPicture(), None, 0
     counts = KERNELS.splat_view(store.pos, store.num_active, window).clone()
     if mode.sums:
-        cell = color_modes.crowd_cell(mode, window, store.num_active, 320.0 * 180.0)
+        # The small window stands for a part of a large one: where a mode is different for few, this is a crowd
+        count = 10 ** 6 if mode.near else store.num_active
+        cell = color_modes.crowd_cell(mode, window, count, 320.0 * 180.0)
         sums = KERNELS.splat_sums(store, color_modes.crowd_window(window, cell) if cell else window, mode.sums)
     image = picture.draw(Picture(counts, window.scale, mode=mode, sums=sums, crowd_cell=cell), COLORS.get(palette),
                          ViewState()).image()
     return unpack(image)
+
+
+def test_a_scale_that_may_not_end_too_early():
+    """What hardly moves is shown as slow, if the picture says what slow is (Picture.least)."""
+    store = crowd()
+    for least, end in (0.0, None), (1e4, 1e4):
+        picture, mode = DensityPicture(), MODES["speed"]
+        counts, sums = KERNELS.splat_view(store.pos, store.num_active, WINDOW), KERNELS.splat_sums(store, WINDOW, mode.sums)
+        picture.draw(Picture(counts.clone(), WINDOW.scale, mode=mode, sums=sums, least=least), COLORS.get(0), ViewState())
+        high = picture.scale.legend.high
+        assert high == end if end else 10.0 < high < 1e3
 
 
 # ---- the sums
@@ -263,7 +276,7 @@ def test_the_scale_of_the_charge_follows_what_there_is():
             charge = charge[torch.randperm(40_000, device=DEVICE)]
         store = particles(pos, torch.zeros_like(pos), charge)
         mode, picture = MODES["charge"], DensityPicture()
-        cell = color_modes.crowd_cell(mode, WINDOW, 40_000, 320.0 * 180.0)
+        cell = color_modes.crowd_cell(mode, WINDOW, 10 ** 6, 320.0 * 180.0)
         sums = KERNELS.splat_sums(store, color_modes.crowd_window(WINDOW, cell), "charge")
         counts = KERNELS.splat_view(store.pos, store.num_active, WINDOW)
         picture.draw(Picture(counts, WINDOW.scale, mode=mode, sums=sums, crowd_cell=cell), COLORS.get(0), ViewState())
@@ -273,11 +286,12 @@ def test_the_scale_of_the_charge_follows_what_there_is():
     assert ends[0] == pytest.approx(1.0, abs=0.01) and ends[1] < 0.3
 
 
-def test_large_dots_keep_the_sign_of_their_particle():
+def test_dots_of_few_particles_and_large_ones_keep_their_sign():
     """From near by, or in a scene of few, a dot is the neighbourhood of its own."""
     charge, spread = MODES["charge"], MODES["spread"]
     assert [color_modes.crowd_cell(charge, WINDOW, 10 ** 6, 1e6, dot, cell)
             for dot, cell in ((0.7, 1), (1.99, 1), (2.0, 1), (0.7, 2), (0.0, 4), (16.0, 4))] == [6, 6, 0, 3, 2, 0]
+    assert color_modes.crowd_cell(charge, WINDOW, 200_000, 1e6, point_size(200_000)) == 0
     assert color_modes.crowd_cell(spread, WINDOW, 10 ** 9, 1e6, 16.0) == 1
     assert color_modes.crowd_cell(MODES["speed"], WINDOW, 10 ** 6, 1e6) == 0
 
@@ -309,7 +323,7 @@ def shown(session):
 def test_the_automatic_mode_follows_the_potential_both_ways(make_engine, solver, usual):
     session = make_session(make_engine(100, solver))
     seen = []
-    for potential in ("gravity", "coulomb", "gravity", "lennard_jones", "coulomb", "harmonic"):
+    for potential in ("gravity", "coulomb", "gravity", "lennard_jones", "coulomb", "lennard_jones"):
         choose_force(session, potential)
         seen.append(shown(session))
     assert seen == [usual, "charge", usual, usual, "charge", usual] and session.view.color_by == "auto"
@@ -369,7 +383,7 @@ def test_the_key_goes_through_what_there_is(make_engine):
     assert around() == list(MODES)
 
 
-@pytest.mark.parametrize("point", [0, 2.0], ids=["pixels", "dots"])
+@pytest.mark.parametrize("point", [0, 6.0], ids=["pixels", "dots"])
 @pytest.mark.parametrize("key", MODES)
 def test_the_picture_is_the_same_whoever_counts(make_engine, monkeypatch, key, point):
     """Without counts from the step, the sums of a mode serve as such: the particles are not counted twice."""
@@ -378,9 +392,10 @@ def test_the_picture_is_the_same_whoever_counts(make_engine, monkeypatch, key, p
     splat = engine.kernels.splat_view
     monkeypatch.setattr(engine.kernels, "splat_view", lambda *args: splats.append(1) or splat(*args))
     for given in (True, False):
-        renderer = MeshRenderer(engine.kernels, dataclasses.replace(TEST_SETTINGS, point_size=point))
+        renderer = MeshRenderer(engine.kernels, TEST_SETTINGS)
         counts = splat(engine.pos, engine.num_active, renderer.window(camera)).clone() if given else None
-        images.append(renderer._density_image(counts, engine, camera, COLORS.get(0), ViewState(color_by=key)).image())
+        images.append(renderer._density_image(counts, engine, camera, COLORS.get(0),
+                                              ViewState(color_by=key, dot_size=point)).image())
     # Not equal: the order in which the GPU adds up velocities is another every time, and so is the rounding
     assert float((images[0] != images[1]).float().mean()) < 1e-3
     assert len(splats) == (key in ("density", "spread"))
@@ -401,11 +416,11 @@ def test_the_number_among_the_sums_serves_as_counts(key, point):
 def test_a_potential_without_a_field_or_charges_is_drawn_in_every_mode(make_engine):
     """The renderer draws whatever the view says, also a mode that makes no sense."""
     engine = make_engine(500, "nbody")
-    renderer = MeshRenderer(engine.kernels, dataclasses.replace(TEST_SETTINGS, point_size=0))
+    renderer = MeshRenderer(engine.kernels, TEST_SETTINGS)
     camera = SimulationCamera(TEST_SETTINGS.width, TEST_SETTINGS.height, engine.universe_w, engine.universe_h)
     counts = engine.kernels.splat_view(engine.pos, engine.num_active, renderer.window(camera)).clone()
     for key in ("auto", *MODES):
-        view = dataclasses.replace(ViewState(), color_by=key)
+        view = ViewState(color_by=key, dot_size=0)
         image = renderer._density_image(counts.clone(), engine, camera, COLORS.get(0), view).image()
         assert torch.equal((image & 0xFFFFFF) != 0, counts > 0), key
 

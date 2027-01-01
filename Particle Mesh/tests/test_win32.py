@@ -10,7 +10,7 @@ import taichi as ti
 from conftest import REAL_DIALOGS
 from particle_mesh.ui import win32 as WH
 from particle_mesh.ui.input import GGUI_KEYS, KeyEdges
-from particle_mesh.ui.kit.events import KeyPress
+from particle_mesh.ui.kit.events import KeyPress, Wheel
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="the hook is Windows-only")
 
@@ -57,14 +57,28 @@ def test_hook_counts_notches_both_ways(hwnd):
     assert hook is not None
     _wheel(hwnd, 120)
     _wheel(hwnd, 240)
-    assert hook.take_wheel() == 3.0
-    assert hook.take_wheel() == 0.0                       # take_wheel() clears
+    assert hook.take_wheel() == (3.0, 0.0, 0.0)
+    assert hook.take_wheel() == Wheel()                       # take_wheel() clears
     _wheel(hwnd, -120)
     _wheel(hwnd, 60)                                # high-resolution wheels send fractions of a notch
-    assert hook.take_wheel() == -0.5
+    assert hook.take_wheel() == (-0.5, 0.0, 0.0)
     hook.detach()
     _wheel(hwnd, 120)
-    assert hook.take_wheel() == 0.0
+    assert hook.take_wheel() == Wheel()
+
+
+@windows_only
+@pytest.mark.parametrize("down,sorted_to", [
+    ((), "plain"), ((WH.VK_CONTROL,), "ctrl"), ((WH.VK_SHIFT,), "shift"), ((WH.VK_CONTROL, WH.VK_SHIFT), "ctrl"),
+    ((WH.VK_CONTROL, WH.VK_ALT), "plain"), ((WH.VK_CONTROL, WH.VK_ALT, WH.VK_SHIFT), "shift")])
+def test_hook_sorts_the_wheel_by_the_keys(hwnd, down, sorted_to):
+    """Of both sides of the keyboard: GetKeyState(VK_CONTROL) knows either. What the message itself says is of no interest."""
+    hook = WH.attach(TITLE)
+    hook._key_state = lambda code: -32768 if code in down else 1
+    _wheel(hwnd, 120)
+    _send(hwnd, WH.WM_MOUSEWHEEL, 60 << 16 | 0x8)               # with MK_CONTROL, as two fingers on a touchpad send it
+    hook.detach()
+    assert hook.take_wheel() == Wheel(**{sorted_to: 1.5})
 
 
 @windows_only

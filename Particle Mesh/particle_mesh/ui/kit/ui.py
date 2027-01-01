@@ -194,9 +194,9 @@ class Ui:
             self._owner = "ui" if self._press(x, y, state) else "canvas"
         elif not any(buttons):
             self._owner = None
-        if state.wheel and self._owner != "canvas" and not self._grabbed and (panel := self._panel_at(x, y)):
+        if state.wheel.plain and self._owner != "canvas" and not self._grabbed and (panel := self._panel_at(x, y)):
             at = panel.scroll
-            panel.scroll_to(at - state.wheel * T.WHEEL_STEP)
+            panel.scroll_to(at - state.wheel.plain * T.WHEEL_STEP)
             scrolled = panel.scroll != at
         moved = state[:2] != before[:2] or self._scrolled
         self._scrolled = scrolled

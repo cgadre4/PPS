@@ -8,7 +8,7 @@ import pytest
 from fakes import FakeEngine
 from particle_mesh.ui import keymap
 from particle_mesh.ui.canvas_layer import CanvasLayer
-from particle_mesh.ui.kit.events import KeyPress, PointerState
+from particle_mesh.ui.kit.events import KeyPress, PointerState, Wheel
 from particle_mesh.ui.kit.layout import Rect
 from particle_mesh.ui.kit.model import SimpleAction, SimpleValue
 from particle_mesh.ui.kit.panel import Panel
@@ -37,7 +37,9 @@ class Notes:
         self.others += 1
 
     def pointer(self, state, active):
-        self.seen.append(("".join(name[0] for name in ("left", "right", "middle") if getattr(state, name)), state.wheel, active))
+        assert len(set(state.wheel)) == 1                   # all three of them go the same way
+        buttons = "".join(name[0] for name in ("left", "right", "middle") if getattr(state, name))
+        self.seen.append((buttons, state.wheel.plain, active))
 
     def keys(self, presses, text):
         used = [press for press in presses if self.all_keys or press.key in self.wants]
@@ -64,7 +66,8 @@ class Desk:
     def frame(self, buttons="", at=TOP, wheel=0.0, keys=(), space=False, **frame):
         """(what the card saw, what the canvas saw). buttons: of "lrm". keys: names or presses."""
         self.time += 0.01
-        pointer = PointerState(*at, *(name in buttons for name in "lrm"), wheel=wheel, time=self.time, space=space)
+        pointer = PointerState(*at, *(name in buttons for name in "lrm"), wheel=Wheel(wheel, wheel, wheel), time=self.time,
+                               space=space)
         presses = tuple(key if isinstance(key, KeyPress) else KeyPress(key) for key in keys)
         self.router.process(Input(pointer, presses, **frame))
         return self.card.seen[-1], self.canvas.seen[-1]

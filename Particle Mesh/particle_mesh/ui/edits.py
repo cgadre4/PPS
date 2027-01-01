@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from particle_mesh.number_text import is_number
 from particle_mesh.physics.history import Value
-from particle_mesh.physics.registry import COMMON_PARAMS, GAS_MODELS
+from particle_mesh.physics.registry import GAS_MODELS, LATTICES
 from particle_mesh.physics.scene_table import COUNTS, SCENES, SceneChoice
 from particle_mesh.render import color_modes
 from particle_mesh.settings import UI_SCALES
@@ -26,9 +26,10 @@ ONE_CHANGE = 0.5
 # What is no parameter of params.PARAMS, and what it is called
 OTHERS = {"gas": "Gas pressure", "even_disks": "Uniform disks", "brush_charge": "Charge of the brush",
           "shape": "Shape of the brush", "paint": "Held brush", "throw": "Throw", "whirl": "Turn of the swirl",
-          "grab": "Grab", "start_turning": "Start turning", "color_by": "Colour by", "palette": "Colours",
-          "auto_exposure": "Automatic exposure", "fps_cap": "Frame rate cap",
+          "grab": "Grab", "let_go": "After release", "start_turning": "Start turning", "color_by": "Colour by",
+          "palette": "Colours", "auto_exposure": "Automatic exposure", "fps_cap": "Frame rate cap",
           "ui_scale": "Interface size", "scene_count": "Particles of a scene", "camera": "View", "pins": "Pinned masses",
+          "walls": "Reflecting walls", "lattice": "Lattice",
           "file": "File"}
 # Those of them that belong to the scene: config.json knows nothing of them
 _OF_THE_SCENE = "camera", "pins", "file"
@@ -36,7 +37,7 @@ _OF_THE_SCENE = "camera", "pins", "file"
 _NAMES = {"uniform_gravity_mag": "Uniform field"}
 # Those of them whose changes can be undone one by one, with all parameters but those of the brush: all of the inspector. If
 # those of the brush were, undo after painting would first go through its sizes
-_UNDONE = "gas", "color_by", "palette", "auto_exposure"
+_UNDONE = "gas", "walls", "color_by", "palette", "auto_exposure"
 
 
 class Edits:
@@ -94,6 +95,8 @@ class Edits:
             return self._session.settings.param(key).text(value)
         if key == "gas":
             return GAS_MODELS[value].label
+        if key == "lattice":
+            return LATTICES[value].label
         if key == "color_by":
             return color_modes.MODES[value].label if value in color_modes.MODES else "Automatic"
         if key == "pins":
@@ -183,7 +186,7 @@ class Edits:
                 wrong.append(self.name(key))
         for key in _LOOKS:
             if isinstance(view.get(key, False), bool):
-                setattr(session.view, key, view.get(key, False) and engine.solver.has_field)
+                setattr(session.view, key, view.get(key, False) and engine.shows_field)
             else:
                 wrong.append("What the picture shows")
         place = [view.get(key) for key in ("x", "y", "zoom")]
@@ -215,13 +218,16 @@ class Edits:
         session, settings = self._session, self._session.settings
         fresh = {"controls": Controls.from_settings(settings), "view": ViewState.from_settings(settings)}
         values: dict[str, Value] = {key: spec.default for key, spec in settings.params.items()}
+        of_the_engine = {"gas": "none", "lattice": "hexagonal"}         # and no walls, no even disks
         for key, (owner, attribute) in _ATTRIBUTES.items():
-            values[key] = getattr(fresh[owner], attribute) if owner in fresh else {"gas": "none", "even_disks": False}[key]
+            values[key] = getattr(fresh[owner], attribute) if owner in fresh else of_the_engine.get(key, False)
         return values | {"palette": session.palettes.names[fresh["view"].palette]}
 
     def _different(self, keys):
-        usual = self.usual()
-        return {key: usual[key] for key in keys if self.read(key) != usual[key]}
+        """Not the spacing of springs that are there: it would tear them apart, or press them together."""
+        usual, engine = self.usual(), self._session.engine
+        fixed = "spacing" if engine.potential.near and engine.live_count else None
+        return {key: usual[key] for key in keys if key != fixed and self.read(key) != usual[key]}
 
     def differs(self, section: str) -> bool:
         """Whether a setting of this section of the inspector (SECTIONS) is not what config.json says."""
@@ -250,13 +256,15 @@ class Edits:
 
 # Where the session keeps what is no parameter
 _ATTRIBUTES: Mapping[str, tuple[str, str]] = {
-    "gas": ("engine", "pressure_model"), "even_disks": ("engine", "uniform_spawn"), "brush_charge": ("controls", "brush_charge"),
-    **{key: ("controls", key) for key in ("shape", "paint", "throw", "whirl", "grab", "start_turning")},
+    "gas": ("engine", "pressure_model"), "even_disks": ("engine", "uniform_spawn"), "walls": ("engine", "walls"),
+    "lattice": ("engine", "lattice"),
+    "brush_charge": ("controls", "brush_charge"),
+    **{key: ("controls", key) for key in ("shape", "paint", "throw", "whirl", "grab", "let_go", "start_turning")},
     "color_by": ("view", "color_by"), "auto_exposure": ("view", "auto_exposure"), "fps_cap": ("controls", "fps_cap"),
     "ui_scale": ("controls", "ui_scale"), "scene_count": ("controls", "scene_count")}
 
 # What the file of a scene keeps of the settings, by key, and of the view_state.ViewState
-_SHOWN = "time_scale", "exposure", "contrast", "auto_exposure", "color_by", "palette"
+_SHOWN = "time_scale", "exposure", "contrast", "dot_size", "auto_exposure", "color_by", "palette"
 _LOOKS = "show_potential", "show_field"
 
 
@@ -266,13 +274,15 @@ _VALID: Mapping[str, Callable[["Session", object], bool]] = {
     "palette": lambda session, value: isinstance(value, str) and value in session.palettes.names,
     "auto_exposure": lambda session, value: isinstance(value, bool),
     "fps_cap": lambda session, value: is_number(value) and value in session.fps_caps,
+    "grab": lambda session, value: value in ("hold", "drag", "calm"), "let_go": lambda session, value: value in ("on", "rest"),
     "ui_scale": lambda session, value: is_number(value) and UI_SCALES[0] <= value <= UI_SCALES[1],
     "scene_count": lambda session, value: type(value) is int and value in {0, *itertools.chain(*COUNTS.values())}}
 
 # The settings in each section of the inspector
 SECTIONS: Mapping[str, Callable[["Session"], Iterable[str]]] = {
-    "force": lambda session: (*session.engine.potential.params, *COMMON_PARAMS),
+    "force": lambda session: session.engine.potential.all_params + ("lattice",) * session.engine.potential.near,
     "gas": lambda session: ("gas", "sound_speed", "polytropic_gamma"),
     "field": lambda session: ("uniform_gravity_mag", "uniform_gravity_angle"),
-    "look": lambda session: ("color_by", "palette", "exposure", "contrast", "auto_exposure"),
+    "boundary": lambda session: ("walls", "box_size", "wall_bounce"),
+    "look": lambda session: ("color_by", "palette", "exposure", "contrast", "dot_size", "auto_exposure"),
 }

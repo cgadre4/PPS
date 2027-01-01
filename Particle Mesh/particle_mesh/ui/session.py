@@ -10,10 +10,11 @@ from particle_mesh.number_text import format_number
 from particle_mesh.physics.conservation import Conservation
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.history import History
-from particle_mesh.physics.outcome import NO_FREE_PLACE, Outcome
+from particle_mesh.physics.outcome import NO_FREE_PLACE, NO_FREE_PLACE_FOR_A_BLOB, Outcome
 from particle_mesh.physics.pins import Pin
 from particle_mesh.physics.registry import POTENTIALS
-from particle_mesh.physics.scene_table import SCENES, SceneChoice, count_for, load_scene, refusal, scene_for
+from particle_mesh.physics.scene_table import SCENES, SceneChoice, count_for, load_scene, refusal
+from particle_mesh.physics.snapshots import snapshot_bytes
 from particle_mesh.physics.solver_switch import no_room
 from particle_mesh.physics.step_guard import StepGuard
 from particle_mesh.render.camera import SimulationCamera
@@ -25,7 +26,7 @@ from particle_mesh.ui.dialogs import NO_DIALOGS, Dialogs
 from particle_mesh.ui.edits import Edits
 from particle_mesh.ui.image_loader import ImageLoader
 from particle_mesh.ui.notices import Notices
-from particle_mesh.ui.pending import Pending, take_solver
+from particle_mesh.ui.pending import Pending, take_force, take_solver
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.playback import Playback, next_speed
 from particle_mesh.ui.sight import Sight
@@ -89,7 +90,7 @@ class Session:
         self._loss_asked = -math.inf            # when the user was last told what quitting would lose
         self.edited = False                     # since the start scene or another one was made
         self._own_palette = ""                  # the last one that did not come with a scene
-        self._offer = ""                        # the message that offers a scene for the force
+        self.offer = ""                         # the message that offers a scene for the force: pending.take_force
         self._refusal = ""                      # why nothing, or not all, came of the last use of a tool
         self._knows_the_key = False             # that brings the panels back
         self._owners = {"engine": engine, "controls": controls, "view": view}       # by ParamSpec.owner
@@ -102,7 +103,7 @@ class Session:
     @property
     def step_dt(self) -> float:
         """How many seconds the step of this frame simulates."""
-        return self.controls.time_scale / self.settings.fps_target
+        return self.engine.step_length(self.controls.time_scale / self.settings.fps_target)
 
     # ------------------------------------------------------------------ parameters
 
@@ -155,7 +156,7 @@ class Session:
         if free is not None:
             self._arriving = None
             if free == 0:
-                self.notices.say(NO_FREE_PLACE, "warning")
+                self.notices.say(NO_FREE_PLACE_FOR_A_BLOB if self.engine.potential.near else NO_FREE_PLACE, "warning")
         self.pending.look()
         self.store.poll(self)
         # While a file is on its way none begins: the file would take it along in the middle of that
@@ -173,7 +174,7 @@ class Session:
         if worked and not self._undo_works:
             engine = self.engine
             self.notices.say(f"Undo is off: {format_number(engine.num_active)} particles need "
-                             f"{format_number(engine.snapshot_bytes, 2)}B", "warning")
+                             f"{format_number(snapshot_bytes(engine), 2)}B", "warning")
 
     def finish_change(self) -> None:
         """What still waits for its force law or its solver happens now."""
@@ -289,9 +290,10 @@ class Session:
         self.pictures.drop()
         self.record("restart")
         with self.edits.together():
-            self.engine.restart()
+            outcome = self.engine.restart()
             self.store.file = SceneFile()
         self.made_a_scene("Started again")
+        self.tell(outcome)
 
     def scene_count(self, key: str) -> int:
         """How many particles load_scene() gives this scene now."""
@@ -299,12 +301,19 @@ class Session:
 
     def load_scene(self, key: str, count: int | None = None, seed: int = 0) -> None:
         """Another scene, a key of scene_table.SCENES, with all that belongs to it: force, parameters, gas, colours and view.
-        One edit. count: of particles; default: what the user has chosen, or what suits it. Another seed puts them elsewhere."""
+        One edit. count: of particles; default: what the user has chosen, or what suits it. Another seed puts them elsewhere.
+        The first one with springs comes some frames later."""
         self.finish_change()                    # it may be another solver, which not every scene is for
         engine, spec = self.engine, SCENES[key]
         if reason := refusal(engine.solver, spec):
             self.notices.say(reason, "warning")
-            return
+        elif POTENTIALS[spec.potential].near:
+            self.pending.with_force(spec.potential, lambda: self._load_scene(key, count, seed))
+        else:
+            self._load_scene(key, count, seed)
+
+    def _load_scene(self, key, count, seed):
+        engine, spec = self.engine, SCENES[key]
         self.end_drag()
         self.pictures.drop()
         self.record("scene")
@@ -324,7 +333,7 @@ class Session:
         self.edited = False
         self.controls.page = ""                 # the gallery that it was chosen from
         self.notices.withdraw(CLEARED)
-        self.notices.withdraw(self._offer)
+        self.notices.withdraw(self.offer)
         if text:
             self.notices.say(text)
 
@@ -336,24 +345,7 @@ class Session:
         if kind == self.engine.potential_type:
             return
         self.end_drag()
-        self.pending.choose_force(kind, lambda: self._set_potential(kind))
-
-    def _set_potential(self, kind):
-        self.record("another force")
-        with self.edits.together():
-            self.engine.set_potential(kind)
-            self.sight.check()
-        self._offer_scene()
-
-    def _offer_scene(self):
-        """Atoms and charges are not much to look at in a scene that was made for another force."""
-        self.notices.withdraw(self._offer)
-        engine = self.engine
-        force, made_for = engine.potential, POTENTIALS[SCENES[engine.scene.key].potential]
-        if force.crowded > made_for.crowded or force.uses_charge > made_for.uses_charge:
-            spec = scene_for(engine.potential_type, engine.solver)
-            self._offer = f"{force.label} shows best in the scene {spec.label}"
-            self.notices.say(self._offer, seconds=8.0, action=("Load it", f"scene.{spec.key}"))
+        self.pending.choose_force(kind, lambda: take_force(self, kind))
 
     def set_solver(self, kind: str) -> None:
         """Go on with another solver, a key of physics.solver.LABELS, two frames later."""

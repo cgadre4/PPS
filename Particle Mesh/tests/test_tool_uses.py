@@ -5,14 +5,15 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from fakes import LMB, PANEL, RMB, FakeClock, FakeHook, Hands
+from fakes import CTRL, LMB, PANEL, RMB, SHIFT, FakeClock, FakeHook, Hands
 from particle_mesh.kernels.interface import NO_FORCE
 from particle_mesh.physics import emitters, state_io
+from particle_mesh.physics.force_tools import FORCE_TOOLS
 from particle_mesh.physics.pins import Pins
 from particle_mesh.ui import brush, commands
 from particle_mesh.ui.dialogs import Dialogs
 from particle_mesh.ui.image_loader import ImageLoader
-from particle_mesh.ui.kit.events import KeyPress
+from particle_mesh.ui.kit.events import KeyPress, Wheel
 from particle_mesh.ui.pending import take_state
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.state import ResolutionRequest
@@ -21,18 +22,21 @@ from support import add_disk, depths, let_it_arrive, make_session
 
 BOTH = pytest.mark.parametrize("solver", ["pm", "nbody"])
 PUSHERS = "attract", "repel", "stir", "drag"
+GRABS = "hold", "drag", "calm"          # what the one tool Grab can do
 SCENE, ASIDE = (0.5, 0.5), (0.53, 0.52)
 
 
 class Hand:
-    """A session with an engine, and a hand on the mouse and the keys. frame() is a frame of the app without a picture."""
+    """A session with an engine, and a hand on the mouse and the keys. tool: a key of TOOLS, or one of GRABS. frame() is a
+    frame of the app without a picture."""
 
     def __init__(self, engine, tool):
         self.engine = engine
         self.clock, self.hook = FakeClock(), FakeHook()
         self.session = make_session(engine, clock=self.clock)
         self.hands = Hands(self.session, self.hook, clock=self.clock)
-        self.session.controls.tool = tool
+        self.session.controls.tool = "drag" if tool in GRABS else tool
+        self.session.controls.grab = tool if tool in GRABS else "hold"
         self.frame((), SCENE)
 
     def frame(self, held=None, cursor=None, key=None, frames=1):
@@ -77,7 +81,7 @@ def grant(h):
 
 
 @pytest.mark.parametrize("waits", ["solver", "file", "force", "undo"])
-@pytest.mark.parametrize("tool", ["paint", "erase", "attract", "repel", "stir", "drag", "throw", "stream", "pin"])
+@pytest.mark.parametrize("tool", ["paint", "erase", "attract", "repel", "stir", "hold", "drag", "throw", "stream", "pin"])
 def test_a_press_while_something_else_is_on_its_way(hand, tool, waits, tmp_path):
     """What was asked for first happens first, and the tool neither fails nor leaves its force behind."""
     h = hand("throw" if tool == "stream" else tool)
@@ -107,14 +111,14 @@ def test_a_press_while_something_else_is_on_its_way(hand, tool, waits, tmp_path)
     h.drag(3)
     grant(h)
     h.frame((), ASIDE, frames=3)
-    assert h.engine.tool_force == NO_FORCE and not h.engine.orbits.due
+    assert h.engine.tool_force == NO_FORCE and not h.engine.hand.holds(h.engine) and not h.engine.orbits.due
     assert h.engine.settings.solver == ("nbody" if waits == "solver" else "pm")
     assert h.engine.potential_type == ("coulomb" if waits == "force" else "gravity")
     if waits in ("force", "undo") and tool == "paint":
         assert h.engine.num_active > 2000, "the press still counts"
 
 
-@pytest.mark.parametrize("tool", ["paint", "drag", "stir"])
+@pytest.mark.parametrize("tool", ["paint", "hold", "drag", "stir"])
 def test_what_begins_to_wait_ends_the_use(hand, tool):
     """One that has not recorded yet, because the time stands still, would do so after the change."""
     h = hand(tool)
@@ -126,6 +130,7 @@ def test_what_begins_to_wait_ends_the_use(hand, tool):
     grant(h)
     h.frame({LMB}, frames=2)
     assert h.engine.solver.key == "nbody" and h.engine.tool_force == NO_FORCE and not h.engine.orbits.due
+    assert not h.engine.hand.holds(h.engine)
 
 
 def test_a_stream_knows_the_force_that_was_chosen_before(hand):
@@ -209,7 +214,7 @@ def test_one_use_of_a_force_is_one_edit(hand, tool, solver):
     h.frame(())
     assert h.engine.tool_force == NO_FORCE and h.levels == level + 1
     h.session.undo()
-    assert h.session.notices.current.text.startswith(f"Undone: {h.hands.canvas.tools[tool].label.lower()} (")
+    assert h.session.notices.current.text.startswith(f"Undone: {FORCE_TOOLS[tool].label.lower()} (")
     # A frame of the scene alone lay before the first one of the force
     assert h.levels == level and h.engine.num_active == len(before[0])
     h.session.redo()
@@ -466,6 +471,23 @@ def test_a_stream_pours_while_it_is_held(thrower, solver):
     assert engine.num_active == 0
 
 
+@pytest.mark.parametrize("key,param", [(CTRL, "spawn_density"), (SHIFT, "brush_radius")])
+def test_a_wheel_in_a_stroke_counts_at_once(hand, key, param):
+    """More come from then on, whatever the press began with."""
+    def spray(notches):
+        h = hand("paint", count=0)
+        h.session.set_param("spawn_density", 0.01)
+        h.session.set_param("spawn_rate", h.session.settings.param("spawn_rate").high)
+        h.frame({LMB}, SCENE, frames=2)
+        before = h.engine.num_active
+        h.hook.wheel = Wheel(**{"ctrl" if key == CTRL else "shift": notches})
+        h.frame({LMB}, SCENE, frames=30)
+        return h.engine.num_active - before
+    usual, more = spray(0.0), spray(2.0)
+    factor = 1.3 ** 2 if param == "spawn_density" else 1.2 ** 4
+    assert usual > 0 and more == pytest.approx(factor * usual, rel=0.05)
+
+
 def test_a_stream_runs_dry_when_the_world_is_full(make_engine):
     engine = make_engine(0, "nbody", nbody_max_particles=300)
     h = Hand(engine, "throw")
@@ -556,7 +578,7 @@ def test_where_and_how_many_pins_there_can_be(hand):
     camera = h.session.camera
     before, camera.cam_x = camera.cam_x, -camera.width / camera.zoom
     h.frame({LMB})
-    assert not h.engine.pins and h.session.notices.current.text == "Outside the mesh"
+    assert not h.engine.pins and h.session.notices.current.text == "Outside the world"
     camera.cam_x = before
     for i in range(Pins.MOST + 1):
         h.frame(())
