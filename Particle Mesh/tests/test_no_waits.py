@@ -428,6 +428,19 @@ class Scene:
             self.step()
         self.draw()
 
+    def springs(self):
+        """A blob under a tool, one more on it, and a part that is erased, while the order of all is being looked for."""
+        self.eng.set_potential("springs")
+        self.eng.sorting.interval = 1
+        add_disk(self.eng, self.centre[0] + 900.0 + self.eng.step_count % 50, self.centre[1], 60.0)
+        self.stir()
+        self.erase()
+        self.draw()
+
+    def hold_springs(self):
+        self.eng.set_potential("springs")
+        self.hold()
+
     def sort_while_holding(self):
         """The mark travels with the particles."""
         self.eng.sorting.interval = 1
@@ -485,7 +498,7 @@ class Scene:
                                     "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge",
                                     "stir", "throw", "pour", "save_the_scene",
                                     "look_at_pins", "drag_a_mass", "follow_what_is_conserved",
-                                    "hold", "sort_while_holding",
+                                    "hold", "sort_while_holding", "springs", "hold_springs",
                                     "draw_with_walls", "paint_with_walls_and_a_gas"])
 def test_frames_never_wait_for_the_gpu(make_machine_engine, queue_work, action):
     assert not waits(getattr(Scene(make_machine_engine(20000)), action), queue_work)
