@@ -3,9 +3,9 @@ Saving the simulation to a file and bringing it back: the particles, the force w
 and whatever else the caller wants to find again (camera, colours).
 
 The file is an .npz without compression, which any NumPy can open: "pos", "vel" and "masses" with 17 bytes per particle in
-all, and "meta", the rest as JSON text. describe(), collect() and restore() work on an engine. write() and read() know neither
-the engine nor the GPU, so they may run in a thread. A file may come from anywhere, so read() trusts nothing in it: no pickles,
-and no memory is taken before the file has been found to be as large as it says.
+all, "ties" with 8 more if they are springs, and "meta", the rest as JSON text. describe(), collect() and restore() work on an
+engine. write() and read() know neither the engine nor the GPU, so they may run in a thread. A file may come from anywhere, so
+read() trusts nothing in it: no pickles, and no memory is taken before the file has been found to be as large as it says.
 """
 import json
 import math
@@ -38,6 +38,7 @@ MOST_CROWDED = 2 ** 31 - 1      # potentials.Crowding rounds to int32
 PIN_SHARE = 0.1                 # of the particles that the solver has room for: no pin is heavier
 BLOCK = 1 << 22                 # bytes that are written in one go
 _ARRAYS = {"pos": (np.dtype("<f4"), 2), "vel": (np.dtype("<f4"), 2), "masses": (np.dtype("int8"), 1)}     # (dtype, axes)
+_TIES = np.dtype("<i4"), 2      # of "ties", which only a scene of springs has: ParticleStore.ties
 
 
 class StateError(Exception):
@@ -59,6 +60,7 @@ class SavedState(NamedTuple):
     view: Mapping[str, float | str]     # the caller's, only stored. True and False are fine, too
     pins: tuple[tuple[float, float, float], ...] = ()       # x, y, mass: physics.pins.Pin. Files from before have none
     walls: float = 0.0                  # the side of the box that they are in now: physics.box.Box. 0: they are in none
+    ties: np.ndarray | None = None      # (n, 2) int32. None: nobody is joined to anybody, or it is not known who
 
 
 # ---------------------------------------------------------------------- the engine's side
@@ -84,9 +86,10 @@ def collect(engine: SimulationEngine, view: Mapping[str, float | str]) -> SavedS
     without either."""
     engine.settle()
     n = engine.num_active
-    pos, vel, masses = (t[:n].to("cpu", copy=True).numpy() for t in (engine.pos, engine.vel, engine.masses))
+    pos, vel, masses, *ties = (t[:n].to("cpu", copy=True).numpy() for t in engine.particles.arrays)
     tile, held, _ = engine.crowding.save()
-    return describe(engine, view)._replace(crowding=crowded(tile, held), pos=pos, vel=vel, masses=masses)
+    return describe(engine, view)._replace(crowding=crowded(tile, held), pos=pos, vel=vel, masses=masses,
+                                           ties=ties[0] if ties else None)
 
 
 def refusal(state: SavedState, capacity: int) -> str:
@@ -122,6 +125,8 @@ def restore(engine: SimulationEngine, state: SavedState) -> Outcome:
         keep = chosen if keep is None else keep[chosen]
         reasons.append(f"{format_number(room)} of {format_number(there)} particles, thinned out to fit")
     rows = (pos, torch.from_numpy(state.vel), torch.from_numpy(state.masses))
+    if state.ties is not None:
+        rows += (torch.from_numpy(state.ties),)
     if keep is not None:
         rows = tuple(t[keep] for t in rows)
 
@@ -162,7 +167,7 @@ def _pins(engine, saved, shift):
 def write(state: SavedState, path: str) -> None:
     """Under another name first, so that nothing that goes wrong can harm an older file. StateError if it cannot be
     written, or if read() would not take it back."""
-    meta = {name: value for name, value in state._asdict().items() if name not in _ARRAYS}
+    meta = {name: value for name, value in state._asdict().items() if name not in _ARRAYS and name != "ties"}
     try:
         text = json.dumps({**meta, "params": dict(state.params), "view": dict(state.view)})
     except TypeError as error:
@@ -175,6 +180,8 @@ def write(state: SavedState, path: str) -> None:
                 _write_array(archive, "meta", np.frombuffer(text.encode(), dtype=np.uint8))
                 for name, (dtype, _) in _ARRAYS.items():
                     _write_array(archive, name, np.ascontiguousarray(getattr(state, name), dtype))
+                if state.ties is not None:
+                    _write_array(archive, "ties", np.ascontiguousarray(state.ties, _TIES[0]))
             file.flush()
             os.fsync(file.fileno())             # on the disk before it takes the place of the older one
         os.replace(part, path)
@@ -209,6 +216,8 @@ def read(path: str) -> SavedState:
             size = os.path.getsize(path)
             meta = _read_meta(_read_array(archive, "meta", np.dtype(np.uint8), 1, size).tobytes())
             arrays = {name: _read_array(archive, name, *form, size) for name, form in _ARRAYS.items()}
+            if "ties.npy" in archive.namelist():
+                arrays["ties"] = _read_array(archive, "ties", *_TIES, size)
     except OSError as error:
         raise StateError(f"The file cannot be opened: {error.strerror or error}") from error
     except (zipfile.BadZipFile, zlib.error, EOFError, ValueError, RuntimeError) as error:       # all that zipfile raises
@@ -296,6 +305,8 @@ def _is_pin(value):
 def _check_particles(arrays, charged):
     if len({len(array) for array in arrays.values()}) != 1:
         raise StateError("The file is damaged: it has more positions than velocities or masses, or fewer")
+    if "ties" in arrays and (arrays["ties"][:, 0] < 0).any():
+        raise StateError("The file has springs that make no sense")
     if not all(np.isfinite(arrays[name]).all() for name in ("pos", "vel")):
         raise StateError("The file has particles whose place or speed is not a number")
     if not (np.abs(arrays["masses"]) == 1).all() or (not charged and (arrays["masses"] < 0).any()):

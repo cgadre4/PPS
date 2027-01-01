@@ -43,7 +43,7 @@ def switch(engine: SimulationEngine, kind: str) -> Outcome:
     most = (target.start_count or target.capacity) if fewer else target.capacity
     kept = min(count, target.capacity if engine.potential.lattice else most)
     rows = slice(count) if kept == count else some(count, kept, engine.device)
-    old = tuple(tensor[rows].clone() for tensor in (engine.pos, engine.vel, engine.masses))
+    old = tuple(tensor[rows].clone() for tensor in engine.particles.arrays)
     sim_time, crowding = engine.sim_time, engine.crowding.save()
 
     problem = engine.use_solver(kind)
