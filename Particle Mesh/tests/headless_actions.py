@@ -1161,7 +1161,8 @@ def solvers():
 
 
 def interface_sizes():
-    """The smallest interface, the largest and the usual one, each made while the simulation runs, and a tour with them."""
+    """The smallest interface and the largest, each made while the simulation runs, a tour with them, and back to the usual one,
+    with which the other tables do all of this."""
     for keys, size in ((["minus"] * 3, 0.75), (["plus"] * 13, 2.0), (["0"], SETTINGS.ui_scale)):
         for key in keys:
             tap(f"interface {size}: Ctrl and {key}", KeyPress(key, True))
@@ -1171,7 +1172,8 @@ def interface_sizes():
                 break
             step(f"interface {size}")
         expect(APP.app_ui.scale == size, f"interface {size}: the cards do not get their new size")
-        tour()
+        if size != SETTINGS.ui_scale:
+            tour()
 
 
 def edits():
@@ -1418,7 +1420,6 @@ def random_walk():
         if len(FAILURES) > known:
             FAILURES.append(f"... in action {number} of the walk with seed {ARGS.seed}")
             break
-    WIN.draw_every = 1
     release()
     _close_what_is_open()
     if not APP.controls.ui_open:
@@ -1433,6 +1434,7 @@ EVERYTHING = (commands_by_key, commands_by_widget, sliders_at_their_ends, other_
 step("the first frames", 3)
 for part in {"tour": (tour, leave), "walk": (random_walk,)}.get(ARGS.only, EVERYTHING):
     started = time.perf_counter()
+    WIN.draw_every = 2 if part in (interface_sizes, resolutions) else 1     # a fifth of their time; what they look at is drawn
     part()
     STATS["seconds_of"][part.__name__] = round(time.perf_counter() - started, 1)
 finish()
