@@ -233,12 +233,18 @@ def run(make_engine):
     return Run()
 
 
+@pytest.mark.parametrize("percent, text", [(-0.004, "+0.00 %"), (-0.006, "-0.01 %"), (1.234, "+1.23 %")])
+def test_no_change_has_no_minus(percent, text):
+    assert conservation._shown(percent, 0.0, "+") == text
+
+
 def test_the_comparison(run):
     baseline = run.settle_down()
     assert baseline.particles == 2000 and run.watch.latest is not baseline and run.watch.left == 0
     drift = run.watch.drift
     assert abs(drift.energy) < 1.0 and drift.momentum < 0.5
-    assert run.watch.energy_text == f"{drift.energy:+.2f} %" and run.watch.momentum_text == f"{drift.momentum:.2f} %"
+    assert run.watch.energy_text == conservation._shown(drift.energy, 0.0, "+")
+    assert run.watch.momentum_text == f"{drift.momentum:.2f} %"
     run(10)
     assert run.watch._baseline is baseline
 

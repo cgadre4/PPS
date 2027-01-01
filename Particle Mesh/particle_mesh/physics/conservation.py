@@ -412,7 +412,7 @@ class Conservation:
 def _shown(percent, noise, sign=""):
     """A change as text. Of a sample: about, and none if it could be chance."""
     if noise == 0.0:
-        return f"{percent:{sign}.2f} %"
+        return f"{round(percent, 2) + 0.0:{sign}.2f} %"      # + 0.0: not -0.00
     return f"about {percent:{sign}.1f} %" if abs(percent) > NOTICEABLE * noise and abs(percent) >= 0.05 else "about 0 %"
 
 
