@@ -11,8 +11,8 @@ import torch
 
 from particle_mesh.kernels import near
 from particle_mesh.kernels.interface import HELD, NO_FORCE, PACK, PARKED, Push, SpringLaw, ToolForce, Walls
-from particle_mesh.kernels.taichi_near import CORE, SQRT2, STICK_WIDTH
-from support import DEVICE
+from particle_mesh.kernels.taichi_near import CORE, FULL, SQRT2, STICK_WIDTH
+from support import DEVICE, fullest_row
 
 WORLD = 8192.0
 A = 12.0
@@ -266,6 +266,22 @@ def test_walls_throw_them_back():
         run(store, LAW._replace(damping=0.0), 5, walls=walls)
         inside.append(bool(((store.pos >= 3000.0) & (store.pos < 5000.0)).all()))
     assert all(inside) and float(store.vel[:, 0].mean()) < 0.0
+
+
+@pytest.mark.parametrize("count", [4000, 40_000])
+def test_a_heap_makes_no_momentum(count):
+    """Loose ones at rest, thousands on top of each other: more in a cell than are looked at. Who acts on whom is mutual
+    there, too, so the heap bursts evenly to all sides."""
+    rng = np.random.default_rng(3)
+    way, far = rng.uniform(0.0, 2.0 * math.pi, count), 300.0 * np.sqrt(rng.uniform(0.0, 1.0, count))
+    store = together((MIDDLE + far[:, None] * np.stack((np.cos(way), np.sin(way)), 1), np.zeros((count, 2)),
+                      np.zeros((count, 2), int)))
+    assert (fullest_row(store.pos, LAW) > 3 * FULL) == (count == 40_000)
+    for _ in range(10):
+        run(store, LAW, 10, DT / 8.0)           # so short that nobody is too fast for a substep
+        speed = float(store.vel.double().norm(dim=1).mean())
+        assert speed > 50.0 and float(store.vel.double().mean(0).norm()) < 1e-5 * speed
+        assert float(store.vel.norm(dim=1).max()) < near.fastest(LAW, DT / 8.0)
 
 
 def test_two_in_one_place_get_apart():

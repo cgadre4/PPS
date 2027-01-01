@@ -10,7 +10,7 @@ from particle_mesh.physics.box import Box
 from particle_mesh.physics.editor import ParticleEditor
 from particle_mesh.physics.hand import Hand
 from particle_mesh.physics.lattice import lay
-from particle_mesh.physics.near import NearForces, step_length
+from particle_mesh.physics.near import NearForces
 from particle_mesh.physics.orbits import Orbits
 from particle_mesh.physics.outcome import Outcome
 from particle_mesh.physics.particles import ParticleStore
@@ -391,8 +391,10 @@ class SimulationEngine:
         return fill_scene(self, self.scene)
 
     def step_length(self, dt: float) -> float:
-        """How much time step(dt) takes: less than dt if springs are too stiff for it."""
-        return step_length(self.law, dt)
+        """How much time step(dt) takes: less than dt if springs are too stiff for it, or too fast."""
+        if not self.potential.near:
+            return dt
+        return self.near.step_length(self.force_params.springs, dt, self.uniform_acceleration, self.tool_force)
 
     def step(self, dt: float, window: ViewWindow | None = None) -> torch.Tensor | None:
         """
@@ -401,7 +403,9 @@ class SimulationEngine:
         step's own particle pass could draw them (PM with fused kernels), else None: use kernels.splat_view then.
         """
         law = self.law
-        dt = step_length(law, dt)
+        if self.potential.near:
+            self.near.look(self.particles)
+        dt = self.step_length(dt)
         self.sim_time += dt
         walls = self.box.follow(self, dt)
         self.mover.follow(law)

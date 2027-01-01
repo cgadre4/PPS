@@ -15,7 +15,7 @@ from particle_mesh.kernels.taichi_particles import pushed_by_tool, thrown_back
 GROUP = 4               # substeps from one sort to the next, at most
 WAY = 0.15              # spacings: the farthest that a particle goes in a substep
 SKIN = 2 * GROUP * WAY  # spacings: two particles get no closer than this in a group
-MOST = 256              # particles looked at in a row of three cells: bounds the work where thousands lie in a heap
+FULL = 128              # particles in a cell: of more than that only a part is looked at, which bounds the work in a heap
 CORE = 5.0              # times k (1 - r)^2, with r in spacings: what those repel each other with besides that are closer than one
 STICK_WIDTH = 0.4       # spacings: so far beyond the spacing those of two bodies cling to each other
 SQRT2 = 2.0 ** 0.5
@@ -94,6 +94,16 @@ def _cell_of(at, inv_cell, w, h):
 
 
 @ti.func
+def _some_of(other, start: ti.template(), p, mine):
+    """(first, step) in the run of a cell of which a particle looks only at some, because that cell or its own, with `mine`
+    particles, is too full. Every step-th, so that none of them is on one side; and which those are is the same seen from either
+    of the two: or the momentum would change."""
+    first = start[other]
+    step = (ti.max(mine, start[other + 1] - first) + FULL - 1) // FULL
+    return first + (step - (p + first) % step) % step, step
+
+
+@ti.func
 def _substep(a: ti.template(), b: ti.template(), ties: ti.template(), start: ti.template(), cells: ti.template(), p, w, h,
              size, join_inv, stick_inv, k, stickiness, rub, far2, dt, damping, fastest, uniform_x, uniform_y, tool_x, tool_y,
              tool_radius, tool_pull, tool_turn, tool_drag, tool_vx, tool_vy, left, bottom, right, top, bounce, hand_x, hand_y):
@@ -111,14 +121,27 @@ def _substep(a: ti.template(), b: ti.template(), ties: ti.template(), start: ti.
         cx = cell - cy * w
         low = ti.max(cx - 1, 0)
         high = ti.min(cx + 1, w - 1)
+        mine = start[cell + 1] - start[cell]
         for row in range(ti.max(cy - 1, 0), ti.min(cy + 1, h - 1) + 1):
-            first = start[row * w + low]
-            last = ti.min(start[row * w + high + 1], first + MOST)
-            for q in range(first, last):
-                if q != p:
-                    fx, fy = pair(me, a[q], tie, ties[q], size, join_inv, stick_inv, k, stickiness, rub, far2)
-                    ax += fx
-                    ay += fy
+            # All three cells are one run, unless one of them or the own is too full: then one after the other
+            other, end = row * w + low, row * w + high + 1
+            q, last, step = start[other], start[end], 1
+            if ti.max(last - q, mine) > FULL:
+                last = start[other + 1]
+                q, step = _some_of(other, start, p, mine)
+            else:
+                other = end - 1
+            while other < end:
+                while q < last:
+                    if q != p:
+                        fx, fy = pair(me, a[q], tie, ties[q], size, join_inv, stick_inv, k, stickiness, rub, far2)
+                        ax += fx
+                        ay += fy
+                    q += step
+                other += 1
+                if other < end:
+                    last = start[other + 1]
+                    q, step = _some_of(other, start, p, mine)
         vx = (me[2] + ax * dt) * damping
         vy = (me[3] + ay * dt) * damping
         vx, vy = pushed_by_tool(me[0], me[1], vx, vy, dt, tool_x, tool_y, tool_radius, tool_pull, tool_turn, tool_drag,

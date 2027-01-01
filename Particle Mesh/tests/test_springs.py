@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 import torch
 
+from particle_mesh.kernels.taichi_near import FULL
 from particle_mesh.physics import state_io
 from particle_mesh.physics.conservation import Conservation
 from particle_mesh.physics.measurement import measure
@@ -14,9 +15,9 @@ from particle_mesh.physics.pins import Pin
 from particle_mesh.physics.scene_table import SceneChoice, fill_scene, load_scene
 from particle_mesh.physics.solver_switch import no_room, switch
 from particle_mesh.physics.step_guard import StepGuard
-from particle_mesh.ui import tool_uses
+from particle_mesh.ui import readouts, tool_uses
 from particle_mesh.ui.edits import SECTIONS
-from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_disk, choose_force, let_it_arrive, make_session
+from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_disk, choose_force, fullest_row, let_it_arrive, make_session
 
 DT = 1.0 / 120.0
 CX, CY = WORLD_W / 2.0, WORLD_H / 2.0
@@ -84,6 +85,28 @@ def test_a_step_that_is_too_long_is_cut(make_engine):
     assert session.step_dt == 10.0 * DT
 
 
+@pytest.mark.parametrize("thrown,times", [(False, 10.0), (True, 1.0)])
+def test_who_is_fast_makes_the_time_slower_and_stays_as_fast(make_engine, thrown, times):
+    """The scene with the time at its fastest, and a blob that is too fast for a whole step. Nobody is slowed down for it: that
+    would change the momentum."""
+    engine = make_engine(0)
+    load_scene(engine, SceneChoice("springs", 12_000))
+    if thrown:
+        engine.clear()
+        add_disk(engine, CX - 2000.0, CY, 300.0)
+        engine.vel[:engine.num_active, 0] = 9000.0
+        engine.near.changed()
+    session = make_session(engine)
+    session.set_param("time_scale", times)
+    before = measure(engine, 0.0)
+    for _ in range(30):
+        let_it_arrive()
+        engine.step(times * DT)
+    after = measure(engine, 0.0)
+    assert after.particles == before.particles and math.dist(after.momentum, before.momentum) < 1e-3 * before.motion
+    assert engine.sim_time < 0.8 * 30 * times * DT and session.step_dt < times * DT
+
+
 def test_it_knows_how_fast_they_are(make_engine):
     """At once where nobody has said so, and some steps later what has become of it."""
     engine = one_blob(make_engine)
@@ -119,6 +142,40 @@ def test_the_walls_hold_them(make_engine):
     low = engine.pos[:count, 1].min()
     assert engine.num_active == count and float(low) >= CY - 750.0 and float(low) < CY - 700.0
     assert bool(engine.particles.inside(engine.pos[:count]).all())
+
+
+@BOTH
+def test_walls_press_nobody_into_his_neighbours(make_engine, solver):
+    """The smallest box for a blob that is much larger: the walls stop long before a cell has more particles than the kernel looks
+    at, and the blob comes to rest in there. It fell into clumps that never did."""
+    engine = make_engine(0, solver)
+    engine.set_potential("springs")
+    add_disk(engine, CX, CY, 1000.0)
+    count = engine.num_active
+    engine.walls = True
+    engine.set_param("box_size", 500.0)
+    assert count > 20_000
+    fullest = []
+    for i in range(1200):
+        engine.step(DT)
+        if i % 100 == 99:
+            fullest.append(fullest_row(engine.pos[:count], engine.force_params.springs))
+    assert max(fullest) < FULL, fullest
+    assert engine.num_active == count and 500.0 < engine.box.side < 1300.0
+    # Who is pressed against a wall bounces there in every substep. All the others are at rest
+    left, bottom, right, top = engine.particles.box
+    x, y = engine.pos[:count].unbind(1)
+    inner = (x > left + 6.0) & (x < right - 6.0) & (y > bottom + 6.0) & (y < top - 6.0)
+    assert float(engine.vel[:count][inner].norm(dim=1).pow(2).mean().sqrt()) < 10.0
+    assert readouts.BY_KEY["box"].text(make_session(engine)) == f"Full: it gets no smaller than {engine.box.side:.0f} units"
+    engine.editor.remove_particles(CX, CY, 400.0)
+    engine.settle()
+    larger = engine.box.side
+    for _ in range(60):
+        engine.step(DT)
+    assert engine.box.side < larger
+    engine.set_potential("gravity")
+    assert engine.box.goal(engine) == 500.0
 
 
 @BOTH
@@ -354,6 +411,49 @@ def test_while_the_time_stands_still_nothing_is_carried(make_engine):
     assert torch.equal(engine.pos[:n], before) and engine.hand.at == (CX, CY)
     use.end()
     assert not engine.hand.holds(engine)
+
+
+@BOTH
+def test_walls_that_come_in_over_a_hand(make_engine, solver):
+    """What is held does not feel them, and is thrown in when it is let go. Nobody is lost."""
+    engine = one_blob(make_engine, solver, radius=300.0)
+    n = engine.num_active
+    who = (engine.pos[:n] - torch.tensor((CX + 290.0, CY), device=DEVICE)).norm(dim=1) < 30.0
+    first, order = engine.pos[:n][who].clone(), engine.particles.ties[:n].clone()
+    engine.hand.take(engine, CX + 290.0, CY, 30.0)
+    engine.walls = True
+    engine.set_param("box_size", 500.0)
+    for _ in range(300):
+        engine.step(DT)
+    inside = engine.particles.inside(engine.pos[:n])
+    assert torch.equal(engine.particles.ties[:n], order) and torch.equal(engine.pos[:n][who], first)
+    assert int(who.sum()) > 5 and bool(inside[~who].all()) and not bool(inside[who].any()) and engine.box.side < 620.0
+    engine.hand.let_go(engine)
+    for _ in range(120):
+        engine.step(DT)
+    engine.settle()
+    assert engine.num_active == n and bool(engine.particles.inside(engine.pos[:n]).all())
+    assert float(engine.vel[:n].norm(dim=1).pow(2).mean().sqrt()) < 300.0
+
+
+def test_another_mesh_changes_nothing_for_them(make_engine):
+    """They do not use it, but the arrays and the kernels are made anew with it. In walls, which stay, too."""
+    found = []
+    for multiplier in (1, 2):
+        engine = one_blob(make_engine, radius=200.0)
+        engine.walls = True
+        engine.set_param("box_size", 600.0)
+        engine.vel[:engine.num_active, 0] = 300.0
+        engine.near.changed()
+        for i in range(120):
+            if i == 30:
+                engine.set_physics_multiplier(multiplier)
+            engine.step(DT)
+            let_it_arrive()
+        found.append((by_place(engine)[0], engine.box.side))
+    (first, side), (second, other) = found
+    assert engine.physics_multiplier == 2 and len(first) == len(second) > 800 and side == other == 600.0
+    assert float((first.mean(0) - second.mean(0)).norm()) < 1.0 and float((first - second).norm(dim=1).median()) < 1.0
 
 
 # ---- what is said and shown

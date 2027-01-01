@@ -158,6 +158,15 @@ def make_session(engine, settings=TEST_SETTINGS, camera=None, renderer=None, pal
                    **{"pictures": Pictures(scan=lambda folder: []), **options})
 
 
+def fullest_row(pos, law):
+    """The most particles in three cells side by side, as kernels.taichi_near looks at them under this SpringLaw."""
+    from particle_mesh.kernels.near import _cell
+    x, y = (pos / _cell(law)[1]).long().unbind(1)
+    wide = int(x.max()) + 3
+    counts = torch.bincount(y * wide + x + 1, minlength=(int(y.max()) + 1) * wide).view(-1, wide)
+    return int((counts[:, :-2] + counts[:, 1:-1] + counts[:, 2:]).max())
+
+
 def choose_force(session, kind):
     """Another force law, without the few frames that building its field takes in the app."""
     session.set_potential(kind)

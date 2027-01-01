@@ -4,7 +4,7 @@ the place of the solver while such a force is chosen. The same with either solve
 
 A step is cut into as many substeps as the springs and the fastest particle need (kernels.near). How fast that one is comes from
 the steps before, one to three frames late; whoever brings in fast ones says so with hurry(), or with changed() if he
-does not know.
+does not know. So the last one is never as fast as it can be in a step (kernels.near.fastest): if need be the step is shorter.
 """
 import math
 from collections.abc import Iterator
@@ -26,6 +26,10 @@ from particle_mesh.view_state import ViewWindow
 
 # What a tool and the uniform field can add to a speed in so many steps is added to the one that is known: it is that old
 LATE = 3
+# A step is so short that somebody who is this many times as fast could be followed: some get faster in a collision
+MARGIN = 1.15
+# World units per second: who is faster than this does not hold up the time for all others, but is slowed down in the end
+FOLLOWED = 10_000.0
 
 
 class NearForces:
@@ -40,6 +44,7 @@ class NearForces:
         self._parts = self._kernels.warm_up()       # what is not compiled yet
         self._arriving: Readback | None = None
         self.speed: float | None = None             # of the fastest one. None: nobody knows, so the next step has to look
+        self._own = 0.0                             # the same, without what only a tool or a hand is about to do
         self.way = 0.0, 0.0                         # of what a hand holds, in the next step (carry)
         self.still = 0                              # the body that is being painted: it stays where it is. 0: none
 
@@ -73,38 +78,48 @@ class NearForces:
 
     def changed(self) -> None:
         """The particles are other ones, or have other speeds."""
-        self.speed = self._arriving = None
+        self.speed, self._own, self._arriving = None, 0.0, None
 
     def hurry(self, speed: float) -> None:
         """Some are this fast now."""
+        self._own = max(self._own, speed)
+        self._expect(speed)
+
+    def _expect(self, speed):
         if self.speed is not None and speed > self.speed:
             self.speed, self._arriving = speed, None        # what is on its way does not know them
 
-    def _look(self, particles):
-        """Wait for the device, which happens once for other particles."""
-        vel = moving(particles.vel[:particles.num_active], particles.held_from)
-        self.speed = float(torch.nan_to_num(vel.norm(dim=1), nan=0.0, posinf=0.0).max())
+    def look(self, particles: ParticleStore) -> None:
+        """Before step_length() and step(). Waits for the device, but only once for other particles."""
+        if self.speed is None and particles.num_active > 0:
+            vel = moving(particles.vel[:particles.num_active], particles.held_from)
+            self.speed = self._own = float(torch.nan_to_num(vel.norm(dim=1), nan=0.0, posinf=0.0).max())
+        elif self._arriving is not None and (found := self._arriving.poll()) is not None:
+            self.speed, self._arriving = found[0], None
+            self._own = self.speed
+
+    def step_length(self, springs: SpringLaw, dt: float, uniform: tuple[float, float], tool: ToolForce) -> float:
+        """How much time a step of dt takes: less, if it cannot be done in one. The time goes slower then."""
+        way, speed = fastest(springs, 1.0), MARGIN * min(self._own, FOLLOWED)
+        pull = LATE * _pull(uniform, tool)                  # that is the longest time in which nobody goes further than `way`
+        most = 2.0 * way / (speed + math.sqrt(speed ** 2 + 4.0 * pull * way)) if speed + pull > 0.0 else math.inf
+        return min(dt, longest_step(springs), most)
 
     def _expected(self, push, hand):
         """A speed that nobody exceeds in this step, but for what the springs do to them."""
         tool: ToolForce = push.tool
-        self.hurry(max(math.hypot(tool.vx, tool.vy) if tool.drag > 0.0 else 0.0, math.hypot(*hand)))    # soon others are, too
-        pull = math.hypot(*push.uniform) + (abs(tool.pull) + abs(tool.turn) if tool is not NO_FORCE else 0.0)
-        return self.speed + LATE * pull * push.dt
+        self._expect(max(math.hypot(tool.vx, tool.vy) if tool.drag > 0.0 else 0.0, math.hypot(*hand)))  # soon others are, too
+        return self.speed + LATE * _pull(push.uniform, tool) * push.dt
 
     # ------------------------------------------------------------------ steps
 
     def step(self, particles: ParticleStore, law: Law, push: Push, orbits: Orbits, window: ViewWindow | None, step: int,
              sorting: SortSchedule) -> None:
-        """solver.Solver.step. push.dt: at most longest_step(). The renderer counts the particles."""
+        """solver.Solver.step, after look(). push.dt: at most step_length(). The renderer counts the particles."""
         if self._solver.has_field:
             sorting.tidy(particles, step, False, self._solver)
         springs, (x, y), self.way = law.params.springs, self.way, (0.0, 0.0)
         if particles.num_active > 0:
-            if self.speed is None:
-                self._look(particles)
-            elif self._arriving is not None and (found := self._arriving.poll()) is not None:
-                (self.speed,), self._arriving = found, None
             hand = x / push.dt, y / push.dt
             substeps = substeps_for(springs, push.dt, self._expected(push, hand))
             top = self._kernels.advance(particles, springs, push, substeps, self._solver.parks, hand, self.still)
@@ -138,6 +153,6 @@ class NearForces:
         return fastest(springs, 1.0)
 
 
-def step_length(law: Law, dt: float) -> float:
-    """How much time a step of dt takes: less, if a near force cannot do it in one. The time goes slower then."""
-    return min(dt, longest_step(law.params.springs)) if law.potential.near else dt
+def _pull(uniform, tool):
+    """The most that anybody is accelerated by these two."""
+    return math.hypot(*uniform) + (abs(tool.pull) + abs(tool.turn) if tool is not NO_FORCE else 0.0)

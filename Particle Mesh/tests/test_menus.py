@@ -67,7 +67,7 @@ def _session(**state):
     values = {"live_count": 1234567, "sim_time": 12.345, "has_field": True, "sound_speed": (0.0, 0.0), "active": False,
               "crowded": False, "value": 1, "fps": 100.0, "speed": 1.0, "time_scale": 1.0, "fps_cap": 120.0,
               "label": "Particle mesh", "sigma": 40.0, "cell": TEST_SETTINGS.grid.cell_size, "too_large": "", "left": 0,
-              "measured": True, "step_dt": 1.0 / 120.0, **state}
+              "measured": True, "step_dt": 1.0 / 120.0, "walls": False, "least": 0.0, **state}
     engine = SimpleNamespace(
         live_count=values["live_count"], capacity=lambda: 10 ** 8, sim_time=values["sim_time"], physics_multiplier=2,
         solver=SimpleNamespace(has_field=values["has_field"], has_gas=values["has_field"], label=values["label"],
@@ -77,6 +77,7 @@ def _session(**state):
         shows_field=values["has_field"], has_gas=values["has_field"],
         potential=SimpleNamespace(crowded=values["crowded"], lattice=values["crowded"], near=False, label="Atoms"),
         crowding=SimpleNamespace(value=values["value"]),
+        walls=values["walls"], box_size=500.0, box=SimpleNamespace(least=lambda engine: values["least"]),
         editor=SimpleNamespace(crystal_spacing=45.0, lays_squares=False))
     return SimpleNamespace(engine=engine, fps=values["fps"], speed=values["speed"], settings=TEST_SETTINGS,
                            step_dt=values["step_dt"],
@@ -112,6 +113,8 @@ CASES = [
     ("crowding", {"crowded": True, "value": 190}, "Too crowded: force divided by 190. Erase some", {"crowded": True}),
     ("springs", {"time_scale": 10.0, "step_dt": 5.7 / 120.0}, "Time runs at most 5.7x with these springs",
      {"time_scale": 2.0, "step_dt": 2.0 / 120.0}),
+    ("box", {"walls": True, "least": 864.4}, "Full: it gets no smaller than 864 units", {"walls": True, "least": 499.0}),
+    ("box", {"walls": True, "least": 864.4}, None, {"least": 864.4}),
     ("crowding", {"crowded": True, "value": 190}, None, {"crowded": True, "value": 190, "live_count": 0}),
     ("sound_speed", {"active": True, "sound_speed": (30.0, 80.0)}, "Limited by the time step: 30 of 80 units/s",
      {"sound_speed": (30.0, 80.0)}),

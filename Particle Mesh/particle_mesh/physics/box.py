@@ -6,7 +6,7 @@ import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from particle_mesh.kernels.interface import Walls
+from particle_mesh.kernels.interface import ROW_HEIGHT, Walls
 
 if TYPE_CHECKING:
     from particle_mesh.physics.engine import SimulationEngine
@@ -16,6 +16,9 @@ if TYPE_CHECKING:
 # gets 5 to 15 epsilon for every atom (AUDIT §24)
 GLIDE = 4000.0
 GLIDE_LATTICE = 300.0
+# They press bodies of springs together to this part of their area, and no further. At a sixth there would be more particles in
+# one place than the kernel looks at (taichi_near.FULL), and at a third they tremble
+PRESSED = 0.5
 
 
 class Box:
@@ -31,8 +34,13 @@ class Box:
 
     def goal(self, engine: "SimulationEngine") -> float:
         """The side that it is to have. 0: none."""
-        size, whole = engine.box_size, max(engine.particles.size)
+        size, whole = max(engine.box_size, self.least(engine)), max(engine.particles.size)
         return 0.0 if not engine.walls else whole if size >= engine.settings.param("box_size").high else min(size, whole)
+
+    @staticmethod
+    def least(engine: "SimulationEngine") -> float:
+        """The smallest side that there can be now, for springs: those that are there need some room."""
+        return math.sqrt(PRESSED * engine.live_count * ROW_HEIGHT) * engine.spacing if engine.potential.near else 0.0
 
     def follow(self, engine: "SimulationEngine", dt: float) -> Walls | None:
         """Where the walls are for a step of dt, which they move in. 0: the time stands still, and so do they, but they may be put

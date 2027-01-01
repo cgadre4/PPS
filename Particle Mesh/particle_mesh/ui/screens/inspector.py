@@ -158,6 +158,7 @@ class _Sections:
             self._switch("walls")
             if engine.walls:
                 self._sliders(("box_size", "wall_bounce"))
+                self._notes("boundary")
 
     def _look(self) -> None:
         palettes = [f"palette.{palette.name.lower()}" for palette in PALETTES]

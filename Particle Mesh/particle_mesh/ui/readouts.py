@@ -97,6 +97,13 @@ def _slower_time(session):
     return f"Time runs at most {got:.2g}x with these springs" if got < 0.999 * wanted else ""
 
 
+def _full_box(session):
+    """Walls that stop before they are where they were sent (physics.box.Box.least)."""
+    engine = session.engine
+    least = engine.box.least(engine) if engine.walls else 0.0
+    return f"Full: it gets no smaller than {least:.0f} units" if least > engine.box_size else ""
+
+
 def _places(session):
     """Of a lattice that a stamp covers."""
     engine = session.engine
@@ -182,14 +189,15 @@ READOUTS: tuple[Readout, ...] = (
     Readout("step", "Time step", "The force changes the fastest velocities too much within one step, so the energy grows. A "
             "lower time scale helps, or a weaker force", lambda s: s.step_guard.too_large, _warning, "Limits"),
     Readout("springs", "Time scale", "These springs need steps that are shorter than a frame. Softer, less damped or less "
-            "sticky ones let the time run faster", _slower_time, _warning, "Limits"),
+            "sticky ones let the time run faster, and so do slower particles", _slower_time, _warning, "Limits"),
+    Readout("box", "Box", "Springs can only be pressed together to half of their area", _full_box, _warning, "Limits"),
     Readout("sound_speed", "Gas", "A stiffer gas would need smaller time steps", _sound_speed, _warning, "Limits"),
     Readout("stamp", "Brush", "What a click adds, if that is not what the density says", stamp, group="Limits"),
 )
 BY_KEY: Mapping[str, Readout] = MappingProxyType({readout.key: readout for readout in READOUTS})
 # Which of them are shown inside a section of the settings, as warnings
 NOTES: Mapping[str, tuple[str, ...]] = MappingProxyType({
-    "force": ("crowding", "atoms", "step", "springs"), "gas": ("sound_speed",)})
+    "force": ("crowding", "atoms", "step", "springs"), "gas": ("sound_speed",), "boundary": ("box",)})
 
 
 class Readings:
