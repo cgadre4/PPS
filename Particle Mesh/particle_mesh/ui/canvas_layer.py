@@ -184,8 +184,10 @@ class CanvasLayer:
                 return
         resizes = gesture is Gesture.SIZE and tool.size is not None
         hidden = gesture in (Gesture.PAN, Gesture.ZOOM) or not (self._moved and over_scene)
-        aim = getattr(self._use, "aim", None)
+        aim, circle = getattr(self._use, "aim", None), getattr(self._use, "circle", None)
         at = outline.at if aim is None and outline is not None else aim
+        if circle is not None:
+            at, size, resizes = circle[:2], circle.radius * camera.zoom, False
         stays = at is not None
         if tool.ring is None or (hidden and not resizes and not stays):
             return

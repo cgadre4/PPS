@@ -37,9 +37,18 @@ _WORDS = (
                                  "stream": ("Stream", "A nozzle pours for as long as you hold it, to where you drag")}),
     ("whirl", "Swirl", "Tools", {"left": ("Left", "Everything turns against the clock"),
                                  "right": ("Right", "Everything turns with the clock")}),
-    ("grab", "Grab", "Tools", {"drag": ("Follow", "What is under the brush moves with your hand, and keeps that speed"),
-                               "calm": ("Calm down", "What is under the brush comes to rest")}),
+    ("grab", "Grab", "Tools", {"hold": ("Hold", "What is in the circle stops and moves with your hand"),
+                               "drag": ("Sweep", "What is under the brush moves with your hand, and keeps that speed"),
+                               "calm": ("Calm", "What is under the brush comes to rest")}),
+    ("let_go", "After release", "Tools", {"on": ("Goes on", "What you held goes on with the speed that it had before"),
+                                          "rest": ("At rest", "What you held goes on from rest")}),
 )
+# When such a choice means something, and what is said otherwise. It always does for those that are not here
+_WORD_NEEDS = {
+    "throw.stream": (lambda session: not session.engine.potential.lattice,
+                     "These atoms keep their distance and cannot be poured"),
+    **dict.fromkeys(("let_go.on", "let_go.rest"),
+                    (lambda session: session.controls.grab == "hold", "Only for a hand that holds"))}
 
 
 # What each solver is for, by its key
@@ -289,11 +298,11 @@ def _choices():
     for attribute, about, group, words in _WORDS:
         now = _IN_USE.get(attribute, lambda s, a=attribute: getattr(s.controls, a))
         for word, (name, help) in words.items():
+            needs, otherwise = _WORD_NEEDS.get(f"{attribute}.{word}", (always, Command.refusal))
             yield Command(f"{attribute}.{word}", f"{about}: {name.lower()}", group, help,
                           run=lambda s, a=attribute, word=word: setattr(s.controls, a, word),
-                          active=lambda s, now=now, word=word: now(s) == word, short=name,
-                          enabled=lambda s, id=f"{attribute}.{word}": id != "throw.stream" or not s.engine.potential.lattice,
-                          refusal="These atoms keep their distance and cannot be poured")
+                          active=lambda s, now=now, word=word: now(s) == word, short=name, enabled=needs,
+                          refusal=otherwise)
     for key, help in _SOLVERS.items():
         yield Command(f"solver.{key}", f"Solver: {LABELS[key].lower()}", "Resolution", help,
                       run=lambda s, key=key: s.set_solver(key), active=lambda s, key=key: s.engine.solver.key == key,

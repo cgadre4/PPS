@@ -303,6 +303,8 @@ class Store:
         engine = session.engine
         if engine.orbits.due:
             return
+        if engine.hand.holds(engine):
+            session.end_drag()                              # what it holds keeps its speed where no file looks for it
         self._next, count = None, engine.num_active
         if count >= SAY_SIZE:
             self._say(session, f"{self._what}: {format_number(ROW * count, 2)}B. {format_number(free, 2)}B are free there",

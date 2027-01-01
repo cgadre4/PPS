@@ -8,6 +8,7 @@ from particle_mesh.kernels.interface import NO_FORCE
 from particle_mesh.physics import registry
 from particle_mesh.physics.box import Box
 from particle_mesh.physics.editor import ParticleEditor
+from particle_mesh.physics.hand import Hand
 from particle_mesh.physics.orbits import Orbits
 from particle_mesh.physics.outcome import Outcome
 from particle_mesh.physics.particles import ParticleStore
@@ -71,6 +72,7 @@ class SimulationEngine:
         self.box = Box()                # where they are
         self.uniform_spawn = False
         self.tool_force = NO_FORCE      # what a tool of force_tools does under the cursor, in every step until it is let go
+        self.hand = Hand()              # holds particles, and carries them along
 
         self.kernels = make_backend(self.device, settings.kernel_backend)
         # What potentials with `crowded` (Lennard-Jones) divide their force by. Survives kernel rebuilds and, unless its

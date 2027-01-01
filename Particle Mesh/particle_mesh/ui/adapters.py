@@ -62,7 +62,8 @@ IDLE: Mapping[str, Callable[[Session], str]] = MappingProxyType({
 # Which of them are not even shown, because they belong to a choice that has not been made
 HIDDEN: Mapping[str, Callable[[Session], bool]] = MappingProxyType({
     "brush_angle": lambda session: brush.shape(session).half_width == 0.0,
-    "spawn_velocity": brush.has_nozzle})        # what it pours flies straight on
+    "spawn_velocity": brush.has_nozzle,         # what it pours flies straight on
+    "tool_strength": lambda session: session.controls.tool == "drag" and session.controls.grab == "hold"})
 
 
 class ParamValue:

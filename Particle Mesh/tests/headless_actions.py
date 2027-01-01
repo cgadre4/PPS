@@ -740,7 +740,7 @@ def commands_by_widget():
                 expect(command.active(SESSION) == before, f"{id_} did not go back")
             if id_.startswith(("color.", "palette.", "render.")):
                 look(f"with {id_}")
-    first = ["potential.coulomb", "charge.plus", "whirl.left", "grab.drag", "shape.disk", "paint.spray", "throw.once",
+    first = ["potential.coulomb", "charge.plus", "whirl.left", "grab.hold", "shape.disk", "paint.spray", "throw.once",
              "tool.paint", "potential.gravity", "color.auto", "palette.ember", "render.x1",
              *["view_density", "physics.x1", "gas.none"] * PM, "scene.two_disks"]
     press("back to the start", *first, frames=SWITCHING)
@@ -1012,6 +1012,17 @@ def tools_in_hand():
     paint("tool: paint again", 1)
     expect(ENG.num_active > before, "the brush painted nothing")
     reset_view()
+    for let_go in ("rest", "on"):
+        paint("tool: something to hold", 1)
+        press("tool: hold", "tool.drag", "grab.hold", f"let_go.{let_go}")
+        before = ENG.live_count
+        step("tool: hold", 6, held={LMB}, cursor=SCENE, to=(0.6, 0.6))
+        expect(ENG.hand.holds(ENG), "tool: the hand holds nothing")
+        look("tool: hold")
+        release()
+        expect(not ENG.hand.holds(ENG) and ENG.live_count <= before, "tool: the hand did not let go")
+        press("tool: paint", "tool.paint")
+    press("tool: sweep", "tool.drag", "grab.drag")
     for key in PUSHERS:
         press(f"tool: {key}", f"tool.{key}")
         for end in ("min", "max", "default"):
@@ -1020,6 +1031,7 @@ def tools_in_hand():
             expect(ENG.tool_force == NO_FORCE, f"tool: {key} still pulls")
             press(f"tool: undo {key}", "undo")
     _type_a_number("tool", "tool_strength")
+    press("tool: hold again", "tool.drag", "grab.hold", "tool.attract")
     slide("tool: the usual strength", tool_strength="default")
     _shapes_and_streams()
     for key in TOOLS:
@@ -1160,7 +1172,8 @@ def tour():
         step(f"{at}: use {key}", 6)
         after = ENG.live_count
         done = {"erase": after < before, "move": CAM.cam_x != corner, "pin": len(ENG.pins) == 1, **{
-            pusher: SESSION.history._undo[-1].label == FORCE_TOOLS[pusher].label.lower() for pusher in PUSHERS}}.get(
+            pusher: SESSION.history._undo[-1].label == ("hold" if pusher == "drag" else FORCE_TOOLS[pusher].label.lower())
+            for pusher in PUSHERS}}.get(
                 key, after > before)
         expect(done, f"{at}: {key} did nothing")
     press(f"{at}: the first tool", "tool.paint")

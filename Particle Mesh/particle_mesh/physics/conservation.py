@@ -151,12 +151,13 @@ def _scene_of(engine):
     have left, nor sim_time."""
     return (engine.scene_version, engine.potential_type, engine.force_params, engine.pressure, engine.uniform_acceleration,
             engine.friction, engine.grid_version, engine.pins.items, engine.tool_force is NO_FORCE,
-            engine.box.side, engine.wall_bounce)
+            engine.hand.holds(engine), engine.box.side, engine.wall_bounce)
 
 
 def _pushed_by(engine):
     """Why nothing is to be compared: "" if it is."""
-    return "pins change it" if engine.pins else "a tool changes it" if engine.tool_force is not NO_FORCE else ""
+    at_work = engine.tool_force is not NO_FORCE or engine.hand.holds(engine)
+    return "pins change it" if engine.pins else "a tool changes it" if at_work else ""
 
 
 def _reasons(engine):

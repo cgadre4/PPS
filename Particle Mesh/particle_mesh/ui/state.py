@@ -39,7 +39,8 @@ class Controls:
     paint: str = "spray"    # what a held brush does: "spray" goes on, "stamp" adds one stamp per click
     throw: str = "once"     # what flies off: "once" a stamp, "stream" what a nozzle pours
     whirl: str = "left"     # which way round the swirl turns: "left" or "right"
-    grab: str = "drag"      # what the hand does to what it holds: "drag" or "calm", of physics.force_tools.FORCE_TOOLS
+    grab: str = "hold"      # what the hand does: "hold" (physics.hand), or "drag" or "calm" of physics.force_tools.FORCE_TOOLS
+    let_go: str = "on"      # how what it held goes on: "on" as it did before, "rest" from rest
     start_turning: bool = False     # a picture gets orbit speeds about its middle, if the potential has orbits
     ui_open: bool = True    # all cards are there
     settings_open: bool = True      # the one with the settings among them

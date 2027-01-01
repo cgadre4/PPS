@@ -26,8 +26,8 @@ ONE_CHANGE = 0.5
 # What is no parameter of params.PARAMS, and what it is called
 OTHERS = {"gas": "Gas pressure", "even_disks": "Uniform disks", "brush_charge": "Charge of the brush",
           "shape": "Shape of the brush", "paint": "Held brush", "throw": "Throw", "whirl": "Turn of the swirl",
-          "grab": "Grab", "start_turning": "Start turning", "color_by": "Colour by", "palette": "Colours",
-          "auto_exposure": "Automatic exposure", "fps_cap": "Frame rate cap",
+          "grab": "Grab", "let_go": "After release", "start_turning": "Start turning", "color_by": "Colour by",
+          "palette": "Colours", "auto_exposure": "Automatic exposure", "fps_cap": "Frame rate cap",
           "ui_scale": "Interface size", "scene_count": "Particles of a scene", "camera": "View", "pins": "Pinned masses",
           "walls": "Reflecting walls",
           "file": "File"}
@@ -253,7 +253,7 @@ class Edits:
 _ATTRIBUTES: Mapping[str, tuple[str, str]] = {
     "gas": ("engine", "pressure_model"), "even_disks": ("engine", "uniform_spawn"), "walls": ("engine", "walls"),
     "brush_charge": ("controls", "brush_charge"),
-    **{key: ("controls", key) for key in ("shape", "paint", "throw", "whirl", "grab", "start_turning")},
+    **{key: ("controls", key) for key in ("shape", "paint", "throw", "whirl", "grab", "let_go", "start_turning")},
     "color_by": ("view", "color_by"), "auto_exposure": ("view", "auto_exposure"), "fps_cap": ("controls", "fps_cap"),
     "ui_scale": ("controls", "ui_scale"), "scene_count": ("controls", "scene_count")}
 

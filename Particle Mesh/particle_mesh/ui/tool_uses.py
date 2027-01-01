@@ -198,6 +198,41 @@ class ForceUse:
     cancel = end
 
 
+class HoldUse:
+    """Takes what is under the brush at the press, and carries it along until the release (physics.hand). Also while the time
+    stands still. The brush may change its size meanwhile: what it holds stays what it was, and so does the ring around it."""
+
+    def __init__(self, session: Session):
+        self._session = session
+
+    @property
+    def circle(self) -> Spot | None:
+        """Where the ring has to be: around what is held, which may be behind the pointer."""
+        hand = self._session.engine.hand
+        return Spot(*hand.at, hand.radius) if hand.holds(self._session.engine) else None
+
+    def begin(self, spot: Spot) -> None:
+        session, engine = self._session, self._session.engine
+        if engine.num_active and _reaches(session, spot):
+            session.record("hold")
+            engine.hand.take(engine, *spot)
+
+    def move(self, spot: Spot | None, seconds: float) -> None:
+        session, engine = self._session, self._session.engine
+        if engine.hand.holds(engine):
+            if spot is not None:
+                engine.hand.carry(engine, spot.x, spot.y, steps=session.playback.steps_now)
+            session.conservation.edited()
+
+    def end(self) -> None:
+        session, engine = self._session, self._session.engine
+        if engine.hand.holds(engine):
+            engine.hand.let_go(engine, at_rest=session.controls.let_go == "rest")
+            session.conservation.edited()
+
+    cancel = end
+
+
 class ThrowUse:
     """Drag and let go: a stamp flies off that way, from where the drag began. Or a nozzle there, which pours to where the hand is
     for as long as the time goes on."""

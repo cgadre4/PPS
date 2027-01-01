@@ -14,7 +14,7 @@ from particle_mesh.render.pins import mark_radius
 from particle_mesh.ui import brush, readouts
 from particle_mesh.ui.menus import PICTURE_MENU, MenuGroup
 from particle_mesh.ui.session import Session
-from particle_mesh.ui.tool_uses import EraseUse, ForceUse, PaintUse, PictureUse, PinUse, ThrowUse, ToolUse
+from particle_mesh.ui.tool_uses import EraseUse, ForceUse, HoldUse, PaintUse, PictureUse, PinUse, ThrowUse, ToolUse
 
 
 class Outline(NamedTuple):
@@ -78,11 +78,16 @@ def _needs_time(session):
     return "Works while the simulation runs. N goes on by one step" if session.playback.paused else ""
 
 
-def _pusher(key, label, digit, use, mark, choices=(), ring="accent", help=""):
+def _grab(session):
+    return HoldUse(session) if session.controls.grab == "hold" else ForceUse(session, session.controls.grab)
+
+
+def _pusher(key, label, digit, use, mark, choices=(), ring="accent", help="",
+            note=_needs_time):
     """A tool that pushes particles around. key: also of FORCE_TOOLS."""
     row = FORCE_TOOLS[key]
     return Tool(key, label, help or row.help, row.icon, digit, 1, use, params=("brush_radius", "tool_strength"), choices=choices,
-                note=_needs_time, ring=ring, mark=mark)
+                note=note, ring=ring, mark=mark)
 
 
 _SHAPES = tuple(f"shape.{key}" for key in SHAPES)
@@ -107,9 +112,10 @@ TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
     _pusher("repel", "Repel", "6", lambda session: ForceUse(session, "repel"), lambda session: "out"),
     _pusher("stir", "Swirl", "7", lambda session: ForceUse(session, "stir", 1.0 if session.controls.whirl == "left" else -1.0),
             lambda session: session.controls.whirl, choices=(("whirl.left", "whirl.right"),)),
-    _pusher("drag", "Grab", "8", lambda session: ForceUse(session, session.controls.grab), lambda session: "",
-            choices=(("grab.drag", "grab.calm"),), ring="hold",
-            help="What is under the brush moves with your hand, or comes to rest there"),
+    _pusher("drag", "Grab", "8", _grab, lambda session: "",
+            choices=(("grab.hold", "grab.drag", "grab.calm"), ("let_go.on", "let_go.rest")), ring="hold",
+            help="Hold what is in the circle and carry it along, sweep it with your hand, or calm it down",
+            note=lambda session: "" if session.controls.grab == "hold" else _needs_time(session)),
     Tool("throw", "Throw", "Drag and let go: a disk or another shape flies off that way, the faster the longer the drag. Or hold "
          "to pour a stream", "throw", "9", 2, ThrowUse,
          params=("brush_radius", "brush_angle", "spawn_velocity", "spawn_density", "spawn_rate"),
