@@ -69,7 +69,8 @@ def _steps(engine: "SimulationEngine") -> Generator[str, None, None]:
     crowding.update(torch.zeros((), device=engine.device), 1.0)
     crowding.reset()
     yield "crowds"
-    yield from engine.near.warm_up()
+    if engine.potential.near:
+        yield from engine.near.warm_up()
     # Here, because both import the engine
     from particle_mesh.physics import measurement, step_guard
     yield from step_guard.warm_up(engine)

@@ -17,10 +17,13 @@ if TYPE_CHECKING:
     from particle_mesh.ui.session import Session
     from particle_mesh.ui.store import SceneFile
 
+SPRINGS_GET_READY = "Getting ready: springs"
+
 
 class Pending:
     """
-    The field kernel of another force is built in stages, about 80 ms in all, while the scene goes on with the present one.
+    The field kernel of another force is built in stages, about 80 ms in all, while the scene goes on with the present one. So are
+    the kernels of springs, which take a second the first time.
     Another solver blocks for up to a second or more, so a frame says so first (ui.state.ResolutionRequest). Any other edit
     meanwhile makes the change happen at once: their order is that in which the user asked for them.
     """
@@ -43,10 +46,13 @@ class Pending:
     def with_force(self, kind: str | None, change: Callable[[], None]) -> None:
         """Run `change`, which leads to this force law. None: to the present one."""
         engine = self._session.engine
-        if kind is None or kind == engine.potential_type or not engine.solver.has_field:
+        near = kind is not None and POTENTIALS[kind].near and not engine.near.compiled
+        if kind is None or kind == engine.potential_type or not (engine.solver.has_field or near):
             change()
-        else:
-            self._change = kind, change
+            return
+        self._change = kind, change
+        if near:
+            self._session.notices.say(SPRINGS_GET_READY)
 
     def choose_force(self, kind: str, change: Callable[[], None]) -> None:
         """The same for a force that the user has chosen."""
@@ -59,6 +65,7 @@ class Pending:
         if not self.force:
             return False
         self._change, self.force = None, ""
+        self._session.notices.withdraw(SPRINGS_GET_READY)
         engine = self._session.engine
         engine.prepare_potential(engine.potential_type)             # drops what has been built
         return True
@@ -86,6 +93,7 @@ class Pending:
         """What still waits happens now."""
         waiting, self._change, self.force = self._change, None, ""
         if waiting is not None:
+            self._session.notices.withdraw(SPRINGS_GET_READY)
             waiting[1]()
         request = self._session.controls.resolution
         change, request.solver = request.solver, None

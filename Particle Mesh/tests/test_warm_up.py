@@ -20,7 +20,7 @@ from particle_mesh.render.ggui_window import join
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState
-from support import DEVICE, FIELD_FORCES, add_disk
+from support import DEVICE, FIELD_FORCES, add_disk, make_session
 
 pytestmark = [pytest.mark.machine,
               pytest.mark.skipif(DEVICE.type != "cuda" or not K.make_backend(DEVICE).fused,
@@ -28,6 +28,7 @@ pytestmark = [pytest.mark.machine,
 
 # Every Taichi kernel of the package, with the values its template arguments can take. A new kernel needs an entry here
 # and in a warm_up().
+# When springs are chosen: a start is a second shorter without them
 NEAR_KERNELS = {"load_kernel": [()], "group_kernel": [(count,) for count in range(1, GROUP + 1)], "store_kernel": [()]}
 PM_KERNELS = {
     "advance_local_kernel": list(itertools.product((True, False), (True, False))),
@@ -45,12 +46,10 @@ PM_KERNELS = {
     "tidy_disk_kernel": [()],
     "column_conv": [()],                # these two on the 8192 mesh only
     "inverse_rows": [()],
-    **NEAR_KERNELS,
 }
 NBODY_KERNELS = {"nbody_accel_kernel": [(row.taichi_kind, row.uses_charge, screened) for row in FIELD_FORCES.values()
                                         for screened in (True, False)], "mark_occupied_kernel": [()],
-                 "hold_kernel": [()], "splat_view_kernel": [()], "splat_sums_kernel": PM_KERNELS["splat_sums_kernel"],
-                 **NEAR_KERNELS}
+                 "hold_kernel": [()], "splat_view_kernel": [()], "splat_sums_kernel": PM_KERNELS["splat_sums_kernel"]}
 NOT_ON_CUDA = {"advance_kernel"}
 ON_REQUEST = {"column_conv_4096"}        # solver.prepare_faster()
 
@@ -73,7 +72,7 @@ def compiled(monkeypatch):
 
 
 def test_every_kernel_is_known():
-    assert set(taichi_kernels()) == {*PM_KERNELS, *NBODY_KERNELS, *NOT_ON_CUDA, *ON_REQUEST}
+    assert set(taichi_kernels()) == {*PM_KERNELS, *NBODY_KERNELS, *NEAR_KERNELS, *NOT_ON_CUDA, *ON_REQUEST}
 
 
 @pytest.mark.parametrize("solver", ["pm", "nbody"])
@@ -144,6 +143,8 @@ def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
     before = eng.pos[:2000].clone()
     list(renderer.warm_up(eng, camera, colors, ViewState()))
     assert eng.num_active == 2000 and torch.equal(eng.pos[:2000], before) and eng.step_count == 0
+    while not eng.prepare_potential("springs"):
+        pass
     done = set(compiled())
     eng.sorting.interval = 1
     for potential, gas in (("gravity", "none"), ("coulomb", "isothermal"), ("lennard_jones", "polytropic"), ("springs", "none")):
@@ -157,6 +158,29 @@ def test_nothing_is_left_to_compile_for_a_frame(make_machine_engine, compiled):
             for what in SUMS:
                 eng.kernels.splat_sums(eng.particles, renderer.window(camera), what)
     assert compiled() == done
+
+
+@pytest.mark.parametrize("solver", ["pm", "nbody"])
+def test_springs_are_compiled_when_they_are_chosen(make_machine_engine, compiled, solver):
+    """A part per frame, while the scene goes on and a message says so. The start does it if it is with springs."""
+    eng = make_machine_engine(2000, solver)
+    session, kernels = make_session(eng), taichi_kernels()
+    expected = {(kernels[name], templates) for name, all_of_them in NEAR_KERNELS.items() for templates in all_of_them}
+    session.set_potential("springs")
+    texts = [notice.text for notice in session.notices.showing]
+    assert eng.potential_type == "gravity" and "Getting ready: springs" in texts
+    sizes = []
+    while eng.potential_type == "gravity":
+        sizes.append(len(compiled() & expected))
+        session.pending.look()
+        assert len(sizes) < 20
+    assert sizes[:5] == [0, 1, 2, 3, 4] and expected <= compiled()
+    assert "Getting ready: springs" not in [notice.text for notice in session.notices.showing]
+    taichi_launch._COMPILED.clear()
+    other = make_machine_engine(0, solver)
+    other.set_potential("springs")
+    other.warm_up()
+    assert expected <= compiled()
 
 
 class Operations(TorchDispatchMode):

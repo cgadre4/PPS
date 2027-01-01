@@ -85,6 +85,11 @@ class NearKernels:
             _shared[:] = [_Arrays(*map(max, self._room, have))]
         return _shared[0]
 
+    @property
+    def compiled(self) -> bool:
+        """Whether warm_up has nothing left to do. Its last part is that of store_kernel."""
+        return is_compiled(taichi_near.store_kernel)
+
     def warm_up(self) -> Iterator[str]:
         """Compile everything, a part for each item."""
         law = SpringLaw(1.0, 0.0, 1.5, 0.0, 1.0)

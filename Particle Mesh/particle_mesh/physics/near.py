@@ -44,13 +44,19 @@ class NearForces:
 
     # ------------------------------------------------------------------ getting ready
 
+    @property
+    def compiled(self) -> bool:
+        """Whether a step has nothing to wait for. With a warm cache it is a second in all, so no start does it, but it is done
+        when springs are chosen."""
+        return self._kernels.compiled
+
     def warm_up(self) -> Iterator[str]:
         """Compile the kernels, a part for each item, unless that is done."""
         yield from self._parts
 
     def prepare_potential(self, potential: Potential, params: ForceParams) -> bool:
         """The same, a part per call. Returns whether all is there."""
-        return next(self._parts, None) is None
+        return self.compiled or next(self._parts, None) is None
 
     def rebuild(self, law: Law) -> None:
         """There is no kernel of a field, but other particles."""
