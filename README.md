@@ -183,7 +183,7 @@ what was measured and tried, `docs/audit-early.md` the first audit of it.
 
 ```bash
 cd "Particle Mesh"
-uv run pytest              # about 45 s on the desktop
-uv run pytest -m actions   # two minutes: everything a user can do, and 600 random actions with each solver
+uv run pytest              # about a minute on the desktop
+uv run pytest -m actions   # three minutes: everything a user can do, and 600 random actions with each solver
 uv run ruff check
 ```
