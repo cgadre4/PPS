@@ -15,7 +15,7 @@ from particle_mesh.render.viewport import EDGE, FLASH, WALL
 from particle_mesh.ui import commands
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.view_state import ViewState
-from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_all, add_disk, let_it_arrive, make_session
+from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_all, add_disk, choose_force, let_it_arrive, make_session
 
 DT = 1.0 / 120.0
 VIEW = {"x": 0.0, "y": 0.0, "zoom": 1.0}
@@ -364,9 +364,35 @@ def test_undo_and_redo(make_engine):
     session.redo()
     assert engine.walls and engine.box_size == 800.0
     steps(engine, 200)
-    session.load_scene("rectangle", 500)
+    session.load_scene("crystal", 500)
     assert not engine.walls and engine.box.side == 0.0
     session.undo()
+    session.finish_change()             # the field of the other force
     assert engine.walls and engine.box.side == engine.box_size == 800.0
     session.redo()
+    session.finish_change()
     assert not engine.walls and engine.box.side == 0.0
+
+
+def test_a_scene_that_goes_with_the_force_keeps_the_walls_of_the_user(make_engine):
+    """He put them up, chose atoms, and took the scene that the app offered for them: they were gone."""
+    session = make_session(make_engine(1000))
+    engine = session.engine
+    commands.run(session, "walls")
+    session.edits.change("box_size", 3800.0)
+    session.edits.change("wall_bounce", 0.5)
+    choose_force(session, "lennard_jones")
+    offer, = (notice for notice in session.notices.showing if notice.action)
+    commands.run(session, offer.action[1])
+    assert engine.scene.key == "crystal" and engine.walls and (engine.box_size, engine.wall_bounce) == (3800.0, 0.5)
+    assert inside(engine) and engine.box.side == 3800.0 and not any("no walls" in n.text for n in session.notices.showing)
+    steps(engine, 60)
+    assert engine.box.side == 3800.0 and inside(engine) and engine.live_count == engine.scene.count
+    # Another force: they go, and the user hears of it. A scene that has its own takes them along to no other
+    session.load_scene("ring", 500)
+    assert not engine.walls and session.notices.current.text == "This scene has no walls. W puts them back"
+    session.load_scene("melt")
+    assert engine.walls
+    session.notices.withdraw("This scene has no walls. W puts them back")
+    session.load_scene("crystal")
+    assert not engine.walls and not any("no walls" in notice.text for notice in session.notices.showing)

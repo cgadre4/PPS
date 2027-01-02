@@ -247,16 +247,18 @@ def fill_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
     return Outcome(choice.count, n)
 
 
-def load_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
+def load_scene(engine: "SimulationEngine", choice: SceneChoice, keep_walls: bool = False) -> Outcome:
     """Replace everything by a scene: force, parameters, gas, walls, particles; the time starts again. One edit: the caller
-    records it for undo."""
+    records it for undo. keep_walls: it gets the walls that there are now, whether it has some or not."""
     spec = _spec(choice)
     if reason := refusal(engine.solver, spec):
         return Outcome(choice.count, 0, reason)
     engine.clear()
-    engine.walls = spec.walls
+    engine.walls, walls = spec.walls or keep_walls, (engine.box_size, engine.wall_bounce)
     set_force(engine, spec.potential, spec.gas, spec.params(
         _fitting_count(engine, spec, choice.count, spec.potential), engine.grid.cell_size if engine.solver.has_field else None))
+    if keep_walls:
+        engine.box_size, engine.wall_bounce = walls
     return fill_scene(engine, choice)
 
 

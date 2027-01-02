@@ -39,6 +39,7 @@ QUIT_SECONDS = 2.0
 LOSS_SECONDS = 6.0              # the same for quitting in one step, which would lose an edited scene
 CANCELLED = "Picture cancelled"
 CLEARED = "Cleared. T brings the scene back"
+NO_WALLS_HERE = "This scene has no walls. W puts them back"
 HOW_TO_RETURN = "Press M to show the panels"
 # Until they have used a tool
 FIRST_STEPS = "Drag to paint, right-drag to erase, wheel to zoom. More scenes at the top left, F1 for all keys"
@@ -317,15 +318,19 @@ class Session:
         self.end_drag()
         self.pictures.drop()
         self.record("scene")
+        walls = engine.walls and not SCENES[engine.scene.key].walls         # which the user has put up
         if (palette := self.edits.read("palette")) != SCENES[engine.scene.key].palette:
             self._own_palette = palette
         with self.edits.together():
-            outcome = load_scene(engine, SceneChoice(key, self.scene_count(key) if count is None else count, seed))
+            outcome = load_scene(engine, SceneChoice(key, self.scene_count(key) if count is None else count, seed),
+                                 keep_walls=walls and spec.potential == engine.potential_type)
             self.view.color_by = spec.color_by
             self.edits.apply("palette", spec.palette or self._own_palette or self.edits.usual()["palette"])
             self.sight.reset()
             self.store.file = SceneFile()
         self.made_a_scene("" if self.controls.ui_open else spec.label)      # its card at the top left says it
+        if walls and not engine.walls:
+            self.notices.say(NO_WALLS_HERE)
         self.tell(outcome)
 
     def made_a_scene(self, text: str) -> None:
