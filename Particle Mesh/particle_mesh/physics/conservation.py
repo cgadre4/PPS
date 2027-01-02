@@ -3,15 +3,16 @@ What a closed system keeps: its momentum, its angular momentum and its energy. m
 compares them with what they were after the last change that somebody made on purpose, a part of the work per frame and
 without a wait for the GPU.
 
-Forces that are divided by the crowding, or that a gas, friction or a uniform field add to, have no energy that stays the
-same: then only what is still conserved is compared, and Conservation.text says why. Nor is that of springs measured. A pinned
-mass takes up momentum and has half of the energy that it shares with the others, and a tool pushes from outside: with them
-nothing is compared. Walls take up momentum, and energy, too, if they do not throw everything back as fast as it came.
+Forces that are divided by the crowding, or that a gas, friction, a temperature or a uniform field add to, have no energy that
+stays the same: then only what is still conserved is compared, and Conservation.text says why. Nor is that of springs measured. A
+pinned mass takes up momentum and has half of the energy that it shares with the others, and a tool pushes from outside: with
+them nothing is compared. Walls take up momentum, and energy, too, if they do not throw everything back as fast as it came.
 """
 import math
 from typing import NamedTuple
 
 from particle_mesh.kernels.interface import NO_FORCE
+from particle_mesh.physics import thermostat
 from particle_mesh.physics.engine import SimulationEngine
 from particle_mesh.physics.kernel_build import STAGES
 from particle_mesh.physics.measurement import Measurement, Totals, own_energy, stride_for
@@ -150,7 +151,7 @@ def _scene_of(engine):
     """Everything that enters the energy but the particles. Not num_active, which a sort lowers when it drops those that
     have left, nor sim_time."""
     return (engine.scene_version, engine.potential_type, engine.force_params, engine.pressure, engine.uniform_acceleration,
-            engine.friction, engine.grid_version, engine.pins.items, engine.tool_force is NO_FORCE,
+            engine.friction, engine.temperature, engine.grid_version, engine.pins.items, engine.tool_force is NO_FORCE,
             engine.hand.holds(engine), engine.box.side, engine.wall_bounce)
 
 
@@ -162,7 +163,7 @@ def _pushed_by(engine):
 
 def _reasons(engine):
     """Why the energy and why the momentum need not stay the same: "" if they should."""
-    friction = ["friction"] * (engine.friction > 0.0)
+    friction = ["friction"] * (engine.friction > 0.0) + ["temperature"] * thermostat.acts(engine)
     uniform = ["uniform field"] * any(engine.uniform_acceleration)
     gas = ["gas"] * (engine.pressure.active and engine.has_gas)
 

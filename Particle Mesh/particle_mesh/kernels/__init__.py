@@ -109,8 +109,11 @@ class TorchBackend:
         return KT.splat_view(pos, n, *window)
 
     def splat_sums(self, particles: Particles, window: ViewWindow, what: str, stride: int = 1) -> torch.Tensor:
-        vel = particles.vel if what == "charge" else moving(particles.vel[:particles.num_active], particles.held_from)
-        return KT.splat_sums(particles.pos, vel, particles.masses, particles.num_active, *window, what, stride)
+        vel = particles.vel
+        if what not in ("charge", "body"):
+            vel = moving(vel[:particles.num_active], particles.held_from)
+        own = particles.ties if what == "body" else particles.masses
+        return KT.splat_sums(particles.pos, vel, own, particles.num_active, *window, what, stride)
 
     def sort_keys(self, pos: torch.Tensor, n: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
         return KT.sort_keys(pos, n, tile_size, tiles_x, tiles_y)
@@ -301,9 +304,11 @@ class TaichiBackend:
         return counts
 
     def splat_sums(self, particles: Particles, window: ViewWindow, what: str, stride: int = 1) -> torch.Tensor:
-        pos = particles.pos
+        pos, own = particles.pos, particles.masses
+        if what == "body":
+            own = self._dummy(torch.int32, pos.device) if particles.ties is None else particles.ties
         sums = torch.zeros((SUMS[what], window.width, window.height), device=pos.device)
-        launch(taichi_grid.splat_sums_kernel, (pos, particles.vel, particles.masses, sums), -(-particles.num_active // stride),
+        launch(taichi_grid.splat_sums_kernel, (pos, particles.vel, own, sums), -(-particles.num_active // stride),
                (stride, float(window.cam_x), float(window.cam_y), float(window.scale), window.width, window.height,
                 particles.held_from),
                (list(SUMS).index(what),))

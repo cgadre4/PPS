@@ -7,6 +7,7 @@ import os
 import pytest
 
 from particle_mesh.app import build_app
+from particle_mesh.ui import commands
 from particle_mesh.ui.user_file import WRITE_AFTER, Entry, UserFile
 from test_injection import SMALL, FakeWindow
 
@@ -230,3 +231,16 @@ def test_a_file_that_is_in_use_is_tried_again_and_never_replaced(start, tmp_path
     assert kept(tmp_path) == CHOSEN
     leave(app)
     assert kept(tmp_path) == {**CHOSEN, "ui_scale": 0.8}
+
+
+def test_colours_that_the_start_scene_does_not_have(start, tmp_path):
+    """"Blob" was chosen with springs, and the next start has gravity. V ended the program then."""
+    first = start()
+    first.session.edits.apply("color_by", "body")
+    leave(first)
+    assert kept(tmp_path) == {"color_by": "body"}
+    session = start().session
+    assert session.view.color_by == "auto" and not any("Colours" in notice.text for notice in session.notices.showing)
+    session.view.color_by = "body"              # however it may come to that
+    commands.run(session, "color_by_next")
+    assert session.view.color_by not in ("auto", "body")

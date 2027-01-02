@@ -215,17 +215,20 @@ def expect(true, message):
 
 def _all_leave(inside):
     """N-body deletes who is off the mesh without a wait, so a few steps late. In a scene that blows up somebody is outside
-    all the time, so this follows those of one step: none of them may still be there after LEAVE_WITHIN steps."""
+    all the time, so this follows those of one step: none of them may be outside all of the next LEAVE_WITHIN steps. One that
+    comes back before it is deleted may stay, and leave once more."""
     global LEAVING
     if LEAVING is None or LEAVING[0] is not ENG.particles:
         slots = (~inside).nonzero().flatten()
         LEAVING = (ENG.particles, ENG.particles.track(slots), ENG.step_count) if len(slots) else None
         return True
     _, tracked, since = LEAVING
+    slots = tracked.index
+    tracked.index = torch.where((slots >= 0) & ~inside[slots.clamp(min=0)], slots, -1)
     if ENG.step_count < since + LEAVE_WITHIN:
         return True
     LEAVING = None
-    return bool(inside[tracked.index[tracked.index >= 0]].all())        # one that came back may stay
+    return not bool((tracked.index >= 0).any())
 
 
 def _beyond(rect, window):
@@ -378,7 +381,8 @@ def _close_what_is_open():
 
 # Which button opens the menu that has rows with these beginnings, or the gallery
 MENUS = {"scene.": "scene", "count.": "scene", "image.": "options.menu", "fps_cap.": "more", "ui_scale.": "more",
-         "reset_view": "more", "quit": "more", "settings.reset": "more", "save": "more", "open": "more", "picture.": "more"}
+         "reset_view": "more", "quit": "more", "settings.reset": "more", "start.keep": "more",
+         "save": "more", "open": "more", "picture.": "more"}
 IN_THE_MENU_OF_A_SMALL_WINDOW = "clear", "restart"
 # What does not need the card of the settings, so that the walk goes on without it for a while
 ON_TOP = "toggle_settings", "undo", "redo", "clear", "play_pause", "single_step", "help", "fit", "brush_radius", "spawn_density"
@@ -457,6 +461,7 @@ def _reach(name):
         _open(f"unfold {section}", section)
     if tool := _tool_for(name):
         if name == "brush_angle":                       # only for what is not round, which a crystal and a nozzle always are
+            _until_the_force_acts(name)                 # one that is still waiting may have no such shapes
             if ENG.potential.lattice and not ENG.potential.near:
                 return None
             press("a shape with an angle", "tool.paint", "shape.line")
@@ -823,7 +828,12 @@ def sliders_at_their_ends():
     press("no charges any more", "potential.gravity", frames=FRAMES)
     expect(VIEW.color_by == "auto", "the colours stand for charges that are not there")
 
-    press("walls", "walls", frames=FRAMES)
+    reset_view()
+    press("walls", "walls")
+    _until("the view goes to the walls", lambda: not CAM.gliding and not SESSION.sight.flashing, 5.0)
+    (x0, y0), (x1, y1) = CAM.screen_to_world(*SESSION.free_area()[:2]), CAM.screen_to_world(*SESSION.free_area()[2:])
+    left, bottom, right, top = ENG.particles.box
+    expect(x0 <= left and y0 <= bottom and right <= x1 and top <= y1, "the walls are not all in view")
     for kind in "lennard_jones", "gravity":
         press(f"walls: potential {kind}", f"potential.{kind}", frames=FRAMES)
         for key in "wall_bounce", "box_size":
@@ -834,6 +844,7 @@ def sliders_at_their_ends():
             slide(f"walls: {key} back", **{key: "default"})
     press("no walls any more", "walls", frames=FRAMES)
     expect(not ENG.walls and ENG.box.side == 0.0, "the walls are still there")
+    reset_view()
 
     for model, row in registry.GAS_MODELS.items() if PM else ():
         press(f"gas {model}", f"gas.{model}", frames=FRAMES)
@@ -987,6 +998,16 @@ def the_wheel_with_a_key():
             expect(param is None or hidden or SESSION.param(param) != before, f"wheel with {held}: {key}: {param} stayed")
             if param is not None and not hidden:
                 SESSION.set_param(param, before)
+    for kind in "lennard_jones", "springs":             # which are as dense as their lattice: something else changes
+        press(f"wheel: potential {kind}", f"potential.{kind}", frames=FRAMES)
+        for key in "paint", "throw":
+            press(f"wheel: {key}", f"tool.{key}")
+            param = amount_of(SESSION, TOOLS[key])
+            before = SESSION.param(param)
+            step(f"wheel with {kind}: {key}", 2, held={CTRL}, cursor=SCENE, wheel=-1)
+            expect(SESSION.param(param) != before, f"wheel with {kind}: {key}: {param} stayed")
+            SESSION.set_param(param, before)
+    press("wheel: gravity again", "potential.gravity", frames=FRAMES)
     zoom, scroll, density = CAM.zoom, UI.inspector.scroll, SESSION.param("spawn_density")
     press("wheel: paint", "tool.paint")
     step("wheel with Ctrl over the panel", 2, held={CTRL}, cursor=panel(), wheel=-3)
@@ -1336,6 +1357,27 @@ def edits():
         press(command, command, frames=FRAMES)
 
 
+def a_scene_of_ones_own():
+    """What is laid into an empty world starts again with T, also after it was cleared; and a moment that was kept."""
+    press("own: clear", "clear")
+    paint("own: paint")
+    release()
+    step("own: it turns", 3)
+    expect(ENG.scene.own, "a scene that was painted is not the user's own")
+    count = ENG.live_count
+    press("own: clear again", "clear")
+    press("own: start again", "restart", frames=2)
+    expect(ENG.live_count == count and ENG.scene.own, f"{ENG.live_count} came back, not {count}")
+    press("own: another scene", "scene.two_disks", frames=FRAMES)
+    press("own: keep it", "start.keep")
+    kept = ENG.sim_time
+    step("own: later", FRAMES)
+    press("own: back to it", "restart")
+    expect(ENG.scene.own and ENG.sim_time < kept + 1.0, "T did not come back to the moment that was kept")
+    press("own: no more", "scene.two_disks")
+    expect(not ENG.scene.own, "a scene from the gallery is not the user's own")
+
+
 def resolution(physics, render):
     """Press the buttons; the frame of the click says so, and the next one is drawn in the new resolution."""
     ids = [f"render.x{render}", *[f"physics.x{physics}"] * PM]
@@ -1537,7 +1579,8 @@ def every_scene_at_every_count():
 def _state():
     """What undo and redo have to bring back."""
     ENG.settle()
-    return ENG.settings.solver, ENG.potential.key, ENG.scene, ENG.num_active, ENG.pins.items, {
+    scene = ENG.scene._replace(own=ENG.scene.own > 0)        # its number is that of its start, another one after an undo
+    return ENG.settings.solver, ENG.potential.key, scene, ENG.num_active, ENG.pins.items, {
         key: SESSION.edits.read(key) for key in sorted(SESSION.edits.undone)}
 
 
@@ -1685,9 +1728,9 @@ def random_walk():
 # ====================================================================== all of it
 
 EVERYTHING = (commands_by_key, commands_by_widget, sliders_at_their_ends, other_widgets, place_pictures, brush_and_zoom,
-              wheel_and_views, the_wheel_with_a_key, time_and_strokes, tools_in_hand, files, gallery, cards, edits, resolutions,
-              worst_case, full_and_empty, every_tool_everywhere, every_scene_at_every_count, interface_sizes, random_walk,
-              without_a_hook, solvers, leave)
+              wheel_and_views, the_wheel_with_a_key, time_and_strokes, tools_in_hand, files, gallery, cards, edits,
+              a_scene_of_ones_own, resolutions, worst_case, full_and_empty, every_tool_everywhere, every_scene_at_every_count,
+              interface_sizes, random_walk, without_a_hook, solvers, leave)
 TABLES = commands_by_key, commands_by_widget, sliders_at_their_ends, other_widgets
 GRID = every_tool_everywhere, every_scene_at_every_count, interface_sizes
 LONG = commands_by_widget, sliders_at_their_ends, tools_in_hand, resolutions, *GRID

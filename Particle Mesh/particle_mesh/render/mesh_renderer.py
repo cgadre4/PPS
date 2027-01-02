@@ -24,7 +24,7 @@ from particle_mesh.render.pins import PinMarks
 from particle_mesh.render.potential import BLACK, PotentialPicture
 from particle_mesh.render.screenshot import Shot, Wanted, screen
 from particle_mesh.render.ui_tiles import UiTiles
-from particle_mesh.render.viewport import EDGE, WALL, build_view_grid, cells_within, draw_outline, sample_view
+from particle_mesh.render.viewport import EDGE, FLASH, WALL, build_view_grid, cells_within, draw_outline, sample_view
 from particle_mesh.runtime.device import const_tensor
 from particle_mesh.settings import Settings
 from particle_mesh.view_state import ViewState, ViewWindow
@@ -34,8 +34,8 @@ EDGE_WIDTH = 2          # screen pixels of the outline of the mesh or of the wal
 # of at most so many: in a crystal the gaps are then about half as wide as the atoms. With more they shrink fast, but not at once:
 # somebody may be painting them
 ATOM, FEW_ATOMS = 0.22, 100_000
-# Springs come to rest, and then their last trembling would have all the colours of speed: the scale ends at this part of the
-# speed of a short throw or above
+# Springs and atoms come to rest, and then their last trembling would have all the colours of speed: the scale ends at this part
+# of the speed of a short throw or above
 CALM = 0.005
 
 
@@ -57,6 +57,7 @@ class MeshRenderer:
         self._potential = PotentialPicture()
         self.scale: ColorScale | None = None    # what the colours of the last picture stand for, if that is known
         self.changing: str | None = None        # the parameter whose slider is held: ui.session.Session.changing
+        self.flashing = False                   # the walls have just been put up: ui.sight.Sight.flashing
         self._covered: Sequence[tuple[float, float, float, float]] = ()
         self._shots: list[Wanted] = []          # pictures of the next frame that somebody wants to have
         self._use_picture(settings.view)
@@ -122,6 +123,8 @@ class MeshRenderer:
         self._presenter.warm_up(engine.device)
         blank = torch.zeros((8, 8), dtype=torch.int32, device=engine.device)
         blank[:1] = EDGE                    # as draw_outline does
+        for color in EDGE, WALL, FLASH:
+            const_tensor((color,), engine.device, torch.int32)
         if self._glass is not None:
             for image in blank, Indexed(blank, blank[0]):
                 Glass(ViewSpec(8, 8)).picture(image, None)
@@ -230,11 +233,11 @@ class MeshRenderer:
 
     def _outlined(self, picture, engine, camera):
         """The same with the walls, and with where they are going if they are on their way. Without walls: with the edge of the
-        mesh. picture: packed colours, or an Indexed."""
+        mesh. Those that flash are twice as wide. picture: packed colours, or an Indexed."""
         box, goal, numbers = engine.particles.box, engine.box.goal(engine), isinstance(picture, Indexed)
-        image, color = picture.index if numbers else picture, WALL if box else EDGE
+        image, color = picture.index if numbers else picture, EDGE if not box else FLASH if self.flashing else WALL
         mark, window = picture.mark if numbers else color, self.window(camera)
-        width = max(round(EDGE_WIDTH * self.picture.screen_h / 2160 / self.picture.cell), 1)
+        width = max(round(EDGE_WIDTH * self.picture.screen_h / 2160 / self.picture.cell), 1) * (1 + (color == FLASH))
         draw_outline(image, window, box or (0.0, 0.0, *engine.particles.size), width, mark)
         if box and 0.0 < goal < engine.box.side:
             draw_outline(image, window, engine.box.edges(engine, goal), max(width // 2, 1), mark)
@@ -261,7 +264,7 @@ class MeshRenderer:
             counts = None           # or they would be blurred twice, as counts and among the sums
         elif counts is None:
             counts = self.kernels.splat_view(engine.pos, engine.num_active, window)
-        speeds = engine.potential.near and mode.unit == "units/s"
+        speeds = engine.potential.lattice and mode.unit == "units/s"
         least = CALM * engine.potential.speed_scale(engine.force_params, 1) if speeds else 0.0
         picture = Picture(counts, window.scale, self.picture.cell, point, size,
                           engine.live_count / (self.picture.screen_w * self.picture.screen_h),

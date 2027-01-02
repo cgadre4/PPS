@@ -76,7 +76,7 @@ def all_pairs(pos, vel, ties, law):
 
 @pytest.mark.parametrize("law", [LAW, LAW._replace(damping=0.5, reach=1.1, stickiness=3.0, stiffness=1000.0),
                                  LAW._replace(damping=0.0, reach=2.0, stickiness=0.0, spacing=5.0)], ids=str)
-@pytest.mark.parametrize("substeps", [1, 6])
+@pytest.mark.parametrize("substeps", [2, 6])
 def test_it_is_the_sum_over_all_pairs(law, substeps):
     """Two blobs that run into each other, one of each lattice, and loose ones in between. Particle by particle."""
     a, rng = law.spacing, np.random.default_rng(1)
@@ -117,7 +117,7 @@ def energy_of(store, law, substep, kernel, uniform=(0.0, 0.0)):
     only make it less, whoever clings to whom. substep: of the steps. The velocities are those of half of it before the places."""
     a, k, n = law.spacing, law.stiffness, store.num_active
     now = SimpleNamespace(**{**vars(store), **{name: getattr(store, name).clone() for name in ("pos", "vel", "escaped")}})
-    kernel.advance(now, law._replace(damping=0.0), Push(0.5 * substep, uniform=uniform), 1, True)
+    kernel.advance(now, law._replace(damping=0.0), Push(0.5 * substep, uniform=uniform), 2, True)
     pos, parts = (store.pos[:n] - MIDDLE) / a, []
     for some in torch.arange(n, device=DEVICE).split(2000):         # first find the few that are near each other
         close = torch.cdist(pos[some], pos, compute_mode="donot_use_mm_for_euclid_dist") < SQRT2 + law.reach - 1.0
@@ -320,9 +320,13 @@ def test_a_tool_pushes_them():
 
 
 def test_how_many_substeps():
+    """As many as the law asks for, or one more: only groups of an even number are compiled."""
     assert near.substeps_for(LAW, DT, 0.0) == math.ceil(DT * math.sqrt(20_000.0) / 0.21) == 6
-    assert near.substeps_for(LAW._replace(damping=0.5), DT, 0.0) == math.ceil(DT * math.sqrt(20_000.0) * 0.5 / 0.06)
-    assert near.substeps_for(LAW, DT, 2000.0) == math.ceil(DT * 2000.0 / (0.15 * A))
+    assert near.substeps_for(LAW._replace(damping=0.5), DT, 0.0) == math.ceil(DT * math.sqrt(20_000.0) * 0.5 / 0.06) == 10
+    for speed in range(0, 7000, 100):
+        needed, got = max(DT * math.sqrt(20_000.0) / 0.21, DT * speed / (0.15 * A)), near.substeps_for(LAW, DT, float(speed))
+        assert got % 2 == 0 and needed - 1e-6 <= got < needed + 2.0
+    assert near.substeps_for(LAW, 1e-6, 0.0) == 2 and near.SUBSTEPS % 2 == near.GROUP % 2 == 0
     assert near.substeps_for(LAW, DT, 1e9) == near.substeps_for(LAW, 1.0, 0.0) == near.SUBSTEPS
     for law in (LAW, LAW._replace(stiffness=100_000.0, damping=0.5)):
         dt = near.longest_step(law)

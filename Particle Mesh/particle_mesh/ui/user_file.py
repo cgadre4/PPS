@@ -108,6 +108,7 @@ class Memory:
         self._unsaved: set[str] = set()             # the keys whose entries the file does not have as they should be
         self._due = math.inf                        # when to write
         self._recall(sections)
+        session.sight.check(aloud=False)            # the start scene may not have those colours
         self._scene = session.engine.scene_version
         self._seen = self._now(sections)            # in the last frame
         self._own = dict(self._seen)                # what the user has chosen

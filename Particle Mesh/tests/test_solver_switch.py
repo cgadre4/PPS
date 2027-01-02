@@ -75,7 +75,7 @@ def test_there_and_back_it_moves_as_it_would_have(make_engine, key="spiral"):
             if switches and step == 30:
                 outcome = switch(engine, "nbody")
                 assert outcome[:3] == (200_000, 8000, "") and engine.num_active == 8000 and not engine.solver.has_field
-                assert engine.scene == (key, 8000, 0) and engine.sim_time == pytest.approx(30 * DT)
+                assert engine.scene == (key, 8000, 0, 0) and engine.sim_time == pytest.approx(30 * DT)
             if switches and step == 90:
                 assert switch(engine, "pm")[:3] == (8000, 8000, "") and engine.num_active == 8000 and engine.solver.has_field
             engine.step(DT)

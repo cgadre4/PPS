@@ -437,7 +437,9 @@ def test_walls_that_come_in_over_a_hand(make_engine, solver):
 
 
 def test_another_mesh_changes_nothing_for_them(make_engine):
-    """They do not use it, but the arrays and the kernels are made anew with it. In walls, which stay, too."""
+    """They do not use it, but the arrays and the kernels are made anew with it. In walls, which stay, too. The blob hits one in
+    step 40. Nobody compares long after that: from step 80 on two runs on the same mesh part, too, because the GPU never adds up
+    in the same order twice."""
     found = []
     for multiplier in (1, 2):
         engine = one_blob(make_engine, radius=200.0)
@@ -445,7 +447,7 @@ def test_another_mesh_changes_nothing_for_them(make_engine):
         engine.set_param("box_size", 600.0)
         engine.vel[:engine.num_active, 0] = 300.0
         engine.near.changed()
-        for i in range(120):
+        for i in range(90):
             if i == 30:
                 engine.set_physics_multiplier(multiplier)
             engine.step(DT)

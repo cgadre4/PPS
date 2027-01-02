@@ -7,6 +7,7 @@ import pytest
 
 from fakes import FakeEngine
 from particle_mesh.params import PARAMS
+from particle_mesh.render import color_modes
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.ui import commands, keymap, tools
@@ -136,6 +137,24 @@ def test_another_force_does_not_close_the_potential_view(session):
     for id_ in ("undo", "color.charge", "potential.gravity"):       # with the particles to be seen it says so
         run(id_)
     assert session.notices.current.text == "Colours show the density (automatic)"
+
+
+@pytest.mark.parametrize("session", ["pm"], indirect=True)
+def test_the_table_of_colours_says_which_mode_is_possible(session, monkeypatch):
+    """Whatever the reason is that a force has one or not: color_modes.in_use knows it, and nobody else."""
+    usual = color_modes.in_use
+    session.sight.color_by("spread")
+    session.sight.check()
+    assert session.view.color_by == "spread"
+    monkeypatch.setattr(color_modes, "in_use", lambda choice, *rest: usual("auto" if choice == "spread" else choice, *rest))
+    assert not COMMANDS["color.spread"].enabled(session) and COMMANDS["color.speed"].enabled(session)
+    session.sight.check()
+    assert session.view.color_by == "auto" and session.notices.current.text == "Colours show the density (automatic)"
+    seen = set()
+    for _ in range(2 * len(color_modes.MODES)):
+        commands.run(session, "color_by_next")
+        seen.add(session.view.color_by)
+    assert seen == {"auto", *color_modes.MODES} - {"spread", "charge", "body"}
 
 
 @BOTH

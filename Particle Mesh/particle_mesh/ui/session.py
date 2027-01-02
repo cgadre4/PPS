@@ -26,6 +26,7 @@ from particle_mesh.ui.dialogs import NO_DIALOGS, Dialogs
 from particle_mesh.ui.edits import Edits
 from particle_mesh.ui.image_loader import ImageLoader
 from particle_mesh.ui.notices import Notices
+from particle_mesh.ui.own_scene import CLEARED, OwnScene
 from particle_mesh.ui.pending import Pending, take_force, take_solver
 from particle_mesh.ui.pictures import Pictures
 from particle_mesh.ui.playback import Playback, next_speed
@@ -38,7 +39,7 @@ from particle_mesh.view_state import ViewState
 QUIT_SECONDS = 2.0
 LOSS_SECONDS = 6.0              # the same for quitting in one step, which would lose an edited scene
 CANCELLED = "Picture cancelled"
-CLEARED = "Cleared. T brings the scene back"
+NO_WALLS_HERE = "This scene has no walls. W puts some up"
 HOW_TO_RETURN = "Press M to show the panels"
 # Until they have used a tool
 FIRST_STEPS = "Drag to paint, right-drag to erase, wheel to zoom. More scenes at the top left, F1 for all keys"
@@ -67,6 +68,7 @@ class Session:
         self.notices = Notices(clock)
         # Ends the mouse drag in the scene, and says whether there was one. ui.canvas_layer puts its own here
         self.cancel_drag: Callable[[], bool] = lambda: False
+        self.tool_at_work: Callable[[], bool] = lambda: False       # likewise: whether that drag uses a tool
         # Closes what lies over the scene, the topmost first, and says whether there was something. ui.app_ui puts its own here
         self.close_card: Callable[[], bool] = lambda: False
         # What the panels leave free of the window, in pixels: left, bottom, right, top. ui.app_ui puts its own here
@@ -77,6 +79,7 @@ class Session:
         self.edits = Edits(self)                # the settings, and their changes
         self.pending = Pending(self)            # another force or solver that is on its way
         self.sight = Sight(self)                # where the camera looks, and what the colours stand for
+        self.own = OwnScene(self)               # a scene that the user has made, and its start
         self.history = History(engine, settings.undo_memory_mb * 2 ** 20, self.edits.apply)
         self._undo_works = settings.undo_memory_mb > 0
         self.conservation = Conservation()      # of energy and momentum, while somebody looks at it
@@ -161,6 +164,7 @@ class Session:
         self.store.poll(self)
         # While a file is on its way none begins: the file would take it along in the middle of that
         self.pictures.follow(self.engine, self.record, self.notices, hold=busy or self.pending.waits)
+        self.own.look(busy)
 
     def record(self, edit: str) -> None:
         """Call before every change of the particles, with what it is about to do. If it cannot be undone, the user is
@@ -170,6 +174,7 @@ class Session:
         self.pictures.finish(self.engine, self.notices)     # or the rest of it would belong to this edit
         self.edited = True
         self.conservation.edited()
+        self.own.before(edit)
         worked, self._undo_works = self._undo_works, self.history.record(edit)
         if worked and not self._undo_works:
             engine = self.engine
@@ -225,7 +230,9 @@ class Session:
 
     def _went_to(self, done):
         """The scene after an undo or redo is not the one that was saved last, unless only settings have changed."""
-        self.edited |= done is not None and (done.sim_time is not None or "pins" in done.values)
+        if done is not None and not done.problem:
+            self.edited |= done.sim_time is not None or "pins" in done.values
+            self.own.went_back(done.values, particles=done.sim_time is not None)
 
     def _now(self, values, before):
         """What a setting is now, if it is a single one."""
@@ -258,7 +265,9 @@ class Session:
         """Pin a mass, in particles, to this place. One change."""
         with self.edits.one("pins", "a pinned mass"):
             outcome = self.engine.pins.add(Pin(x, y, mass), self.engine.potential)
-        self.edited |= outcome.done > 0
+        if outcome.done:
+            self.edited = True
+            self.own.before("pin")
         self.tell(outcome)
 
     def unpin(self, x: float, y: float, radius: float) -> int:
@@ -276,13 +285,18 @@ class Session:
             self.record("clear")
             with self.edits.together():
                 self.engine.clear()
-            self.notices.say(CLEARED)
+            own, engine = self.engine.scene.own, self.engine
+            lost = self.own.refusal() if own else refusal(engine.solver, SCENES[engine.scene.key])
+            self.notices.say(CLEARED if not lost else f"Cleared{'. Ctrl+Z brings it back' * self._undo_works}")
         else:
             self.notices.say(CANCELLED if cancelled else "There are no particles")
 
     def restart(self) -> None:
-        """The scene as it began, with the present force law and parameters."""
+        """The scene as it began, with the present parameters. One from the gallery also has the present force law."""
         self.finish_change()                    # it may be another solver, which not every scene is for
+        if self.engine.scene.own:
+            self.own.restart()
+            return
         if reason := refusal(self.engine.solver, SCENES[self.engine.scene.key]):
             self.notices.say(reason, "warning")
             return
@@ -317,20 +331,25 @@ class Session:
         self.end_drag()
         self.pictures.drop()
         self.record("scene")
+        walls = engine.walls and bool(engine.scene.own or not SCENES[engine.scene.key].walls)       # which the user has put up
         if (palette := self.edits.read("palette")) != SCENES[engine.scene.key].palette:
             self._own_palette = palette
         with self.edits.together():
-            outcome = load_scene(engine, SceneChoice(key, self.scene_count(key) if count is None else count, seed))
+            outcome = load_scene(engine, SceneChoice(key, self.scene_count(key) if count is None else count, seed),
+                                 keep_walls=walls and spec.potential == engine.potential_type)
             self.view.color_by = spec.color_by
             self.edits.apply("palette", spec.palette or self._own_palette or self.edits.usual()["palette"])
             self.sight.reset()
             self.store.file = SceneFile()
         self.made_a_scene("" if self.controls.ui_open else spec.label)      # its card at the top left says it
+        if walls and not engine.walls:
+            self.notices.say(NO_WALLS_HERE)
         self.tell(outcome)
 
     def made_a_scene(self, text: str) -> None:
         """There is another scene now, of which the user has made nothing yet. text: what to say, if anything."""
         self.edited = False
+        self.engine.scene = self.engine.scene._replace(own=0)       # a file need not say which one it is
         self.controls.page = ""                 # the gallery that it was chosen from
         self.notices.withdraw(CLEARED)
         self.notices.withdraw(self.offer)

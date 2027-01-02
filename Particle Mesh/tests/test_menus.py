@@ -56,7 +56,7 @@ def test_the_other_menu(make_engine):
     groups["Frame rate"][2].run()
     assert session.controls.fps_cap == 0.0
     assert [row.active() for row in _rows(MORE_MENU, session)["Frame rate"]] == [False, False, True]
-    assert groups[""] == ["settings.reset", "reset_view", "quit"]
+    assert groups[""] == ["start.keep", "settings.reset", "reset_view", "quit"]
     assert groups["File"] == ["save", "save_as", "open", "picture.scene", "picture.window"]
 
 

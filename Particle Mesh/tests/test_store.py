@@ -292,7 +292,7 @@ def test_values_beyond_their_range_are_cut(session, tmp_path):
     params, engine = one.settings.params, one.engine
     assert one.view.exposure == params["exposure"].high and one.view.contrast == params["contrast"].low
     assert one.controls.time_scale == params["time_scale"].high and one.camera.target()[2] == one.camera.max_zoom
-    assert engine.scene == ("spiral", engine.capacity(), 4)
+    assert engine.scene == ("spiral", engine.capacity(), 4, 0)
     assert engine.pins.items == (Pin(CX, CY, 0.1 * engine.capacity()), Pin(CX, 9.0, 3.0)) and "no sense" not in said(one)
 
 

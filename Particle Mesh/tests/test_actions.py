@@ -27,7 +27,12 @@ SCENARIOS = {args: Beside(HARNESS, *args, "--quick", "--particles", "200000", ti
              for lane, runs in [(ThreadPoolExecutor(at_once), runs) for at_once, runs in LANES] for args in runs}
 # The laptop's GPU has no memory for two
 BESIDE = SCENARIOS.values() if DEVICE.type == "cuda" else ()
-MOST_SECONDS = 170.0            # for all of them on the desktop, where a command that takes 180 s is stopped
+# How many frames each of them took when it was last counted, and how many more it may take. That is the work they do, whatever
+# else the computer has to do: whoever adds actions counts again (the test prints them) and sees what they cost
+FRAMES = {SCENES: 3864, WALK: 740, SMALL: 283, NBODY_TABLES: 5187, TABLES: 3208, GRID: 3082, LAPTOP_WALK: 2242, NBODY_WALK: 2884,
+          NBODY_GRID: 2927}
+MORE = 1.1
+MOST_SECONDS = 300.0            # for all of them on the desktop, beside other work, too: then something hangs
 
 pytestmark = pytest.mark.actions
 
@@ -38,7 +43,7 @@ def result(args):
     lines = [line for line in proc.stdout.splitlines() if line.startswith("{")]
     assert lines, proc.stdout[-2000:] + proc.stderr[-4000:]
     r = json.loads(lines[-1])
-    print(r["seconds"], "s:", r["seconds_of"], "slow taps:", r["slow_taps"])
+    print(r["seconds"], "s,", r["frames"], "frames:", r["seconds_of"], "slow taps:", r["slow_taps"])
     assert r["ok"], "\n".join(r["failures"])
     assert proc.returncode == 0, proc.stderr[-4000:]
     return r
@@ -68,10 +73,24 @@ def test_every_tool_everywhere_and_every_scene(args):
     assert result(args)["ways_back"] > 0
 
 
-@pytest.mark.skipif(not BESIDE, reason="only the desktop is fast enough")
+def too_long(frames):
+    """Which of these scenarios, {its arguments: frames}, took more than they may, in words."""
+    return [f"{' '.join(args)}: {count} frames, {FRAMES[args]} when they were counted" for args, count in frames.items()
+            if count > MORE * FRAMES[args]]
+
+
+def test_a_fifth_more_frames_are_too_many():
+    assert set(FRAMES) == set(SCENARIOS) and not too_long(FRAMES)
+    for args, count in FRAMES.items():
+        assert len(too_long(FRAMES | {args: round(1.2 * count)})) == 1
+
+
+@pytest.mark.skipif(not BESIDE, reason="the random walks of another machine take other ways")
 def test_they_end_in_time():
-    """Or the slowest tables, by name."""
+    """Counted in frames. The seconds, and the slowest tables by name, are there to read: they depend on what else is running."""
     tables = [(seconds, " ".join(args), name) for args in SCENARIOS for name, seconds in result(args)["seconds_of"].items()]
     took = max(run.ended for run in SCENARIOS.values()) - min(run.began for run in SCENARIOS.values())
-    print(f"{took:.1f} s for all of them")
+    frames = {args: result(args)["frames"] for args in SCENARIOS}
+    print(f"{took:.1f} s for all of them. The slowest: {sorted(tables, reverse=True)[:6]}", *map(str, frames.items()), sep="\n")
+    assert not too_long(frames)
     assert took <= MOST_SECONDS, f"{took:.0f} s. The slowest: {sorted(tables, reverse=True)[:6]}"

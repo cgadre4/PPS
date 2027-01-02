@@ -95,7 +95,7 @@ def test_the_present_scene_again_with_another_number(session):
     assert not commands.COMMANDS["scene.again"].enabled(session)
     count_choices(session)[2].run()
     commands.run(session, "scene.again")
-    assert session.engine.scene == ("collapse", 4000, 5) and not commands.COMMANDS["scene.again"].enabled(session)
+    assert session.engine.scene == ("collapse", 4000, 5, 0) and not commands.COMMANDS["scene.again"].enabled(session)
 
 
 def test_atoms_have_a_number_of_their_own(session):

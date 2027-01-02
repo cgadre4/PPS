@@ -128,6 +128,25 @@ def test_another_potential_ends_a_build(make_engine):
     assert eng.solver._build is None and eng.solver.kernel_params == eng.potential.shape(eng.force_params)
 
 
+def test_back_from_springs_the_kernel_is_still_there(make_engine):
+    """They need none. Another one is only built if what it depends on has changed meanwhile."""
+    eng = make_engine(500)
+    eng.precompute_kernel()
+    version = eng.solver.kernel_version
+    for softening, builds in ((1.5, 0), (4.0, 1)):
+        eng.set_potential("springs")
+        eng.step(1e-4)
+        eng.set_param("softening_length", softening)
+        eng.set_potential("gravity")
+        assert eng.solver.kernel_version == version + builds and eng.solver.is_ready(eng.law)
+        assert not eng.solver.field_valid and eng.solver._build is None, "the field is that of before"
+        eng.step(1e-4)
+        other = make_engine(0)
+        other.set_param("softening_length", softening)
+        other.precompute_kernel()
+        assert torch.equal(_kernel(eng), _kernel(other)) and eng.solver.field_valid
+
+
 def test_a_build_that_is_dropped_halfway_is_gone_at_once(make_engine):
     """With its grids, 0.5 GB on the desktop's mesh, while the next kernel is being built."""
     eng = make_engine(1)

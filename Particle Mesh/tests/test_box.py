@@ -3,6 +3,7 @@
 import pytest
 import torch
 
+from fakes import LMB
 from particle_mesh.physics import snapshots
 from particle_mesh.physics.box import GLIDE, GLIDE_LATTICE
 from particle_mesh.physics.emitters import Stream
@@ -11,10 +12,12 @@ from particle_mesh.physics.state_io import StateError, collect, read, restore, w
 from particle_mesh.physics.strokes import pour
 from particle_mesh.render.colormap import Indexed
 from particle_mesh.render.mesh_renderer import EDGE_WIDTH, MeshRenderer
-from particle_mesh.render.viewport import EDGE, WALL
+from particle_mesh.render.viewport import EDGE, FLASH, WALL
 from particle_mesh.ui import commands
+from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.view_state import ViewState
-from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_all, add_disk, let_it_arrive, make_session
+from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_all, add_disk, choose_force, let_it_arrive, make_session
+from test_tool_uses import Hand
 
 DT = 1.0 / 120.0
 VIEW = {"x": 0.0, "y": 0.0, "zoom": 1.0}
@@ -216,8 +219,9 @@ def test_the_picture_shows_them_and_where_they_are_going(make_engine, drawn):
     shown, palette = [], torch.zeros((256, 3), device=DEVICE)
     renderer._show = lambda canvas, image, *_: shown.append(image)
 
-    def cells():
-        """How many render cells have the colour of the walls, and how many that of the edge of the mesh."""
+    def cells(*colors):
+        """How many render cells have each of these colours: of the walls and of the edge of the mesh."""
+        colors = colors or (WALL, EDGE)
         if engine.num_active:
             renderer.render_particles(None, engine, camera, palette, view)
         else:
@@ -225,8 +229,8 @@ def test_the_picture_shows_them_and_where_they_are_going(make_engine, drawn):
         image = shown.pop()
         if isinstance(image, Indexed):
             marks = int((image.index == image.mark).sum()) if image.marks is not None else 0
-            return tuple(marks * (marks > 0 and int(image.marks) == color) for color in (WALL, EDGE))
-        return tuple(int((image == color).sum()) for color in (WALL, EDGE))
+            return tuple(marks * (marks > 0 and int(image.marks) == color) for color in colors)
+        return tuple(int((image == color).sum()) for color in colors)
     camera.zoom_around_mouse(0.0, 0.0, 1e-9)            # all of the world
     walls, edge = cells()
     assert walls == 0 and (edge > 0) == (drawn != "empty")
@@ -245,6 +249,125 @@ def test_the_picture_shows_them_and_where_they_are_going(make_engine, drawn):
     wide = max(round(EDGE_WIDTH * picture.screen_h / 2160 / picture.cell), 1)
     assert there == pytest.approx(4 * wide * 500.0 * camera.zoom / picture.cell, rel=0.1)
     assert (going > 1.5 * there) == (drawn != "empty")
+    renderer.flashing = True
+    shining, others = cells(FLASH, WALL)
+    assert shining == pytest.approx(2 * there, rel=0.1) and others == 0
+
+
+def in_view(session, bounds):
+    """Whether all of this part of the world is in what the cards leave free."""
+    camera, (left, bottom, right, top) = session.camera, session.free_area()
+    (x0, y0), (x1, y1) = camera.screen_to_world(left, bottom), camera.screen_to_world(right, top)
+    return x0 <= bounds[0] and y0 <= bounds[1] and bounds[2] <= x1 and bounds[3] <= y1
+
+
+def place(camera):
+    return camera.cam_x, camera.cam_y, camera.zoom
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (3840, 2160)])
+def test_new_walls_come_into_view_and_shine(make_engine, size):
+    """In the picture of the start at 1920 x 1080 they were all out of view, and nothing said that there were any."""
+    now = [100.0]
+    engine = make_engine(1000, width=size[0], height=size[1])
+    session = make_session(engine, settings=engine.settings, clock=lambda: now[0])
+    AppUi(session)
+    session.sight.reset(seconds=0.0)
+    start, wide = place(session.camera), engine.settings.param("box_size").default
+    half = wide / 2
+    box = WORLD_W / 2 - half, WORLD_H / 2 - half, WORLD_W / 2 + half, WORLD_H / 2 + half
+    assert session.free_area()[0] > 50.0 and not in_view(session, box) and not session.sight.flashing
+    commands.run(session, "walls")
+    assert session.sight.flashing and session.notices.current.text == "Reflecting walls, 4096 units wide. W removes them"
+    for _ in range(30):
+        now[0] += 1.0 / 60.0
+        engine.step(DT)
+        session.sight.move(1.0 / 60.0)
+    now[0] += 0.01
+    assert place(session.camera) != start and not session.camera.gliding and not session.sight.flashing
+    assert in_view(session, box) and engine.box.side == wide
+    # They go and come again: all of it is in view already
+    before = place(session.camera)
+    commands.run(session, "walls")
+    assert not session.notices.showing and place(session.camera) == before      # the cards say that they are gone
+    commands.run(session, "walls")
+    session.sight.move(1.0)
+    assert session.sight.flashing and place(session.camera) == before
+
+
+@pytest.mark.parametrize("tool", ["hold", "throw", "paint"])
+def test_walls_do_not_move_the_scene_under_a_tool(make_engine, tool):
+    """The tools take their place in the world from the pointer, so what was held was dragged away with the view. The camera goes
+    to the walls once the button is up."""
+    h = Hand(make_engine(1000), tool)
+    session, canvas, middle = h.session, h.hands.canvas, (0.5, 0.5)
+    session.free_area = lambda: (0.0, 0.0, float(session.camera.width), float(session.camera.height))
+    session.sight.go_to(WORLD_W / 2, WORLD_H / 2, 4.0)
+    h.frame((), middle, frames=90)
+    before = place(session.camera)
+    h.frame({LMB}, middle, frames=2)
+    at, aim = h.engine.hand.at, getattr(canvas._use, "aim", None)
+    h.frame(key="w")
+    assert h.engine.walls and session.sight.flashing and canvas._use is not None
+    h.frame(frames=60)
+    assert place(session.camera) == before and h.engine.hand.at == at and getattr(canvas._use, "aim", None) == aim
+    h.frame((), frames=90)
+    middle, half = (WORLD_W / 2, WORLD_H / 2), h.engine.box_size / 2
+    assert in_view(session, (middle[0] - half, middle[1] - half, middle[0] + half, middle[1] + half))
+
+
+def test_what_is_said_about_walls(make_engine):
+    session = make_session(make_engine(0))
+    session.set_param("box_size", 1e9)
+    session.controls.ui_open = False
+    commands.run(session, "walls")
+    assert session.notices.current.text == "Reflecting walls around the whole world. W removes them"
+    commands.run(session, "walls")
+    assert [notice.text for notice in session.notices.showing] == ["No walls"]
+
+
+@pytest.mark.parametrize("count", [0, 2000])
+def test_fit_shows_the_box_first_and_then_the_particles(make_engine, count):
+    """And a third time the box again. Walls of another size are another box, and without particles there is only the box."""
+    engine = make_engine(0)
+    session = make_session(engine)
+    sight, camera = session.sight, session.camera
+    if count:
+        add_disk(engine, WORLD_W / 2, WORLD_H / 2, 100.0, count=count)
+    engine.walls = True
+    engine.set_param("box_size", 1000.0)
+    steps(engine, 5)
+
+    def fit():
+        commands.run(session, "fit")
+        if sight._extent is not None:
+            sight._extent.wait()
+        sight.move(1.0)
+        sight.move(1.0)
+        return session.notices.current.text, 1000.0 * camera.zoom / camera.height
+    said, high = fit()
+    assert said == "View fits the box" and high == pytest.approx(1.0 / 1.2) and in_view(session, engine.particles.box)
+    said, high = fit()
+    assert said == ("View fits the particles" if count else "View fits the box") and (high > 3.0) == (count > 0)
+    assert fit()[0] == "View fits the box"
+    engine.set_param("box_size", 700.0)
+    steps(engine, 300)
+    said, high = fit()
+    assert said == "View fits the box" and 0.7 * high == pytest.approx(1.0 / 1.2)
+    engine.walls = False
+    assert fit()[0] == ("View fits the particles" if count else "There are no particles to show")
+
+
+def test_fit_takes_in_what_the_walls_have_yet_to_gather(make_engine):
+    engine = even(make_engine)
+    session = make_session(engine)
+    session.camera.glides = False
+    engine.walls = True
+    engine.set_param("box_size", 500.0)
+    session.sight.fit()
+    session.sight._extent.wait()
+    session.sight.move(0.0)
+    assert in_view(session, (200.0, 200.0, WORLD_W - 200.0, WORLD_H - 200.0))
 
 
 def test_undo_and_redo(make_engine):
@@ -268,9 +391,47 @@ def test_undo_and_redo(make_engine):
     session.redo()
     assert engine.walls and engine.box_size == 800.0
     steps(engine, 200)
-    session.load_scene("rectangle", 500)
+    session.load_scene("crystal", 500)
     assert not engine.walls and engine.box.side == 0.0
     session.undo()
+    session.finish_change()             # the field of the other force
     assert engine.walls and engine.box.side == engine.box_size == 800.0
     session.redo()
+    session.finish_change()
     assert not engine.walls and engine.box.side == 0.0
+
+
+def test_a_scene_that_goes_with_the_force_keeps_the_walls_of_the_user(make_engine):
+    """He put them up, chose atoms, and took the scene that the app offered for them: they were gone."""
+    session = make_session(make_engine(1000))
+    engine = session.engine
+    commands.run(session, "walls")
+    session.edits.change("box_size", 3800.0)
+    session.edits.change("wall_bounce", 0.5)
+    choose_force(session, "lennard_jones")
+    offer, = (notice for notice in session.notices.showing if notice.action)
+    commands.run(session, offer.action[1])
+    assert engine.scene.key == "crystal" and engine.walls and (engine.box_size, engine.wall_bounce) == (3800.0, 0.5)
+    assert inside(engine) and engine.box.side == 3800.0 and not any("no walls" in n.text for n in session.notices.showing)
+    steps(engine, 60)
+    assert engine.box.side == 3800.0 and inside(engine) and engine.live_count == engine.scene.count
+    # Another force: they go, and the user hears of it. A scene that has its own takes them along to no other
+    session.load_scene("ring", 500)
+    assert not engine.walls and session.notices.current.text == "This scene has no walls. W puts some up"
+    session.load_scene("melt")
+    assert engine.walls
+    session.notices.withdraw("This scene has no walls. W puts some up")
+    session.load_scene("crystal")
+    assert not engine.walls and not any("no walls" in notice.text for notice in session.notices.showing)
+    # In a scene of his own they are his, even if the scene before had some
+    session.load_scene("melt")
+    session.clear()
+    commands.run(session, "walls")
+    commands.run(session, "walls")
+    session.edits.change("box_size", 3000.0)
+    session.record("paint")
+    add_disk(engine, WORLD_W / 2, WORLD_H / 2, 400.0)
+    session.own.look(busy=False)
+    assert engine.scene.own and engine.scene.key == "melt"
+    session.load_scene("crystal")
+    assert engine.walls and engine.box_size == 3000.0

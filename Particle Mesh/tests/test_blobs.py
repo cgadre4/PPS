@@ -318,7 +318,8 @@ def test_the_time_says_when_it_is_held_up(hand):
 
 def test_the_spacing_is_for_an_empty_world(hand):
     """Or the springs that are there would tear or jump. The wheel changes it where it would change the density of the brush,
-    and that can be undone, or an undo of the clearing would bring back a blob that does not fit."""
+    and with a blob there how stiff it is. Both can be undone, or an undo of the clearing would bring back a blob that does not
+    fit."""
     h = hand()
     session, engine, canvas = h.session, h.engine, h.hands.canvas
     value = ParamValue(session, "spacing")
@@ -327,7 +328,10 @@ def test_the_spacing_is_for_an_empty_world(hand):
     assert value.idle.startswith("Clear the world")
     h.hook.wheel = type(h.hook.wheel)(0.0, 1.0)
     h.frame({CTRL})
-    assert engine.spacing == 12.0 and canvas.tag[0] == value.idle
+    assert engine.spacing == 12.0 and engine.stiffness == pytest.approx(1.3 * 20_000.0)
+    assert canvas.tag[0] == "Stiffness (k) 26 k per s\u00b2"
+    session.undo()
+    assert engine.stiffness == 20_000.0
     h.hook.wheel = type(h.hook.wheel)(0.0, 0.0, 1.0)
     h.frame({SHIFT})
     assert session.controls.radius == pytest.approx(72.0)

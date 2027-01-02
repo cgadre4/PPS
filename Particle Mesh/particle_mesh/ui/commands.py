@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS
+from particle_mesh.number_text import format_number
 from particle_mesh.physics import registry
 from particle_mesh.physics.emitters import SHAPES
 from particle_mesh.physics.scene_table import SCENES, refusal
@@ -41,14 +42,15 @@ _WORDS = (
                                "drag": ("Sweep", "What is under the brush moves with your hand, and keeps that speed"),
                                "calm": ("Calm", "What is under the brush comes to rest")}),
     ("let_go", "After release", "Tools", {"on": ("Goes on", "What you held goes on with the speed that it had before"),
-                                          "rest": ("At rest", "What you held goes on from rest")}),
+                                          "rest": ("At rest", "What you held goes on from rest"),
+                                          "fly": ("Thrown", "What you held flies on with the speed of your hand")}),
 )
 # When such a choice means something, and what is said otherwise. It always does for those that are not here
 _WORD_NEEDS = {
     "throw.stream": (lambda session: not session.engine.potential.lattice,
                      lambda session: "Springs are thrown one blob at a time" if session.engine.potential.near else
                      "These atoms keep their distance and cannot be poured"),
-    **dict.fromkeys(("let_go.on", "let_go.rest"),
+    **dict.fromkeys(("let_go.on", "let_go.rest", "let_go.fly"),
                     (lambda session: session.controls.grab == "hold", "Only for a hand that holds"))}
 
 
@@ -158,13 +160,14 @@ _PNG = {"enabled": lambda session: session.store.pictures_folder is not None, "r
 
 def _color_mode_of(session, key):
     """Whether the colours can stand for that now."""
-    mode = color_modes.MODES.get(key)
-    return mode is None or not mode.uses_charge or session.engine.potential.uses_charge
+    engine = session.engine
+    return key == color_modes.AUTO or color_modes.in_use(key, engine.potential, engine.shows_field).key == key
 
 
 def _next_color_mode(session):
     keys = [key for key in (color_modes.AUTO, *color_modes.MODES) if _color_mode_of(session, key)]
-    session.sight.color_by(keys[(keys.index(session.view.color_by) + 1) % len(keys)])
+    now = session.view.color_by if session.view.color_by in keys else color_modes.AUTO
+    session.sight.color_by(keys[(keys.index(now) + 1) % len(keys)])
 
 
 def _show_density(session):
@@ -177,8 +180,21 @@ def _reset_view(session):
 
 
 def _walls(session):
-    session.edits.change("walls", not session.engine.walls)
-    _say_without_panels(session, "Reflecting walls" if session.engine.walls else "No walls")
+    """That there are some is said and shown in any case: they can be far outside of the picture."""
+    engine, notices = session.engine, session.notices
+    notices.withdraw(_walls_text(session))
+    session.edits.change("walls", not engine.walls)
+    if engine.walls:
+        session.sight.show_box()
+        notices.say(_walls_text(session))
+    else:
+        _say_without_panels(session, "No walls")
+
+
+def _walls_text(session):
+    side = session.engine.box.goal(session.engine)
+    where = " around the whole world" if side >= max(session.engine.particles.size) else f", {format_number(side)} units wide"
+    return f"Reflecting walls{where}. W removes them"
 
 
 def _no_history(usual):
@@ -245,7 +261,8 @@ def _again(session):
 def _another_count(session):
     """Whether the present scene would have another number of particles now."""
     scene = session.engine.scene
-    return not refusal(session.engine.solver, SCENES[scene.key]) and session.scene_count(scene.key) != scene.count
+    possible = not scene.own and not refusal(session.engine.solver, SCENES[scene.key])
+    return possible and session.scene_count(scene.key) != scene.count
 
 
 def _use_tool(tool):
@@ -264,7 +281,7 @@ def _choices():
                       short=tool.label)
     for key, scene in SCENES.items():
         yield Command(f"scene.{key}", scene.label, "Scene", scene.help, run=lambda s, key=key: s.load_scene(key),
-                      active=lambda s, key=key: s.engine.scene.key == key,
+                      active=lambda s, key=key: s.engine.scene.key == key and not s.engine.scene.own,
                       enabled=lambda s, scene=scene: not refusal(s.engine.solver, scene), refusal=MESH_ONLY)
     for index, palette in enumerate(PALETTES):
         yield Command(f"palette.{palette.name.lower()}", f"Colours: {palette.name}", "View",
@@ -275,10 +292,11 @@ def _choices():
         mode = color_modes.MODES.get(key)
         yield Command(f"color.{key}", f"Show: {mode.label.lower() if mode else 'automatic'}", "View",
                       mode.help if mode else
-                      "Charges where there are any, the speed with springs or exact forces, else the density",
+                      "Charges where there are any, the speed with atoms, springs or exact forces, else the density",
                       run=lambda s, key=key: s.sight.color_by(key),       # which also leads back from the potential
                       active=lambda s, key=key: s.view.color_by == key and not s.view.show_potential,
-                      enabled=lambda s, key=key: _color_mode_of(s, key), refusal=CHARGES_ONLY,
+                      enabled=lambda s, key=key: _color_mode_of(s, key),
+                      refusal="Only with springs" if mode and mode.only_near else CHARGES_ONLY,
                       short=mode.label if mode else "Automatic")
     for key, potential in registry.POTENTIALS.items():
         yield Command(f"potential.{key}", f"Force: {potential.label}", "Force", potential.help,
@@ -346,12 +364,18 @@ def build() -> Mapping[str, Command]:
         Command("redo", "Redo", "Edit", "Bring back what was undone", Session.redo, enabled=lambda s: s.can_redo,
                 refusal=_no_history("Nothing to redo"), says_it_all=True),
         Command("clear", "Clear", "Edit", "Remove all particles", Session.clear),
-        Command("restart", "Restart", "Edit", "The scene again as it began. The force and all settings stay", Session.restart),
+        Command("restart", "Restart", "Edit", "The scene again as it began, also one of your own. The settings stay",
+                Session.restart),
+        Command("start.keep", "Keep as start", "Edit", "From now on T comes back to this moment. What you lay into an empty "
+                "world gets a start by itself", lambda s: s.own.keep(),
+                enabled=lambda s: s.settings.undo_memory_mb > 0 and s.engine.live_count > 0,
+                refusal=_no_history("There are no particles")),
         Command("scene.gallery", "Scenes", "Edit", "Another scene, with the force and the colours that belong to it",
                 **_open("gallery")),
         Command("scene.surprise", "Surprise me", "Scene", "Any other scene, with its particles in new places", _surprise),
         Command("scene.again", "Load again", "Scene", "The same scene, with the number of particles that is chosen here",
-                _again, enabled=_another_count, refusal="The present scene has as many already"),
+                _again, enabled=_another_count, refusal=lambda s: "This scene is your own. "
+                f"{s.own.refusal() or 'T starts it again'}" if s.engine.scene.own else "The present scene has as many already"),
         Command("save", "Save", "File", "The scene with its force, its settings and the view, to the file that it is from",
                 _file(lambda store, s: store.save(s, store.path))),
         Command("save_as", "Save as...", "File", "The same, to another file", _file(lambda store, s: store.save(s))),
@@ -379,7 +403,8 @@ def build() -> Mapping[str, Command]:
         Command("palette_previous", "Previous colours", "View", "Another palette", _change_palette(-1), **_PALETTE),
         Command("palette_next", "Next colours", "View", "Another palette", _change_palette(1), **_PALETTE),
         Command("reset_view", "Reset view", "View", "The view of the start: all of the scene", _reset_view),
-        Command("fit", "Fit", "View", "Show all particles, as large as they can be", lambda s: s.sight.fit()),
+        Command("fit", "Fit", "View", "Show all particles, as large as they can be. With walls, all of the box; "
+                "pressed again, only the particles", lambda s: s.sight.fit()),
         Command("zoom_in", "Zoom in", "View", "Closer to the middle of the picture",
                 lambda s: s.sight.zoom_by(ZOOM_STEP, EASE_SECONDS)),
         Command("zoom_out", "Zoom out", "View", "Further away", lambda s: s.sight.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),

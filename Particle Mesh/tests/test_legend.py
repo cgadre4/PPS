@@ -70,6 +70,8 @@ def test_the_numbers_under_the_colours():
     assert legend_ticks(Legend("Charge", "", -3.0, 3.0)) == [(0.0, "-3"), (0.5, "0"), (1.0, "3")]
     around = legend_ticks(Legend("Direction", "", 0.0, 360.0, "directions"))
     assert [text for _, text in around] == ["right", "up", "left", "down", "right"]
+    for roomy in (True, False):
+        assert legend_ticks(Legend("Blob", "", 0.0, 1.0, "bodies"), roomy) == [(0.5, "one for each")]
 
 
 def test_the_bar_ends_where_a_table_that_would_be_too_long_does():
@@ -113,9 +115,10 @@ def test_every_mode_has_a_bar(key):
         sums[-2] = 4.0 * (9.0 + 9.0 + 25.0)
     picture.draw(Picture(counts, 1.0, mode=mode, sums=sums), COLORS, ViewState())
     legend, colors = picture.scale.legend, picture.scale.colors(64)
-    assert legend.quantity == mode.label and legend.unit and colors.shape == (64,) and len(colors.unique()) > 30
+    assert legend.quantity == mode.label and (legend.unit or key == "body")
+    assert colors.shape == (64,) and len(colors.unique()) > 30
     assert (legend.low, legend.high) == pytest.approx({"speed": (0.0, 3.0), "spread": (0.0, 5.0), "direction": (0.0, 360.0),
-                                                       "charge": (-3.0, 3.0)}[key])
+                                                       "charge": (-3.0, 3.0), "body": (0.0, 1.0)}[key])
 
 
 @pytest.mark.parametrize("low,high,signed,ends", [(-10.0, -2.0, False, (-10.0, -2.0)), (-4.0, 8.0, True, (-8.0, 8.0)),

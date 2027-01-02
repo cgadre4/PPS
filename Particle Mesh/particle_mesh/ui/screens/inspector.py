@@ -24,7 +24,7 @@ from particle_mesh.ui.session import Session
 
 HEAD, SWITCH, DIAL, SIGN = 31, 34, 52, 24        # heights
 COLORS = [f"color.{key}" for key in (color_modes.AUTO, *color_modes.MODES)]
-COLOR_COLUMNS = 3
+COLOR_COLUMNS = 4
 FOLDED_FIRST = "boundary", "resolution", "field", "gas"      # in a window that has no room for all of them
 
 

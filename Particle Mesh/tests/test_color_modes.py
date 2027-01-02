@@ -6,19 +6,20 @@ import pytest
 import torch
 
 from particle_mesh import kernels as K
-from particle_mesh.kernels.interface import PARKED, SUMS
+from particle_mesh.kernels.interface import BODIES, GOLDEN, PARKED, SUMS
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.render import color_modes
 from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.color_modes import MODES
 from particle_mesh.render.colormap import MOST, to_linear
 from particle_mesh.render.density import DensityPicture, Picture, _enlarged, _means
+from particle_mesh.render.follow import TIME_CONSTANT
 from particle_mesh.render.footprint import point_size
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import PALETTES, Palettes
 from particle_mesh.ui import commands
 from particle_mesh.view_state import ViewState, ViewWindow
-from support import DEVICE, TEST_SETTINGS, choose_force, make_session
+from support import DEVICE, TEST_SETTINGS, add_disk, choose_force, let_it_arrive, make_session
 from test_tone import unpack
 
 WINDOW = ViewWindow(100.0, 50.0, 0.5, 160, 90)          # 320 x 180 world units
@@ -28,10 +29,13 @@ LUMINANCE = torch.tensor(color_modes.LUMINANCE, device=DEVICE)
 HUES = [mode for mode in MODES.values() if mode.sums]
 
 
-def particles(pos, vel, charge=1.0):
+def particles(pos, vel, charge=1.0, body=0):
+    """body: the number of the one that each of them belongs to. 0: to none."""
     store = ParticleStore(len(pos) + 8, TEST_SETTINGS.grid, DEVICE, KERNELS)
     store.pos[:len(pos)], store.vel[:len(pos)], store.masses[:len(pos)] = pos, vel, charge
     store.num_active = len(pos)
+    store.tie(True)
+    store.ties[:len(pos), 0] = 2 * body + 1
     return store
 
 
@@ -41,7 +45,9 @@ def crowd(n=20_000, seed=1):
     pos = torch.rand((n, 2), device=DEVICE) * torch.tensor([420.0, 280.0], device=DEVICE)
     pos[::97] = PARKED
     charge = torch.where(torch.rand(n, device=DEVICE) < 0.7, 1.0, -1.0)
-    return particles(pos, torch.randn((n, 2), device=DEVICE) * 50.0 + 20.0, charge)
+    body = torch.where(charge > 0.0, 1, 3)
+    body[::7] = 0
+    return particles(pos, torch.randn((n, 2), device=DEVICE) * 50.0 + 20.0, charge, body)
 
 
 def draw(mode, store, window=WINDOW, palette=0):
@@ -69,6 +75,74 @@ def test_a_scale_that_may_not_end_too_early():
         assert high == end if end else 10.0 < high < 1e3
 
 
+class Clock:
+    time = 0.0
+
+    def __call__(self):
+        return self.time
+
+
+def faster_than_the_scale(speeds, density, clock, seconds, fps=60):
+    """The share of particles in the window with these speeds that are beyond the end of the scale, after every frame."""
+    store, mode, shares = crowd(), MODES["speed"], []
+    store.vel[:store.num_active] = 0.0
+    store.vel[:store.num_active, 0] = speeds
+    counts, sums = KERNELS.splat_view(store.pos, store.num_active, WINDOW).clone(), KERNELS.splat_sums(store, WINDOW, mode.sums)
+    sums = sums.clone()
+    for _ in range(round(seconds * fps)):
+        clock.time += 1.0 / fps
+        density.draw(Picture(counts.clone(), WINDOW.scale, mode=mode, sums=sums.clone()), COLORS.get(0), ViewState())
+        let_it_arrive()
+        shares.append(float((speeds > 1.05 * density.scale.legend.high).float().mean()))
+    return shares
+
+
+def test_the_scale_of_a_speed_keeps_up_with_a_collision():
+    """It took 1.2 s, and the whole collision had one colour. Afterwards it comes down as slowly as ever."""
+    clock = Clock()
+    density, spread = DensityPicture(clock), 0.5 + torch.rand(20_000, device=DEVICE)
+    faster_than_the_scale(64.0 * spread, density, clock, 0.5)
+    before = density.scale.legend.high
+    assert 64.0 < before < 110.0
+    shares = faster_than_the_scale(850.0 * spread, density, clock, 1.0)
+    assert shares[0] > 0.9 and max(shares[12:]) <= 0.1
+    top = density.scale.legend.high
+    faster_than_the_scale(64.0 * spread, density, clock, 0.3)
+    assert density.scale.legend.high > 0.25 * top
+
+
+@pytest.mark.parametrize("key, quick", [("speed", True), ("spread", True), ("charge", False), ("direction", False)])
+def test_which_scales_go_up_quickly(key, quick):
+    density = DensityPicture()
+    density._hue_scale(MODES[key], COLORS.get(0))
+    follower = density._hue.end
+    assert (follower._rise < 0.1) == quick and follower._time_constant == TIME_CONSTANT
+    assert density.exposure._level._rise == TIME_CONSTANT
+
+
+def test_atoms_at_rest_do_not_show_their_noise(make_engine):
+    """The scale goes up quickly and comes down slowly: it must not swing with the last trembling of a crystal. One
+    that has just been laid is not at rest: it shakes for a while."""
+    engine, clock = make_engine(0, "nbody"), Clock()
+    engine.set_potential("lennard_jones")
+    add_disk(engine, engine.universe_w / 2, engine.universe_h / 2, 400.0)
+    engine.friction = 3.0
+    for _ in range(600):
+        engine.step(1.0 / 120.0)
+    engine.friction = 0.0
+    session, view = make_session(engine), ViewState(color_by="speed")
+    renderer, ends = MeshRenderer(engine.kernels, TEST_SETTINGS), []
+    renderer._density = DensityPicture(clock)
+    for _ in range(240):
+        engine.step(1.0 / 120.0)
+        clock.time += 1.0 / 60.0
+        renderer._image(engine, session.camera, COLORS.get(0), view)
+        let_it_arrive()
+        ends.append(renderer.legend.high)
+    ends = ends[60:]
+    assert max(ends) < 1.15 * min(ends), (min(ends), max(ends))
+
+
 # ---- the sums
 
 @pytest.mark.parametrize("what", SUMS)
@@ -88,6 +162,14 @@ def test_every_fourth_particle_gives_the_same_mean(what):
     store = crowd(200_000)
     whole, part = (KERNELS.splat_sums(store, WINDOW, what, stride).sum(dim=(1, 2)) for stride in (1, 4))
     torch.testing.assert_close(part[:-1] / part[-1], whole[:-1] / whole[-1], rtol=0.05, atol=0.0)
+
+
+@pytest.mark.parametrize("backend", ["auto", "torch"])
+def test_without_ties_nobody_is_in_a_body(backend):
+    store, backend = crowd(), K.make_backend(DEVICE, backend)
+    store.tie(False)
+    sums = backend.splat_sums(store, WINDOW, "body")
+    assert not sums[:2].any() and torch.equal(sums[2].int(), backend.splat_view(store.pos, store.num_active, WINDOW).int())
 
 
 def test_large_scenes_are_sampled():
@@ -149,6 +231,43 @@ def test_few_shades_are_exact_on_average(mode):
 def test_opposite_charges_are_on_opposite_sides(window):
     plus, minus = blobs((0.0, 0.0), (0.0, 0.0))("charge", window)
     assert plus[0] > 2.0 * plus[2] and minus[2] > 2.0 * minus[0]            # orange and blue
+
+
+def hue_of(body):
+    """As a part of a turn."""
+    return (body & BODIES) * GOLDEN % 65536 / 65536
+
+
+def test_bodies_that_follow_each_other_are_far_apart():
+    for body in (1, 2, 1000, BODIES, 1 << 29):
+        for other in (body + 1, body + 2, body + 3):
+            apart = abs(hue_of(body) - hue_of(other)) % 1.0
+            assert min(apart, 1.0 - apart) > 0.1, (body, other)
+    assert all(0 <= (body & BODIES) * GOLDEN < 2 ** 31 for body in (BODIES, (1 << 30) - 1))
+
+
+@pytest.mark.parametrize("body", [1, 2, 7, 40_000, (1 << 30) - 1])
+def test_a_body_has_the_colour_that_the_legend_has_for_it(body):
+    """The mean over its pieces, however fast they fly apart. In linear light, and whatever the brightness is."""
+    torch.manual_seed(9)
+    size, corner = torch.tensor([[320.0, 180.0], [100.0, 50.0]], device=DEVICE)
+    pos = torch.rand((100_000, 2), device=DEVICE) * size + corner
+    store, picture = particles(pos, 90.0 * torch.randn_like(pos), body=body), DensityPicture()
+    counts, sums = (KERNELS.splat_view(store.pos, store.num_active, WINDOW), KERNELS.splat_sums(store, WINDOW, "body"))
+    image = picture.draw(Picture(counts, 1.0, mode=MODES["body"], sums=sums), COLORS.get(0), ViewState()).image()
+    shown, bar = to_linear(unpack(image)).mean(dim=(0, 1)), to_linear(unpack(picture.scale.colors(3601)))
+    wanted = bar[round(3600 * hue_of(body))]
+    assert picture.scale.legend.scale == "bodies"
+    assert (shown / shown.sum() - wanted / wanted.sum()).abs().max() < 0.06
+
+
+def test_where_many_bodies_are_mixed_it_is_grey():
+    """And so is who belongs to none."""
+    torch.manual_seed(9)
+    pos = torch.rand((1_500_000, 2), device=DEVICE) * torch.tensor([320.0, 180.0], device=DEVICE) + 75.0
+    for body, grey in ((torch.randint(1, 500, (len(pos),), device=DEVICE), True), (0, True), (5, False)):
+        image = to_linear(draw(MODES["body"], particles(pos, torch.zeros_like(pos), body=body)))[30:-30, 30:-30].mean(dim=(0, 1))
+        assert (1.0 - float(image.min() / image.max()) < 0.25) == grey, (body, image)
 
 
 def test_fast_and_slow_particles_differ_and_so_do_calm_and_agitated_ones():
@@ -326,7 +445,8 @@ def test_the_automatic_mode_follows_the_potential_both_ways(make_engine, solver,
     for potential in ("gravity", "coulomb", "gravity", "lennard_jones", "coulomb", "lennard_jones"):
         choose_force(session, potential)
         seen.append(shown(session))
-    assert seen == [usual, "charge", usual, usual, "charge", usual] and session.view.color_by == "auto"
+    # Atoms keep their distance: their density is the same everywhere
+    assert seen == [usual, "charge", usual, "speed", "charge", "speed"] and session.view.color_by == "auto"
 
 
 def test_a_picked_mode_stays_unless_it_makes_no_sense(make_engine):
@@ -344,8 +464,24 @@ def test_a_picked_mode_stays_unless_it_makes_no_sense(make_engine):
     assert session.view.color_by == "auto" and session.notices.current.text == "Colours show the density (automatic)"
 
 
+@pytest.mark.parametrize("solver", ["pm", "nbody"])
+def test_only_springs_have_blobs(make_engine, solver):
+    session = make_session(make_engine(100, solver))
+    session.view.color_by = "body"
+    for potential in ("gravity", "lennard_jones", "springs", "coulomb"):
+        session.engine.set_potential(potential)
+        assert (shown(session) == "body") == (potential == "springs")
+    session.engine.set_potential("springs")
+    assert commands.COMMANDS["color.body"].enabled(session) and not commands.COMMANDS["color.charge"].enabled(session)
+    assert not commands.COMMANDS["palette_next"].enabled(session)
+    session.view.color_by = "auto"
+    assert shown(session) == "speed"
+    refusals = [commands.COMMANDS[f"color.{key}"].refusal for key in ("body", "charge")]
+    assert refusals == ["Only with springs", commands.CHARGES_ONLY]
+
+
 @pytest.mark.parametrize("potential", ["gravity", "coulomb"])
-@pytest.mark.parametrize("key", [*MODES, "potential"])
+@pytest.mark.parametrize("key", [*(key for key, mode in MODES.items() if not mode.only_near), "potential"])
 def test_the_palettes_are_off_where_they_change_nothing(make_engine, potential, key):
     """And only there. With the directions and the charges it only makes sparse places a little brighter or darker, and in a
     potential of two signs not even that."""
@@ -373,14 +509,19 @@ def test_the_key_goes_through_what_there_is(make_engine):
     session.view.show_potential = True
 
     def around():
-        seen = []
-        for _ in MODES:
+        """Once around, from the automatic colours."""
+        seen, there = [], [key for key in ("auto", *MODES) if commands.COMMANDS[f"color.{key}"].enabled(session)]
+        for _ in there:
             commands.run(session, "color_by_next")
             seen.append(session.view.color_by)
+        assert seen == [*there[1:], "auto"]
         return seen
-    assert around() == ["density", "speed", "direction", "spread", "auto"] and not session.view.show_potential
-    choose_force(session, "coulomb")
-    assert around() == list(MODES)
+    seen = around()
+    assert {"density", "speed", "direction", "spread", "auto"} <= set(seen) and "charge" not in seen
+    assert not session.view.show_potential
+    for potential, more in ("coulomb", "charge"), ("springs", "body"):
+        choose_force(session, potential)
+        assert more in around()
 
 
 @pytest.mark.parametrize("point", [0, 6.0], ids=["pixels", "dots"])
@@ -402,7 +543,7 @@ def test_the_picture_is_the_same_whoever_counts(make_engine, monkeypatch, key, p
 
 
 @pytest.mark.parametrize("point", [0.0, 0.7], ids=["pixels", "dots"])
-@pytest.mark.parametrize("key", ["speed", "direction", "charge"])
+@pytest.mark.parametrize("key", ["speed", "direction", "charge", "body"])
 def test_the_number_among_the_sums_serves_as_counts(key, point):
     """They are blurred together, which saves a blur, and the picture is the same as with counts of their own."""
     store, mode, images = crowd(), MODES[key], []

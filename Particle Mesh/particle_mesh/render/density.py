@@ -18,6 +18,10 @@ from particle_mesh.render.follow import Follower, quantile_above, thinned
 from particle_mesh.render.legend import ColorScale, Legend
 from particle_mesh.view_state import ViewState
 
+# Seconds in which the scale of a speed goes up by 63 % of the way: what is faster than its end all has the same colour, and a
+# collision is over before the usual constant (follow.TIME_CONSTANT) has found out how fast it was
+RISE = 0.03
+
 
 class Picture(NamedTuple):
     """The particles in every render cell, and what these cells are. DensityPicture.draw uses up the tensors."""
@@ -129,7 +133,8 @@ class DensityPicture:
         if not mode.sums:
             self._hue = None
         elif self._hue is None or self._hue.mode is not mode or self._hue.color_map is not color_map:
-            end = self._hue.end if self._hue is not None and self._hue.mode is mode else Follower(self._clock)
+            end = self._hue.end if self._hue is not None and self._hue.mode is mode else Follower(
+                self._clock, rise=RISE if mode.unit == "units/s" else None)
             self._hue = _HueScale(mode, color_map, end)
         return self._hue
 

@@ -9,12 +9,14 @@ tensor argument to the host and back on every call, so kernels.make_backend sele
 Grid layout: physics grids are (H, W) row-major, indexed [j, i]. Particles whose x is below ALIVE_MIN are parked (see
 kernels.interface) and skipped everywhere.
 """
+import math
+
 import taichi as ti
 
-from particle_mesh.kernels.interface import ALIVE_MIN, NO_SPEED, PARKED_KEY, SUMS
+from particle_mesh.kernels.interface import ALIVE_MIN, BODIES, GOLDEN, NO_SPEED, PARKED_KEY, SUMS
 
 ndarray = ti.types.ndarray
-SPEED, VELOCITY, SPREAD, CHARGE = range(len(SUMS))         # `what` of splat_sums_kernel: the places in SUMS
+SPEED, VELOCITY, SPREAD, CHARGE, BODY = range(len(SUMS))       # `what` of splat_sums_kernel: the places in SUMS
 
 # Block-local deposit, for CUDA and particles sorted by tiles of at most MAX_LOCAL_TILE cells: BLOCK consecutive
 # particles sum their deposit into a patch of SIDE x SIDE cells in shared memory, in fixed point, and add every touched
@@ -286,13 +288,14 @@ def splat_view_kernel(
 
 @ti.kernel
 def splat_sums_kernel(
-    pos: ndarray(), vel: ndarray(), mass: ndarray(), sums: ndarray(), n: ti.i32, stride: ti.i32, cam_x: ti.f32,
+    pos: ndarray(), vel: ndarray(), own: ndarray(), sums: ndarray(), n: ti.i32, stride: ti.i32, cam_x: ti.f32,
     cam_y: ti.f32, scale: ti.f32, view_w: ti.i32, view_h: ti.i32, held_from: ti.f32, what: ti.template()
 ):
     """
-    interface.ParticleKernels.splat_sums; n: how many particles are looked at. At 4K 0.23 ms for 1M particles on an
-    RTX 5090, whatever is added up; 2.5 (speed) to 4.7 ms (spread) for 100M, 1.2 to 1.8 with a stride of 4. Not part of the
-    fused particle pass, which every frame would pay for.
+    interface.ParticleKernels.splat_sums; n: how many particles are looked at; own: their masses, or the ties for BODY, which
+    need not be there. At 4K 0.23 ms for 1M particles on an RTX 5090, whatever is added up (the body was not measured); 2.5
+    (speed) to 4.7 ms (spread) for 100M, 1.2 to 1.8 with a stride of 4. Not part of the fused particle
+    pass, which every frame would pay for.
     """
     for k in range(n):
         p = k * stride
@@ -310,8 +313,17 @@ def splat_sums_kernel(
                 ti.atomic_add(sums[0, i, j], ti.sqrt(vx * vx + vy * vy))
                 ti.atomic_add(sums[1, i, j], 1.0)
             elif ti.static(what == CHARGE):
-                ti.atomic_add(sums[0, i, j], ti.cast(mass[p], ti.f32))
+                ti.atomic_add(sums[0, i, j], ti.cast(own[p], ti.f32))
                 ti.atomic_add(sums[1, i, j], 1.0)
+            elif ti.static(what == BODY):
+                body = 0
+                if p < own.shape[0]:
+                    body = own[p, 0] >> 1
+                if body != 0:
+                    angle = ti.cast(((body & BODIES) * GOLDEN) & 0xFFFF, ti.f32) * (2.0 * math.pi / 65536.0)
+                    ti.atomic_add(sums[0, i, j], ti.cos(angle))
+                    ti.atomic_add(sums[1, i, j], ti.sin(angle))
+                ti.atomic_add(sums[2, i, j], 1.0)
             else:
                 ti.atomic_add(sums[0, i, j], vx)
                 ti.atomic_add(sums[1, i, j], vy)
