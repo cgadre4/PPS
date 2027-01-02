@@ -129,7 +129,7 @@ POTENTIALS: Mapping[str, Potential] = _table(
         strength=lambda p, n: p.epsilon,
         # Its sampled kernel has a huge, steep core, and the boosted high frequencies would ring that out past sigma: on
         # a 2048^2 mesh with cells of 4 the attractive tail turned repulsive, and the force at 2 sigma was ~10x too strong
-        taichi_kind=2, params=("epsilon", "sigma"), crowded=True, lattice=True, signed=True,
+        taichi_kind=2, params=("epsilon", "sigma", "temperature"), crowded=True, lattice=True, signed=True,
         deconvolve=False,
         grain=lambda p: p.sigma,
         thermal_speed=lambda p, n: 0.3 * math.sqrt(p.epsilon),

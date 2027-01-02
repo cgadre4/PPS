@@ -5,14 +5,14 @@ import torch
 
 from particle_mesh.kernels import Push, make_backend
 from particle_mesh.kernels.interface import NO_FORCE, SpringLaw
-from particle_mesh.physics import registry
+from particle_mesh.physics import registry, thermostat
 from particle_mesh.physics.box import Box
 from particle_mesh.physics.editor import ParticleEditor
 from particle_mesh.physics.hand import Hand
 from particle_mesh.physics.lattice import lay
 from particle_mesh.physics.near import NearForces
 from particle_mesh.physics.orbits import Orbits
-from particle_mesh.physics.outcome import Outcome
+from particle_mesh.physics.outcome import Outcome, problem_of
 from particle_mesh.physics.particles import ParticleStore
 from particle_mesh.physics.pins import Pins
 from particle_mesh.physics.potentials import Crowding
@@ -47,6 +47,7 @@ class SimulationEngine:
     spacing: float
     epsilon: float
     sigma: float
+    temperature: float              # of the atoms, in units of epsilon: physics.thermostat. 0: they keep their energy
     softening_length: float
     uniform_gravity_mag: float
     uniform_gravity_angle: float
@@ -110,7 +111,7 @@ class SimulationEngine:
         old = self.settings
         if kind == old.solver:
             return ""
-        problem = _problem_of(self._take_solver, settings_for(old, kind))
+        problem = problem_of(self._take_solver, settings_for(old, kind))
         if problem:         # not in an except block: see set_physics_multiplier
             self._take_solver(old)
         self.box.place(self, self.box.side)
@@ -191,7 +192,7 @@ class SimulationEngine:
         if multiplier == old:
             return Outcome(multiplier, old)
         self.flush_orbits()            # while the mesh they were spawned on is still there
-        problem = _problem_of(self._use_mesh, multiplier)
+        problem = problem_of(self._use_mesh, multiplier)
         if problem is None:
             return Outcome(multiplier, multiplier)
         # Not in an except block: the traceback would keep the tensors of the half-made solver alive meanwhile
@@ -416,6 +417,8 @@ class SimulationEngine:
         # field is folded into the kick of either solver
         push = Push(dt, math.exp(-self.friction * dt), uniform=self.uniform_acceleration, tool=self.tool_force, walls=walls)
         counts = self.mover.step(self.particles, law, push, self.orbits, window, self.step_count, self.sorting)
+        if thermostat.acts(self):
+            thermostat.apply(self, dt)
         self.step_count += 1
         if self.potential.crowded:
             self.crowding.poll()
@@ -437,12 +440,3 @@ class SimulationEngine:
         self.mover.refresh(self.particles, law, dt, self.orbits, need_field)
         if self.potential.crowded:
             self.crowding.poll()
-
-
-def _problem_of(make, what):
-    """What goes wrong in make(what), or None. Of the exception only the message is kept."""
-    try:
-        make(what)
-    except Exception as error:      # whatever it is, the engine must not be left without a solver
-        return "not enough memory" if isinstance(error, torch.OutOfMemoryError) else f"{type(error).__name__}: {error}"
-    return None

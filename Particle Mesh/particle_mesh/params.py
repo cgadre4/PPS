@@ -101,6 +101,8 @@ PARAMS: Mapping[str, ParamSpec] = _table(
               help="Epsilon of Lennard-Jones: how strongly neighbours hold on to each other"),
     ParamSpec("sigma", "engine", "sigma", "Atom size", 5.0, 200.0, 40.0, "units",
               help="Sigma of Lennard-Jones: the size of a particle. The mesh needs about 20 cells to resolve it"),
+    ParamSpec("temperature", "engine", "temperature", "Temperature", 0.0, 2.0, 0.0, "x bond", low_text="Off",
+              help="Keeps the atoms this warm. About 0.4: they melt, 1 and more: they boil. Off: they keep their energy"),
     ParamSpec("coulomb", "engine", "coulomb", "Charge strength", 0.01, 1000.0, 0.5, scale="log",
               help="The Coulomb constant: strength of the forces between charges"),
     ParamSpec("gravity_range", "engine", "gravity_range", "Force range", 1.0, 8192.0, 8192.0, "units", "log",
