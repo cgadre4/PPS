@@ -305,7 +305,7 @@ def test_what_is_said_about_walls(make_engine):
 
 @pytest.mark.parametrize("count", [0, 2000])
 def test_fit_shows_the_box_first_and_then_the_particles(make_engine, count):
-    """And a third time the box again."""
+    """And a third time the box again. Walls of another size are another box, and without particles there is only the box."""
     engine = make_engine(0)
     session = make_session(engine)
     sight, camera = session.sight, session.camera
@@ -325,8 +325,12 @@ def test_fit_shows_the_box_first_and_then_the_particles(make_engine, count):
     said, high = fit()
     assert said == "View fits the box" and high == pytest.approx(1.0 / 1.2) and in_view(session, engine.particles.box)
     said, high = fit()
-    assert said == ("View fits the particles" if count else "There are no particles to show") and (high > 3.0) == (count > 0)
-    assert (fit()[0] == "View fits the box") == (count > 0)
+    assert said == ("View fits the particles" if count else "View fits the box") and (high > 3.0) == (count > 0)
+    assert fit()[0] == "View fits the box"
+    engine.set_param("box_size", 700.0)
+    steps(engine, 300)
+    said, high = fit()
+    assert said == "View fits the box" and 0.7 * high == pytest.approx(1.0 / 1.2)
     engine.walls = False
     assert fit()[0] == ("View fits the particles" if count else "There are no particles to show")
 

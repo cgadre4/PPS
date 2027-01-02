@@ -24,7 +24,7 @@ class Sight:
         self._session = session
         self._extent = None         # where the particles are, on its way from the GPU, for fit()
         self._box: tuple[float, float, float, float] | None = None      # what fit() is to show besides them
-        self._boxed: tuple[float, float, float] | None = None           # what the camera showed after it went to the box
+        self._boxed: tuple | None = None        # where the walls were when the camera went to them, and what it showed then
         self._flashes_until = -math.inf
         self._start: tuple[float, float, float] | None = None           # what the camera showed after reset()
 
@@ -58,9 +58,10 @@ class Sight:
 
     def fit(self) -> None:
         """Show all the particles, but for the outermost few, as soon as it is known where they are: some frames later. If there
-        are walls, show those as well; and once the camera stands there, the particles alone."""
+        are walls, show those as well; and once the camera stands there, the particles alone, if there are any."""
         engine = self._session.engine
-        self._box = self._walls() if engine.walls and self._aim().target() != self._boxed else None
+        walls = self._walls() if engine.walls else None
+        self._box = walls if not engine.live_count or (walls, self._aim().target()) != self._boxed else None
         self._extent = engine.particles.extent() if engine.live_count else None
         if self._extent is None:
             self._fit_box_or_say_why(self._box)
@@ -81,7 +82,7 @@ class Sight:
         self._extent = None
         camera = self._aim()
         camera.fit(bounds, seconds)
-        self._boxed = camera.target()
+        self._boxed = self._walls(), camera.target()
 
     def show_box(self) -> None:
         """Let the user see the walls that he has just put up: they shine for a moment, and if they are not all in what the panels

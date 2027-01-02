@@ -111,6 +111,7 @@ class OwnScene:
         engine, edits = self._session.engine, self._session.edits
         self._start = Start(number, snapshot, {key: edits.read(key) for key in KEPT})
         engine.scene = engine.scene._replace(own=number)
+        self._session.notices.withdraw(CLEARED)         # T brings this one back from now on
 
     # ------------------------------------------------------------------ back to it
 

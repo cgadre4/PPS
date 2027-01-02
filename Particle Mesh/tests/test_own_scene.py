@@ -127,7 +127,9 @@ def test_a_stream_and_a_picture_begin_one_too(maker):
 def test_after_clear_it_comes_back(maker):
     h = maker(count=500)
     h.run("clear")
+    assert h.says == "Cleared. T brings the scene back"
     h.paint()
+    assert not h.session.notices.showing            # T brings back what has just been painted
     there = h.start.snapshot.particles.pos.clone()
     h.wait(10)
     h.run("clear")
