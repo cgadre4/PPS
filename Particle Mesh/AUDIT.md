@@ -1,6 +1,6 @@
 # Particle Mesh: what was measured, tried and rejected
 
-§15 and §18 say how it works now, with the reasons; §17 to §23 are about iteration 5, §24 to §26 about iteration 6. §21 has the numbers of iteration 5, §26 is the place for those of iteration 6. What came before is in [`docs/audit-iterations-1-4.md`](../docs/audit-iterations-1-4.md) (§6 to §14 and §16) and [`docs/audit-early.md`](../docs/audit-early.md) (§1 to §5, the first audit of October 2026). The numbers of the sections stay, so "AUDIT 2.3" or "AUDIT §13" in the code is one of those.
+§15 and §18 say how it works now, with the reasons; §17 to §23 are about iteration 5, §24 to §26 about iteration 6, §27 about iteration 7. Their numbers are in §21, §26 and §27. What came before is in [`docs/audit-iterations-1-4.md`](../docs/audit-iterations-1-4.md) (§6 to §14 and §16) and [`docs/audit-early.md`](../docs/audit-early.md) (§1 to §5, the first audit of October 2026). The numbers of the sections stay, so "AUDIT 2.3" or "AUDIT §13" in the code is one of those.
 
 ---
 
@@ -848,3 +848,78 @@ Springs have nothing to be compared with. Two blobs with the usual settings, 5 r
 - The Intel Arc. Only its path ran here, with Taichi on Vulkan on the RTX 5090, torch on the CPU or CUDA, and up to 100,000 particles.
 - A file with springs goes around "Getting ready: springs", by reading. If it has the first ones since the start, one frame may take about a second.
 - Painting over the edge of another blob gives a small jolt: nobody moved more than 4.5 units in the one case that was looked at.
+
+## 27. Temperature, the user's own scene and the colours of blobs (2027-01-01)
+
+Two critics looked at iteration 6. They found no blocker and five majors, which are repaired here, with three of their ideas and the smaller findings that took a few lines: atoms could not be warmed, the colours of speed came too late for a collision, W put up walls that nobody saw, springs compiled more than they need, and nothing started a scene of the user's again.
+
+### Atoms at a temperature (`physics/thermostat.py`)
+
+- After each step every atom keeps the part `c = exp(-0.5 sqrt(epsilon) / sigma * dt)` of its speed and gets as much back by chance as the temperature asks for, so the mean of `v^2 / 2` goes to `temperature * epsilon`. These are a few torch operations after the step and not in a kernel: both solvers and both backends have it at once, and off it costs one comparison.
+- The tests hold that mean within 10 % at 0.1, 1 and 2, in the last 5 of 15 seconds, with both solvers. At 0.1 the crystal stays, at 2 half of the atoms are more than two sizes from their places.
+- A prototype on the CPU (295 atoms, a box of 1,500 units) came out 2 to 9 % too cold. It was still a crystal at 0.1 (5.6 neighbours each), looser at 0.6 (4.3), and boiled at 1.5 and 2. The help says that atoms melt from about 0.4 on and boil from 1 on: nobody has measured these two limits.
+- Energy and momentum are not compared meanwhile. Who is held or parked keeps his speed.
+
+### The colours of a collision
+
+- The scale of a speed followed the fastest particles with the same delay up and down, so a collision was over before it had more than one colour. Up it takes 0.03 s now (`density.RISE`), down as long as before. In the test the speeds jump from 64 to 850: from 0.2 s on at most 10 % of the particles are beyond the end of the scale.
+- A scale that goes up quickly would also show the last trembling of atoms at rest, so it has the lower limit that springs already had.
+- **Blob** is a colour mode for springs only. The hue follows from the number of the body in steps of the golden ratio, so blobs that are made one after the other never look alike, and the pieces of one keep its colour. Where several are mixed it is grey.
+- Automatic shows the speed of atoms with the mesh solver, too: they keep their distance, so their density is the same everywhere.
+
+### Walls in view
+
+- W lets the walls light up for half a second and sends the camera to them if they are not all between the cards. It always says how wide the box is: in the start view at 1920x1080 all four were outside.
+- G shows the box together with the particles, and the particles alone if the camera stands there already.
+- Walls that the user has put up stay, with their size and bounce, when he loads a scene that has the present force. The app had offered him such a scene for his atoms, and it took them away. Any other scene without walls takes them away, and says so.
+
+### The user's own scene (`ui/own_scene.py`)
+
+- Whoever adds something to an empty world begins a scene. Its start is a snapshot of the moment after the last thing that was added, so a blob that was thrown is in flight already, and T begins again with the same places and speeds, to the last bit. What is painted into a scene from the gallery leaves the start of that one alone.
+- T restores the snapshot, with the force, the spacing, the size of the atoms and the pins of then, or the blobs would be torn apart. Everything else keeps its present value: that is what T is for here. It is one level of undo.
+- B keeps any other moment. There is one start, of at most a quarter of `UNDO_MEMORY_MB`, and without undo there is none. If the solver is another one, or an undo has led back behind that scene, T says so and changes nothing.
+- The start is not in a saved file. After one has been opened, T brings back the scene that was chosen before, as it always did.
+
+### The hand and the wheel
+
+- After a hold, **Thrown** gives all particles the velocity that the hand had in the last 0.1 s, measured in the time of the simulation, and no more than three times the typical speed of the scene, as with Sweep. A hand that rests gives none, nor does one while the time stands still. Esc lets go without a throw.
+- Ctrl and the wheel did nothing over Paint and Throw with atoms, and nothing with springs once there were some. Now they change the heat and the stiffness. What can be 0 changes by a twentieth of its range per notch, or no factor would lead away from there.
+
+### Less to compile
+
+- A step of the springs has an even number of substeps, so the groups of 1 and 3 are never used: four kernels instead of six. The price is one substep more wherever the law asks for an odd number.
+- Back from springs to gravity the field kernel was made anew although it was still there. Now it stays if softening and range are the same.
+- Taichi 1.7.4 writes the source code of every statement and expression into a text in case it fails. `runtime/taichi_texts.py` leaves only the file, the line and the function. The kernels and the names of their files in the cache stay the same. Any other version of Taichi is left alone.
+
+### Tests
+
+- The run before the last changes of some words (`a69f39c`): 853 passed and 2 skipped, and in the three processes beside it 1,592 on the CPU, 487 and 974, with 4 skipped. The ten action tests passed in 174 s. After the words nothing was run again, because the GPU was needed for the measurements.
+- The action test has a limit in frames now, a tenth above what was counted, and not in seconds: it failed whenever the computer had something else to do. Over 300 s it still fails, because then something hangs.
+- The test of springs on another mesh ends after 90 steps, not 120. From step 80 on two runs on the same mesh part, too, because the GPU never adds up in the same order twice. The tolerance is the same.
+
+### Speed
+
+One set of 7 alternating pairs against `23129f4`, before the merge. **The numbers are still missing.**
+
+| What | `23129f4` | now | median of the paired differences | goal | met |
+|---|---|---|---|---|---|
+| 1M, gravity | | | | not slower, beyond 0.3 ms | |
+| 1M, gravity, physics x4 | | | | not slower, beyond 0.3 ms | |
+| exact forces, 8,000 | | | | not slower, beyond 0.3 ms | |
+| 4,000 atoms, temperature off | | | | not slower, beyond 0.3 ms | |
+| 12,000 springs at rest | | | | not slower, beyond 0.3 ms | |
+| 1M springs in a fast collision | | | | +0.3 ms at most | |
+| first choice of springs, warm cache, all frames together | | | | 0.8 s at most | |
+| first frame back to gravity, 1M | | | | 15 ms at most | |
+| first picture, 1M | | | | 0.3 s sooner at least | |
+| 4,000 atoms, temperature on, against off | | | | +0.3 ms at most | |
+| 1M springs coloured by blob, against by charge | | | | +0.3 ms at most | |
+
+A critic timed 100M particles under gravity from the start rectangle before this iteration: the step takes about 1.8 times as long after 1,000 steps as at the start, because the particles clump. No cheap cure is known.
+
+### Left out
+
+- A view that follows the matter: how that feels cannot be judged without a window. W, G and T make it less needed.
+- Warming with the hand: it needs a limit for the speed, and has to warn the springs.
+- Slow motion on a key, the path of a throw, trails, copying a piece.
+- The Intel Arc and a visible window: still not tested.
