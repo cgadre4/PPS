@@ -68,6 +68,7 @@ class Session:
         self.notices = Notices(clock)
         # Ends the mouse drag in the scene, and says whether there was one. ui.canvas_layer puts its own here
         self.cancel_drag: Callable[[], bool] = lambda: False
+        self.tool_at_work: Callable[[], bool] = lambda: False       # likewise: whether that drag uses a tool
         # Closes what lies over the scene, the topmost first, and says whether there was something. ui.app_ui puts its own here
         self.close_card: Callable[[], bool] = lambda: False
         # What the panels leave free of the window, in pixels: left, bottom, right, top. ui.app_ui puts its own here
@@ -229,7 +230,9 @@ class Session:
 
     def _went_to(self, done):
         """The scene after an undo or redo is not the one that was saved last, unless only settings have changed."""
-        self.edited |= done is not None and (done.sim_time is not None or "pins" in done.values)
+        if done is not None and not done.problem:
+            self.edited |= done.sim_time is not None or "pins" in done.values
+            self.own.went_back(done.values, particles=done.sim_time is not None)
 
     def _now(self, values, before):
         """What a setting is now, if it is a single one."""
@@ -262,7 +265,9 @@ class Session:
         """Pin a mass, in particles, to this place. One change."""
         with self.edits.one("pins", "a pinned mass"):
             outcome = self.engine.pins.add(Pin(x, y, mass), self.engine.potential)
-        self.edited |= outcome.done > 0
+        if outcome.done:
+            self.edited = True
+            self.own.before("pin")
         self.tell(outcome)
 
     def unpin(self, x: float, y: float, radius: float) -> int:
@@ -280,7 +285,9 @@ class Session:
             self.record("clear")
             with self.edits.together():
                 self.engine.clear()
-            self.notices.say(CLEARED)
+            own, engine = self.engine.scene.own, self.engine
+            lost = self.own.refusal() if own else refusal(engine.solver, SCENES[engine.scene.key])
+            self.notices.say(CLEARED if not lost else f"Cleared{'. Ctrl+Z brings it back' * self._undo_works}")
         else:
             self.notices.say(CANCELLED if cancelled else "There are no particles")
 
@@ -324,7 +331,7 @@ class Session:
         self.end_drag()
         self.pictures.drop()
         self.record("scene")
-        walls = engine.walls and not SCENES[engine.scene.key].walls         # which the user has put up
+        walls = engine.walls and bool(engine.scene.own or not SCENES[engine.scene.key].walls)       # which the user has put up
         if (palette := self.edits.read("palette")) != SCENES[engine.scene.key].palette:
             self._own_palette = palette
         with self.edits.together():

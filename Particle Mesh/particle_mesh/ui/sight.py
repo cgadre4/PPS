@@ -25,6 +25,7 @@ class Sight:
         self._extent = None         # where the particles are, on its way from the GPU, for fit()
         self._box: tuple[float, float, float, float] | None = None      # what fit() is to show besides them
         self._boxed: tuple | None = None        # where the walls were when the camera went to them, and what it showed then
+        self._box_waits = False     # for the end of a tool, to be shown
         self._flashes_until = -math.inf
         self._start: tuple[float, float, float] | None = None           # what the camera showed after reset()
 
@@ -86,9 +87,13 @@ class Sight:
 
     def show_box(self) -> None:
         """Let the user see the walls that he has just put up: they shine for a moment, and if they are not all in what the panels
-        leave free, the camera goes there."""
+        leave free, the camera goes there. While a tool is at work that has to wait: it takes its place in the world from the
+        pointer, and would drag along what it holds."""
         x0, y0, x1, y1 = edges = self._walls()
         self._flashes_until = self._session.clock() + FLASH_SECONDS
+        self._box_waits = self._session.tool_at_work()
+        if self._box_waits:
+            return
         camera = self._aim()
         (x, y, zoom), (left, bottom, right, top) = camera.target(), camera.free_area
         half_w, half_h = (right - left) / 2.0 / zoom, (top - bottom) / 2.0 / zoom
@@ -102,6 +107,10 @@ class Sight:
 
     def move(self, seconds: float) -> None:
         """Let the camera go on to where it was sent. Call once per frame, after all input; seconds: since the last one."""
+        if self._box_waits and not self._session.tool_at_work():
+            self._box_waits = False
+            if self._session.engine.walls:
+                self.show_box()
         extent = self._extent.poll() if self._extent is not None else None
         if extent is not None:
             self._extent = None
@@ -136,11 +145,11 @@ class Sight:
         automatic = " (automatic)" if self._session.view.color_by == color_modes.AUTO else ""
         self._session.notices.say(f"Colours show the {self.mode.label.lower()}{automatic}")
 
-    def check(self) -> None:
-        """Call when the force law or the solver may be another one: it may not have what the picture shows."""
+    def check(self, aloud: bool = True) -> None:
+        """Call when the force law or the solver may be another one: it may not have what the picture shows. aloud: say so."""
         if not self._session.engine.shows_field:
             self._session.view.show_potential = self._session.view.show_field = False
         if self._session.view.color_by not in (color_modes.AUTO, self.mode.key):
             self._session.view.color_by = color_modes.AUTO
-            if not self._session.view.show_potential:        # which stays, and does not have these colours
+            if aloud and not self._session.view.show_potential:      # which stays, and does not have these colours
                 self._say_colors()

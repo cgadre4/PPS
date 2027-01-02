@@ -856,7 +856,8 @@ Two critics looked at iteration 6. They found no blocker and five majors, which 
 ### Atoms at a temperature (`physics/thermostat.py`)
 
 - After each step every atom keeps the part `c = exp(-0.5 sqrt(epsilon) / sigma * dt)` of its speed and gets as much back by chance as the temperature asks for, so the mean of `v^2 / 2` goes to `temperature * epsilon`. These are a few torch operations after the step and not in a kernel: both solvers and both backends have it at once, and off it costs one comparison.
-- The tests hold that mean within 10 % at 0.1, 1 and 2, in the last 5 of 15 seconds, with both solvers. At 0.1 the crystal stays, at 2 half of the atoms are more than two sizes from their places.
+- A drag takes a part of the speed in the same step. The bath gives that back as well, or atoms that are to boil stay a crystal: in the first version they had 0.29 of the temperature asked for at a drag of 1.
+- The tests hold that mean within 10 % at 0.1, 1 and 2, and at 1 with a drag of 1, in the last 5 of 15 seconds, with both solvers. At 0.1 the crystal stays, at 2 half of the atoms are more than two sizes from their places.
 - A prototype on the CPU (295 atoms, a box of 1,500 units) came out 2 to 9 % too cold. It was still a crystal at 0.1 (5.6 neighbours each), looser at 0.6 (4.3), and boiled at 1.5 and 2. The help says that atoms melt from about 0.4 on and boil from 1 on: nobody has measured these two limits.
 - Energy and momentum are not compared meanwhile. Who is held or parked keeps his speed.
 
@@ -869,7 +870,7 @@ Two critics looked at iteration 6. They found no blocker and five majors, which 
 
 ### Walls in view
 
-- W lets the walls light up for half a second and sends the camera to them if they are not all between the cards. It always says how wide the box is: in the start view at 1920x1080 all four were outside.
+- W lets the walls light up for half a second and sends the camera to them if they are not all between the cards. It always says how wide the box is: in the start view at 1920x1080 all four were outside. While a tool is at work the camera waits for its end, because it would drag along what the hand holds.
 - G shows the box together with the particles, and the particles alone if the camera stands there already.
 - Walls that the user has put up stay, with their size and bounce, when he loads a scene that has the present force. The app had offered him such a scene for his atoms, and it took them away. Any other scene without walls takes them away, and says so.
 
@@ -877,7 +878,8 @@ Two critics looked at iteration 6. They found no blocker and five majors, which 
 
 - Whoever adds something to an empty world begins a scene. Its start is a snapshot of the moment after the last thing that was added, so a blob that was thrown is in flight already, and T begins again with the same places and speeds, to the last bit. What is painted into a scene from the gallery leaves the start of that one alone.
 - T restores the snapshot, with the force, the spacing, the size of the atoms and the pins of then, or the blobs would be torn apart. Everything else keeps its present value: that is what T is for here. It is one level of undo.
-- B keeps any other moment. There is one start, of at most a quarter of `UNDO_MEMORY_MB`, and without undo there is none. If the solver is another one, or an undo has led back behind that scene, T says so and changes nothing.
+- Every start has a number of its own, and the scene carries it through undo. If an undo or redo leads to a scene with another number than that of the start, the moment that is there again becomes the start: else T would bring back a throw that had been undone. A mass that is pinned counts as something added.
+- B keeps any other moment. There is one start, of at most a quarter of `UNDO_MEMORY_MB`, which comes on top of that, and without undo there is none. If the solver is another one, or an undo has led to an empty world, T says so and changes nothing, and Clear does not promise it.
 - The start is not in a saved file. After one has been opened, T brings back the scene that was chosen before, as it always did.
 
 ### The hand and the wheel

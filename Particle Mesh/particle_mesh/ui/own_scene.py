@@ -16,8 +16,8 @@ from particle_mesh.physics.snapshots import Snapshot
 if TYPE_CHECKING:
     from particle_mesh.ui.session import Session
 
-# The edits (Session.record) that add particles
-ADDITIONS = "paint", "throw", "stream", "picture"
+# The edits that add something: those of Session.record, and a pinned mass (Session.pin)
+ADDITIONS = "paint", "throw", "stream", "picture", "pin"
 # The settings that the particles of the start were laid with. Another spacing or size of the atoms would tear them apart
 KEPT = "spacing", "sigma", "pins"
 # A start may take this part of the memory for undo
@@ -30,7 +30,7 @@ _BEGAN_WITH = {"pm": "the particle mesh", "nbody": "exact forces"}
 
 
 class Start(NamedTuple):
-    number: int                         # of the scene that it belongs to: scene_table.SceneChoice.own
+    number: int                         # its own, which its scene has as well: scene_table.SceneChoice.own
     snapshot: Snapshot | None           # None: there was no room for one
     values: Mapping[str, Value]         # of KEPT
 
@@ -45,14 +45,14 @@ class OwnScene:
     def __init__(self, session: "Session"):
         self._session = session
         self._start: Start | None = None
-        self._count = 0                     # of the scenes so far
+        self._count = 0                     # of the starts so far
         self._begins = False                # what is being added is the first of another scene
         self._version: int | None = None    # the engine's scene_version when something was being added. None: nothing is
 
     # ------------------------------------------------------------------ what becomes the start
 
     def before(self, edit: str) -> None:
-        """Session.record is about to record this edit."""
+        """Session.record is about to record this edit. Or a mass has just been pinned."""
         engine = self._session.engine
         if edit not in ADDITIONS:
             self.look(busy=False, at_once=True)     # the tool was let go in this very frame
@@ -70,8 +70,19 @@ class OwnScene:
         begins, self._begins, self._version = self._begins, False, None
         # Another version: an undo or another scene has come between, and nothing of it is left
         if version == engine.scene_version and (begins or engine.scene.own) and engine.live_count:
-            number, self._start = self._next() if begins else engine.scene.own, None    # or there would be two for a moment
+            self._start = None              # or there would be two for a moment
+            number = self._next()
             self._set(number, self._copy(number))
+
+    def went_back(self, values: Mapping[str, Value], particles: bool) -> None:
+        """After an undo or redo of these settings, and of the particles or not. What it has taken away must not come back with T,
+        so this moment becomes the start, if that is not the one of the scene that is there again. The pins are those of now."""
+        engine, start = self._session.engine, self._start
+        if particles:
+            if engine.scene.own and (start is None or start.number != engine.scene.own):
+                self._begins, self._version = False, engine.scene_version           # for look()
+        elif "pins" in values and start is not None and start.number == engine.scene.own:
+            self._start = start._replace(values={**start.values, "pins": self._session.edits.read("pins")})
 
     def keep(self) -> None:
         """This moment is the start from now on, whatever scene it is."""
@@ -79,7 +90,7 @@ class OwnScene:
         session.finish_change()
         session.end_drag()                  # a hand would go on holding what is somewhere else after a restart
         session.pictures.finish(engine, session.notices)
-        number = engine.scene.own or self._next()
+        number = self._next()
         snapshot = self._copy(number)
         if snapshot is None:                # the start that there is stays
             session.notices.say(TOO_MANY, "warning")
@@ -115,17 +126,28 @@ class OwnScene:
 
     # ------------------------------------------------------------------ back to it
 
-    def restart(self) -> None:
-        """Back to the start of the present scene, as an edit. If that cannot be, say why, and nothing changes."""
-        session, engine, start = self._session, self._session.engine, self._start
+    def refusal(self) -> str:
+        """Why T cannot bring back the start of the present scene, if it is an own one. "": it can."""
+        engine, start = self._session.engine, self._start
         if start is None or start.number != engine.scene.own:
-            session.notices.say("The start of this scene is not kept any more", "warning")
-        elif start.snapshot is None:
-            session.notices.say(TOO_MANY, "warning")
-        elif start.snapshot.solver != engine.settings.solver:
-            session.notices.say(f"Your scene began with {_BEGAN_WITH[start.snapshot.solver]}. Choose that solver, then press T",
-                                "warning", seconds=8.0)
+            return "The start of this scene is not kept any more"
+        if start.snapshot is None:
+            return TOO_MANY
+        if start.snapshot.solver != engine.settings.solver:
+            return f"Your scene began with {_BEGAN_WITH[start.snapshot.solver]}. Choose that solver, then press T"
+        return ""
+
+    def restart(self) -> None:
+        """Back to the start of the present scene, as an edit. If that cannot be, say why, and nothing changes. What a stroke or a
+        picture has laid by now belongs to the start, and no more comes of them."""
+        session = self._session
+        session.end_drag()
+        session.pictures.drop()
+        self.look(busy=False, at_once=True)
+        if reason := self.refusal():
+            session.notices.say(reason, "warning", seconds=8.0)
         else:
+            start = self._start
             session.pending.with_force(start.snapshot.potential, lambda: self._again(start))
 
     def _again(self, start):

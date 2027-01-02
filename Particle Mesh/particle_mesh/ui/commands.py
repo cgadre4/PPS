@@ -166,7 +166,8 @@ def _color_mode_of(session, key):
 
 def _next_color_mode(session):
     keys = [key for key in (color_modes.AUTO, *color_modes.MODES) if _color_mode_of(session, key)]
-    session.sight.color_by(keys[(keys.index(session.view.color_by) + 1) % len(keys)])
+    now = session.view.color_by if session.view.color_by in keys else color_modes.AUTO
+    session.sight.color_by(keys[(keys.index(now) + 1) % len(keys)])
 
 
 def _show_density(session):
@@ -373,8 +374,8 @@ def build() -> Mapping[str, Command]:
                 **_open("gallery")),
         Command("scene.surprise", "Surprise me", "Scene", "Any other scene, with its particles in new places", _surprise),
         Command("scene.again", "Load again", "Scene", "The same scene, with the number of particles that is chosen here",
-                _again, enabled=_another_count, refusal=lambda s: "This scene is your own. T starts it again"
-                if s.engine.scene.own else "The present scene has as many already"),
+                _again, enabled=_another_count, refusal=lambda s: "This scene is your own. "
+                f"{s.own.refusal() or 'T starts it again'}" if s.engine.scene.own else "The present scene has as many already"),
         Command("save", "Save", "File", "The scene with its force, its settings and the view, to the file that it is from",
                 _file(lambda store, s: store.save(s, store.path))),
         Command("save_as", "Save as...", "File", "The same, to another file", _file(lambda store, s: store.save(s))),

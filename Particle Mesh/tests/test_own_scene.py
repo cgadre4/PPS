@@ -226,7 +226,85 @@ def test_an_undo_in_the_middle_of_a_stroke_keeps_the_start(maker):
     h.frame((), frames=2)
     assert h.start is start and h.own == start.number
     h.paint(ONE)
-    assert h.start is not start and h.own == start.number
+    assert h.start is not start and h.own == h.start.number
+
+
+def test_what_has_been_undone_does_not_come_back(maker):
+    """Lay a blob, throw one and miss, undo the throw: T begins with the first blob alone. After a redo it has the throw again."""
+    h = maker()
+    h.paint()
+    h.wait(10)
+    one = h.engine.num_active
+    h.throw()
+    both = h.engine.num_active
+    h.run("undo")
+    there = arrays(h.engine)
+    h.wait(5)
+    h.run("restart")
+    assert h.says == "Your scene again" and len(there[0]) == one < both and same(arrays(h.engine), there)
+    h.throw()
+    h.run("undo")
+    h.wait(3)
+    h.run("redo")
+    h.frame(())
+    h.run("restart")
+    assert h.engine.num_active == both
+
+
+def test_a_pinned_mass_is_something_added(maker):
+    """It is there after T, whether it was pinned before the last disk or after it. Once undone, it stays away."""
+    h = maker("gravity")
+    h.session.pin(3000.0, 3000.0, 50.0)
+    h.frame(())
+    assert not h.own                            # without a particle there is no scene
+    h.run("undo")
+    h.paint()
+    h.session.pin(3000.0, 3000.0, 50.0)
+    h.wait(3)
+    h.run("restart")
+    assert len(h.engine.pins.items) == 1 and h.says == "Your scene again"
+    h.session.pin(4000.0, 3000.0, 20.0)
+    h.wait(3)
+    h.run("undo")
+    h.run("restart")
+    assert [pin.x for pin in h.engine.pins.items] == [3000.0]
+    h.session.unpin(3000.0, 3000.0, 10.0)
+    h.run("restart")
+    assert [pin.x for pin in h.engine.pins.items] == [3000.0]
+
+
+def test_in_the_middle_of_a_stroke(maker):
+    """What has been laid by then belongs to the start, at once and not only the next time."""
+    h = maker()
+    h.paint()
+    h.wait(3)
+    first = h.engine.num_active
+    h.frame({LMB}, ONE, frames=2)
+    h.run("restart")
+    now = arrays(h.engine)
+    assert len(now[0]) > first and not h.session.end_drag()
+    h.frame(())
+    h.run("restart")
+    assert same(arrays(h.engine), now)
+
+
+def test_cleared_says_what_brings_it_back(maker):
+    """T does not always."""
+    h = maker("gravity")
+    h.paint()
+    h.session.history.budget = 4 * h.engine.particles.nbytes - 1
+    h.paint(ONE)
+    h.run("clear")
+    assert h.says == "Cleared. Ctrl+Z brings it back"
+    assert TOO_MANY in commands.COMMANDS["scene.again"].why_not(h.session)
+    h = maker("gravity")
+    h.paint()
+    h.session.set_solver("nbody")
+    grant(h)
+    h.run("clear")
+    assert h.says == "Cleared. Ctrl+Z brings it back"
+    h.run("undo")
+    assert h.engine.num_active
 
 
 def test_with_too_many_particles_there_is_none(maker):
@@ -287,11 +365,10 @@ def test_what_the_particles_were_laid_with_comes_back(maker):
     h.paint()
     pins = h.engine.pins.items
     h.session.unpin(3000.0, 3000.0, 10.0)
-    h.session.pin(5000.0, 3000.0, 20.0)
     h.run("restart")
     assert h.engine.pins.items == pins and len(pins) == 1
     h.run("undo")
-    assert [pin.x for pin in h.engine.pins.items] == [5000.0]
+    assert h.engine.pins.items == ()
     h = maker()
     h.paint()
     h.run("clear")

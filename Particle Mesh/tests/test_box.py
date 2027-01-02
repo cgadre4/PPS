@@ -3,6 +3,7 @@
 import pytest
 import torch
 
+from fakes import LMB
 from particle_mesh.physics import snapshots
 from particle_mesh.physics.box import GLIDE, GLIDE_LATTICE
 from particle_mesh.physics.emitters import Stream
@@ -16,6 +17,7 @@ from particle_mesh.ui import commands
 from particle_mesh.ui.app_ui import AppUi
 from particle_mesh.view_state import ViewState
 from support import DEVICE, TEST_SETTINGS, WORLD_H, WORLD_W, add_all, add_disk, choose_force, let_it_arrive, make_session
+from test_tool_uses import Hand
 
 DT = 1.0 / 120.0
 VIEW = {"x": 0.0, "y": 0.0, "zoom": 1.0}
@@ -293,6 +295,27 @@ def test_new_walls_come_into_view_and_shine(make_engine, size):
     assert session.sight.flashing and place(session.camera) == before
 
 
+@pytest.mark.parametrize("tool", ["hold", "throw", "paint"])
+def test_walls_do_not_move_the_scene_under_a_tool(make_engine, tool):
+    """The tools take their place in the world from the pointer, so what was held was dragged away with the view. The camera goes
+    to the walls once the button is up."""
+    h = Hand(make_engine(1000), tool)
+    session, canvas, middle = h.session, h.hands.canvas, (0.5, 0.5)
+    session.free_area = lambda: (0.0, 0.0, float(session.camera.width), float(session.camera.height))
+    session.sight.go_to(WORLD_W / 2, WORLD_H / 2, 4.0)
+    h.frame((), middle, frames=90)
+    before = place(session.camera)
+    h.frame({LMB}, middle, frames=2)
+    at, aim = h.engine.hand.at, getattr(canvas._use, "aim", None)
+    h.frame(key="w")
+    assert h.engine.walls and session.sight.flashing and canvas._use is not None
+    h.frame(frames=60)
+    assert place(session.camera) == before and h.engine.hand.at == at and getattr(canvas._use, "aim", None) == aim
+    h.frame((), frames=90)
+    middle, half = (WORLD_W / 2, WORLD_H / 2), h.engine.box_size / 2
+    assert in_view(session, (middle[0] - half, middle[1] - half, middle[0] + half, middle[1] + half))
+
+
 def test_what_is_said_about_walls(make_engine):
     session = make_session(make_engine(0))
     session.set_param("box_size", 1e9)
@@ -400,3 +423,15 @@ def test_a_scene_that_goes_with_the_force_keeps_the_walls_of_the_user(make_engin
     session.notices.withdraw("This scene has no walls. W puts some up")
     session.load_scene("crystal")
     assert not engine.walls and not any("no walls" in notice.text for notice in session.notices.showing)
+    # In a scene of his own they are his, even if the scene before had some
+    session.load_scene("melt")
+    session.clear()
+    commands.run(session, "walls")
+    commands.run(session, "walls")
+    session.edits.change("box_size", 3000.0)
+    session.record("paint")
+    add_disk(engine, WORLD_W / 2, WORLD_H / 2, 400.0)
+    session.own.look(busy=False)
+    assert engine.scene.own and engine.scene.key == "melt"
+    session.load_scene("crystal")
+    assert engine.walls and engine.box_size == 3000.0

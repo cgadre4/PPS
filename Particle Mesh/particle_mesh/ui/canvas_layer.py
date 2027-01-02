@@ -102,7 +102,7 @@ class CanvasLayer:
         self._anchor = (0.0, 0.0)                               # where the last one began
         self._tool = self._chosen                               # of the drag that is going on, or was the last
         self._use = None                                        # tools.ToolUse, once that tool has something to do
-        session.cancel_drag = self.cancel
+        session.cancel_drag, session.tool_at_work = self.cancel, lambda: self._use is not None
 
     @property
     def _chosen(self):

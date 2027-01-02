@@ -145,9 +145,11 @@ after the last thing that you added, with a blob that you threw already in fligh
 change a setting, press T. The settings stay as they are now. Only the force, the spacing, the atom size and the pinned masses are
 those of the start again.
 
-B makes any other moment the start, also in a scene from the gallery. There is one start at a time. It may take a quarter of the
-memory for undo, which is about 60 million particles on the desktop. A saved file does not hold it: after you have opened one, press B if T is to
-come back to that.
+If you undo what you added last, T goes back to the moment that the undo has led to.
+
+B makes any other moment the start, also in a scene from the gallery. There is one start at a time. It may take a quarter as much
+memory as undo, in addition to that: on the desktop this is enough for about 60 million particles. A saved file does not hold it:
+after you have opened one, press B if T is to come back to that.
 
 ### Walls
 
