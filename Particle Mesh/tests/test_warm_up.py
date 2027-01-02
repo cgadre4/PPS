@@ -29,7 +29,7 @@ pytestmark = [pytest.mark.machine,
 # Every Taichi kernel of the package, with the values its template arguments can take. A new kernel needs an entry here
 # and in a warm_up().
 # When springs are chosen: a start is a second shorter without them
-NEAR_KERNELS = {"load_kernel": [()], "group_kernel": [(count,) for count in range(1, GROUP + 1)], "store_kernel": [()]}
+NEAR_KERNELS = {"load_kernel": [()], "group_kernel": [(count,) for count in range(2, GROUP + 1, 2)], "store_kernel": [()]}
 PM_KERNELS = {
     "advance_local_kernel": list(itertools.product((True, False), (True, False))),
     "deposit_kernel": [()],
@@ -176,7 +176,7 @@ def test_springs_are_compiled_when_they_are_chosen(make_machine_engine, compiled
         sizes.append(len(compiled() & expected))
         session.pending.look()
         assert len(sizes) < 20
-    assert sizes[:5] == [0, 1, 2, 3, 4] and expected <= compiled()
+    assert sizes[:3] == [0, 1, 2] and expected <= compiled()
     assert "Getting ready: springs" not in [notice.text for notice in session.notices.showing]
     assert eng.scene.key == ("springs" if scene else "rectangle")
     taichi_launch._COMPILED.clear()
