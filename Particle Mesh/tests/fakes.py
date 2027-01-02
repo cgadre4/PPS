@@ -186,7 +186,7 @@ class Hands:
 class FakeEngine:
     def __init__(self, solver="pm"):
         self.solver = SimpleNamespace(key=solver, has_field=solver == "pm")
-        self.num_active = self.live_count = 0
+        self.num_active = self.live_count = self.scene_version = 0
         self.editor = SimpleNamespace(is_full=False)
         self.potential = SimpleNamespace(crowded=False, lattice=False, signed=False, near=False, uses_charge=False)
         self.lattice = "hexagonal"

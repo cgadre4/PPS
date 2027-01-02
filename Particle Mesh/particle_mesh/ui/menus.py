@@ -64,5 +64,5 @@ MORE_MENU: tuple[MenuGroup, ...] = (
     MenuGroup("File", lambda session: ["save", "save_as", "open", "picture.scene", "picture.window"]),
     MenuGroup("Frame rate", frame_rates),
     MenuGroup("Interface size", lambda session: ["ui_scale.larger", "ui_scale.smaller", "ui_scale.reset", "toggle_panel"]),
-    MenuGroup("", lambda session: ["settings.reset", "reset_view", "quit"]),
+    MenuGroup("", lambda session: ["start.keep", "settings.reset", "reset_view", "quit"]),
 )

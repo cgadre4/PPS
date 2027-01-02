@@ -143,10 +143,11 @@ COUNTS: Mapping[str, tuple[int, ...]] = MappingProxyType({
 
 
 class SceneChoice(NamedTuple):
-    """A scene of the user's: the same choice gives the same particles on the same device."""
+    """A scene that has been chosen: the same choice gives the same particles on the same device."""
     key: str                # of SCENES
     count: int              # particles, or as many as fit
     seed: int = 0
+    own: int = 0            # the number of a scene that the user has made since then. 0: it is as it was built
 
 
 def refusal(solver: "Solver", spec: SceneSpec) -> str:
@@ -215,7 +216,7 @@ def fill_scene(engine: "SimulationEngine", choice: SceneChoice) -> Outcome:
     if wide:
         n = most
     engine.clear()
-    engine.scene = choice
+    engine.scene = choice._replace(own=0)           # or a restart would keep it
     potential, params, ties = engine.potential, engine.force_params, engine.particles.ties
     area = SceneArea(engine.universe_w / 2.0, engine.universe_h / 2.0,
                      min(engine.settings.width * spec.span, engine.universe_w),

@@ -28,6 +28,7 @@ _KEYS: tuple[tuple[Chord, str], ...] = (
     (Chord("y", ctrl=True), "redo"), (Chord("z", ctrl=True, shift=True), "redo"), (Chord("y"), "redo"),
     (Chord("c"), "clear"),
     (Chord("t"), "restart"),
+    (Chord("b"), "start.keep"),
     (Chord("w"), "walls"),
     (Chord("n", ctrl=True), "scene.gallery"),
     (Chord("s", ctrl=True), "save"),

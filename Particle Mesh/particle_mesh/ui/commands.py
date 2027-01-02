@@ -259,7 +259,8 @@ def _again(session):
 def _another_count(session):
     """Whether the present scene would have another number of particles now."""
     scene = session.engine.scene
-    return not refusal(session.engine.solver, SCENES[scene.key]) and session.scene_count(scene.key) != scene.count
+    possible = not scene.own and not refusal(session.engine.solver, SCENES[scene.key])
+    return possible and session.scene_count(scene.key) != scene.count
 
 
 def _use_tool(tool):
@@ -278,7 +279,7 @@ def _choices():
                       short=tool.label)
     for key, scene in SCENES.items():
         yield Command(f"scene.{key}", scene.label, "Scene", scene.help, run=lambda s, key=key: s.load_scene(key),
-                      active=lambda s, key=key: s.engine.scene.key == key,
+                      active=lambda s, key=key: s.engine.scene.key == key and not s.engine.scene.own,
                       enabled=lambda s, scene=scene: not refusal(s.engine.solver, scene), refusal=MESH_ONLY)
     for index, palette in enumerate(PALETTES):
         yield Command(f"palette.{palette.name.lower()}", f"Colours: {palette.name}", "View",
@@ -361,11 +362,16 @@ def build() -> Mapping[str, Command]:
                 refusal=_no_history("Nothing to redo"), says_it_all=True),
         Command("clear", "Clear", "Edit", "Remove all particles", Session.clear),
         Command("restart", "Restart", "Edit", "The scene again as it began. The force and all settings stay", Session.restart),
+        Command("start.keep", "Keep as start", "Edit", "T comes back to this moment from now on. What you lay into an empty "
+                "world has its start by itself", lambda s: s.own.keep(),
+                enabled=lambda s: s.settings.undo_memory_mb > 0 and s.engine.live_count > 0,
+                refusal=_no_history("There are no particles")),
         Command("scene.gallery", "Scenes", "Edit", "Another scene, with the force and the colours that belong to it",
                 **_open("gallery")),
         Command("scene.surprise", "Surprise me", "Scene", "Any other scene, with its particles in new places", _surprise),
         Command("scene.again", "Load again", "Scene", "The same scene, with the number of particles that is chosen here",
-                _again, enabled=_another_count, refusal="The present scene has as many already"),
+                _again, enabled=_another_count, refusal=lambda s: "This scene is your own. T starts it again"
+                if s.engine.scene.own else "The present scene has as many already"),
         Command("save", "Save", "File", "The scene with its force, its settings and the view, to the file that it is from",
                 _file(lambda store, s: store.save(s, store.path))),
         Command("save_as", "Save as...", "File", "The same, to another file", _file(lambda store, s: store.save(s))),

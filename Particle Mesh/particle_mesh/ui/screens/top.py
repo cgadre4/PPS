@@ -15,16 +15,18 @@ from particle_mesh.ui.screens.layout import BAR, GAP, INSPECTOR, Places
 from particle_mesh.ui.screens.parts import BUTTON, OpenMenu, Parts, icon_buttons, inline_slider, line
 
 SPEED_TRACK, SHORT_SPEED_TRACK = 112, 96
+OWN_SCENE = "Your scene"                # one that the user has made: ui.own_scene
 
 
 def scene_card(parts: Parts, places: Places) -> Panel:
     """The sign of the program, and its scene: the button opens the gallery of them."""
     engine = parts.session.engine
-    names = max(parts.width(scene.label, "body") for scene in SCENES.values())
+    names = max(parts.width(name, "body") for name in (OWN_SCENE, *(scene.label for scene in SCENES.values())))
     row = Row(Rect(12, 0, 0, BAR))
     widgets = [Glyph("logo", row.take(24, 24, gap=8), "logo", T.ACCENT, Tip("Particle Mesh")),
                Button("scene", row.take(names + 72, T.CTRL_H), parts.action(
-                   "scene.gallery", lambda: SCENES[engine.scene.key].label, lambda: SCENES[engine.scene.key].icon),
+                   "scene.gallery", lambda: OWN_SCENE if engine.scene.own else SCENES[engine.scene.key].label,
+                   lambda: "spray" if engine.scene.own else SCENES[engine.scene.key].icon),
                       trailing="chevron")]
     return Panel("scene", places.top_left(row.x + 8), widgets, color=parts.color)
 

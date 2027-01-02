@@ -146,6 +146,7 @@ class ParamValue:
 # The icons of commands (ui.kit.icons). Those that are not here have none. The rows of other tables bring their own
 ICONS: Mapping[str, str] = MappingProxyType({
     "play_pause": "pause", "single_step": "step", "undo": "undo", "redo": "redo", "clear": "trash", "restart": "restart",
+    "start.keep": "pin",
     "view_density": "density", "view_potential": "potential", "arrows": "arrows", "color_by_next": "eye",
     "palette_previous": "palette", "palette_next": "palette", "fit": "fit", "zoom_in": "plus", "zoom_out": "minus",
     "save": "save", "save_as": "save", "open": "open", "picture.scene": "camera", "picture.window": "camera",
