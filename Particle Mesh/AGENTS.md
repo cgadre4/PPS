@@ -284,11 +284,11 @@ Everything is in world units (the desktop's mesh has one cell per unit) and seco
 ## Known issues
 
 - Nothing of the present picture, brush and gas has run on the Intel Arc. Its path (torch kernels, serial frames; springs with Taichi on Vulkan) is tested on the desktop only. Frame times were never measured in a visible window.
-- With 1M particles and physics x4 a frame takes 0.4 ms more than it did with ImGui (`33467cc`): there the CPU is the limit. Dragging a slider costs 0.5 to 1.4 ms per frame, and the first change of force makes one frame 5 to 8 ms longer (`AUDIT.md` §21, §23).
+- With 1M particles and physics x4 a frame takes 0.4 ms more than it did with ImGui (`33467cc`): there the CPU is the limit. Dragging a slider costs 0.5 to 1.4 ms per frame, and the first change of force makes one frame 5 to 8 ms longer (`AUDIT.md` §21, §23). Atoms with the mesh take 1.2 ms more than before, because they show their speed by themselves, and 1M springs 0.9 ms more by blob than by speed (§27).
 - Scenes of a few 100,000 particles get a little darker far inside (to about 0.7 at zoom 32 for 200,000), because only single dots are left in view.
 - At 16M particles and more with gravity the gas is weaker than asked, because of the time step.
 - An isothermal gas draws a grain of short ridges, like a fingerprint, at rest and in moving disks ("Two galaxies" with 1M). The cause was not looked into.
-- The kernels of the springs are compiled a part per frame when the force or its scene is chosen: about a second in six long frames, 4 s without Taichi's cache, when there were six (`AUDIT.md` §26). Now there are four (§27). A file with springs does not wait for that, as far as one can read in the code: if it has the first springs since the start, one frame may take a second.
+- The kernels of the springs are compiled a part per frame when the force or its scene is chosen: 0.7 s in four long frames (`AUDIT.md` §27), and 4 s without Taichi's cache when there were six of them (§26). A file with springs does not wait for that, as far as one can read in the code: if it has the first springs since the start, one frame may take a second.
 - With 100M particles under gravity a step takes about 1.8 times as long after 1,000 steps, because they clump. No cheap cure is known.
 - After a file has been opened, T brings back the scene that was last chosen before, not that of the file.
 - Blobs that collide throw out pieces, but hardly any single particles (`AUDIT.md` §26).

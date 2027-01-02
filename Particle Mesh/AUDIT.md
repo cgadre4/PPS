@@ -895,27 +895,35 @@ Two critics looked at iteration 6. They found no blocker and five majors, which 
 
 ### Tests
 
-- The run before the last changes of some words (`a69f39c`): 853 passed and 2 skipped, and in the three processes beside it 1,592 on the CPU, 487 and 974, with 4 skipped. The ten action tests passed in 174 s. After the words nothing was run again, because the GPU was needed for the measurements.
+- The last run: 862 passed and 2 skipped, and in the three processes beside it 1,592 on the CPU, 489 and 974, with 4 skipped. With the profile of the laptop 89 of those for the machine passed and 7 were skipped. The ten action tests passed in 183 s.
+- The action script compared the number of the user's own scene after everything had been undone and done again. After an undo its start gets another number, which nobody sees, so the script now asks only whether the scene is an own one.
+- 1,500 random actions: no failure with the mesh. With exact forces the first walk failed ("particle outside the mesh or the walls"), and so did 2 of 12 short repeats. It was the check: atoms that fly apart can leave the world, come back before they are deleted, and leave again in just the step that the script looks at. Now it follows them through every step. After that the walk of 1,500 and 9 short repeats passed.
 - The action test has a limit in frames now, a tenth above what was counted, and not in seconds: it failed whenever the computer had something else to do. Over 300 s it still fails, because then something hangs.
 - The test of springs on another mesh ends after 90 steps, not 120. From step 80 on two runs on the same mesh part, too, because the GPU never adds up in the same order twice. The tolerance is the same.
 
 ### Speed
 
-One set of 7 alternating pairs against `23129f4`, before the merge. **The numbers are still missing.**
+One set of 7 alternating pairs of `a69f39c` against `23129f4`: RTX 5090, whole `App.frame`, 4K, offscreen, cards open, mesh 8192. Medians in ms; the brackets have the range of the pairs. The last repairs came after it and change no kernel and no picture.
 
 | What | `23129f4` | now | median of the paired differences | goal | met |
 |---|---|---|---|---|---|
-| 1M, gravity | | | | not slower, beyond 0.3 ms | |
-| 1M, gravity, physics x4 | | | | not slower, beyond 0.3 ms | |
-| exact forces, 8,000 | | | | not slower, beyond 0.3 ms | |
-| 4,000 atoms, temperature off | | | | not slower, beyond 0.3 ms | |
-| 12,000 springs at rest | | | | not slower, beyond 0.3 ms | |
-| 1M springs in a fast collision | | | | +0.3 ms at most | |
-| first choice of springs, warm cache, all frames together | | | | 0.8 s at most | |
-| first frame back to gravity, 1M | | | | 15 ms at most | |
-| first picture, 1M | | | | 0.3 s sooner at least | |
-| 4,000 atoms, temperature on, against off | | | | +0.3 ms at most | |
-| 1M springs coloured by blob, against by charge | | | | +0.3 ms at most | |
+| 1M, gravity | 8.88 | 8.74 | 0.00 [-0.22, +0.22] | not slower, beyond 0.3 | yes |
+| 1M, gravity, physics x4 | 4.67 | 4.66 | -0.24 [-0.85, +0.64] | not slower, beyond 0.3 | yes, but it scatters |
+| exact forces, 8,000 | 5.27 | 5.00 | -0.08 [-1.19, +0.41] | not slower, beyond 0.3 | yes, but it scatters |
+| 4,000 atoms, temperature off | 9.66 | 11.00 | +1.19 [+0.92, +2.22] | not slower, beyond 0.3 | **no** |
+| the same, coloured by density on both sides | 9.67 | 9.69 | +0.01 [-0.13, +0.22] | | |
+| 12,000 springs at rest | 5.72 | 5.68 | -0.01 [-0.78, +0.14] | not slower, beyond 0.3 | yes |
+| 1M springs in a fast collision | 7.88 | 7.90 | -0.01 [-0.50, +0.23] | +0.3 at most | yes |
+| first choice of springs, warm cache, all frames together | 1,326 | 708 | -618 [-650, -540] | 800 at most | yes |
+| first frame back to gravity, 1M | 28.4 | 10.3 | -17.9 [-22.4, -16.0] | 15 at most | yes |
+| first picture, 1M | 6,670 | 5,970 | -730 [-1,090, -630] | 300 sooner at least | yes, but no gain shows at physics x4 |
+| 4,000 atoms, temperature 0.4 against off | | 11.01 against 11.00 | +0.03 [-1.20, +0.74] | +0.3 at most | yes, but it scatters |
+| 1M springs at rest, coloured by blob against by speed | | 8.49 against 8.02 | +0.86 [-11.30, +1.47] | +0.3 at most | **no** |
+
+- **Atoms.** The step is as fast as before. The picture costs more, because atoms show their speed by themselves now and a picture of the speed needs a second sum per cell, blurred like the first: 0.6 ms more at 4K with dots as large as those of atoms (sigma 8.8), and the steps from there to the colours. That is accepted: the frame stays far below 16.7 ms, and with the density all atoms look alike.
+- **Tried and taken back:** to hand that picture over as three numbers in a texel (`color_modes.few_shades`), as with exact forces. The row was timed again with it and was no faster: +1.58, and +1.54 in the 4 pairs that nothing disturbed.
+- **By blob.** In the first set 5 of 7 pairs were disturbed, so this row was timed again. There the 3 pairs that nothing disturbed gave +0.86 to +0.98. It has a third sum per cell, and its picture goes over with two numbers in a texel; how much either costs was not measured. Nobody gets these colours without choosing them. Springs have no charges, so speed is what they are compared with.
+- Other programs used the computer during both sets. Where a row scatters, a loss of some tenths is not excluded.
 
 A critic timed 100M particles under gravity from the start rectangle before this iteration: the step takes about 1.8 times as long after 1,000 steps as at the start, because the particles clump. No cheap cure is known.
 
