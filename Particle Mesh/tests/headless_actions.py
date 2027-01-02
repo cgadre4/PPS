@@ -1576,7 +1576,8 @@ def every_scene_at_every_count():
 def _state():
     """What undo and redo have to bring back."""
     ENG.settle()
-    return ENG.settings.solver, ENG.potential.key, ENG.scene, ENG.num_active, ENG.pins.items, {
+    scene = ENG.scene._replace(own=ENG.scene.own > 0)        # its number is that of its start, another one after an undo
+    return ENG.settings.solver, ENG.potential.key, scene, ENG.num_active, ENG.pins.items, {
         key: SESSION.edits.read(key) for key in sorted(SESSION.edits.undone)}
 
 

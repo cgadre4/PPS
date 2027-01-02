@@ -251,6 +251,25 @@ def test_what_has_been_undone_does_not_come_back(maker):
     assert h.engine.num_active == both
 
 
+def test_what_was_erased_is_there_again_after_both_undos(maker):
+    """Lay a blob, erase it in part, throw one, and undo the throw and the erasing: T must not begin without that part. So the
+    start that an undo leads to has a number of its own."""
+    h = maker()
+    h.paint()
+    whole = h.engine.num_active
+    h.frame({RMB}, (OTHER[0] + 40.0 / h.session.camera.width, OTHER[1]), frames=3)
+    h.frame((), frames=2)
+    h.engine.settle()
+    assert 0 < h.engine.num_active < whole
+    h.throw()
+    h.run("undo")
+    h.wait(2)
+    h.run("undo")
+    h.wait(2)
+    h.run("restart")
+    assert h.says == "Your scene again" and h.engine.num_active == whole
+
+
 def test_a_pinned_mass_is_something_added(maker):
     """It is there after T, whether it was pinned before the last disk or after it. Once undone, it stays away."""
     h = maker("gravity")
