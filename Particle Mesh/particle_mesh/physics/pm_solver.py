@@ -180,8 +180,12 @@ class ParticleMeshSolver:
         return True
 
     def rebuild(self, law: Law) -> None:
-        self._field_dirty = True
-        self.update_kernel(law.potential, law.params)
+        """A kernel that is there already stays, as after springs, which need none: then only the field is another."""
+        self._field_dirty, self.field_valid = True, False
+        if self.is_ready(law):
+            self._build = self._other = None
+        else:
+            self.update_kernel(law.potential, law.params)
 
     def is_ready(self, law: Law) -> bool:
         return self._kernel_is_current(law.potential) and self.kernel_params == law.potential.shape(law.params)

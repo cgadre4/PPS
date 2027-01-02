@@ -458,6 +458,7 @@ def _reach(name):
         _open(f"unfold {section}", section)
     if tool := _tool_for(name):
         if name == "brush_angle":                       # only for what is not round, which a crystal and a nozzle always are
+            _until_the_force_acts(name)                 # one that is still waiting may have no such shapes
             if ENG.potential.lattice and not ENG.potential.near:
                 return None
             press("a shape with an angle", "tool.paint", "shape.line")

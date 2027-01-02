@@ -20,7 +20,8 @@ class Legend(NamedTuple):
     unit: str
     low: float
     high: float
-    # What is halfway along the colours: "linear", "log", or "directions", which go once around from the right
+    # What is halfway along the colours: "linear", "log", or "directions", which go once around from the right, or "bodies",
+    # where every one has a colour of its own
     scale: str = "linear"
 
 

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from torch.autograd.graph import increment_version
 
-from particle_mesh.kernels.interface import CARRY, HELD, LET_GO, TAKE
+from particle_mesh.kernels.interface import CARRY, FLY, HELD, LET_GO, TAKE
 
 if TYPE_CHECKING:
     from particle_mesh.physics.engine import SimulationEngine
@@ -74,12 +74,17 @@ class Hand:
         x, y = self._began
         return min(x, left + margin), min(y, bottom + margin), max(x, right - margin), max(y, top - margin)
 
-    def let_go(self, engine: "SimulationEngine", at_rest: bool = False) -> None:
-        """They go on with the speed that they had, or from rest."""
+    def let_go(self, engine: "SimulationEngine", at_rest: bool = False, velocity: tuple[float, float] | None = None) -> None:
+        """They go on with the speed that they had, or from rest, or all of them with this velocity."""
         if self.holds(engine):
-            engine.kernels.hold(engine.particles, LET_GO, 0.0 if at_rest else 1.0, 0.0)
+            if velocity is None:
+                engine.kernels.hold(engine.particles, LET_GO, 0.0 if at_rest else 1.0, 0.0)
+            else:
+                engine.kernels.hold(engine.particles, FLY, *velocity)
             engine.particles.held_from = math.inf
             if self._speed is None:
                 engine.near.changed()
+            elif velocity is not None:
+                engine.near.hurry(math.hypot(*velocity))
             elif not at_rest:
                 engine.near.hurry(self._speed)

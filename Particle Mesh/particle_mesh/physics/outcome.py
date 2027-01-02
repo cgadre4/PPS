@@ -1,7 +1,10 @@
 """
 What came of a request to change the simulation, so that whoever asked can tell the user.
 """
-from typing import NamedTuple
+from collections.abc import Callable
+from typing import Any, NamedTuple
+
+import torch
 
 from particle_mesh.runtime.device import Readback
 
@@ -28,3 +31,12 @@ def outside(box: tuple[float, float, float, float] | None) -> str:
 def full(count: int, capacity: int) -> str:
     """The reason when there is no room left."""
     return f"Full: {count:,} of {capacity:,}. Erase or clear to add more"
+
+
+def problem_of(make: Callable[[Any], None], what: Any) -> str | None:
+    """What goes wrong in make(what), or None. Of the exception only the message is kept."""
+    try:
+        make(what)
+    except Exception as error:      # whatever it is, the engine must not be left without a solver
+        return "not enough memory" if isinstance(error, torch.OutOfMemoryError) else f"{type(error).__name__}: {error}"
+    return None

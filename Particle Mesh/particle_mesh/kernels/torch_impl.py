@@ -16,13 +16,18 @@ Measured on the Arc B390: stencil + deposit + gather 6.5 -> 1.9 ms at 1M particl
 
 Grid layout: physics grids are (H, W) row-major, indexed [j, i]; flat index = j * W + i.
 """
+import math
+
 import torch
 
 from particle_mesh.kernels.interface import (
+    BODIES,
     CARRY,
+    GOLDEN,
     HELD,
     LATTICE_MARGIN,
     LEAST,
+    LET_GO,
     NO_FORCE,
     PACK,
     ROW_HEIGHT,
@@ -166,8 +171,11 @@ def hold(pos: torch.Tensor, vel: torch.Tensor, what: int, x: float, y: float, ra
     if what == CARRY:
         for axis, way in enumerate((x, y)):         # as numbers: a small tensor would have to be uploaded
             pos[:, axis].add_(those, alpha=way)
-    else:
+    elif what == LET_GO:
         vel.copy_(torch.where(those[:, None], vel / PACK * x, vel))
+    else:
+        for axis, speed in enumerate((x, y)):
+            vel[:, axis].masked_fill_(those, speed)
 
 
 def splat_view(pos: torch.Tensor, num_active: int, cam_x: float, cam_y: float, scale: float, view_w: int,
@@ -192,14 +200,22 @@ def _ringed_cells(p, cam_x, cam_y, scale, view_w, view_h):
     return gx.mul_(view_h + 2).add_(gy).to(torch.int64)        # exact in float32 below 2^24 cells
 
 
-def splat_sums(pos: torch.Tensor, vel: torch.Tensor, mass: torch.Tensor, num_active: int, cam_x: float, cam_y: float,
+def _directions_of_bodies(ties):
+    """[x, y] for the sums "body": see interface.BODIES."""
+    body = ties[:, 0] >> 1
+    angle = ((body & BODIES) * GOLDEN & 0xFFFF).float() * (2.0 * math.pi / 65536.0)
+    return [angle.cos() * (body != 0), angle.sin() * (body != 0)]
+
+
+def splat_sums(pos: torch.Tensor, vel: torch.Tensor, own: torch.Tensor | None, num_active: int, cam_x: float, cam_y: float,
                scale: float, view_w: int, view_h: int, what: str, stride: int = 1) -> torch.Tensor:
-    """interface.ParticleKernels.splat_sums, in the layout of splat_view."""
+    """interface.ParticleKernels.splat_sums, in the layout of splat_view. own: the masses, or the ties for "body", if any."""
     some = slice(0, num_active, stride)
     v = vel[some]
     cells = _ringed_cells(pos[some], cam_x, cam_y, scale, view_w, view_h)
     terms = {"speed": lambda: [v.norm(dim=1)], "velocity": lambda: [v[:, 0], v[:, 1]],
-             "spread": lambda: [v[:, 0], v[:, 1], (v * v).sum(dim=1)], "charge": lambda: [mass[some].float()]}[what]()
+             "spread": lambda: [v[:, 0], v[:, 1], (v * v).sum(dim=1)], "charge": lambda: [own[some].float()],
+             "body": lambda: [torch.zeros_like(v[:, 0])] * 2 if own is None else _directions_of_bodies(own[some])}[what]()
     sums = torch.zeros((len(terms) + 1, (view_w + 2) * (view_h + 2)), device=pos.device)
     for channel, term in zip(sums, [*terms, torch.ones_like(cells, dtype=torch.float32)], strict=True):
         channel.scatter_add_(0, cells, term)

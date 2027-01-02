@@ -10,6 +10,7 @@ from typing import Any
 import taichi as ti
 import torch
 
+from particle_mesh.runtime import taichi_texts
 from particle_mesh.runtime.device import torch_build_hint
 
 
@@ -29,6 +30,7 @@ def init_taichi(preferred: str | None = None) -> object:
     """Initialise Taichi on the best available arch (CUDA when torch sees CUDA, else Vulkan -> OpenGL -> CUDA -> CPU).
     preferred: the name of the one to try first (settings.taichi_backend). Returns the active arch; a no-op if Taichi is
     already initialised."""
+    taichi_texts.shorten()
     if is_initialized():
         return ti.lang.impl.current_cfg().arch
     arch_map = {

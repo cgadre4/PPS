@@ -372,6 +372,12 @@ class Scene:
             self.eng.set_potential("lennard_jones")
         self.step()
 
+    def warm_atoms(self):
+        """Kept at a temperature, also while a hand holds some of them."""
+        self.eng.set_param("temperature", 1.0)
+        self.lennard_jones()
+        self.hold((False,))
+
     def drag_a_mass(self):
         """New blobs in every frame, a small one and one that is partly beyond the edge."""
         steps = self.eng.step_count
@@ -416,15 +422,15 @@ class Scene:
         self.eng.tool_force = FORCE_TOOLS["stir"].make(*self.centre, 300.0, (100.0, 0.0), 1.0, speed)
         self.step()
 
-    def hold(self, ways=(False, True)):
-        """The press, three frames of carrying and the release, first as they were and then at rest."""
+    def hold(self, ways=(False, True, None)):
+        """The press, three frames of carrying and the release, first as they were, then at rest, and then thrown (None)."""
         hand = self.eng.hand
         for at_rest in ways:
             hand.take(self.eng, *self.centre, 300.0)
             for i in range(3):
                 hand.carry(self.eng, self.centre[0] + 20.0 * (i + 1), self.centre[1])
                 self.step()
-            hand.let_go(self.eng, at_rest=at_rest)
+            hand.let_go(self.eng, at_rest=bool(at_rest), velocity=(50.0, 0.0) if at_rest is None else None)
             self.step()
         self.draw()
 
@@ -501,7 +507,7 @@ class Scene:
                                     "measure_direction_and_spread", "draw_charges", "draw_a_crowd_of_charges",
                                     "paint", "paint_charges", "erase",
                                     "sort_while_the_gpu_is_behind", "draw_while_sorting",
-                                    "lennard_jones", "lennard_jones_stroke", "paint_over_the_edge",
+                                    "lennard_jones", "lennard_jones_stroke", "warm_atoms", "paint_over_the_edge",
                                     "drag_softening_with_pressure", "refresh", "refresh_with_pressure",
                                     "edit_and_undo", "add_a_picture", "spray", "spray_while_sorting", "spray_over_the_edge",
                                     "stir", "throw", "pour", "save_the_scene",

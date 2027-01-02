@@ -8,8 +8,9 @@ import torch
 from fakes import LMB, PANEL
 from particle_mesh.kernels.interface import HELD
 from particle_mesh.physics import state_io
+from particle_mesh.physics.force_tools import FASTEST_DRAG
 from particle_mesh.ui import commands
-from support import make_session
+from support import add_disk, choose_force, make_session
 from test_tool_uses import ASIDE, BOTH, SCENE, hand, same
 
 __all__ = ["hand"]                          # the fixture
@@ -59,6 +60,82 @@ def test_what_is_in_the_circle_moves_with_the_hand(hand, solver, let_go, paused)
     assert h.levels == level + 1
     session.undo()
     assert same([engine.pos[:n], engine.vel[:n]], [before, speeds])
+
+
+def thrower(hand, force, solver="pm"):
+    """A hand that throws, over a body of this force at rest, which lies all within the brush. And how fast things are there."""
+    h = hand("hold", solver, count=0)
+    session, engine = h.session, h.engine
+    commands.run(session, "let_go.fly")
+    choose_force(session, force)
+    radius = session.controls.radius / session.camera.zoom
+    add_disk(engine, *far(h, SCENE), 0.8 * radius, count=400)
+    engine.near.changed()
+    return h, engine.potential.speed_scale(engine.force_params, engine.live_count)
+
+
+def sweep(h, speed, frames=30):
+    """Hold and carry to the right, at this speed in the time of the simulation. Returns who was held."""
+    x, y = SCENE
+    h.frame({LMB}, SCENE)
+    taken = h.engine.particles.track(held(h.engine).nonzero().squeeze(1))
+    for _ in range(frames):
+        x += speed * h.session.step_dt * h.session.camera.zoom / h.session.camera.width
+        h.frame({LMB}, (x, y))
+    return taken
+
+
+def velocity_of(h, taken):
+    return h.engine.vel[taken.index].mean(dim=0).tolist()
+
+
+@BOTH
+@pytest.mark.parametrize("force", ["gravity", "lennard_jones", "springs"])
+def test_what_is_thrown_flies_on_with_the_speed_of_the_hand(hand, force, solver):
+    h, typical = thrower(hand, force, solver)
+    before, level = h.state(), h.levels
+    speed = 0.8 * typical
+    taken = sweep(h, speed)
+    assert len(taken.index) == h.engine.num_active > 20
+    h.frame(())                         # lets go, and a step goes by
+    vx, vy = velocity_of(h, taken)
+    assert vx == pytest.approx(speed, rel=0.1) and abs(vy) < 0.1 * speed
+    start = h.engine.pos[taken.index].mean(dim=0)
+    t = h.engine.sim_time
+    for _ in range(10):
+        h.frame()
+    way = (h.engine.pos[taken.index].mean(dim=0) - start).tolist()
+    assert way[0] == pytest.approx(speed * (h.engine.sim_time - t), rel=0.1)
+    assert h.levels == level + 1
+    h.session.undo()
+    assert same(h.state(), before)
+
+
+@pytest.mark.parametrize("force", ["gravity", "springs"])
+def test_nothing_is_thrown_faster_than_a_hand_can_drag(hand, force):
+    h, typical = thrower(hand, force)
+    taken = sweep(h, 20.0 * typical, frames=8)
+    h.hands.canvas._use.end()
+    assert velocity_of(h, taken)[0] == pytest.approx(FASTEST_DRAG * typical, rel=1e-3)
+
+
+@pytest.mark.parametrize("end", ["rests", "pause", "Esc"])
+def test_who_does_not_throw_gives_no_speed(hand, end):
+    """A hand that has rested for a tenth of a second, one while the time stands still, and one that nobody has opened."""
+    h, typical = thrower(hand, "gravity")
+    if end == "pause":
+        h.session.playback.toggle()
+    taken = sweep(h, 0.8 * typical)
+    if end == "rests":
+        h.frame(frames=5)
+        assert h.hands.canvas._use._velocity()[0] > 0.1 * typical, "not yet"
+        h.frame(frames=8)
+    if end == "Esc":
+        h.hands.canvas.cancel()
+    else:
+        h.hands.canvas._use.end()
+    assert not h.engine.hand.holds(h.engine)
+    assert math.hypot(*velocity_of(h, taken)) < 1e-3 * typical
 
 
 def test_while_the_time_stands_still_the_field_follows(hand):
@@ -212,4 +289,5 @@ def test_what_the_card_offers(make_engine):
     assert session.controls.grab == "hold" and session.controls.let_go == "on"
     for way in ("hold", "drag", "calm"):
         commands.run(session, f"grab.{way}")
-        assert commands.COMMANDS["let_go.rest"].enabled(session) == (way == "hold") == (not grab.note(session))
+        for key in ("on", "rest", "fly"):
+            assert commands.COMMANDS[f"let_go.{key}"].enabled(session) == (way == "hold") == (not grab.note(session))

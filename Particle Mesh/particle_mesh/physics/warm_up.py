@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import torch
 
-from particle_mesh.kernels.interface import CARRY, HELD, LET_GO, SUMS, TAKE, holding
+from particle_mesh.kernels.interface import CARRY, FLY, HELD, LET_GO, SUMS, TAKE, holding
 from particle_mesh.physics import spawner
 from particle_mesh.physics.lattice import Lattice
 from particle_mesh.physics.orbits import StrokeOrbits, turn_with
@@ -53,7 +53,7 @@ def _steps(engine: "SimulationEngine") -> Generator[str, None, None]:
     stroke.add(0, 1, spawner.along((0.0, 0.0), (1.0, 1.0), 1, engine.device))
     stroke.apply(turn, 1.0)
     yield "the orbits of a stroke"
-    for what in (TAKE, CARRY, LET_GO):
+    for what in (TAKE, CARRY, FLY, LET_GO):
         engine.kernels.hold(scratch, what, 1.0, 1.0, 1.0)
     with holding(scratch.pos, scratch.vel, HELD):       # the exact solver needs it
         pass

@@ -13,6 +13,7 @@ from particle_mesh.kernels.interface import (
     HELD,
     LATTICE_MARGIN,
     LEAST,
+    LET_GO,
     PACK,
     PARKED,
     PEAK,
@@ -233,9 +234,12 @@ def hold_kernel(pos: ndarray(), vel: ndarray(), n: ti.i32, what: ti.i32, x: ti.f
             if what == CARRY:
                 pos[p, 0] += x
                 pos[p, 1] += y
-            else:
+            elif what == LET_GO:
                 vel[p, 0] = vx / PACK * x
                 vel[p, 1] = vy / PACK * x
+            else:
+                vel[p, 0] = x
+                vel[p, 1] = y
 
 
 @ti.kernel

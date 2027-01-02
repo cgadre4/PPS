@@ -154,7 +154,7 @@ def test_the_table_of_colours_says_which_mode_is_possible(session, monkeypatch):
     for _ in range(2 * len(color_modes.MODES)):
         commands.run(session, "color_by_next")
         seen.add(session.view.color_by)
-    assert seen == {"auto", *color_modes.MODES} - {"spread", "charge"}
+    assert seen == {"auto", *color_modes.MODES} - {"spread", "charge", "body"}
 
 
 @BOTH

@@ -19,7 +19,7 @@ from particle_mesh.runtime.device import taichi_shares_memory
 STEP = 0.21
 RUBBING = 0.06
 STICKY = 1.5            # what clings more than this is stiffer than the springs, and needs shorter substeps in proportion
-SUBSTEPS = 32           # in a step, at most
+SUBSTEPS = 32           # in a step, at most. Even, as GROUP is
 
 
 def longest_step(law: SpringLaw) -> float:
@@ -28,8 +28,10 @@ def longest_step(law: SpringLaw) -> float:
 
 
 def substeps_for(law: SpringLaw, dt: float, speed: float) -> int:
-    """Into how many parts a step of dt has to be cut, if nobody gets faster than `speed` in it."""
-    return min(SUBSTEPS, max(1, math.ceil(dt * max(_rate(law), speed / (WAY * law.spacing)) - 1e-6)))
+    """Into how many parts a step of dt has to be cut, if nobody gets faster than `speed` in it. An even number: so the kernels
+    for groups of 1 and 3 need not be compiled."""
+    needed = max(1, math.ceil(dt * max(_rate(law), speed / (WAY * law.spacing)) - 1e-6))
+    return min(SUBSTEPS, needed + needed % 2)
 
 
 def fastest(law: SpringLaw, dt: float) -> float:
@@ -93,7 +95,7 @@ class NearKernels:
     def warm_up(self) -> Iterator[str]:
         """Compile everything, a part for each item."""
         law = SpringLaw(1.0, 0.0, 1.5, 0.0, 1.0)
-        for count in range(GROUP, 0, -1):
+        for count in range(GROUP, 0, -2):
             self._compile_group(count, self._group_scalars(law, Push(1.0), 1.0, (0.0, 0.0)))
             yield f"springs, {count} at a time"
         arrays, device = self._arrays(), self._top.device
@@ -124,9 +126,9 @@ class NearKernels:
     def advance(self, particles: Particles, law: SpringLaw, push: Push, substeps: int, parks: bool,
                 hand: tuple[float, float] = (0.0, 0.0), still: int = 0) -> torch.Tensor:
         """
-        Move the particles by push.dt in so many substeps: substeps_for(). Those that are held go with the speed `hand` instead,
-        and act on the others. still: the number of a body that is held as well; 0: none. parks: who leaves the world is parked,
-        and counted in particles.escaped; else he stays outside.
+        Move the particles by push.dt in so many substeps, an even number: substeps_for(). Those that are held go with the speed
+        `hand` instead, and act on the others. still: the number of a body that is held as well; 0: none. parks: who leaves the
+        world is parked, and counted in particles.escaped; else he stays outside.
         Returns the top speed, (1,) on the device of the kernels, which the next step overwrites. The caller says that the
         particles have moved.
         """
@@ -145,9 +147,7 @@ class NearKernels:
             count = min(GROUP, substeps - done)
             self._compile_group(count, scalars)
             taichi_near.group_kernel(a, t, b, u, x.start, x.fill, x.rows, x.cells, n, across, up, *scalars, count)
-            t, u = u, t
-            if count % 2 == 0:
-                a, b = b, a
+            a, t, b, u = b, u, a, t
         launch(taichi_near.store_kernel, (pos, vel, escaped, self._top), n, (a, t, *map(float, self._world), int(parks)))
         if self._on_host:
             particles.pos[:n], particles.vel[:n] = pos.to(self._device), vel.to(self._device)

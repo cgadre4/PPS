@@ -34,7 +34,13 @@ SUMS: Mapping[str, int] = MappingProxyType({
     "velocity": 3,      # x, y
     "spread": 4,        # x, y, v^2
     "charge": 2,        # the mass
+    "body": 3,          # x, y of a point on the unit circle, in the direction of the body's hue. (0, 0) for who is in none
 })
+
+# The hue of body b (ParticleStore.ties[p, 0] >> 1) is the part ((b & BODIES) * GOLDEN & 0xFFFF) / 65536 of a turn: every next
+# one goes on by the golden ratio, so those that are made one after the other never look alike. In whole numbers, which both
+# backends round in the same way, and below 2^31
+BODIES, GOLDEN = 0x7FFF, 40503
 
 # 1 / the largest value of s (1 - s^2)^2: with it, `pull` and `turn` are the largest acceleration under a tool
 PEAK = 25.0 * math.sqrt(5.0) / 16.0
@@ -132,7 +138,7 @@ HELD = 2.0 ** 40
 NO_SPEED = 1e35                 # infinity and NaN are not held but parked
 PACK = 2.0 ** 64
 LEAST = 2.0 ** -20              # of the vx of one that is held: zero could not be told from one that is free
-TAKE, CARRY, LET_GO = range(3)          # what ParticleKernels.hold does
+TAKE, CARRY, LET_GO, FLY = range(4)     # what ParticleKernels.hold does
 
 
 def held(vel: torch.Tensor, held_from: float) -> torch.Tensor:
@@ -237,7 +243,8 @@ class ParticleKernels(Protocol):
 
     def hold(self, particles: Particles, what: int, x: float, y: float, radius: float = 0.0) -> None:
         """TAKE: hold those within radius of (x, y) from now on. CARRY: move those that are held by (x, y). LET_GO: all of them,
-        with x times the speed that they had. The caller keeps held_from, and says so if a Taichi kernel has moved somebody."""
+        with x times the speed that they had. FLY: all of them, with the velocity (x, y). The caller keeps held_from, and says so
+        if a Taichi kernel has moved somebody."""
 
     def release_buffers(self) -> None:
         """Free the scratch memory that is as large as the mesh, because the mesh is about to change."""
@@ -247,7 +254,7 @@ class ParticleKernels(Protocol):
 
     def splat_sums(self, particles: Particles, window: ViewWindow, what: str, stride: int = 1) -> torch.Tensor:
         """float32 sums over the particles of each render cell, (SUMS[what], window.width, window.height). Only every
-        stride-th particle is looked at. Who is held stands still."""
+        stride-th particle is looked at. Who is held stands still. "body": without ties nobody is in one."""
 
     def sort_keys(self, pos: torch.Tensor, n: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
         """int16 sort keys, ascending with the row-major index of the particle's tile, for at most 65536 tiles of side

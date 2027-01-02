@@ -80,7 +80,7 @@ def pictures(make_engine):
 @pytest.mark.parametrize("zoom", [0.3, 1.0])
 @pytest.mark.parametrize("key", [*MODES, "potential"])
 def test_numbers_and_colors_are_the_same_picture(pictures, key, zoom):
-    potential = "coulomb" if key == "charge" else "gravity"
+    potential = {"charge": "coulomb", "body": "springs"}.get(key, "gravity")
     view = ViewState(show_potential=True) if key == "potential" else ViewState(color_by=key)
     for dot_size in (0, 6):
         index, plain = pictures(dataclasses.replace(view, dot_size=dot_size), zoom, potential=potential)

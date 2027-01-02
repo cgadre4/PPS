@@ -50,7 +50,7 @@ not over a sphere. In space it is 1/r².
 | Right button | **Erase**. All particles under the brush, whatever the tool is |
 | Middle drag, Space + left drag | **Pan** |
 | Wheel | **Zoom to the pointer**. Out until the whole world is in view |
-| Ctrl + wheel | **Density, or strength of a tool**. Of what the tool adds, or how hard it pushes. With springs it is their spacing, as long as the world is empty: upwards makes them denser. The pointer says what came of it. It counts at once, also while you paint |
+| Ctrl + wheel | **Density, heat or strength**. Of what the tool adds, or how hard it pushes. With atoms it is the heat of what you add, with springs their stiffness, or their spacing as long as the world is empty: upwards makes them denser. The pointer says what came of it. It counts at once, also while you paint |
 | Shift + wheel | **Size**. That of the brush or of the picture, or the mass of a pin |
 | Ctrl + left drag, Up/Down | **Smooth zoom**. The drag about where it began, the keys about the pointer |
 | Ctrl + right drag | **Size, or mass of a pin**. The size is that of the brush, or of the picture |
@@ -64,7 +64,7 @@ not over a sphere. In space it is 1/r².
 | 5 | **Attract**. Pulls everything under the brush towards its middle |
 | 6 | **Repel**. Blows everything under the brush away |
 | 7 | **Swirl**. Turns everything under the brush into a whirl, to the left or to the right |
-| 8 | **Grab**. Hold: what is in the circle stops and moves with your hand, while it still pulls on everything else. Let go, and it goes on as it did before, or from rest. Sweep: what is under the brush moves along and keeps that speed. Calm: it comes to rest |
+| 8 | **Grab**. Hold: what is in the circle stops and moves with your hand, while it still pulls on everything else. Let go, and it goes on as it did before, from rest, or with the speed of your hand. Sweep: what is under the brush moves along and keeps that speed. Calm: it comes to rest |
 | 9 | **Throw**. Drag and let go: what the brush adds flies off that way, the faster the longer the drag. Or hold to pour a stream |
 | 0 | **Pin**. Click: a heavy mass that pulls and never moves, up to 16 of them. A click on one removes it, and so does the eraser |
 | Space | **Pause**. Stop the time, or let it go on. You can paint and erase meanwhile |
@@ -74,8 +74,9 @@ not over a sphere. In space it is 1/r².
 | Ctrl+Z, U | **Undo**. Back to before the last edit: painting, erasing, a picture, another force or scene, clear, restart. A changed setting comes back, too, and then nothing else moves |
 | Ctrl+Y, Ctrl+Shift+Z, Y | **Redo**. Bring back what was undone |
 | C | **Clear**. Remove all particles |
-| T | **Restart**. The scene again as it began. The force and all settings stay |
-| W | **Reflecting walls**. A box that throws particles back. Without it, what leaves the world is gone |
+| T | **Restart**. The scene again as it began, also one that you laid into an empty world yourself: the same throw once more. The force and all settings stay |
+| B | **Keep as start**. T comes back to this moment, in any scene |
+| W | **Reflecting walls**. A box that throws particles back. It flashes, and the view goes to it if it is not all on the screen. Without it, what leaves the world is gone |
 | Ctrl+N | **Scenes**. The gallery: twelve scenes, each with its force and colours, and with how many particles they begin |
 | Ctrl+S | **Save**. The scene with its force, its settings and the view, to the file that it is from. A scene that has none yet asks for a name |
 | Ctrl+Shift+S | **Save as...**. The same, to another file |
@@ -84,11 +85,11 @@ not over a sphere. In space it is 1/r².
 | Shift+F12 | **Picture with the panels**. The same with everything that the window shows |
 | P | **Potential**. The potential of the field as a landscape with contour lines (particle mesh only, and not with springs) |
 | F | **Force arrows**. Where the particles are being pulled, and how hard (particle mesh only, and not with springs) |
-| V | **Next colour mode**. What the colours stand for: density, speed, direction, spread of the velocities, charge. Automatic: the charge if there is one, the speed with springs and with the exact solver, else the density |
+| V | **Next colour mode**. What the colours stand for: density, speed, direction, spread of the velocities, charge, and with springs a colour for every blob. Automatic: the charge if there is one, the speed with atoms, springs and with the exact solver, else the density |
 | E | **Automatic exposure**. The densest places are just below white, and the colours of the potential cover what is on the screen. Off: both stay as they are |
 | Left | **Previous colours**. Another palette |
 | Right | **Next colours**. Another palette |
-| G | **Fit**. Show all particles, as large as they can be |
+| G | **Fit**. Show all particles, as large as they can be. With walls the box comes first; once more shows the particles alone |
 | R | **Reset view**. The view of the start: all of the scene, beside the panels |
 | M | **Show the panels**, or hide them for a view of the scene alone |
 | F1, H, ? | **Keys and mouse**. A list like this one |
@@ -129,7 +130,8 @@ What the brush paints depends on the force:
 - **Coulomb:** positive charges, which push each other apart. The bar of the tool switches to negative or
   mixed ones.
 - **Lennard-Jones:** a piece of crystal, about 40 particles with the default brush, wherever there is room. A held brush
-  fills every place once.
+  fills every place once. **Temperature** keeps the atoms as warm as you set it: from about 0.4 on they melt, from 1 on they boil.
+  Off, where it begins, they keep their energy.
 - **Springs:** a blob of joined particles at rest, see below.
 
 **Gas** pushes back when it is compressed. Its sound speed is relative to how fast things move in the scene, so the usual
@@ -156,8 +158,8 @@ Grab (key 8) has three ways, which the bar of the tool shows:
 - **Hold** takes the particles that are in the circle when you press, and nobody who comes there later. They stand still and move
   with your hand, also while the time is paused; with springs they follow only when it goes on. Nothing acts on them meanwhile, but
   they still pull on the others. Atoms follow slowly, or they would jump into others. Of a blob of springs you can take a part: pull
-  slowly and the rest comes along, pull quickly and the part tears off. **After release** says how they go on: with the speed that they had (Goes on), or from
-  rest (At rest).
+  slowly and the rest comes along, pull quickly and the part tears off. **After release** says how they go on: with the speed that they had (Goes on),
+  from rest (At rest), or with the speed of your hand (Thrown): swing a blob at another one and let go.
 - **Sweep** drags along what is under the brush, and it keeps that speed.
 - **Calm** brings it to rest.
 
