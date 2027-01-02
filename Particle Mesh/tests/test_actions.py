@@ -29,8 +29,8 @@ SCENARIOS = {args: Beside(HARNESS, *args, "--quick", "--particles", "200000", ti
 BESIDE = SCENARIOS.values() if DEVICE.type == "cuda" else ()
 # How many frames each of them took when it was last counted, and how many more it may take. That is the work they do, whatever
 # else the computer has to do: whoever adds actions counts again (the test prints them) and sees what they cost
-FRAMES = {SCENES: 3720, WALK: 742, SMALL: 282, NBODY_TABLES: 5049, TABLES: 3121, GRID: 3053, LAPTOP_WALK: 2214, NBODY_WALK: 2922,
-          NBODY_GRID: 2900}
+FRAMES = {SCENES: 3700, WALK: 748, SMALL: 267, NBODY_TABLES: 5062, TABLES: 3133, GRID: 3083, LAPTOP_WALK: 2200, NBODY_WALK: 2878,
+          NBODY_GRID: 2925}
 MORE = 1.1
 MOST_SECONDS = 300.0            # for all of them on the desktop, beside other work, too: then something hangs
 

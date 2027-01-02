@@ -224,7 +224,8 @@ def test_the_old_mesh_goes_before_the_new_one_comes(make_machine_engine, monkeyp
     eng = make_machine_engine(20000, sort_interval=1)
     eng.step(1e-3)                                          # allocates the spare arrays
     arrays = 2 * sum(t.nbytes for t in (eng.pos, eng.vel, eng.masses)) + before
-    start = peak_above_particles(eng.precompute_kernel)     # the solver and its kernel at multiplier 1
+    # The solver and its kernel at multiplier 1, made anew: precompute_kernel() would keep the one that is there
+    start = peak_above_particles(lambda: eng.solver.update_kernel(eng.law.potential, eng.law.params))
     eng.step(1e-3)
 
     between = []
