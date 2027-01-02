@@ -215,17 +215,20 @@ def expect(true, message):
 
 def _all_leave(inside):
     """N-body deletes who is off the mesh without a wait, so a few steps late. In a scene that blows up somebody is outside
-    all the time, so this follows those of one step: none of them may still be there after LEAVE_WITHIN steps."""
+    all the time, so this follows those of one step: none of them may be outside all of the next LEAVE_WITHIN steps. One that
+    comes back before it is deleted may stay, and leave once more."""
     global LEAVING
     if LEAVING is None or LEAVING[0] is not ENG.particles:
         slots = (~inside).nonzero().flatten()
         LEAVING = (ENG.particles, ENG.particles.track(slots), ENG.step_count) if len(slots) else None
         return True
     _, tracked, since = LEAVING
+    slots = tracked.index
+    tracked.index = torch.where((slots >= 0) & ~inside[slots.clamp(min=0)], slots, -1)
     if ENG.step_count < since + LEAVE_WITHIN:
         return True
     LEAVING = None
-    return bool(inside[tracked.index[tracked.index >= 0]].all())        # one that came back may stay
+    return not bool((tracked.index >= 0).any())
 
 
 def _beyond(rect, window):
