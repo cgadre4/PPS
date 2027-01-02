@@ -13,12 +13,13 @@ from particle_mesh.render.camera import SimulationCamera
 from particle_mesh.render.color_modes import MODES
 from particle_mesh.render.colormap import MOST, to_linear
 from particle_mesh.render.density import DensityPicture, Picture, _enlarged, _means
+from particle_mesh.render.follow import TIME_CONSTANT
 from particle_mesh.render.footprint import point_size
 from particle_mesh.render.mesh_renderer import MeshRenderer
 from particle_mesh.render.palettes import PALETTES, Palettes
 from particle_mesh.ui import commands
 from particle_mesh.view_state import ViewState, ViewWindow
-from support import DEVICE, TEST_SETTINGS, choose_force, make_session
+from support import DEVICE, TEST_SETTINGS, add_disk, choose_force, let_it_arrive, make_session
 from test_tone import unpack
 
 WINDOW = ViewWindow(100.0, 50.0, 0.5, 160, 90)          # 320 x 180 world units
@@ -67,6 +68,74 @@ def test_a_scale_that_may_not_end_too_early():
         picture.draw(Picture(counts.clone(), WINDOW.scale, mode=mode, sums=sums, least=least), COLORS.get(0), ViewState())
         high = picture.scale.legend.high
         assert high == end if end else 10.0 < high < 1e3
+
+
+class Clock:
+    time = 0.0
+
+    def __call__(self):
+        return self.time
+
+
+def faster_than_the_scale(speeds, density, clock, seconds, fps=60):
+    """The share of particles in the window with these speeds that are beyond the end of the scale, after every frame."""
+    store, mode, shares = crowd(), MODES["speed"], []
+    store.vel[:store.num_active] = 0.0
+    store.vel[:store.num_active, 0] = speeds
+    counts, sums = KERNELS.splat_view(store.pos, store.num_active, WINDOW).clone(), KERNELS.splat_sums(store, WINDOW, mode.sums)
+    sums = sums.clone()
+    for _ in range(round(seconds * fps)):
+        clock.time += 1.0 / fps
+        density.draw(Picture(counts.clone(), WINDOW.scale, mode=mode, sums=sums.clone()), COLORS.get(0), ViewState())
+        let_it_arrive()
+        shares.append(float((speeds > 1.05 * density.scale.legend.high).float().mean()))
+    return shares
+
+
+def test_the_scale_of_a_speed_keeps_up_with_a_collision():
+    """It took 1.2 s, and the whole collision had one colour. Afterwards it comes down as slowly as ever."""
+    clock = Clock()
+    density, spread = DensityPicture(clock), 0.5 + torch.rand(20_000, device=DEVICE)
+    faster_than_the_scale(64.0 * spread, density, clock, 0.5)
+    before = density.scale.legend.high
+    assert 64.0 < before < 110.0
+    shares = faster_than_the_scale(850.0 * spread, density, clock, 1.0)
+    assert shares[0] > 0.9 and max(shares[12:]) <= 0.1
+    top = density.scale.legend.high
+    faster_than_the_scale(64.0 * spread, density, clock, 0.3)
+    assert density.scale.legend.high > 0.25 * top
+
+
+@pytest.mark.parametrize("key, quick", [("speed", True), ("spread", True), ("charge", False), ("direction", False)])
+def test_which_scales_go_up_quickly(key, quick):
+    density = DensityPicture()
+    density._hue_scale(MODES[key], COLORS.get(0))
+    follower = density._hue.end
+    assert (follower._rise < 0.1) == quick and follower._time_constant == TIME_CONSTANT
+    assert density.exposure._level._rise == TIME_CONSTANT
+
+
+def test_atoms_at_rest_do_not_show_their_noise(make_engine):
+    """The scale goes up quickly and comes down slowly: it must not swing with the last trembling of a crystal. One
+    that has just been laid is not at rest: it shakes for a while."""
+    engine, clock = make_engine(0, "nbody"), Clock()
+    engine.set_potential("lennard_jones")
+    add_disk(engine, engine.universe_w / 2, engine.universe_h / 2, 400.0)
+    engine.friction = 3.0
+    for _ in range(600):
+        engine.step(1.0 / 120.0)
+    engine.friction = 0.0
+    session, view = make_session(engine), ViewState(color_by="speed")
+    renderer, ends = MeshRenderer(engine.kernels, TEST_SETTINGS), []
+    renderer._density = DensityPicture(clock)
+    for _ in range(240):
+        engine.step(1.0 / 120.0)
+        clock.time += 1.0 / 60.0
+        renderer._image(engine, session.camera, COLORS.get(0), view)
+        let_it_arrive()
+        ends.append(renderer.legend.high)
+    ends = ends[60:]
+    assert max(ends) < 1.15 * min(ends), (min(ends), max(ends))
 
 
 # ---- the sums

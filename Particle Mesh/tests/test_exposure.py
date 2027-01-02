@@ -8,7 +8,7 @@ from particle_mesh.physics.snapshots import restore, snapshot
 from particle_mesh.render import tone
 from particle_mesh.render.density import DensityPicture, Picture, scatter
 from particle_mesh.render.exposure import MIN_CHANGE, AutoExposure, Measured, _bright
-from particle_mesh.render.follow import EVERY
+from particle_mesh.render.follow import EVERY, Follower
 from particle_mesh.render.palettes import Palettes
 from particle_mesh.view_state import ViewState, ViewWindow
 from support import DEVICE, VIEW, add_disk
@@ -72,6 +72,24 @@ def test_it_follows_smoothly(clock):
     assert tops[-1] == pytest.approx(200.0, rel=0.1)
     # The further it is off, the faster it goes: 7 octaves in less than two seconds
     assert run(exposure, clock, picture(200 * 128), 110)[-1] == pytest.approx(200.0 * 128, rel=0.25)
+
+
+def test_up_may_be_quicker_than_down(clock):
+    """Follower's `rise`. Down it is the same with and without."""
+    usual, quick = Follower(clock), Follower(clock, rise=0.03)
+
+    def go(goal, frames):
+        for _ in range(frames):
+            clock.time += FRAME
+            for follower in usual, quick:
+                follower.follow(lambda: (torch.tensor([goal]), lambda values: values), wait=True)
+        return usual.values[0], quick.values[0]
+    assert go(4.0, 10) == (4.0, 4.0)
+    slow, fast = go(8.0, 12)
+    assert slow < 6.0 and fast == pytest.approx(8.0, abs=0.05)
+    usual.values = quick.values = (8.0,)
+    down = go(4.0, 30)
+    assert down[0] == down[1] and 4.0 < down[0] < 7.5
 
 
 def test_a_jump_takes_the_next_measurement(clock):
