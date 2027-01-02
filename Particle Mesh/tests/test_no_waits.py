@@ -422,15 +422,15 @@ class Scene:
         self.eng.tool_force = FORCE_TOOLS["stir"].make(*self.centre, 300.0, (100.0, 0.0), 1.0, speed)
         self.step()
 
-    def hold(self, ways=(False, True)):
-        """The press, three frames of carrying and the release, first as they were and then at rest."""
+    def hold(self, ways=(False, True, None)):
+        """The press, three frames of carrying and the release, first as they were, then at rest, and then thrown (None)."""
         hand = self.eng.hand
         for at_rest in ways:
             hand.take(self.eng, *self.centre, 300.0)
             for i in range(3):
                 hand.carry(self.eng, self.centre[0] + 20.0 * (i + 1), self.centre[1])
                 self.step()
-            hand.let_go(self.eng, at_rest=at_rest)
+            hand.let_go(self.eng, at_rest=bool(at_rest), velocity=(50.0, 0.0) if at_rest is None else None)
             self.step()
         self.draw()
 

@@ -138,7 +138,7 @@ HELD = 2.0 ** 40
 NO_SPEED = 1e35                 # infinity and NaN are not held but parked
 PACK = 2.0 ** 64
 LEAST = 2.0 ** -20              # of the vx of one that is held: zero could not be told from one that is free
-TAKE, CARRY, LET_GO = range(3)          # what ParticleKernels.hold does
+TAKE, CARRY, LET_GO, FLY = range(4)     # what ParticleKernels.hold does
 
 
 def held(vel: torch.Tensor, held_from: float) -> torch.Tensor:
@@ -243,7 +243,8 @@ class ParticleKernels(Protocol):
 
     def hold(self, particles: Particles, what: int, x: float, y: float, radius: float = 0.0) -> None:
         """TAKE: hold those within radius of (x, y) from now on. CARRY: move those that are held by (x, y). LET_GO: all of them,
-        with x times the speed that they had. The caller keeps held_from, and says so if a Taichi kernel has moved somebody."""
+        with x times the speed that they had. FLY: all of them, with the velocity (x, y). The caller keeps held_from, and says so
+        if a Taichi kernel has moved somebody."""
 
     def release_buffers(self) -> None:
         """Free the scratch memory that is as large as the mesh, because the mesh is about to change."""

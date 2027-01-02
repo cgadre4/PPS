@@ -41,14 +41,15 @@ _WORDS = (
                                "drag": ("Sweep", "What is under the brush moves with your hand, and keeps that speed"),
                                "calm": ("Calm", "What is under the brush comes to rest")}),
     ("let_go", "After release", "Tools", {"on": ("Goes on", "What you held goes on with the speed that it had before"),
-                                          "rest": ("At rest", "What you held goes on from rest")}),
+                                          "rest": ("At rest", "What you held goes on from rest"),
+                                          "fly": ("Thrown", "What you held flies on with the speed of your hand")}),
 )
 # When such a choice means something, and what is said otherwise. It always does for those that are not here
 _WORD_NEEDS = {
     "throw.stream": (lambda session: not session.engine.potential.lattice,
                      lambda session: "Springs are thrown one blob at a time" if session.engine.potential.near else
                      "These atoms keep their distance and cannot be poured"),
-    **dict.fromkeys(("let_go.on", "let_go.rest"),
+    **dict.fromkeys(("let_go.on", "let_go.rest", "let_go.fly"),
                     (lambda session: session.controls.grab == "hold", "Only for a hand that holds"))}
 
 

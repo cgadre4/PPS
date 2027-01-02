@@ -3,13 +3,14 @@ What the tools of ui.tools do from the press of a button to its release. ui.canv
 button.
 """
 import math
+from collections import deque
 from typing import NamedTuple, Protocol
 
 import numpy as np
 
 from particle_mesh.kernels.interface import NO_FORCE
 from particle_mesh.physics.emitters import Stream, Throw
-from particle_mesh.physics.force_tools import FORCE_TOOLS
+from particle_mesh.physics.force_tools import FASTEST_DRAG, FORCE_TOOLS
 from particle_mesh.physics.outcome import OUTSIDE, OUTSIDE_THE_BOX, Outcome, full
 from particle_mesh.physics.strokes import Stroke, pour
 from particle_mesh.render.pins import mark_radius
@@ -19,6 +20,7 @@ from particle_mesh.ui.session import Session
 
 SHORTEST_THROW = 4 / 1080       # of the window's height: a shorter drag has no direction
 STREAM_SPREAD = 0.15            # radians between the outer edges of what a nozzle pours
+RECENT = 0.1                    # seconds of the clock before a release: what is thrown has the speed of the hand in them
 
 
 class Spot(NamedTuple):
@@ -207,6 +209,8 @@ class HoldUse:
 
     def __init__(self, session: Session):
         self._session = session
+        # Of the last frames: how long each took, how much time its step simulates, and where the hand is in it
+        self._path: deque[tuple[float, float, tuple[float, float]]] = deque()
 
     @property
     def circle(self) -> Spot | None:
@@ -219,21 +223,48 @@ class HoldUse:
         if engine.num_active and _reaches(session, spot):
             session.record("hold")
             engine.hand.take(engine, *spot)
+            self._path.append((0.0, 0.0, engine.hand.at))
 
     def move(self, spot: Spot | None, seconds: float) -> None:
         session, engine = self._session, self._session.engine
         if engine.hand.holds(engine):
             if spot is not None:
                 engine.hand.carry(engine, spot.x, spot.y, steps=session.playback.steps_now)
+            self._remember(seconds)
             session.conservation.edited()
+
+    def _remember(self, seconds):
+        """The first entry of the path is only a place: the way from there is what the others took."""
+        session, path = self._session, self._path
+        if not session.playback.steps_now:
+            path.clear()
+        path.append((seconds, session.step_dt, session.engine.hand.at))
+        while len(path) > 2 and sum(entry[0] for entry in path) - path[0][0] - path[1][0] >= RECENT:
+            path.popleft()
+
+    def _velocity(self):
+        """That of the hand in the time of the simulation, as far as ForceUse could bring somebody to it. 0 if no time goes by."""
+        session, engine, (first, *others) = self._session, self._session.engine, self._path
+        if not others or not session.playback.steps_now:
+            return 0.0, 0.0
+        time = sum(dt for _, dt, _ in others)
+        x, y = ((now - before) / time for now, before in zip(others[-1][2], first[2], strict=True))
+        most = FASTEST_DRAG * engine.potential.speed_scale(engine.force_params, engine.live_count)
+        part = min(1.0, most / max(math.hypot(x, y), 1e-9))
+        return part * x, part * y
 
     def end(self) -> None:
+        self._let_go(throws=self._session.controls.let_go == "fly")
+
+    def cancel(self) -> None:
+        """Nobody has opened the hand, so nothing flies off."""
+        self._let_go(throws=False)
+
+    def _let_go(self, throws):
         session, engine = self._session, self._session.engine
         if engine.hand.holds(engine):
-            engine.hand.let_go(engine, at_rest=session.controls.let_go == "rest")
+            engine.hand.let_go(engine, session.controls.let_go == "rest", self._velocity() if throws else None)
             session.conservation.edited()
-
-    cancel = end
 
 
 class ThrowUse:

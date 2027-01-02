@@ -27,6 +27,7 @@ from particle_mesh.kernels.interface import (
     HELD,
     LATTICE_MARGIN,
     LEAST,
+    LET_GO,
     NO_FORCE,
     PACK,
     ROW_HEIGHT,
@@ -170,8 +171,11 @@ def hold(pos: torch.Tensor, vel: torch.Tensor, what: int, x: float, y: float, ra
     if what == CARRY:
         for axis, way in enumerate((x, y)):         # as numbers: a small tensor would have to be uploaded
             pos[:, axis].add_(those, alpha=way)
-    else:
+    elif what == LET_GO:
         vel.copy_(torch.where(those[:, None], vel / PACK * x, vel))
+    else:
+        for axis, speed in enumerate((x, y)):
+            vel[:, axis].masked_fill_(those, speed)
 
 
 def splat_view(pos: torch.Tensor, num_active: int, cam_x: float, cam_y: float, scale: float, view_w: int,

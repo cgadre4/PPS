@@ -129,7 +129,7 @@ TOOLS: Mapping[str, Tool] = MappingProxyType({tool.key: tool for tool in (
     _pusher("stir", "Swirl", "7", lambda session: ForceUse(session, "stir", 1.0 if session.controls.whirl == "left" else -1.0),
             lambda session: session.controls.whirl, choices=(("whirl.left", "whirl.right"),)),
     _pusher("drag", "Grab", "8", _grab, lambda session: "",
-            choices=(("grab.hold", "grab.drag", "grab.calm"), ("let_go.on", "let_go.rest")), ring="hold",
+            choices=(("grab.hold", "grab.drag", "grab.calm"), ("let_go.on", "let_go.rest", "let_go.fly")), ring="hold",
             help="Hold what is in the circle and carry it along, sweep it with your hand, or calm it down",
             note=_grab_note),
     Tool("throw", "Throw", "Drag and let go: a disk or another shape flies off that way, the faster the longer the drag. Or hold "

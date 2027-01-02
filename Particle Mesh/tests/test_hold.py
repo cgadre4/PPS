@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from particle_mesh import kernels as K
-from particle_mesh.kernels.interface import CARRY, HELD, LET_GO, NO_SPEED, PACK, PARKED, SUMS, TAKE, Push, Walls, held
+from particle_mesh.kernels.interface import CARRY, FLY, HELD, LET_GO, NO_SPEED, PACK, PARKED, SUMS, TAKE, Push, Walls, held
 from particle_mesh.physics import step_guard
 from particle_mesh.physics.measurement import measure, with_torch
 from particle_mesh.physics.orbits import turn_with
@@ -117,6 +117,21 @@ def test_carried_through_a_sort_and_let_go(keep, backend):
     assert 1500 < int(by_hand.sum()) < int(taken.sum()) and (now - begun[there] - way).abs().max() < 1e-4
     old = vel.to(DEVICE)[there]
     assert (speeds - torch.where(by_hand[:, None], old * keep, old)).abs().max() < 2e-6
+
+
+@pytest.mark.parametrize("backend", ["auto", "torch"])
+def test_thrown_ones_all_have_the_same_velocity(backend):
+    """And only they, whatever speed they had."""
+    pos, vel, mass, _, _ = _state()
+    store = _store(K.make_backend(DEVICE, backend), DEVICE, pos, vel, mass, sort=False)
+    before, place = store.vel[:N].clone(), store.pos[:N].clone()
+    _take(store)
+    taken = held(store.vel[:N], HELD)
+    store.kernels.hold(store, FLY, -70.0, 0.0)
+    store.held_from = math.inf
+    assert 1500 < int(taken.sum()) < N and torch.equal(store.pos[:N], place)
+    assert torch.equal(store.vel[:N][~taken], before[~taken])
+    assert torch.equal(store.vel[:N][taken], torch.tensor([-70.0, 0.0], device=DEVICE).expand(int(taken.sum()), 2))
 
 
 @BOTH
