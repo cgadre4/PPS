@@ -275,10 +275,11 @@ def _choices():
         mode = color_modes.MODES.get(key)
         yield Command(f"color.{key}", f"Show: {mode.label.lower() if mode else 'automatic'}", "View",
                       mode.help if mode else
-                      "Charges where there are any, the speed with springs or exact forces, else the density",
+                      "Charges where there are any, the speed with atoms, springs or exact forces, else the density",
                       run=lambda s, key=key: s.sight.color_by(key),       # which also leads back from the potential
                       active=lambda s, key=key: s.view.color_by == key and not s.view.show_potential,
-                      enabled=lambda s, key=key: _color_mode_of(s, key), refusal=CHARGES_ONLY,
+                      enabled=lambda s, key=key: _color_mode_of(s, key),
+                      refusal="Only with springs" if mode and mode.only_near else CHARGES_ONLY,
                       short=mode.label if mode else "Automatic")
     for key, potential in registry.POTENTIALS.items():
         yield Command(f"potential.{key}", f"Force: {potential.label}", "Force", potential.help,

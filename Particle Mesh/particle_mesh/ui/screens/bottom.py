@@ -274,7 +274,9 @@ def bare_legend_card(parts: Parts, places: Places, shown: ShownLegend) -> Panel:
 
 def legend_ticks(legend: Legend, all_of_them: bool = True) -> list[tuple[float, str]]:
     """What is written under the colours: numbers at both ends and halfway along them, or the names of directions. Not
-    all_of_them: those that a short legend has room for."""
+    all_of_them: those that a short legend has room for. The hues of the blobs are in no order."""
+    if legend.scale == "bodies":
+        return [(0.5, "one for each")]
     if legend.scale == "directions":
         names = [(0.0, "right"), (0.25, "up"), (0.5, "left"), (0.75, "down"), (1.0, "right")]
         return names if all_of_them else names[::2]

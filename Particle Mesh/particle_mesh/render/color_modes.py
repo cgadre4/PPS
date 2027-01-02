@@ -77,7 +77,8 @@ class ColorMode:
     # For the legend: what the ends of the scale are, given its upper end, in which unit, and the row at 0 to 1 between them
     ends: Callable[[float], tuple[float, float]] = lambda top: (0.0, top)
     unit: str = ""
-    scale: str = "linear"       # what is halfway along it, and how it is labelled: render.legend.Legend.scale
+    # What is halfway along it, and how it is labelled: render.legend.Legend.scale. Or "bodies": any hue, and no numbers
+    scale: str = "linear"
     bar: Callable[[torch.Tensor], torch.Tensor] = lambda at: at * (HUES - 1)
     unknown: int = HUES // 2    # the row of cells whose particles were all left out
     emphasis: float = 0.0       # how much brighter the last row is than the first, relative to it
@@ -86,6 +87,7 @@ class ColorMode:
     wider: int = 0              # by how many of those cells further each way, where the mean is near 0: what is left is chance
     share: float = 0.98         # the scale ends where the amount of this share of the lit cells does
     uses_charge: bool = False   # only for potentials that do
+    only_near: bool = False     # only for those that act between neighbours: no others have bodies
     even: bool = True           # rows beside each other are alike, so fewer of them do: few_shades
     fixed: str = ""             # what its colours stand for, if they are the same with every palette
 
@@ -183,19 +185,22 @@ MODES: Mapping[str, ColorMode] = _table(
               amount=lambda means: means[0].abs(), row=lambda means, top: (means[0] / top + 1.0).mul_((HUES - 1) / 2.0),
               hues=_constant(_signed(SIGNED_HUES.ramp)), ends=lambda top: (-top, top), unit="per particle",
               near=6, wider=3, share=0.95, uses_charge=True, fixed=SIGNS),
+    ColorMode("body", "Blob", "Every blob has a colour of its own, and its pieces keep it. Grey: as many of several", "body",
+              row=lambda means, top: _flow_row(means, 1.0), hues=_flow_hues, ends=lambda top: (0.0, 1.0), scale="bodies",
+              bar=_flow_bar, unknown=0, even=False, only_near=True, fixed="every blob has its own"),
 )
 
 
 def in_use(choice: str, potential: Potential, has_field: bool) -> ColorMode:
     """
     The mode that a choice (ViewState.color_by) stands for. AUTO: the charge where there are charges, otherwise the density
-    with the mesh solver (has_field) and the speed with the exact one, whose few particles would all look the same. So does
-    a mode that this potential has not.
+    with the mesh solver (has_field) and the speed with the exact one, whose few particles would all look the same. So would
+    atoms, which keep their distance (Potential.lattice). A mode that this potential has not stands for the same.
     """
     mode = MODES.get(choice)
-    if mode is not None and (potential.uses_charge or not mode.uses_charge):
+    if mode is not None and (potential.uses_charge or not mode.uses_charge) and (potential.near or not mode.only_near):
         return mode
-    return MODES["charge" if potential.uses_charge else "density" if has_field else "speed"]
+    return MODES["charge" if potential.uses_charge else "density" if has_field and not potential.lattice else "speed"]
 
 
 def stride(count: int) -> int:

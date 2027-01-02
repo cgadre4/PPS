@@ -34,7 +34,13 @@ SUMS: Mapping[str, int] = MappingProxyType({
     "velocity": 3,      # x, y
     "spread": 4,        # x, y, v^2
     "charge": 2,        # the mass
+    "body": 3,          # x, y of a point on the unit circle, in the direction of the body's hue. (0, 0) for who is in none
 })
+
+# The hue of body b (ParticleStore.ties[p, 0] >> 1) is the part ((b & BODIES) * GOLDEN & 0xFFFF) / 65536 of a turn: every next
+# one goes on by the golden ratio, so those that are made one after the other never look alike. In whole numbers, which both
+# backends round in the same way, and below 2^31
+BODIES, GOLDEN = 0x7FFF, 40503
 
 # 1 / the largest value of s (1 - s^2)^2: with it, `pull` and `turn` are the largest acceleration under a tool
 PEAK = 25.0 * math.sqrt(5.0) / 16.0
@@ -247,7 +253,7 @@ class ParticleKernels(Protocol):
 
     def splat_sums(self, particles: Particles, window: ViewWindow, what: str, stride: int = 1) -> torch.Tensor:
         """float32 sums over the particles of each render cell, (SUMS[what], window.width, window.height). Only every
-        stride-th particle is looked at. Who is held stands still."""
+        stride-th particle is looked at. Who is held stands still. "body": without ties nobody is in one."""
 
     def sort_keys(self, pos: torch.Tensor, n: int, tile_size: float, tiles_x: int, tiles_y: int) -> torch.Tensor:
         """int16 sort keys, ascending with the row-major index of the particle's tile, for at most 65536 tiles of side
