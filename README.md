@@ -50,7 +50,7 @@ not over a sphere. In space it is 1/r².
 | Right button | **Erase**. All particles under the brush, whatever the tool is |
 | Middle drag, Space + left drag | **Pan** |
 | Wheel | **Zoom to the pointer**. Out until the whole world is in view |
-| Ctrl + wheel | **Density, heat or strength**. Of what the tool adds, or how hard it pushes. With atoms it is the heat of what you add, with springs their stiffness, or their spacing as long as the world is empty: upwards makes them denser. The pointer says what came of it. It counts at once, also while you paint |
+| Ctrl + wheel | **Density, heat or strength**. Of what the tool adds, or how hard it pushes. Paint and Throw change the heat of what they add with atoms. With springs they change the stiffness, or the spacing as long as the world is empty: upwards is denser. The pointer says what came of it. It counts at once, also while you paint |
 | Shift + wheel | **Size**. That of the brush or of the picture, or the mass of a pin |
 | Ctrl + left drag, Up/Down | **Smooth zoom**. The drag about where it began, the keys about the pointer |
 | Ctrl + right drag | **Size, or mass of a pin**. The size is that of the brush, or of the picture |
@@ -74,9 +74,9 @@ not over a sphere. In space it is 1/r².
 | Ctrl+Z, U | **Undo**. Back to before the last edit: painting, erasing, a picture, another force or scene, clear, restart. A changed setting comes back, too, and then nothing else moves |
 | Ctrl+Y, Ctrl+Shift+Z, Y | **Redo**. Bring back what was undone |
 | C | **Clear**. Remove all particles |
-| T | **Restart**. The scene again as it began, also one that you laid into an empty world yourself: the same throw once more. The force and all settings stay |
+| T | **Restart**. The scene again as it began, with the settings as they are now. Also one that you laid into an empty world yourself, see below |
 | B | **Keep as start**. T comes back to this moment, in any scene |
-| W | **Reflecting walls**. A box that throws particles back. It flashes, and the view goes to it if it is not all on the screen. Without it, what leaves the world is gone |
+| W | **Reflecting walls**. A box that throws particles back. It lights up for a moment, and the view goes to it if it is not all in sight. Without it, what leaves the world is gone |
 | Ctrl+N | **Scenes**. The gallery: twelve scenes, each with its force and colours, and with how many particles they begin |
 | Ctrl+S | **Save**. The scene with its force, its settings and the view, to the file that it is from. A scene that has none yet asks for a name |
 | Ctrl+Shift+S | **Save as...**. The same, to another file |
@@ -85,11 +85,11 @@ not over a sphere. In space it is 1/r².
 | Shift+F12 | **Picture with the panels**. The same with everything that the window shows |
 | P | **Potential**. The potential of the field as a landscape with contour lines (particle mesh only, and not with springs) |
 | F | **Force arrows**. Where the particles are being pulled, and how hard (particle mesh only, and not with springs) |
-| V | **Next colour mode**. What the colours stand for: density, speed, direction, spread of the velocities, charge, and with springs a colour for every blob. Automatic: the charge if there is one, the speed with atoms, springs and with the exact solver, else the density |
+| V | **Next colour mode**. What the colours stand for: density, speed, direction, spread of the velocities, charge, and with springs a colour for every blob. Automatic: the charge if there is one, the speed with atoms, with springs and with the exact solver, else the density |
 | E | **Automatic exposure**. The densest places are just below white, and the colours of the potential cover what is on the screen. Off: both stay as they are |
 | Left | **Previous colours**. Another palette |
 | Right | **Next colours**. Another palette |
-| G | **Fit**. Show all particles, as large as they can be. With walls the box comes first; once more shows the particles alone |
+| G | **Fit**. Show all particles, as large as they can be. With walls, all of the box; pressed again, only the particles |
 | R | **Reset view**. The view of the start: all of the scene, beside the panels |
 | M | **Show the panels**, or hide them for a view of the scene alone |
 | F1, H, ? | **Keys and mouse**. A list like this one |
@@ -138,6 +138,17 @@ What the brush paints depends on the force:
 0.25 does something visible with a hundred thousand particles and with a hundred million. A sound that is too fast for the time step is
 slowed down, and a line under it says so.
 
+### Your own scene
+
+What you lay into an empty world is a scene of your own, and the button at the top left says "Your scene". It starts right
+after the last thing that you added, with a blob that you threw already in flight. So you can see the same throw again: press T,
+change a setting, press T. The settings stay as they are now. Only the force, the spacing, the atom size and the pinned masses are
+those of the start again.
+
+B makes any other moment the start, also in a scene from the gallery. There is one start at a time. It may take a quarter of the
+memory for undo, which is about 60 million particles on the desktop. A saved file does not hold it: after you have opened one, press B if T is to
+come back to that.
+
 ### Walls
 
 W, or the section Boundary, puts a square box in the middle of the world. What reaches a wall is thrown back. That suits atoms, which
@@ -147,6 +158,9 @@ melt and fill their box instead of flying away: the scene Melting block begins w
   finer line shows where they are going. They go out at once. At the upper end the box is the whole world. Springs are pressed
   together to half of their area at most: if the box cannot get as small as you have set, a line under the slider says so.
 - **Bounce:** with 1 a particle keeps its speed, with 0 it stays at the wall.
+
+Walls that you have put up stay if you load a scene with the same force as now. Any other scene takes them away, unless it has
+walls of its own.
 
 Only the particles meet the walls. Forces reach through them, and a pinned mass may stand outside. Nothing ever comes back in at the
 opposite side.
@@ -174,6 +188,8 @@ To make two blobs collide:
    keep what flies off.
 2. Paint (key 1). A click lays a blob as large as the brush. Hold and drag for a longer one: it stands still until you let go.
 3. Throw (key 9). Press beside the first blob, drag towards it and let go. The longer the drag, the faster the second one flies.
+4. Press T for the same collision again, with another stickiness for example. Blob, among the choices of Colour by in the section
+   Appearance, gives every blob a colour of its own, which its pieces keep.
 
 With the usual settings, blobs stuck together after a drag over a third of the brush's radius. A drag over one radius made one lump
 of two hexagonal blobs, and one over three radii broke them into pieces. The scene Spring blobs begins with such a collision.
@@ -231,6 +247,9 @@ without a visible window, so the real ones may differ. 8.3 ms are 120 frames per
 | x2 | x2 | 4.6 | 8.1 |
 | x4 | x1 | 5.0 | 7.1 |
 
+Matter under gravity clumps, and that takes longer: with 100 million particles at x1 a step of the simulation takes about 1.8 times
+as long after 1,000 steps as at the start.
+
 ### Settings
 
 `Particle Mesh/config.json` is read at start-up. If something in it is wrong, the app stops with a message that lists
@@ -251,7 +270,7 @@ every problem. `profiles` holds what differs per machine: `cuda` for NVIDIA card
 | `simulation.START_SCENE` | what the program begins with: `"two_disks"` (two galaxies that fall past each other), `"rectangle"` (evenly filled), `"spiral"`, `"collapse"`, `"ring"`, `"star_cloud"`, `"charges"`, `"plasma"`, `"crystal"`, `"melt"`, `"springs"` or, only with the particle mesh, `"rain"` |
 | `simulation.SPRINGS_MAX_PARTICLES` | particles at most with springs |
 | `simulation.SOLVER` | what the program starts with: `"pm"` (particle mesh) or `"nbody"` (exact, at most `NBODY_MAX_PARTICLES`; starts with `NBODY_INITIAL_PARTICLES`) |
-| `simulation.UNDO_MEMORY_MB` | GPU memory that undo may use; 100 million particles need 1700 per level. `0`: no undo |
+| `simulation.UNDO_MEMORY_MB` | GPU memory that undo may use; 100 million particles need 1700 per level. `0`: no undo, and no start of your own scene |
 | `simulation.PHYSICS_CELL_MULTIPLIER`, `RENDER_CELL_MULTIPLIER` | the resolution at the start, see above |
 | `sliders` | `[lowest, highest, start value]` of every slider. At the lowest value of `dot_size` the program chooses how wide the dot of a particle is: 4.8 pixels in a scene of few, less with more particles, single pixels from about 1.6 million on. Atoms and springs are then drawn larger, by their size or spacing |
 | `nbody_sliders` | other start values with the exact solver: its few particles need stronger forces to move as fast |
