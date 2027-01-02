@@ -2,14 +2,16 @@
 test_strokes.py what the brushes do to the particles."""
 import pytest
 
-from fakes import CTRL, LMB, MMB, PANEL, RMB, SCENE, FakeEngine, FakeHook, H, Hands, ToolNotes, W
+from fakes import CTRL, LMB, MMB, PANEL, RMB, SCENE, FakeClock, FakeEngine, FakeHook, H, Hands, ToolNotes, W
 from particle_mesh.params import PARAMS
+from particle_mesh.physics.registry import POTENTIALS
 from particle_mesh.render.ring import Ring
 from particle_mesh.ui import commands, keymap, tools
+from particle_mesh.ui.adapters import ParamValue
 from particle_mesh.ui.canvas_layer import RING_COLORS
-from particle_mesh.ui.kit.events import KeyPress
+from particle_mesh.ui.kit.events import KeyPress, Wheel
 from particle_mesh.ui.kit.icons import ICONS
-from particle_mesh.ui.tools import ERASER, TOOLS, Tool
+from particle_mesh.ui.tools import ERASER, TOOLS, Tool, amount_of
 from support import make_session
 
 
@@ -97,6 +99,34 @@ def test_a_tool_that_cannot_be_used_says_why(rig, monkeypatch):
     monkeypatch.setattr(commands, "COMMANDS", commands.build())
     commands.run(rig.session, "tool.no")
     assert rig.controls.tool == "paint" and rig.session.notices.current.text == "Tool: no: never works"
+
+
+@pytest.mark.parametrize("tool", ["paint", "throw"])
+@pytest.mark.parametrize("force", POTENTIALS)
+@pytest.mark.parametrize("count", [0, 500], ids=["empty", "full"])
+def test_ctrl_and_the_wheel_change_something_with_every_force(make_engine, force, tool, count):
+    """With atoms and springs it only said why it did nothing. Heat goes down to 0, and up again from there."""
+    engine, hook, clock = make_engine(count), FakeHook(), FakeClock()
+    engine.set_potential(force)
+    session = make_session(engine, clock=clock)
+    session.controls.tool = tool
+    hands, key = Hands(session, hook, clock=clock), amount_of(session, TOOLS[tool])
+    hands.frame((), SCENE)
+    spec = ParamValue(session, key).spec
+
+    def turn(notches):
+        hook.wheel = Wheel(ctrl=notches)
+        hands.frame({CTRL}, SCENE)
+        said = hands.canvas.tag[0]
+        assert said.startswith(f"{spec.label} {spec.text(session.param(key))}")
+        assert ("particle" in said) == (key in TOOLS[tool].params)
+        return session.param(key)
+    assert key == {"lennard_jones": "spawn_velocity", "springs": "stiffness" if count else "spacing"}.get(force, "spawn_density")
+    before = session.param(key)
+    less, more = turn(-1.0), turn(2.0)
+    assert less != before != more and less != more
+    if key == "spawn_velocity":
+        assert before - less == pytest.approx(0.1) and turn(-99.0) == 0.0 and turn(1.0) == pytest.approx(0.1)
 
 
 def test_painting_pauses_over_the_panel(make_engine):

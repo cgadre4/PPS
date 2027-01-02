@@ -1,7 +1,8 @@
 """
 The scene as the lowest layer of the user interface: what the mouse does on it. Zoom is the mouse wheel (towards the cursor),
-Ctrl+left drag, or the up/down arrows; the size of the brush is Shift+wheel or Ctrl+right drag, its density or strength
-Ctrl+wheel; middle drag and Space+left drag pan. The left button uses the chosen tool (ui.tools), the right one always erases.
+Ctrl+left drag, or the up/down arrows; the size of the brush is Shift+wheel or Ctrl+right drag, its density, heat
+or strength Ctrl+wheel; middle drag and Space+left drag pan. The left button uses the chosen tool (ui.tools), the right one always
+erases.
 """
 import enum
 import math
@@ -23,6 +24,7 @@ DRAG_RATE = 5.0
 KEY_ZOOM_RATE = 120.0 * math.log(1.02)
 # Per wheel notch: of the density or the strength, with Ctrl; and of the size, with Shift
 AMOUNT_STEP, SIZE_STEP = 1.3, 1.2
+LINEAR_STEP = 1.0 / 20.0        # of its range, for what can be 0: no factor would lead away from there
 SAID_SECONDS = 0.8              # so long the words at the pointer stay that say what came of it
 # Zoom factor per wheel notch, towards the cursor
 WHEEL_ZOOM_STEP = 1.2
@@ -173,7 +175,7 @@ class CanvasLayer:
             if key == "spacing":                # less of it is denser, by the square
                 step **= -0.5
             if notches:
-                self._said = self._multiply(tool, what, key, step ** notches), state.time + SAID_SECONDS
+                self._said = self._turn(tool, what, key, step, notches), state.time + SAID_SECONDS
         session.sight.move(frame.seconds)
         session.look_for_answers(busy=self._use is not None)            # which may end the drag
 
@@ -183,9 +185,9 @@ class CanvasLayer:
             self._go_on(spot if router.over(self) else None, frame.seconds)
         self._show_brush(tool, gesture, size, router.over(self))
 
-    def _multiply(self, tool, what, key, factor):
-        """Make a setting of a tool so many times as large, which is an edit only if its slider makes one. Returns what there is
-        to say about it. what: how to call it if the tool has none."""
+    def _turn(self, tool, what, key, step, notches):
+        """Make a setting of a tool `step` times as large with every notch, which is an edit only if its slider makes one. Returns
+        what there is to say about it. what: how to call it if the tool has none."""
         if key is None:
             return f"{tool.label} has no {what}"
         value = ParamValue(self.session, key)
@@ -193,13 +195,17 @@ class CanvasLayer:
             return f"{tool.label} has no {value.label.lower()} now"
         if value.idle:
             return value.idle
-        value.set(value.get() * factor)
+        spec = value.spec
+        if spec.low == 0.0 and spec.scale == "linear":
+            value.set(value.get() + notches * LINEAR_STEP * spec.high)
+        else:
+            value.set(value.get() * step ** notches)
         return f"{value.label} {self._words(tool, key)}"
 
     def _words(self, tool, key):
-        """The value of a setting, and how many particles the tool adds with it."""
-        value = ParamValue(self.session, key)
-        return ", ".join([value.text(value.get()), *([tool.adds(self.session)] if tool.adds else [])])
+        """The value of a setting, and how many particles the tool adds with it, if that is one of its own."""
+        value, adds = ParamValue(self.session, key), tool.adds if key in tool.params else None
+        return ", ".join([value.text(value.get()), *([adds(self.session)] if adds else [])])
 
     def _show_brush(self, tool, gesture, size, over_scene):
         """The ring around the pointer, unless it would only be in the way: over the panels, while the view moves, and
