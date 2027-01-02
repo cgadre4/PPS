@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from particle_mesh.geometry import PHYSICS_MULTIPLIERS, RENDER_MULTIPLIERS
+from particle_mesh.number_text import format_number
 from particle_mesh.physics import registry
 from particle_mesh.physics.emitters import SHAPES
 from particle_mesh.physics.scene_table import SCENES, refusal
@@ -177,8 +178,21 @@ def _reset_view(session):
 
 
 def _walls(session):
-    session.edits.change("walls", not session.engine.walls)
-    _say_without_panels(session, "Reflecting walls" if session.engine.walls else "No walls")
+    """That there are some is said and shown in any case: they can be far outside of the picture."""
+    engine, notices = session.engine, session.notices
+    notices.withdraw(_walls_text(session))
+    session.edits.change("walls", not engine.walls)
+    if engine.walls:
+        session.sight.show_box()
+        notices.say(_walls_text(session))
+    else:
+        _say_without_panels(session, "No walls")
+
+
+def _walls_text(session):
+    side = session.engine.box.goal(session.engine)
+    where = " around the whole world" if side >= max(session.engine.particles.size) else f", {format_number(side)} units"
+    return f"Reflecting walls{where}. W removes them"
 
 
 def _no_history(usual):
@@ -379,7 +393,8 @@ def build() -> Mapping[str, Command]:
         Command("palette_previous", "Previous colours", "View", "Another palette", _change_palette(-1), **_PALETTE),
         Command("palette_next", "Next colours", "View", "Another palette", _change_palette(1), **_PALETTE),
         Command("reset_view", "Reset view", "View", "The view of the start: all of the scene", _reset_view),
-        Command("fit", "Fit", "View", "Show all particles, as large as they can be", lambda s: s.sight.fit()),
+        Command("fit", "Fit", "View", "Show all particles, as large as they can be. With walls the whole box, and "
+                "the particles when it is there already", lambda s: s.sight.fit()),
         Command("zoom_in", "Zoom in", "View", "Closer to the middle of the picture",
                 lambda s: s.sight.zoom_by(ZOOM_STEP, EASE_SECONDS)),
         Command("zoom_out", "Zoom out", "View", "Further away", lambda s: s.sight.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),

@@ -12,6 +12,7 @@ from particle_mesh.view_state import ViewWindow
 
 EDGE = ALPHA + (0x5C << 16 | 0x50 << 8 | 0x4A)      # the outline of the mesh: a dark bluish grey
 WALL = ALPHA + (0xD2 << 16 | 0xBE << 8 | 0xAA)      # of the box that throws particles back: a light one
+FLASH = ALPHA + (0xFF << 16 | 0xFA << 8 | 0xF4)     # the same, when it has just been put up: nearly white
 
 
 def cells_within(window: ViewWindow, left: float, bottom: float, right: float, top: float) -> tuple[slice, slice]:
