@@ -24,11 +24,13 @@ def acts(engine: "SimulationEngine") -> bool:
 
 def apply(engine: "SimulationEngine", dt: float) -> None:
     """Warm or cool the particles for a step of dt, after it: the mean of v^2 / 2 goes to temperature * epsilon. Those that are
-    parked or held keep their speed. Waits for nothing."""
+    parked or held keep their speed. What a drag takes in the step is given back as well, or they would stay far too
+    cold. Waits for nothing."""
     particles = engine.particles
     pos, vel = particles.pos[:particles.num_active], particles.vel[:particles.num_active]
     keep = math.exp(-COUPLING * math.sqrt(engine.epsilon) / engine.sigma * dt)
-    chance = math.sqrt((1.0 - keep * keep) * engine.temperature * engine.epsilon)
+    left = keep * math.exp(-engine.friction * dt)       # of a speed, after the step and this
+    chance = math.sqrt((1.0 - left * left) * engine.temperature * engine.epsilon)
     free = pos[:, 0] >= ALIVE_MIN
     if particles.held_from < math.inf:
         free &= ~held(vel, particles.held_from)

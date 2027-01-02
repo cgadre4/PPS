@@ -37,11 +37,13 @@ def test_only_atoms_have_one():
 
 
 @BOTH
-@pytest.mark.parametrize("temperature,stays", [(0.1, True), (1.0, None), (2.0, False)])
-def test_they_get_as_warm_as_asked(make_engine, solver, temperature, stays):
-    """Within 15 seconds from rest. Cold ones stay a crystal; hot ones have left their places by then."""
+@pytest.mark.parametrize("temperature,friction,stays",
+                         [(0.1, 0.0, True), (1.0, 0.0, None), (1.0, 1.0, None), (2.0, 0.0, False)])
+def test_they_get_as_warm_as_asked(make_engine, solver, temperature, friction, stays):
+    """Within 15 seconds from rest, also against a drag. Cold ones stay a crystal; hot ones have left their places by then."""
     engine, n = atoms(make_engine, solver)
     engine.set_param("temperature", temperature)
+    engine.set_param("friction", friction)
     begun, rows = engine.pos[:n].clone(), engine.particles.track(torch.arange(n, device=DEVICE))
     warm = []
     for step in range(1800):
