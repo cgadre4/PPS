@@ -185,7 +185,7 @@ MODES: Mapping[str, ColorMode] = _table(
               amount=lambda means: means[0].abs(), row=lambda means, top: (means[0] / top + 1.0).mul_((HUES - 1) / 2.0),
               hues=_constant(_signed(SIGNED_HUES.ramp)), ends=lambda top: (-top, top), unit="per particle",
               near=6, wider=3, share=0.95, uses_charge=True, fixed=SIGNS),
-    ColorMode("body", "Blob", "Every blob has a colour of its own, and its pieces keep it. Grey: as many of several", "body",
+    ColorMode("body", "Blob", "Every blob has a colour of its own, and its pieces keep it. Grey: several blobs mixed", "body",
               row=lambda means, top: _flow_row(means, 1.0), hues=_flow_hues, ends=lambda top: (0.0, 1.0), scale="bodies",
               bar=_flow_bar, unknown=0, even=False, only_near=True, fixed="every blob has its own"),
 )

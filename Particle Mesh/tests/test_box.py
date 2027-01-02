@@ -276,7 +276,7 @@ def test_new_walls_come_into_view_and_shine(make_engine, size):
     box = WORLD_W / 2 - half, WORLD_H / 2 - half, WORLD_W / 2 + half, WORLD_H / 2 + half
     assert session.free_area()[0] > 50.0 and not in_view(session, box) and not session.sight.flashing
     commands.run(session, "walls")
-    assert session.sight.flashing and session.notices.current.text == "Reflecting walls, 4096 units. W removes them"
+    assert session.sight.flashing and session.notices.current.text == "Reflecting walls, 4096 units wide. W removes them"
     for _ in range(30):
         now[0] += 1.0 / 60.0
         engine.step(DT)
@@ -394,9 +394,9 @@ def test_a_scene_that_goes_with_the_force_keeps_the_walls_of_the_user(make_engin
     assert engine.box.side == 3800.0 and inside(engine) and engine.live_count == engine.scene.count
     # Another force: they go, and the user hears of it. A scene that has its own takes them along to no other
     session.load_scene("ring", 500)
-    assert not engine.walls and session.notices.current.text == "This scene has no walls. W puts them back"
+    assert not engine.walls and session.notices.current.text == "This scene has no walls. W puts some up"
     session.load_scene("melt")
     assert engine.walls
-    session.notices.withdraw("This scene has no walls. W puts them back")
+    session.notices.withdraw("This scene has no walls. W puts some up")
     session.load_scene("crystal")
     assert not engine.walls and not any("no walls" in notice.text for notice in session.notices.showing)

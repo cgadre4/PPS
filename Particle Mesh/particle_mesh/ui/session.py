@@ -39,7 +39,7 @@ from particle_mesh.view_state import ViewState
 QUIT_SECONDS = 2.0
 LOSS_SECONDS = 6.0              # the same for quitting in one step, which would lose an edited scene
 CANCELLED = "Picture cancelled"
-NO_WALLS_HERE = "This scene has no walls. W puts them back"
+NO_WALLS_HERE = "This scene has no walls. W puts some up"
 HOW_TO_RETURN = "Press M to show the panels"
 # Until they have used a tool
 FIRST_STEPS = "Drag to paint, right-drag to erase, wheel to zoom. More scenes at the top left, F1 for all keys"

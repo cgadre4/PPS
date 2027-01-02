@@ -192,7 +192,7 @@ def _walls(session):
 
 def _walls_text(session):
     side = session.engine.box.goal(session.engine)
-    where = " around the whole world" if side >= max(session.engine.particles.size) else f", {format_number(side)} units"
+    where = " around the whole world" if side >= max(session.engine.particles.size) else f", {format_number(side)} units wide"
     return f"Reflecting walls{where}. W removes them"
 
 
@@ -363,9 +363,10 @@ def build() -> Mapping[str, Command]:
         Command("redo", "Redo", "Edit", "Bring back what was undone", Session.redo, enabled=lambda s: s.can_redo,
                 refusal=_no_history("Nothing to redo"), says_it_all=True),
         Command("clear", "Clear", "Edit", "Remove all particles", Session.clear),
-        Command("restart", "Restart", "Edit", "The scene again as it began. The force and all settings stay", Session.restart),
-        Command("start.keep", "Keep as start", "Edit", "T comes back to this moment from now on. What you lay into an empty "
-                "world has its start by itself", lambda s: s.own.keep(),
+        Command("restart", "Restart", "Edit", "The scene again as it began, also one of your own. The settings stay",
+                Session.restart),
+        Command("start.keep", "Keep as start", "Edit", "From now on T comes back to this moment. What you lay into an empty "
+                "world gets a start by itself", lambda s: s.own.keep(),
                 enabled=lambda s: s.settings.undo_memory_mb > 0 and s.engine.live_count > 0,
                 refusal=_no_history("There are no particles")),
         Command("scene.gallery", "Scenes", "Edit", "Another scene, with the force and the colours that belong to it",
@@ -401,8 +402,8 @@ def build() -> Mapping[str, Command]:
         Command("palette_previous", "Previous colours", "View", "Another palette", _change_palette(-1), **_PALETTE),
         Command("palette_next", "Next colours", "View", "Another palette", _change_palette(1), **_PALETTE),
         Command("reset_view", "Reset view", "View", "The view of the start: all of the scene", _reset_view),
-        Command("fit", "Fit", "View", "Show all particles, as large as they can be. With walls the whole box, and "
-                "the particles when it is there already", lambda s: s.sight.fit()),
+        Command("fit", "Fit", "View", "Show all particles, as large as they can be. With walls, all of the box; "
+                "pressed again, only the particles", lambda s: s.sight.fit()),
         Command("zoom_in", "Zoom in", "View", "Closer to the middle of the picture",
                 lambda s: s.sight.zoom_by(ZOOM_STEP, EASE_SECONDS)),
         Command("zoom_out", "Zoom out", "View", "Further away", lambda s: s.sight.zoom_by(1.0 / ZOOM_STEP, EASE_SECONDS)),
