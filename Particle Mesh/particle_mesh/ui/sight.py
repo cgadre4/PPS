@@ -139,8 +139,7 @@ class Sight:
         """Call when the force law or the solver may be another one: it may not have what the picture shows."""
         if not self._session.engine.shows_field:
             self._session.view.show_potential = self._session.view.show_field = False
-        mode = color_modes.MODES.get(self._session.view.color_by)
-        if mode is not None and mode.uses_charge and not self._session.engine.potential.uses_charge:
+        if self._session.view.color_by not in (color_modes.AUTO, self.mode.key):
             self._session.view.color_by = color_modes.AUTO
             if not self._session.view.show_potential:        # which stays, and does not have these colours
                 self._say_colors()

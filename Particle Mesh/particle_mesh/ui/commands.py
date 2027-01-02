@@ -159,8 +159,8 @@ _PNG = {"enabled": lambda session: session.store.pictures_folder is not None, "r
 
 def _color_mode_of(session, key):
     """Whether the colours can stand for that now."""
-    mode = color_modes.MODES.get(key)
-    return mode is None or not mode.uses_charge or session.engine.potential.uses_charge
+    engine = session.engine
+    return key == color_modes.AUTO or color_modes.in_use(key, engine.potential, engine.shows_field).key == key
 
 
 def _next_color_mode(session):
